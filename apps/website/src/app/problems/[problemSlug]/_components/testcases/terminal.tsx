@@ -1,14 +1,8 @@
 "use client"
 
+import { Power, X } from "lucide-react"
 import moment from "moment"
-import {
-  Dispatch,
-  SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { BsGearWideConnected } from "react-icons/bs"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
@@ -26,39 +20,28 @@ import {
 } from "@/components/ui/dialog"
 import { Slider } from "@/components/ui/slider"
 import { EasyTooltip } from "@/components/ui/tooltip"
+import {
+  getActiveTerminalSessions,
+  type ActiveTerminalSessionSummary,
+} from "@/lib/server/actions/get-active-terminal-sessions"
 import { getTerminalSession } from "@/lib/server/actions/get-terminal-session"
 import { isSessionAlive } from "@/lib/server/actions/is-session-alive"
+import { killTerminalSession } from "@/lib/server/actions/kill-terminal-session"
 import { killTerminalSessions } from "@/lib/server/actions/kill-terminal-sessions"
 import { submitTerminalSessionCommand } from "@/lib/server/actions/submit-terminal-session-command"
 import { cn } from "@/lib/utils"
 
-async function resetSession({
-  setSession,
-  problemId,
-  testcaseId,
-}: {
-  setSession: Dispatch<Awaited<ReturnType<typeof getTerminalSession>> | null>
-  problemId: number
-  testcaseId: number
-}) {
-  setSession(null)
-  try {
-    const session = await getTerminalSession({
-      problemId: problemId,
-      testcaseId: testcaseId,
-    })
-    if (!session)
-      toast.error("Could not open a terminal", {
-        description:
-          "You can have up to 5 open terminals. Close one and try again.",
-      })
-    setSession(session)
-  } catch {
-    toast.error("Could not open a terminal", {
-      description: "The terminal service is unavailable. Try again shortly.",
-    })
-  }
-}
+type TerminalSession = Exclude<
+  Awaited<ReturnType<typeof getTerminalSession>>,
+  null
+>
+
+type TerminalState =
+  | { status: "loading" }
+  | { status: "ready"; session: TerminalSession }
+  | { status: "closed" }
+  | { status: "limit_reached" }
+  | { status: "error"; message: string }
 
 export function TestcaseTerminal({
   problemId,
@@ -69,35 +52,105 @@ export function TestcaseTerminal({
   problemSlug: string
   testcase: number
 }) {
-  const [session, setSession] = useState<Awaited<
-    ReturnType<typeof getTerminalSession>
-  > | null>(null)
-
+  const targetKey = `${problemId}:${testcase}`
+  const [entry, setEntry] = useState<{ key: string; state: TerminalState }>({
+    key: targetKey,
+    state: { status: "loading" },
+  })
   const [restarting, setRestarting] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const requestIdRef = useRef(0)
 
-  useEffect(() => {
-    void resetSession({
-      setSession: setSession,
-      problemId: problemId,
-      testcaseId: testcase,
-    })
-  }, [problemId, testcase])
+  const state: TerminalState =
+    entry.key === targetKey ? entry.state : { status: "loading" }
 
-  const handleRestartTerminal = useCallback(
-    async function () {
-      setRestarting(true)
-      await killTerminalSessions({ problemId, testcaseId: testcase })
-      await resetSession({
-        setSession: setSession,
-        problemId: problemId,
+  const fetchSessionState = useCallback(async (): Promise<TerminalState> => {
+    try {
+      const session = await getTerminalSession({
+        problemId,
         testcaseId: testcase,
       })
+      if (!session) {
+        toast.error("Could not open a terminal", {
+          description:
+            "You can have up to 5 open terminals. Close one and try again.",
+        })
+        return { status: "limit_reached" }
+      }
+      return { status: "ready", session }
+    } catch {
+      const message = "The terminal service is unavailable. Try again shortly."
+      toast.error("Could not open a terminal", {
+        description: message,
+      })
+      return { status: "error", message }
+    }
+  }, [problemId, testcase])
+
+  const reloadSession = useCallback(async () => {
+    const requestId = ++requestIdRef.current
+    setEntry({ key: targetKey, state: { status: "loading" } })
+    const nextState = await fetchSessionState()
+    if (requestIdRef.current !== requestId) return
+    setEntry({ key: targetKey, state: nextState })
+  }, [fetchSessionState, targetKey])
+
+  useEffect(() => {
+    const requestId = ++requestIdRef.current
+    void (async () => {
+      const nextState = await fetchSessionState()
+      if (requestIdRef.current !== requestId) return
+      setEntry({ key: targetKey, state: nextState })
+    })()
+    return () => {
+      requestIdRef.current += 1
+    }
+  }, [fetchSessionState, targetKey])
+
+  const handleRestartTerminal = useCallback(async () => {
+    setRestarting(true)
+    try {
+      await killTerminalSessions({ problemId, testcaseId: testcase })
+      await reloadSession()
+    } finally {
       setRestarting(false)
+    }
+  }, [problemId, testcase, reloadSession])
+
+  const handleCloseTerminal = useCallback(
+    async (sessionId: number) => {
+      setClosing(true)
+      try {
+        const result = await killTerminalSession({ sessionId })
+        if (result) {
+          toast.success("Terminal closed")
+          setEntry({ key: targetKey, state: { status: "closed" } })
+        } else {
+          toast.error("Could not close terminal")
+        }
+      } catch {
+        toast.error("Could not close terminal")
+      } finally {
+        setClosing(false)
+      }
     },
-    [problemId, testcase],
+    [targetKey],
   )
 
-  if (!session)
+  const updateSession = useCallback(
+    (updater: (prev: TerminalSession) => TerminalSession) => {
+      setEntry((prev) => {
+        if (prev.key !== targetKey || prev.state.status !== "ready") return prev
+        return {
+          key: prev.key,
+          state: { status: "ready", session: updater(prev.state.session) },
+        }
+      })
+    },
+    [targetKey],
+  )
+
+  if (state.status === "loading") {
     return (
       <LoadingTestcaseTerminal
         problemSlug={problemSlug}
@@ -105,16 +158,59 @@ export function TestcaseTerminal({
         restarting={restarting}
       />
     )
+  }
+
+  if (state.status === "closed") {
+    return (
+      <TerminalPlaceholder
+        problemSlug={problemSlug}
+        testcase={testcase}
+        title="Terminal session closed"
+        description="Start a new terminal session for this testcase whenever you're ready."
+        actionLabel="Start Terminal"
+        onAction={() => void reloadSession()}
+      />
+    )
+  }
+
+  if (state.status === "error") {
+    return (
+      <TerminalPlaceholder
+        problemSlug={problemSlug}
+        testcase={testcase}
+        title="Could not open terminal"
+        description={state.message}
+        actionLabel="Try Again"
+        onAction={() => void reloadSession()}
+      />
+    )
+  }
+
+  if (state.status === "limit_reached") {
+    return (
+      <TerminalLimitReached
+        problemSlug={problemSlug}
+        testcase={testcase}
+        onRetry={() => void reloadSession()}
+      />
+    )
+  }
 
   return (
     <LoadedTestcaseTerminal
+      key={state.session.id}
       problemId={problemId}
       problemSlug={problemSlug}
       testcase={testcase}
-      session={session}
-      setSession={setSession}
+      session={state.session}
+      updateSession={updateSession}
       restarting={restarting}
+      closing={closing}
       handleRestartTerminal={handleRestartTerminal}
+      handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
+      onCurrentSessionClosed={() =>
+        setEntry({ key: targetKey, state: { status: "closed" } })
+      }
     />
   )
 }
@@ -130,29 +226,191 @@ function LoadingTestcaseTerminal({
 }) {
   return (
     <div className="flex flex-col rounded-md border-4 border-gray-400 font-geist-mono">
-      <div className="relative flex h-80 flex-col overflow-scroll bg-black px-2 py-1 whitespace-pre-line">
+      <div className="relative flex h-80 flex-col overflow-auto bg-black px-2 py-1">
         <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white opacity-100 transition-opacity select-none hover:opacity-0">
           {problemSlug}-{testcase}
         </p>
         <div
           className={cn(
-            "absolute top-1/2 left-1/2 z-20 flex h-full w-full -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-black",
+            "absolute top-1/2 left-1/2 z-20 flex h-full w-full -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-2 bg-black",
           )}
         >
           {restarting ? (
-            <p className="animate-spin text-white">Restarting</p>
+            <div className="flex items-center gap-2 text-white">
+              <ImSpinner3 className="animate-spin" />
+              <span>Restarting ...</span>
+            </div>
           ) : (
-            <p className="text-neutral-600">Loading</p>
+            <div className="flex items-center gap-2 text-neutral-400">
+              <ImSpinner3 className="animate-spin" />
+              <span>Loading ...</span>
+            </div>
           )}
         </div>
       </div>
       <div className="flex">
         <input
+          disabled
           className={cn(
             "grow bg-neutral-800 px-2 py-1 text-white outline-hidden",
           )}
         />
-        <button className="w-20 bg-green-800 px-2 text-neutral-200 select-none hover:bg-green-700"></button>
+        <button
+          disabled
+          className="w-20 bg-green-800 px-2 text-neutral-200 select-none"
+        />
+      </div>
+    </div>
+  )
+}
+
+function TerminalPlaceholder({
+  problemSlug,
+  testcase,
+  title,
+  description,
+  actionLabel,
+  onAction,
+}: {
+  problemSlug: string
+  testcase: number
+  title: string
+  description: string
+  actionLabel: string
+  onAction: () => void
+}) {
+  return (
+    <div className="flex h-full flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-3 px-6 py-8 text-center">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white select-none">
+          {problemSlug}-{testcase}
+        </p>
+        <p className="font-sans text-lg font-semibold text-white">{title}</p>
+        <p className="max-w-md font-sans text-sm text-neutral-400">
+          {description}
+        </p>
+        <Button onClick={onAction} className="mt-2 font-sans">
+          {actionLabel}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function TerminalLimitReached({
+  problemSlug,
+  testcase,
+  onRetry,
+}: {
+  problemSlug: string
+  testcase: number
+  onRetry: () => void
+}) {
+  const [sessions, setSessions] = useState<ActiveTerminalSessionSummary[]>([])
+  const [loadingList, setLoadingList] = useState(true)
+  const [closingId, setClosingId] = useState<number | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+
+    void (async () => {
+      try {
+        const list = await getActiveTerminalSessions()
+        if (!cancelled) {
+          setSessions(list ?? [])
+        }
+      } catch {
+        if (!cancelled) {
+          toast.error("Failed to load active terminal sessions")
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingList(false)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function handleCloseSession(sessionId: number) {
+    setClosingId(sessionId)
+    try {
+      const result = await killTerminalSession({ sessionId })
+      if (result?.deleted) {
+        setSessions((prev) => prev.filter((s) => s.id !== sessionId))
+        toast.success("Terminal closed")
+      } else {
+        toast.error("Could not close terminal")
+      }
+    } catch {
+      toast.error("Could not close terminal")
+    } finally {
+      setClosingId(null)
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-4 overflow-y-auto px-6 py-8">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white select-none">
+          {problemSlug}-{testcase}
+        </p>
+        <div className="mt-4 text-center font-sans">
+          <p className="text-lg font-semibold text-white">
+            Active terminal limit reached
+          </p>
+          <p className="mt-1 text-sm text-neutral-400">
+            You can have up to 5 open terminals at once. Close an active session
+            below, then open a new terminal.
+          </p>
+        </div>
+
+        <div className="flex w-full max-w-md flex-col gap-2 font-sans">
+          {loadingList ? (
+            <div className="flex items-center justify-center gap-2 py-4 text-sm text-neutral-400">
+              <ImSpinner3 className="animate-spin" />
+              <span>Loading active terminals...</span>
+            </div>
+          ) : sessions.length === 0 ? (
+            <p className="py-2 text-center text-sm text-neutral-400">
+              No active terminals found. You can open a terminal now.
+            </p>
+          ) : (
+            sessions.map((s) => (
+              <div
+                key={s.id}
+                className="flex items-center justify-between gap-3 rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-white"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">
+                    {s.problemTitle} · Test Case {s.testcaseId}
+                  </p>
+                  <p className="truncate font-geist-mono text-xs text-neutral-400">
+                    {s.problemSlug}-{s.testcaseId}-session-{s.id} · started{" "}
+                    {moment(s.createdAt).fromNow()}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={closingId === s.id}
+                  onClick={() => void handleCloseSession(s.id)}
+                  className="shrink-0 gap-1"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  {closingId === s.id ? "Closing..." : "Close"}
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+
+        <Button onClick={onRetry} className="font-sans">
+          Open Terminal
+        </Button>
       </div>
     </div>
   )
@@ -162,19 +420,23 @@ function LoadedTestcaseTerminal({
   problemSlug,
   testcase,
   session,
-  setSession,
+  updateSession,
   restarting,
+  closing,
   handleRestartTerminal,
+  handleCloseTerminal,
+  onCurrentSessionClosed,
 }: {
   problemId: number
   problemSlug: string
   testcase: number
-  session: Exclude<Awaited<ReturnType<typeof getTerminalSession>>, null>
-  setSession: Dispatch<
-    SetStateAction<Awaited<ReturnType<typeof getTerminalSession>>>
-  >
+  session: TerminalSession
+  updateSession: (updater: (prev: TerminalSession) => TerminalSession) => void
   restarting: boolean
+  closing: boolean
   handleRestartTerminal: () => void
+  handleCloseTerminal: () => void
+  onCurrentSessionClosed: () => void
 }) {
   const [running, setRunning] = useState(false)
   const [promptHistory, setPromptHistory] = useState<string[]>([
@@ -182,9 +444,14 @@ function LoadedTestcaseTerminal({
     "",
   ])
   const [promptHistoryIndex, setPromptHistoryIndex] = useState<number>(
-    session.logs.length + 1,
+    session.logs.length,
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [activeSessions, setActiveSessions] = useState<
+    ActiveTerminalSessionSummary[]
+  >([])
+  const [loadingActiveSessions, setLoadingActiveSessions] = useState(false)
+  const [closingSessionId, setClosingSessionId] = useState<number | null>(null)
   const [onlineStatus, setOnlineStatus] = useState<{
     isOnline: boolean
     lastChecked: Date
@@ -202,24 +469,22 @@ function LoadedTestcaseTerminal({
   })
 
   async function handleSubmit() {
-    if (!session) return
-    if (!promptHistory[promptHistoryIndex]) return
+    const command = promptHistory[promptHistoryIndex]
+    if (!command) return
     setRunning(true)
     const submissionResponse = await submitTerminalSessionCommand({
       sessionId: session.id,
-      command: promptHistory[promptHistoryIndex],
+      command,
     })
     if (submissionResponse.status === "success") {
       const log = submissionResponse.log
-      setSession((prev) => {
-        if (!prev) return prev
-        return {
-          ...prev,
-          logs: [...prev.logs, log],
-        }
-      })
-      setPromptHistory((prev) => [...prev, ""])
-      setPromptHistoryIndex((prev) => prev + 1)
+      const nextHistory = [...session.logs.map((l) => l.stdin), log.stdin, ""]
+      updateSession((prev) => ({
+        ...prev,
+        logs: [...prev.logs, log],
+      }))
+      setPromptHistory(nextHistory)
+      setPromptHistoryIndex(nextHistory.length - 1)
     } else {
       setOnlineStatus({
         isOnline: false,
@@ -268,29 +533,96 @@ function LoadedTestcaseTerminal({
       top: terminalRef.current.scrollHeight,
       behavior: "smooth",
     })
-  }, [session])
+  }, [session.logs.length])
+
+  const sessionId = session.id
 
   useEffect(() => {
+    let cancelled = false
+
     const interval = setInterval(() => {
       void (async () => {
-        if (!session) return
-        setOnlineStatus({
-          isOnline: await isSessionAlive(session.id),
-          lastChecked: new Date(),
-        })
+        try {
+          const alive = await isSessionAlive(sessionId)
+          if (!cancelled) {
+            setOnlineStatus({
+              isOnline: alive,
+              lastChecked: new Date(),
+            })
+          }
+        } catch {
+          if (!cancelled) {
+            setOnlineStatus({
+              isOnline: false,
+              lastChecked: new Date(),
+            })
+          }
+        }
       })()
-    }, 60000)
+    }, 60_000)
 
     return () => {
+      cancelled = true
       clearInterval(interval)
     }
-  }, [onlineStatus, session])
+  }, [sessionId])
+
+  const settingsRequestIdRef = useRef(0)
+
+  function handleSettingsOpenChange(open: boolean) {
+    setSettingsOpen(open)
+    if (!open) {
+      settingsRequestIdRef.current += 1
+      return
+    }
+    const requestId = ++settingsRequestIdRef.current
+    setLoadingActiveSessions(true)
+    void (async () => {
+      try {
+        const list = await getActiveTerminalSessions()
+        if (settingsRequestIdRef.current === requestId) {
+          setActiveSessions(list ?? [])
+        }
+      } catch {
+        if (settingsRequestIdRef.current === requestId) {
+          toast.error("Failed to load active terminal sessions")
+        }
+      } finally {
+        if (settingsRequestIdRef.current === requestId) {
+          setLoadingActiveSessions(false)
+        }
+      }
+    })()
+  }
+
+  async function handleKillListedSession(targetSessionId: number) {
+    setClosingSessionId(targetSessionId)
+    try {
+      const result = await killTerminalSession({ sessionId: targetSessionId })
+      if (result?.deleted) {
+        setActiveSessions((prev) =>
+          prev.filter((s) => s.id !== targetSessionId),
+        )
+        toast.success("Terminal closed")
+        if (targetSessionId === session.id) {
+          setSettingsOpen(false)
+          onCurrentSessionClosed()
+        }
+      } else {
+        toast.error("Could not close terminal")
+      }
+    } catch {
+      toast.error("Could not close terminal")
+    } finally {
+      setClosingSessionId(null)
+    }
+  }
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <div className="relative flex grow flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+    <div className="flex h-full min-w-0 flex-col gap-4">
+      <div className="relative flex min-h-0 min-w-0 grow flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
         <div
-          className="flex grow flex-col overflow-scroll bg-black px-2 py-1 whitespace-pre-line"
+          className="flex min-h-0 grow flex-col overflow-x-auto overflow-y-auto bg-black px-2 py-1"
           ref={terminalRef}
           style={{
             fontSize: `${options.fontSize}rem`,
@@ -310,12 +642,12 @@ function LoadedTestcaseTerminal({
                 </div>
                 <div>{moment(log.startedAt).format("HH:mm:ss")}</div>
               </div>
-              <p className="mt-1 text-white">{`${log.stdin}`}</p>
+              <p className="mt-1 whitespace-pre text-white">{`${log.stdin}`}</p>
               {log.stdout.length > 0 && (
-                <p className="text-neutral-400">{log.stdout}</p>
+                <p className="whitespace-pre text-neutral-400">{log.stdout}</p>
               )}
               {log.stderr.length > 0 && (
-                <p className="text-red-600">{log.stderr}</p>
+                <p className="whitespace-pre text-red-600">{log.stderr}</p>
               )}
             </div>
           ))}
@@ -346,9 +678,11 @@ function LoadedTestcaseTerminal({
                   await handleSubmit()
                 }
                 if (e.key === "ArrowUp") {
+                  e.preventDefault()
                   handlePromptUpArrow()
                 }
                 if (e.key === "ArrowDown") {
+                  e.preventDefault()
                   handlePromptDownArrow()
                 }
               }}
@@ -368,16 +702,16 @@ function LoadedTestcaseTerminal({
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <div className="flex h-full grow items-center justify-between rounded-md border bg-neutral-100 px-4 text-xs dark:bg-neutral-800">
-          <div className="flex flex-col">
-            <p className="font-semibold">
+        <div className="flex h-full min-w-0 grow items-center justify-between rounded-md border bg-neutral-100 px-4 text-xs dark:bg-neutral-800">
+          <div className="flex min-w-0 flex-col">
+            <p className="truncate font-semibold">
               {problemSlug}-{testcase}-session-{session.id}
             </p>
             <p className="text-neutral-400">
               created {moment(session.createdAt).fromNow()}
             </p>
           </div>
-          <div className="flex flex-col items-end">
+          <div className="flex shrink-0 flex-col items-end">
             <div
               className={cn(
                 "flex items-center gap-2 rounded-full border px-2 shadow-xs",
@@ -409,14 +743,28 @@ function LoadedTestcaseTerminal({
             </p>
           </div>
         </div>
-        <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <EasyTooltip tip="Close Terminal">
+          <button
+            type="button"
+            aria-label="Close terminal"
+            disabled={closing || restarting}
+            onClick={handleCloseTerminal}
+            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border bg-neutral-100 text-neutral-500 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-800 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+          >
+            {closing ? (
+              <ImSpinner3 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Power className="h-4 w-4" />
+            )}
+          </button>
+        </EasyTooltip>
+        <Dialog open={settingsOpen} onOpenChange={handleSettingsOpenChange}>
           <DialogTrigger asChild>
             <EasyTooltip tip="Terminal Settings">
               <div
                 className={cn(
-                  "group flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border bg-neutral-100 text-neutral-500 transition-all hover:w-10 hover:border-neutral-300 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700",
+                  "group flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border bg-neutral-100 text-neutral-500 transition-all hover:w-10 hover:border-neutral-300 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700",
                 )}
-                onClick={() => setSettingsOpen(!settingsOpen)}
               >
                 <BsGearWideConnected />
               </div>
@@ -426,7 +774,7 @@ function LoadedTestcaseTerminal({
             <DialogHeader>
               <DialogTitle>Terminal Settings</DialogTitle>
               <DialogDescription>
-                Customize your terminal experience.
+                Customize your terminal experience and manage active sessions.
               </DialogDescription>
             </DialogHeader>
 
@@ -460,14 +808,65 @@ function LoadedTestcaseTerminal({
                 />
                 <p>Show Times</p>
               </Card>
-              <Card>
+              <Card className="flex flex-col gap-2">
                 <Button
                   className="w-full bg-green-800 text-neutral-200 hover:bg-green-700"
                   onClick={handleRestartTerminal}
-                  disabled={restarting}
+                  disabled={restarting || closing}
                 >
-                  {restarting ? "Restating ..." : "Restart Terminal"}
+                  {restarting ? "Restarting ..." : "Restart Terminal"}
                 </Button>
+                <Button
+                  variant="destructive"
+                  className="w-full"
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    handleCloseTerminal()
+                  }}
+                  disabled={closing || restarting}
+                >
+                  {closing ? "Closing ..." : "Close Terminal"}
+                </Button>
+              </Card>
+              <Card className="space-y-2">
+                <p className="font-semibold">
+                  Active Terminals ({activeSessions.length}/5)
+                </p>
+                {loadingActiveSessions ? (
+                  <p className="text-sm text-neutral-500">Loading...</p>
+                ) : activeSessions.length === 0 ? (
+                  <p className="text-sm text-neutral-500">
+                    No active terminal sessions.
+                  </p>
+                ) : (
+                  <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+                    {activeSessions.map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-sm"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">
+                            {s.problemTitle} · TC {s.testcaseId}
+                            {s.id === session.id ? " (current)" : ""}
+                          </p>
+                          <p className="truncate text-xs text-neutral-500">
+                            created {moment(s.createdAt).fromNow()}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={closingSessionId === s.id}
+                          onClick={() => void handleKillListedSession(s.id)}
+                          className="h-7 shrink-0 px-2 text-xs"
+                        >
+                          {closingSessionId === s.id ? "Closing..." : "Close"}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </Card>
             </div>
           </DialogContent>

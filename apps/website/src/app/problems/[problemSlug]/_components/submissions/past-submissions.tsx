@@ -9,7 +9,7 @@ import { FaCheck, FaXmark } from "react-icons/fa6"
 import { ImSpinner3 } from "react-icons/im"
 
 import type { getUserSubmissions } from "@/lib/server/queries"
-import { cn, sleep } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 
 export function PastSubmissions({
   problemSlug,
@@ -21,14 +21,18 @@ export function PastSubmissions({
   const router = useRouter()
 
   useEffect(() => {
-    void (async () => {
-      if (
-        pastSubmissions.some((submission) => submission.status === "running")
-      ) {
-        await sleep(1000)
-        router.refresh()
-      }
-    })
+    const hasRunningSubmission = pastSubmissions.some(
+      (submission) => submission.status === "running",
+    )
+    if (!hasRunningSubmission) return
+
+    const interval = setInterval(() => {
+      router.refresh()
+    }, 1000)
+
+    return () => {
+      clearInterval(interval)
+    }
   }, [pastSubmissions, router])
 
   if (pastSubmissions.length === 0)

@@ -6,7 +6,7 @@ import { AlternativeProblemStatus } from "@/components/problem-status"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { auth } from "@/lib/server/auth"
-import { getProblemStatus, getPublicProblemInfo } from "@/lib/server/problems"
+import { getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
 import { getSeries } from "@/lib/server/series"
 import { getPathname } from "@/lib/server/utils"
@@ -38,6 +38,7 @@ export default async function Page({
 
   const session = await auth()
   const userId = session?.user.id
+  const submissionStats = userId ? await getUserSubmissionStats(userId) : null
   const problems = Array.from(
     new Set(series.sections.map((s) => s.problems).flat()),
   )
@@ -51,7 +52,7 @@ export default async function Page({
         {series.description}
       </div>
       <div className="flex flex-col-reverse gap-8 md:flex-row">
-        <div className="flex flex-col">
+        <div className="flex w-full flex-col md:flex-1">
           <div className="flex flex-col gap-4">
             {series.sections.map((section) => (
               <div key={section.title}>
@@ -63,16 +64,23 @@ export default async function Page({
                 </div>
                 <div className="flex flex-col items-center justify-center gap-2 p-2">
                   {section.problems.map((p) => (
-                    <Problem key={p} slug={p} userId={userId} />
+                    <Problem
+                      key={p}
+                      slug={p}
+                      status={submissionStats?.problems[p]}
+                    />
                   ))}
                 </div>
               </div>
             ))}
           </div>
         </div>
-        <div className="mx-auto h-fit min-w-60 rounded-xl border px-6 py-4">
-          {userId ? (
-            <ProgressColumn userId={userId} problems={problems} />
+        <div className="mx-auto h-fit w-full max-w-120 rounded-xl border px-6 py-4 md:w-auto md:min-w-60">
+          {submissionStats ? (
+            <ProgressColumn
+              submissionStats={submissionStats}
+              problems={problems}
+            />
           ) : (
             <div>
               <div className="text-center font-clash-display text-2xl font-semibold">
@@ -80,7 +88,7 @@ export default async function Page({
               </div>
               <div className="mt-2 rounded-xl border p-4 shadow-lg">
                 <div className="rounded-md border p-2 text-center text-sm text-neutral-600 dark:text-neutral-400">
-                  Log in see your progress
+                  Log in to see your progress
                 </div>
                 <LoginButton />
               </div>
@@ -102,20 +110,19 @@ async function LoginButton() {
 }
 
 async function ProgressColumn({
-  userId,
+  submissionStats,
   problems,
 }: {
-  userId: string
+  submissionStats: Awaited<ReturnType<typeof getUserSubmissionStats>>
   problems: Array<string>
 }) {
-  const submission_stats = await getUserSubmissionStats(userId)
   const num_solved = problems.filter(
-    (p) => submission_stats.problems[p] === "solved",
+    (p) => submissionStats.problems[p] === "solved",
   ).length
   const total = problems.length
-  const progress = Math.round((num_solved * 100) / total)
+  const progress = total === 0 ? 0 : Math.round((num_solved * 100) / total)
   const next_problem = problems.find(
-    (p) => submission_stats.problems[p] !== "solved",
+    (p) => submissionStats.problems[p] !== "solved",
   )
 
   const next_problem_info = next_problem
@@ -123,7 +130,7 @@ async function ProgressColumn({
     : null
 
   return (
-    <div className="flex flex-row items-center justify-between gap-20 md:flex-col md:gap-4">
+    <div className="flex flex-col items-center justify-between gap-4 sm:flex-row sm:gap-8 md:flex-col md:gap-4">
       <div className="flex w-full flex-col">
         <div className="text-center font-clash-display text-2xl font-semibold">
           Progress
@@ -198,16 +205,21 @@ async function ProgressColumn({
   )
 }
 
-async function Problem({ slug, userId }: { slug: string; userId?: string }) {
+async function Problem({
+  slug,
+  status,
+}: {
+  slug: string
+  status?: "solved" | "attempted"
+}) {
   const { id, title, difficulty } = await getPublicProblemInfo(slug)
-  const status = userId ? await getProblemStatus(slug, userId) : undefined
 
   return (
     <Link
       prefetch={true}
       href={`/problems/${slug}`}
       className={cn(
-        "group flex w-120 items-center justify-between overflow-hidden rounded-xl px-4 py-2 shadow",
+        "group flex w-full max-w-120 items-center justify-between gap-2 overflow-hidden rounded-xl px-4 py-2 shadow",
         "relative border border-b-4",
         {
           "border-green-600/40 dark:border-green-400/40": difficulty === "easy",
@@ -231,10 +243,12 @@ async function Problem({ slug, userId }: { slug: string; userId?: string }) {
           },
         )}
       />
-      <div className="flex flex-col">
-        <div className="font-clash-display text-xl font-medium">{title}</div>
-        <div className="flex gap-2 font-geist-mono text-xs">
-          <span className="dark:text-neutral-400">{slug}</span>
+      <div className="flex min-w-0 flex-col">
+        <div className="truncate font-clash-display text-xl font-medium">
+          {title}
+        </div>
+        <div className="flex flex-wrap gap-2 font-geist-mono text-xs">
+          <span className="truncate dark:text-neutral-400">{slug}</span>
           <span
             className={cn({
               "text-red-500": difficulty === "hard",
@@ -246,7 +260,7 @@ async function Problem({ slug, userId }: { slug: string; userId?: string }) {
           </span>
         </div>
       </div>
-      <div className="flex flex-col items-end font-clash-display font-semibold text-neutral-600">
+      <div className="flex shrink-0 flex-col items-end font-clash-display font-semibold text-neutral-600">
         <div>#{id}</div>
         <AlternativeProblemStatus
           status={status}

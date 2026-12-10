@@ -51,6 +51,7 @@ const selectLimitSpy = vi.fn().mockResolvedValue([
     deletedAt: null,
   },
 ])
+const selectOrderBySpy = vi.fn().mockResolvedValue([])
 const updateSetSpy = vi.fn()
 const updateWhereSpy = vi.fn().mockResolvedValue([])
 const insertReturningSpy = vi.fn().mockResolvedValue([{ id: 99 }])
@@ -61,6 +62,7 @@ vi.mock("@/db", () => ({
       from: vi.fn().mockReturnValue({
         where: vi.fn().mockReturnValue({
           limit: selectLimitSpy,
+          orderBy: selectOrderBySpy,
         }),
       }),
     }),
@@ -89,6 +91,7 @@ const {
   coordinatorIsRunning,
   coordinatorKill,
   getActiveTerminalSession,
+  getTerminalSessionLogs,
   startTerminalSession,
 } = await import("@/lib/server/coordinator")
 
@@ -108,6 +111,7 @@ beforeEach(() => {
       deletedAt: null,
     },
   ])
+  selectOrderBySpy.mockResolvedValue([])
   terminalsIsAliveMutate.mockResolvedValue({ is_running: true })
   terminalsExecMutate.mockResolvedValue({
     status: "success",
@@ -224,5 +228,27 @@ describe("startTerminalSession", () => {
     ).rejects.toThrow("no runner")
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.deletedAt).toBeInstanceOf(Date)
+  })
+})
+
+describe("getTerminalSessionLogs", () => {
+  it("preserves multi-byte UTF-8 characters in stdout and stderr without corruption", async () => {
+    const startedAt = new Date("2026-12-10T10:00:00Z")
+    const finishedAt = new Date("2026-12-10T10:00:01Z")
+    const utf8Logs = [
+      {
+        id: 1,
+        stdin: "echo 'café ✓ 🚀 日本語'",
+        stdout: "café ✓ 🚀 日本語\n",
+        stderr: "érror: résumé — ✖\n",
+        startedAt,
+        finishedAt,
+      },
+    ]
+    selectOrderBySpy.mockResolvedValueOnce(utf8Logs)
+
+    const result = await getTerminalSessionLogs(1)
+
+    expect(result).toEqual(utf8Logs)
   })
 })

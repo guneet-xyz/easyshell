@@ -1,66 +1,73 @@
-import { auth } from "@/lib/server/auth"
-import { getPublicTestcaseInfo } from "@/lib/server/problems"
-import { getUserSubmissions } from "@/lib/server/queries"
+"use client"
+
+import { Suspense } from "react"
+
+import type { getUserSubmissions } from "@/lib/server/queries"
 
 import { LoginToProceed } from "./login-to-proceed"
-import { Problem } from "./problem"
 import { Submissions } from "./submissions"
 import { ProblemPageTabs } from "./tabs"
 import { TestcaseTabs } from "./testcases/tabs"
 
-export async function MobileView({
+export function MobileView({
   problemId,
   problemSlug,
+  problemContent,
+  testcaseIds,
+  submissions,
+  isAuthenticated,
 }: {
   problemId: number
   problemSlug: string
+  problemContent: React.ReactNode
+  testcaseIds: number[]
+  submissions: Awaited<ReturnType<typeof getUserSubmissions>> | null
+  isAuthenticated: boolean
 }) {
-  const session = await auth()
-  const user = session?.user
-
-  const testcases = await getPublicTestcaseInfo(problemSlug)
-  const testcaseIds = testcases.map((testcase) => testcase.id)
-  const submissions = user
-    ? await getUserSubmissions({ problemId, userId: user.id })
-    : null
   return (
     <div className="h-full p-2">
-      <ProblemPageTabs
-        tabs={[
-          {
-            title: "Problem",
-            value: "problem",
-            content: <Problem slug={problemSlug} />,
-          },
-          {
-            title: "Testcases",
-            value: "testcases",
-            content: user ? (
-              <TestcaseTabs
-                problemId={problemId}
-                problemSlug={problemSlug}
-                testcases={testcaseIds}
-              />
-            ) : (
-              <LoginToProceed />
-            ),
-          },
-          {
-            title: "Submissions",
-            value: "submissions",
-            content: submissions ? (
-              <Submissions
-                problemId={problemId}
-                problemSlug={problemSlug}
-                pastSubmissions={submissions}
-              />
-            ) : (
-              <LoginToProceed />
-            ),
-          },
-        ]}
-        defaultValue="problem"
-      />
+      <Suspense fallback={<div className="h-full w-full" />}>
+        <ProblemPageTabs
+          tabs={[
+            {
+              title: "Problem",
+              value: "problem",
+              content: problemContent,
+            },
+            {
+              title: "Testcases",
+              value: "testcases",
+              content: isAuthenticated ? (
+                <Suspense fallback={<div>Loading</div>}>
+                  <TestcaseTabs
+                    problemId={problemId}
+                    problemSlug={problemSlug}
+                    testcases={testcaseIds}
+                  />
+                </Suspense>
+              ) : (
+                <LoginToProceed />
+              ),
+            },
+            {
+              title: "Submissions",
+              value: "submissions",
+              content: submissions ? (
+                <Suspense fallback={<div>Loading</div>}>
+                  <Submissions
+                    problemId={problemId}
+                    problemSlug={problemSlug}
+                    pastSubmissions={submissions}
+                  />
+                </Suspense>
+              ) : (
+                <LoginToProceed />
+              ),
+            },
+          ]}
+          defaultValue="problem"
+        />
+      </Suspense>
     </div>
   )
 }

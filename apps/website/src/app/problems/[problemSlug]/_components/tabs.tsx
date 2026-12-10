@@ -16,7 +16,11 @@ export function ProblemPageTabs({
   const router = useRouter()
   const pathname = usePathname()
 
-  const tab = searchParams.get("tab") ?? defaultValue
+  const requestedTab = searchParams.get("tab")
+  const tab =
+    requestedTab && tabs.some((t) => t.value === requestedTab)
+      ? requestedTab
+      : defaultValue
 
   useEffect(() => {
     for (const { value } of tabs) {

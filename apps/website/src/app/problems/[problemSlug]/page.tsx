@@ -1,11 +1,16 @@
 import type { Metadata } from "next"
 
-import { DesktopContainer, MobileContainer } from "@/components/media"
-import { getProblemInfo, getProblems } from "@/lib/server/problems"
+import { auth } from "@/lib/server/auth"
+import {
+  getProblemInfo,
+  getProblems,
+  getPublicTestcaseInfo,
+} from "@/lib/server/problems"
+import { getUserSubmissions } from "@/lib/server/queries"
 
-import { LaptopView } from "./_components/laptop-view"
-import { MobileView } from "./_components/mobile-view"
 import { ProblemNotFound } from "./_components/not-found-page"
+import { Problem } from "./_components/problem"
+import { WorkspaceView } from "./_components/workspace-view"
 
 export async function generateMetadata({
   params,
@@ -31,16 +36,26 @@ export default async function Page({
     return <ProblemNotFound />
   }
 
-  const { id: problemId } = await getProblemInfo(problemSlug)
+  const [{ id: problemId }, session, testcases] = await Promise.all([
+    getProblemInfo(problemSlug),
+    auth(),
+    getPublicTestcaseInfo(problemSlug),
+  ])
+
+  const user = session?.user
+  const testcaseIds = testcases.map((testcase) => testcase.id)
+  const submissions = user
+    ? await getUserSubmissions({ problemId, userId: user.id })
+    : null
 
   return (
-    <>
-      <DesktopContainer>
-        <LaptopView problemSlug={problemSlug} problemId={problemId} />
-      </DesktopContainer>
-      <MobileContainer>
-        <MobileView problemSlug={problemSlug} problemId={problemId} />
-      </MobileContainer>
-    </>
+    <WorkspaceView
+      problemId={problemId}
+      problemSlug={problemSlug}
+      problemContent={<Problem slug={problemSlug} />}
+      testcaseIds={testcaseIds}
+      submissions={submissions}
+      isAuthenticated={Boolean(user)}
+    />
   )
 }

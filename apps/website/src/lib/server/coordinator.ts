@@ -272,7 +272,7 @@ export async function getActiveTerminalSession({
 }
 
 export async function getTerminalSessionLogs(sessionId: number) {
-  let logs = await db
+  return db
     .select({
       id: terminalSessionLogs.id,
       stdin: terminalSessionLogs.stdin,
@@ -284,13 +284,6 @@ export async function getTerminalSessionLogs(sessionId: number) {
     .from(terminalSessionLogs)
     .where(eq(terminalSessionLogs.sessionId, sessionId))
     .orderBy(asc(terminalSessionLogs.id))
-
-  logs = logs.map((log) => ({
-    ...log,
-    stdout: Buffer.from(log.stdout, "latin1").toString("utf-8"),
-    stderr: Buffer.from(log.stderr, "latin1").toString("utf-8"),
-  }))
-  return logs
 }
 
 export async function insertTerminalSession(

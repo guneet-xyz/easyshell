@@ -77,9 +77,12 @@ export function Submission({ submissionId }: { submissionId: number }) {
   }
 
   useEffect(() => {
+    let cancelled = false
+
     void (async () => {
-      while (true) {
+      while (!cancelled) {
         const newInfo = await getSubmissionInfo({ submissionId })
+        if (cancelled) return
         setInfo(newInfo)
         let fetchAgain = false
         for (const testcase of newInfo.testcases) {
@@ -96,13 +99,21 @@ export function Submission({ submissionId }: { submissionId: number }) {
         await sleep(1000)
       }
     })()
+
+    return () => {
+      cancelled = true
+    }
   }, [submissionId, pollingRun])
 
   if (selectedTestcaseId)
     return (
       <div className="h-full">
         <Back href={`${pathname}?tab=submissions&submission=${submissionId}`} />
-        <Testcase submissionId={submissionId} testcaseId={selectedTestcaseId} />
+        <Testcase
+          key={`${submissionId}-${selectedTestcaseId}`}
+          submissionId={submissionId}
+          testcaseId={selectedTestcaseId}
+        />
       </div>
     )
 
@@ -238,12 +249,28 @@ function Testcase({
   > | null>(null)
 
   useEffect(() => {
+    let cancelled = false
+
     void (async () => {
-      setInfo(await getTestcaseInfo({ submissionId, testcaseId }))
+      const data = await getTestcaseInfo({ submissionId, testcaseId })
+      if (!cancelled) {
+        setInfo(data)
+      }
     })()
+
+    return () => {
+      cancelled = true
+    }
   }, [testcaseId, submissionId])
 
   if (!info) return <TestcaseSkeleton />
+
+  const showExitCode =
+    !info.passed || info.expected_exit_code !== undefined || info.exitCode !== 0
+  const exitCodeMismatch =
+    info.expected_exit_code !== undefined
+      ? info.exitCode !== info.expected_exit_code
+      : info.exitCode !== 0
 
   return (
     <div className={cn("flex h-full flex-col gap-4")}>
@@ -260,6 +287,48 @@ function Testcase({
           {info.passed ? "Passed" : "Failed"}
         </h2>
       </div>
+      {showExitCode ? (
+        <div className="flex flex-col gap-2 rounded-xl border p-6 shadow">
+          <div className="text-center text-lg font-semibold">Exit Code</div>
+          <div className="flex flex-wrap items-center justify-center gap-6 font-geist-mono text-sm">
+            {info.expected_exit_code !== undefined ? (
+              <div className="flex items-center gap-2">
+                <span className="font-sans font-medium text-neutral-500 dark:text-neutral-400">
+                  Expected:
+                </span>
+                <span className="rounded-md bg-neutral-200 px-2 py-0.5 dark:bg-neutral-800">
+                  {info.expected_exit_code}
+                </span>
+              </div>
+            ) : null}
+            <div className="flex items-center gap-2">
+              <span className="font-sans font-medium text-neutral-500 dark:text-neutral-400">
+                Actual:
+              </span>
+              <span
+                className={cn(
+                  "rounded-md px-2 py-0.5",
+                  exitCodeMismatch
+                    ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-400"
+                    : "bg-neutral-200 dark:bg-neutral-800",
+                )}
+              >
+                {info.exitCode}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {info.expected_stderr === undefined && info.stderr.length > 0 ? (
+        <div className="flex flex-col gap-2 rounded-xl border border-red-300 p-8 shadow dark:border-red-900">
+          <div className="text-center text-lg font-semibold text-red-600 dark:text-red-400">
+            Stderr
+          </div>
+          <div className="overflow-x-auto rounded-md bg-red-50 p-3 font-geist-mono text-sm whitespace-pre text-red-700 dark:bg-red-950/40 dark:text-red-300">
+            {info.stderr}
+          </div>
+        </div>
+      ) : null}
       {info.expected_stdout !== undefined ? (
         <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
           <div className="text-center text-lg font-semibold">Stdout</div>
@@ -267,10 +336,13 @@ function Testcase({
         </div>
       ) : null}
       {info.expected_stderr !== undefined ? (
-        <Diff expected={info.expected_stderr} actual={info.stderr} />
+        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
+          <div className="text-center text-lg font-semibold">Stderr</div>
+          <Diff expected={info.expected_stderr} actual={info.stderr} />
+        </div>
       ) : null}
       {info.expected_fs !== undefined ? (
-        <FsDiff expected={info.expected_fs} actual={info.fs!} />
+        <FsDiff expected={info.expected_fs} actual={info.fs ?? {}} />
       ) : null}
     </div>
   )
@@ -279,15 +351,15 @@ function Testcase({
 function Diff({ expected, actual }: { expected: string; actual: string }) {
   return (
     <div className="flex gap-4">
-      <div className="w-full">
+      <div className="min-w-0 flex-1">
         <div className="font-medium">Expected</div>
-        <div className="mt-2 overflow-x-auto rounded-md p-2 font-geist-mono text-sm whitespace-pre dark:bg-neutral-800">
+        <div className="mt-2 overflow-x-auto rounded-md bg-neutral-100 p-2 font-geist-mono text-sm whitespace-pre dark:bg-neutral-800">
           {expected}
         </div>
       </div>
-      <div className="w-full">
+      <div className="min-w-0 flex-1">
         <div className="font-medium">Actual</div>
-        <div className="mt-2 overflow-x-auto rounded-md p-2 font-geist-mono text-sm whitespace-pre dark:bg-neutral-800">
+        <div className="mt-2 overflow-x-auto rounded-md bg-neutral-100 p-2 font-geist-mono text-sm whitespace-pre dark:bg-neutral-800">
           {actual}
         </div>
       </div>

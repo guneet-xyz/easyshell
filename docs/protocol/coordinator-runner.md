@@ -7,8 +7,8 @@
 > Last updated: 2026-06-28
 
 Both services expose tRPC standalone HTTP servers (Coordinator on port 4100, Runner on port 4200).
-Every cross-service call documented below is a tRPC procedure with zod-validated input/output.
-The transport is `httpBatchLink` only (no WebSocket or SSE).
+Every cross-service RPC call documented below is a tRPC procedure with zod-validated input/output over `httpBatchLink`.
+Interactive PTY sessions additionally use WebSocket upgrade endpoints (`/ws/terminal` on Coordinator, `/ws/terminal/:containerName` on Runner) authenticated via short-lived HMAC-SHA256 tickets/tokens.
 The Coordinator's tRPC AppRouter is consumed by the website via `@easyshell/coordinator/client`.
 The Runner's tRPC AppRouter is consumed by the Coordinator via `@easyshell/runner/client`.
 Auth is bearer-token on every tRPC call except `health.ping`.
@@ -397,6 +397,49 @@ output = z
     container_name: z.string(),
   })
   .nullable()
+
+// terminalSessions.issuePtyTicket — auth: WEBSITE_TOKEN
+// Verifies `user_id` owns the active terminal_session and issues a short-lived
+// HMAC-SHA256 client ticket (60s TTL) for the coordinator's `/ws/terminal` upgrade.
+input = z.object({
+  terminal_session_id: z.number().int().positive(),
+  user_id: z.string().min(1),
+})
+output = z.object({
+  ticket: z.string(),
+  expires_at: z.string(), // ISO 8601
+})
+
+// terminalSessions.evaluate — auth: WEBSITE_TOKEN
+// Verifies ownership of the active session, invokes runner `terminalSessions.verify`,
+// records a real `easyshell_submissions` + `easyshell_submission_testcase_queue` +
+// `easyshell_submission_testcase` (with `verification_result` JSONB) row, and
+// returns the structured LiveVerifyResult.
+input = z.object({
+  terminal_session_id: z.number().int().positive(),
+  user_id: z.string().min(1),
+})
+output = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("success"),
+    submission_id: z.number().int().positive(),
+    testcase_id: z.number().int().positive(),
+    result: LiveVerifyResultSchema,
+  }),
+  z.object({
+    status: z.literal("error"),
+    type: z.enum([
+      "not_found",
+      "forbidden",
+      "session_not_running",
+      "runner_unreachable",
+      "took_too_long",
+      "session_error",
+      "critical_server_error",
+    ]),
+    message: z.string(),
+  }),
+])
 ```
 
 **Coordinator router — `submissions.*` (Website → Coordinator)**
@@ -575,7 +618,62 @@ output = z.object({ is_running: z.boolean() })
 // terminalSessions.kill — auth: per-runner bearer; idempotent
 input = z.object({ container_name: z.string() })
 output = z.object({ ok: z.literal(true) })
+
+// terminalSessions.verify — auth: per-runner bearer
+// Runs `verify_command` (default `/verify.sh`, validated as a safe absolute path)
+// inside the running session container via `docker exec` (argv-only, bounded timeout
+// & output cap), parses `LiveVerifyResultSchema` JSON from stdout (falling back to
+// a single check from exit code + stderr if non-JSON), and bumps `last_exec_at`.
+input = z.object({
+  container_name: z.string(),
+  verify_command: z.string().min(1).optional(),
+  timeout_ms: z.number().int().positive().optional(),
+})
+output = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("success"),
+    result: z.object({
+      passed: z.boolean(),
+      score: z.number().nonnegative(),
+      max_score: z.number().nonnegative(),
+      checks: z.array(
+        z.object({
+          name: z.string().min(1),
+          passed: z.boolean(),
+          message: z.string().optional(),
+          weight: z.number().positive().optional(),
+        }),
+      ),
+    }),
+    stdout: z.string(),
+    stderr: z.string(),
+    exit_code: z.number().int(),
+    started_at: z.string(),
+    finished_at: z.string(),
+  }),
+  z.object({
+    status: z.literal("error"),
+    type: z.enum(["took_too_long", "session_not_running", "session_error"]),
+    message: z.string(),
+  }),
+])
 ```
+
+## Protocol — Interactive PTY WebSocket Transport
+
+For problems configured with `terminal_mode: "pty"`, the browser connects via `xterm.js` over a WebSocket proxied through the Coordinator to the assigned Runner and container PTY socket:
+
+1. **Ticket issuance:** The website calls `coordinator.terminalSessions.issuePtyTicket({ terminal_session_id, user_id })` and receives a 60s HMAC-SHA256 client ticket.
+2. **Coordinator WebSocket gateway (`GET /ws/terminal?ticket=<clientTicket>`):** Validates the client ticket, verifies the session is active and the assigned runner is online, decrypts the runner secret, signs a 60s HMAC-SHA256 runner attach token (`<base64url(payload)>.<base64url(hmac)>`), and opens an upstream WebSocket to the runner at `ws(s)://<runner_public_url>/ws/terminal/<containerName>?token=<runnerToken>`.
+3. **Runner WebSocket bridge (`GET /ws/terminal/:containerName?token=<runnerToken>`):** Verifies the HMAC-SHA256 runner attach token (`container_name` + expiry), opens `{WORKING_DIR}/sessions/{containerName}/pty.sock` without following symlinks (`O_PATH | O_NOFOLLOW`), updates `terminal_session.last_exec_at` on connect/activity/keepalive so active PTY sessions are never reaped as idle, and bridges JSON frames directly to the container's Go PTY server (`apps/entrypoint/ptyserver`).
+4. **JSON frame contract (newline-delimited JSON on Unix socket, text frames on WebSocket):**
+   - Client → Container:
+     - `{"type":"input","data":"<utf8>"}` — raw keystrokes (including `\u0003` for Ctrl-C / `SIGINT`, escape sequences, tab completion).
+     - `{"type":"resize","cols":120,"rows":40}` — applies `TIOCSWINSZ` (clamped to cols `1..500`, rows `1..200`).
+   - Container → Client:
+     - `{"type":"output","data":"<utf8>"}` — streamed PTY output (split cleanly on UTF-8 rune boundaries).
+     - `{"type":"exit","code":0}` — emitted when the shell exits.
+     - `{"type":"error","message":"..."}` — protocol/runtime diagnostic.
 
 **Runner router — `health.*`**
 

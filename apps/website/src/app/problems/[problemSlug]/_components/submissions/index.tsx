@@ -1,9 +1,14 @@
 "use client"
 
+import { Terminal as TerminalIcon } from "lucide-react"
 import dynamic from "next/dynamic"
-import { useSearchParams } from "next/navigation"
+import Link from "next/link"
+import { usePathname, useSearchParams } from "next/navigation"
 import { Suspense } from "react"
 
+import type { GradingMode } from "@easyshell/problems/schema"
+
+import { Button } from "@/components/ui/button"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
 import { PastSubmissions } from "./past-submissions"
@@ -22,15 +27,18 @@ export function Submissions({
   problemId,
   problemSlug,
   pastSubmissions,
+  gradingMode = "script",
   isAuthenticated,
   onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  gradingMode?: GradingMode
   isAuthenticated: boolean
   onAnonymousSessionStarted?: () => void
 }) {
+  const pathname = usePathname()
   const searchParams = useSearchParams()
 
   const _submission = parseInt(searchParams.get("submission") ?? "")
@@ -40,14 +48,35 @@ export function Submissions({
     return (
       <Suspense fallback={<div>Loading</div>}>
         <div className="flex h-full flex-col gap-4">
-          <PromptSettingsContextProvider>
-            <SubmitPrompt
-              problemId={problemId}
-              problemSlug={problemSlug}
-              isAuthenticated={isAuthenticated}
-              onAnonymousSessionStarted={onAnonymousSessionStarted}
-            />
-          </PromptSettingsContextProvider>
+          {gradingMode === "live_verify" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold">
+                  Live-Environment Verification
+                </p>
+                <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                  This lab is graded by inspecting your running terminal
+                  container. Make your changes in the Testcases tab and click{" "}
+                  <span className="font-medium">Evaluate Environment</span>.
+                </p>
+              </div>
+              <Button asChild size="sm" variant="outline" className="gap-1.5">
+                <Link href={`${pathname}?tab=testcases`}>
+                  <TerminalIcon className="h-3.5 w-3.5" />
+                  <span>Open Terminal</span>
+                </Link>
+              </Button>
+            </div>
+          ) : (
+            <PromptSettingsContextProvider>
+              <SubmitPrompt
+                problemId={problemId}
+                problemSlug={problemSlug}
+                isAuthenticated={isAuthenticated}
+                onAnonymousSessionStarted={onAnonymousSessionStarted}
+              />
+            </PromptSettingsContextProvider>
+          )}
           <PastSubmissions
             problemSlug={problemSlug}
             pastSubmissions={pastSubmissions}

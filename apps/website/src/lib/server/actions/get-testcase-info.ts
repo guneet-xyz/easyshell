@@ -29,6 +29,7 @@ export async function getTestcaseInfo({
       startedAt: submissionTestcases.startedAt,
       finishedAt: submissionTestcases.finishedAt,
       passed: submissionTestcases.passed,
+      verificationResult: submissionTestcases.verificationResult,
     })
     .from(submissionTestcases)
     .where(
@@ -67,6 +68,9 @@ export async function getTestcaseInfo({
     exitCode: dataFromDb.exitCode,
     fs: dataFromDb.fs,
     passed: dataFromDb.passed,
+    ...(dataFromDb.verificationResult
+      ? { verificationResult: dataFromDb.verificationResult }
+      : {}),
     ...(isPublic
       ? {
           expected_stdout: testcase.expected_stdout,

@@ -85,6 +85,32 @@ export async function coordinatorKill(sessionId: number): Promise<void> {
   })
 }
 
+export async function coordinatorIssuePtyTicket({
+  sessionId,
+  userId,
+}: {
+  sessionId: number
+  userId: string
+}): Promise<{ ticket: string; expires_at: string }> {
+  return _cClient.terminalSessions.issuePtyTicket.mutate({
+    terminal_session_id: sessionId,
+    user_id: userId,
+  })
+}
+
+export async function coordinatorEvaluateSession({
+  sessionId,
+  userId,
+}: {
+  sessionId: number
+  userId: string
+}) {
+  return _cClient.terminalSessions.evaluate.mutate({
+    terminal_session_id: sessionId,
+    user_id: userId,
+  })
+}
+
 // ─── Terminal session management ─────────────────────────────────────────────
 
 export async function runTerminalSession({

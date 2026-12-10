@@ -31,6 +31,7 @@ vi.mock("@easyshell/db/schema", () => ({
     startedAt: {},
     finishedAt: {},
     passed: {},
+    verificationResult: {},
   },
 }))
 
@@ -185,5 +186,23 @@ describe("getTestcaseInfo", () => {
       getTestcaseInfo({ submissionId: 999, testcaseId: 1 }),
     ).rejects.toThrow("Submission not found")
     expect(innerJoinSpy).not.toHaveBeenCalled()
+  })
+
+  it("includes verificationResult when stored on a live_verify submission", async () => {
+    const verificationResult = {
+      passed: true,
+      score: 2,
+      max_score: 2,
+      checks: [
+        { name: "Service up", passed: true },
+        { name: "Port open", passed: true },
+      ],
+    }
+    innerJoinSpy.mockResolvedValueOnce([
+      { ...defaultDbRow, verificationResult },
+    ])
+
+    const result = await getTestcaseInfo({ submissionId: 100, testcaseId: 1 })
+    expect(result.verificationResult).toEqual(verificationResult)
   })
 })

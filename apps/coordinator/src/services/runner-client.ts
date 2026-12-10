@@ -18,7 +18,11 @@ import { createTRPCClient, httpBatchLink } from "@trpc/client"
 import { eq } from "drizzle-orm"
 
 import { runners } from "@easyshell/db/schema"
-import type { NetworkMode, ProblemRuntime } from "@easyshell/problems/schema"
+import type {
+  LiveVerifyResult,
+  NetworkMode,
+  ProblemRuntime,
+} from "@easyshell/problems/schema"
 
 import { db } from "../db"
 import { decryptSecret } from "./secret"
@@ -98,6 +102,27 @@ export type IsRunningOutput = { is_running: boolean }
 export type KillSessionInput = { container_name: string }
 export type KillSessionOutput = { ok: true }
 
+export type VerifySessionInput = {
+  container_name: string
+  verify_command?: string
+  timeout_ms?: number
+}
+export type VerifySessionOutput =
+  | {
+      status: "success"
+      result: LiveVerifyResult
+      stdout: string
+      stderr: string
+      exit_code: number
+      started_at: string
+      finished_at: string
+    }
+  | {
+      status: "error"
+      type: "took_too_long" | "session_not_running" | "session_error"
+      message: string
+    }
+
 export type RunnerJobsClient = {
   jobs: {
     accept: { mutate: (input: AcceptJobInput) => Promise<AcceptJobOutput> }
@@ -115,6 +140,9 @@ export type RunnerJobsClient = {
     exec: { mutate: (input: ExecSessionInput) => Promise<ExecSessionOutput> }
     isRunning: { query: (input: IsRunningInput) => Promise<IsRunningOutput> }
     kill: { mutate: (input: KillSessionInput) => Promise<KillSessionOutput> }
+    verify: {
+      mutate: (input: VerifySessionInput) => Promise<VerifySessionOutput>
+    }
   }
 }
 

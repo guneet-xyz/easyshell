@@ -21,6 +21,9 @@ export const env = createEnv({
     GOOGLE_CLIENT_SECRET: z.string().optional(),
 
     COORDINATOR_URL: z.url(),
+    // Optional public URL for browser WebSocket connections to the coordinator
+    // PTY gateway (defaults to COORDINATOR_URL when unset).
+    COORDINATOR_PUBLIC_URL: z.url().optional(),
     WEBSITE_TOKEN: z.string(),
 
     ADMIN_EMAILS: z.string().min(1),

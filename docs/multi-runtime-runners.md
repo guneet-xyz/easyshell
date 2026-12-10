@@ -6,12 +6,15 @@ EasyShell routes problems from the Coordinator to specialized Runner pools based
 
 ## 1. Problem Configuration Schema
 
-Each problem's `config.ts` (`packages/problems/schema.ts`) supports two optional, backward-compatible fields:
+Each problem's `config.ts` (`packages/problems/schema.ts`) supports optional, backward-compatible fields for multi-runtime routing, interactive PTY terminals, and live-environment verification:
 
 ```ts
 const config: ProblemConfig = {
   // ...standard fields
   runtime: "linux-systemd", // defaults to "alpine-shell"
+  terminal_mode: "pty", // "line" | "pty", defaults to "line"
+  grading_mode: "live_verify", // "script" | "live_verify", defaults to "script"
+  verify_command: "/verify.sh", // optional absolute verifier path for live_verify (default: "/verify.sh")
   resource_limits: {
     memory_mb: 512, // default: 64, schema range: 32..16384
     cpus: 0.5, // default: 0.1, schema range: 0.05..16
@@ -123,3 +126,43 @@ The Coordinator speaks the same tRPC protocol (`jobs.*` and `terminalSessions.*`
 ### Labeling and routing K8s pools
 
 Register K8s runners in `/admin/runners` with `{"runtime": "k8s-cluster"}` (and optional sub-labels such as `{"k8s_tier": "vcluster"}` or `{"k8s_tier": "microvm"}` for future fine-grained scheduling as `workspace#43` comes online).
+
+---
+
+## 6. Interactive PTY (`terminal_mode: "pty"`) & Live Verification (`grading_mode: "live_verify"`)
+
+### Interactive PTY Transport
+
+Session containers built with `apps/entrypoint` expose a Go PTY server (`github.com/creack/pty`, pure Go for both `amd64` and `arm64`) on `/tmp/easyshell/pty.sock` alongside the existing `/tmp/easyshell/main.sock` line-mode socket.
+
+- When `terminal_mode: "pty"`, the website renders `<PtyTerminal />` (`@xterm/xterm` + `@xterm/addon-fit`) and obtains a short-lived signed WebSocket ticket from `getTerminalPtyTicket` → `coordinator.terminalSessions.issuePtyTicket`.
+- The browser connects to the Coordinator WebSocket gateway (`/ws/terminal?ticket=...`, configurable via `COORDINATOR_PUBLIC_URL` when distinct from internal `COORDINATOR_URL`), which validates the ticket, signs a short-lived HMAC-SHA256 runner attach token, and proxies frames to the assigned Runner (`/ws/terminal/:containerName?token=...`).
+- The Runner bridges frames (`input`, `output`, `resize`, `exit`) to the container's `pty.sock` and continuously refreshes `terminal_session.last_exec_at` so active PTY sessions are never reaped as idle.
+
+### Live-Environment Verifier Contract
+
+For `grading_mode: "live_verify"` problems (LFCS, SRE, Docker, CKAD/CKA labs):
+
+1. Package an executable verifier script (default `/verify.sh`, or customize via `verify_command`) inside the problem container image.
+2. When the user clicks **Evaluate Environment**, the Coordinator calls `runner.terminalSessions.verify`, which executes `docker exec <container> <verify_command>` (argv-only, bounded timeout and output cap).
+3. **Recommended JSON output on stdout:**
+
+```json
+{
+  "passed": true,
+  "score": 100,
+  "max_score": 100,
+  "checks": [
+    { "name": "nginx service active", "passed": true, "weight": 50 },
+    {
+      "name": "HTTP 200 on port 80",
+      "passed": true,
+      "message": "Got 200 OK",
+      "weight": 50
+    }
+  ]
+}
+```
+
+4. **Fallback:** If stdout does not contain a valid `LiveVerifyResult` JSON object, the runner derives a single `Verification` check from the process exit code (`0` = pass) and stderr/stdout output.
+5. The Coordinator persists a real `easyshell_submissions` + `easyshell_submission_testcase_queue` (`finished`) + `easyshell_submission_testcase` row (storing the structured checks in `verification_result` JSONB), so solved badges, streaks, daily activity, and submission history work identically to script submissions.

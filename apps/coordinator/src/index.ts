@@ -5,6 +5,7 @@ import { createLogger } from "@easyshell/logger"
 import { createContext } from "./context"
 import { env } from "./env"
 import { appRouter } from "./router"
+import { attachCoordinatorPtyGateway } from "./services/pty-gateway"
 import { assertMigrationsApplied } from "./services/schema-check"
 import { startQueuePoller } from "./workers/queue-poller"
 import { startWatchdog } from "./workers/watchdog"
@@ -24,6 +25,8 @@ async function main(): Promise<void> {
       log.error({ path, err: error }, "tRPC error")
     },
   })
+
+  attachCoordinatorPtyGateway(server)
 
   startWatchdog()
 

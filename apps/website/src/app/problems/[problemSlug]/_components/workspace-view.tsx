@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
 
+import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+
 import { useIsDesktop } from "@/components/media"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
@@ -15,6 +17,8 @@ export function WorkspaceView({
   problemContent,
   testcaseIds,
   submissions,
+  terminalMode = "line",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
 }: {
@@ -23,6 +27,8 @@ export function WorkspaceView({
   problemContent: React.ReactNode
   testcaseIds: number[]
   submissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  terminalMode?: TerminalMode
+  gradingMode?: GradingMode
   isAuthenticated: boolean
   isAnonymous: boolean
 }) {
@@ -52,6 +58,8 @@ export function WorkspaceView({
         problemContent={problemContent}
         testcaseIds={testcaseIds}
         submissions={submissions}
+        terminalMode={terminalMode}
+        gradingMode={gradingMode}
         isAuthenticated={effectiveIsAuthenticated}
         isAnonymous={effectiveIsAnonymous}
         onAnonymousSessionStarted={handleAnonymousSessionStarted}
@@ -66,6 +74,8 @@ export function WorkspaceView({
       problemContent={problemContent}
       testcaseIds={testcaseIds}
       submissions={submissions}
+      terminalMode={terminalMode}
+      gradingMode={gradingMode}
       isAuthenticated={effectiveIsAuthenticated}
       isAnonymous={effectiveIsAnonymous}
       onAnonymousSessionStarted={handleAnonymousSessionStarted}

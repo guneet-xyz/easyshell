@@ -2,6 +2,8 @@
 
 import { Suspense } from "react"
 
+import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+
 import { ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
@@ -17,6 +19,8 @@ export function LaptopView({
   problemContent,
   testcaseIds,
   submissions,
+  terminalMode = "line",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
@@ -26,6 +30,8 @@ export function LaptopView({
   problemContent: React.ReactNode
   testcaseIds: number[]
   submissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  terminalMode?: TerminalMode
+  gradingMode?: GradingMode
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted: () => void
@@ -47,6 +53,8 @@ export function LaptopView({
                       problemId={problemId}
                       problemSlug={problemSlug}
                       testcases={testcaseIds}
+                      terminalMode={terminalMode}
+                      gradingMode={gradingMode}
                       isAuthenticated={isAuthenticated}
                       isAnonymous={isAnonymous}
                       onAnonymousSessionStarted={onAnonymousSessionStarted}
@@ -63,6 +71,7 @@ export function LaptopView({
                       problemId={problemId}
                       problemSlug={problemSlug}
                       pastSubmissions={submissions}
+                      gradingMode={gradingMode}
                       isAuthenticated={isAuthenticated}
                       onAnonymousSessionStarted={onAnonymousSessionStarted}
                     />

@@ -32,14 +32,17 @@ import { initTRPC, TRPCError } from "@trpc/server"
 import type { z } from "zod"
 
 import { createLogger } from "@easyshell/logger"
+import { DEFAULT_VERIFY_COMMAND } from "@easyshell/problems/schema"
 
 import { type Context } from "../context"
 import { getDb } from "../db/sqlite"
 import {
+  dockerExec,
   dockerInspect,
   dockerKill,
   dockerRun,
   isSafeContainerName,
+  isSafeVerifyCommand,
   SESSION_EXPIRES_LABEL,
 } from "../docker/cli"
 import { env } from "../env"
@@ -48,10 +51,12 @@ import {
   ExecSessionInputSchema,
   IsRunningInputSchema,
   KillSessionInputSchema,
+  VerifySessionInputSchema,
   type CreateSessionOutputSchema,
   type ExecSessionOutputSchema,
   type IsRunningOutputSchema,
   type KillSessionOutputSchema,
+  type VerifySessionOutputSchema,
 } from "../schemas"
 import {
   decrementSession,
@@ -59,6 +64,7 @@ import {
   tryReserveSession,
 } from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
+import { parseLiveVerifyOutput } from "../services/live-verify"
 import {
   clampExecTimeoutMs,
   ResourceLimitError,
@@ -600,6 +606,107 @@ export const terminalSessionsRouter = router({
           "terminal-session.killed",
         )
         return { ok: true }
+      },
+    ),
+
+  verify: coordinatorProcedure
+    .input(VerifySessionInputSchema)
+    .mutation(
+      async ({ input }): Promise<z.infer<typeof VerifySessionOutputSchema>> => {
+        if (!isSafeContainerName(input.container_name)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "invalid container name",
+          })
+        }
+
+        const verifyCommand = input.verify_command ?? DEFAULT_VERIFY_COMMAND
+        if (!isSafeVerifyCommand(verifyCommand)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "invalid verify command",
+          })
+        }
+
+        const db = getDb(env.RUNNER_DB_PATH)
+        const row = db
+          .prepare(
+            "SELECT socket_path FROM terminal_session WHERE container_name=?",
+          )
+          .get(input.container_name) as TerminalSessionRow | undefined
+
+        if (!row) {
+          return {
+            status: "error",
+            type: "session_not_running",
+            message: "session not found",
+          }
+        }
+
+        const inspect = await dockerInspect(input.container_name)
+        if (!inspect.exists || !inspect.running) {
+          return {
+            status: "error",
+            type: "session_not_running",
+            message: "session container is not running",
+          }
+        }
+
+        const timeoutMs = clampExecTimeoutMs(input.timeout_ms ?? 15_000)
+        const startedAt = new Date()
+        const execResult = await dockerExec({
+          containerName: input.container_name,
+          command: [verifyCommand],
+          timeoutMs,
+        })
+        const finishedAt = new Date()
+
+        db.prepare(
+          "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
+        ).run(finishedAt.getTime(), input.container_name)
+
+        if (execResult.timedOut) {
+          return {
+            status: "error",
+            type: "took_too_long",
+            message: "verification timed out",
+          }
+        }
+
+        if (execResult.outputTooLarge) {
+          return {
+            status: "error",
+            type: "session_error",
+            message: "verification output exceeded maximum size",
+          }
+        }
+
+        const parsed = parseLiveVerifyOutput({
+          stdout: execResult.stdout,
+          stderr: execResult.stderr,
+          exitCode: execResult.exitCode,
+        })
+
+        log.info(
+          {
+            container_name: input.container_name,
+            verify_command: verifyCommand,
+            passed: parsed.passed,
+            score: parsed.score,
+            max_score: parsed.max_score,
+          },
+          "terminal-session.verified",
+        )
+
+        return {
+          status: "success",
+          result: parsed,
+          stdout: execResult.stdout,
+          stderr: execResult.stderr,
+          exit_code: execResult.exitCode,
+          started_at: startedAt.toISOString(),
+          finished_at: finishedAt.toISOString(),
+        }
       },
     ),
 })

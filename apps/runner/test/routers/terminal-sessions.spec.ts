@@ -34,6 +34,7 @@ const { TEST_WORKING_DIR, dockerState, dbHolder, httpRequestMock, capState } =
     TEST_WORKING_DIR: `/tmp/easyshell-test-terminals-${process.pid}`,
     dockerState: {
       run: vi.fn(),
+      exec: vi.fn(),
       kill: vi.fn(),
       inspect: vi.fn(),
     },
@@ -84,10 +85,13 @@ vi.mock("@easyshell/logger", () => ({
 
 vi.mock("../../src/docker/cli", () => ({
   dockerRun: (...args: unknown[]) => dockerState.run(...args),
+  dockerExec: (...args: unknown[]) => dockerState.exec(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
   isSafeContainerName: (name: string) =>
     /^[a-z0-9][a-z0-9_.-]{0,127}$/.test(name),
+  isSafeVerifyCommand: (cmd: string) =>
+    /^\/[a-zA-Z0-9._/@-]{1,255}$/.test(cmd) && !cmd.includes(".."),
   SESSION_EXPIRES_LABEL: "easyshell.session-expires",
 }))
 
@@ -205,6 +209,7 @@ afterAll(() => {
 describe("routers/terminal-sessions", () => {
   beforeEach(() => {
     dockerState.run.mockReset()
+    dockerState.exec.mockReset()
     dockerState.kill.mockReset()
     dockerState.inspect.mockReset()
     httpRequestMock.mockReset()
@@ -227,6 +232,9 @@ describe("routers/terminal-sessions", () => {
         /UNAUTHORIZED|Coordinator credentials required/,
       )
       await expect(caller.kill({ container_name: "x" })).rejects.toThrow(
+        /UNAUTHORIZED|Coordinator credentials required/,
+      )
+      await expect(caller.verify({ container_name: "x" })).rejects.toThrow(
         /UNAUTHORIZED|Coordinator credentials required/,
       )
     })
@@ -888,6 +896,191 @@ describe("routers/terminal-sessions", () => {
         .db!.prepare("SELECT status FROM accepted_job WHERE container_name=?")
         .get(containerName) as { status: string }
       expect(job.status).toBe("cancelled")
+    })
+  })
+
+  describe("verify", () => {
+    function seedVerifySession(containerName: string): void {
+      const now = Date.now()
+      dbHolder.db!.transaction(() => {
+        dbHolder
+          .db!.prepare(
+            `INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at) VALUES (?,?,?,?,?,?)`,
+          )
+          .run(
+            `session-${containerName}`,
+            containerName,
+            "easyshell-lab",
+            "session",
+            "running",
+            now,
+          )
+        dbHolder
+          .db!.prepare(
+            `INSERT INTO container (container_name, job_id, docker_state, working_dir, created_at) VALUES (?,?,?,?,?)`,
+          )
+          .run(
+            containerName,
+            `session-${containerName}`,
+            "running",
+            "/tmp",
+            now,
+          )
+        dbHolder
+          .db!.prepare(
+            `INSERT INTO terminal_session (container_name, job_id, socket_path, created_at) VALUES (?,?,?,?)`,
+          )
+          .run(
+            containerName,
+            `session-${containerName}`,
+            `${TEST_WORKING_DIR}/sessions/${containerName}/main.sock`,
+            now,
+          )
+      })()
+    }
+
+    it("runs /verify.sh via dockerExec, parses structured JSON, and bumps last_exec_at", async () => {
+      seedVerifySession("easyshell-verify-json")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      const verifyPayload = {
+        passed: true,
+        score: 2,
+        max_score: 2,
+        checks: [
+          { name: "service active", passed: true },
+          { name: "config valid", passed: true, message: "syntax ok" },
+        ],
+      }
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: JSON.stringify(verifyPayload),
+        stderr: "",
+        exitCode: 0,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-json",
+      })
+
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.result).toEqual(verifyPayload)
+        expect(res.exit_code).toBe(0)
+      }
+      expect(dockerState.exec).toHaveBeenCalledWith({
+        containerName: "easyshell-verify-json",
+        command: ["/verify.sh"],
+        timeoutMs: 15_000,
+      })
+
+      const ts = dbHolder
+        .db!.prepare(
+          "SELECT last_exec_at FROM terminal_session WHERE container_name=?",
+        )
+        .get("easyshell-verify-json") as { last_exec_at: number | null }
+      expect(ts.last_exec_at).toBeGreaterThan(0)
+    })
+
+    it("falls back cleanly to a single check when verifier prints non-JSON output", async () => {
+      seedVerifySession("easyshell-verify-fallback")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: "",
+        stderr: "expected /etc/foo to exist\n",
+        exitCode: 1,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-fallback",
+        verify_command: "/usr/local/bin/check.sh",
+      })
+
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.result).toEqual({
+          passed: false,
+          score: 0,
+          max_score: 1,
+          checks: [
+            {
+              name: "Verification",
+              passed: false,
+              message: "expected /etc/foo to exist",
+            },
+          ],
+        })
+      }
+      expect(dockerState.exec).toHaveBeenCalledWith(
+        expect.objectContaining({ command: ["/usr/local/bin/check.sh"] }),
+      )
+    })
+
+    it("returns took_too_long when dockerExec times out", async () => {
+      seedVerifySession("easyshell-verify-timeout")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: "",
+        stderr: "timed out",
+        exitCode: 124,
+        timedOut: true,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-timeout",
+        timeout_ms: 5_000,
+      })
+
+      expect(res).toEqual({
+        status: "error",
+        type: "took_too_long",
+        message: "verification timed out",
+      })
+    })
+
+    it("returns session_not_running when session is missing or container stopped", async () => {
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      expect(
+        await caller.verify({ container_name: "easyshell-missing" }),
+      ).toEqual({
+        status: "error",
+        type: "session_not_running",
+        message: "session not found",
+      })
+
+      seedVerifySession("easyshell-stopped")
+      dockerState.inspect.mockResolvedValueOnce({
+        exists: true,
+        running: false,
+      })
+      expect(
+        await caller.verify({ container_name: "easyshell-stopped" }),
+      ).toEqual({
+        status: "error",
+        type: "session_not_running",
+        message: "session container is not running",
+      })
+    })
+
+    it("rejects unsafe verify_command values with BAD_REQUEST", async () => {
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      await expect(
+        caller.verify({
+          container_name: "easyshell-verify-unsafe",
+          verify_command: "/verify.sh; cat /etc/shadow",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" })
     })
   })
 })

@@ -1,5 +1,12 @@
 import { z } from "zod"
 
+import {
+  LiveVerifyCheckSchema,
+  LiveVerifyResultSchema,
+} from "@easyshell/problems/schema"
+
+export { LiveVerifyCheckSchema, LiveVerifyResultSchema }
+
 // ─── Shared runtime & resource-limit primitives ──────────────────────────────
 
 export const RuntimeSchema = z.enum([
@@ -101,6 +108,28 @@ export const IsRunningOutputSchema = z.object({ is_running: z.boolean() })
 
 export const KillSessionInputSchema = z.object({ container_name: z.string() })
 export const KillSessionOutputSchema = z.object({ ok: z.literal(true) })
+
+export const VerifySessionInputSchema = z.object({
+  container_name: z.string(),
+  verify_command: z.string().min(1).optional(),
+  timeout_ms: z.number().int().positive().optional(),
+})
+export const VerifySessionOutputSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("success"),
+    result: LiveVerifyResultSchema,
+    stdout: z.string(),
+    stderr: z.string(),
+    exit_code: z.number().int(),
+    started_at: z.string(),
+    finished_at: z.string(),
+  }),
+  z.object({
+    status: z.literal("error"),
+    type: z.enum(["took_too_long", "session_not_running", "session_error"]),
+    message: z.string(),
+  }),
+])
 
 // ─── health.* ────────────────────────────────────────────────────────────────
 

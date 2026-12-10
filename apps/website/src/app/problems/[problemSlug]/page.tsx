@@ -41,7 +41,11 @@ export default async function Page({
     return <ProblemNotFound />
   }
 
-  const [{ id: problemId }, session, testcases] = await Promise.all([
+  const [
+    { id: problemId, terminal_mode: terminalMode, grading_mode: gradingMode },
+    session,
+    testcases,
+  ] = await Promise.all([
     getProblemInfo(problemSlug),
     auth(),
     getPublicTestcaseInfo(problemSlug),
@@ -60,6 +64,8 @@ export default async function Page({
       problemContent={<Problem slug={problemSlug} />}
       testcaseIds={testcaseIds}
       submissions={submissions}
+      terminalMode={terminalMode}
+      gradingMode={gradingMode}
       isAuthenticated={Boolean(user)}
       isAnonymous={Boolean(user?.isAnonymous)}
     />

@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { migrate } from "../../src/db/migrations"
 
 const { dockerState, dbHolder } = vi.hoisted(() => ({
-  dockerState: { inspect: vi.fn() },
+  dockerState: { inspect: vi.fn(), kill: vi.fn(), expired: vi.fn() },
   dbHolder: { db: null as Database.Database | null },
 }))
 
@@ -32,6 +32,7 @@ vi.mock("../../src/env", () => ({
     RUNNER_DB_PATH: ":memory:",
     SUBMISSION_MAX_CONCURRENCY: 4,
     SESSION_MAX_CONCURRENCY: 64,
+    SESSION_IDLE_TIMEOUT_MS: 15 * 60 * 1000,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     RUNNER_LABELS: {},
@@ -51,6 +52,8 @@ vi.mock("@easyshell/logger", () => ({
 
 vi.mock("../../src/docker/cli", () => ({
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
+  dockerKill: (...args: unknown[]) => dockerState.kill(...args),
+  listExpiredSessions: () => dockerState.expired(),
 }))
 
 vi.mock("../../src/db/sqlite", () => ({

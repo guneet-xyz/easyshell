@@ -18,6 +18,11 @@ export const env = createEnv({
     WORKING_DIR: z.string().default("/tmp/easyshell"),
     SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),
     SESSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(64),
+    SESSION_IDLE_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(15 * 60 * 1000),
     RUNNER_DB_PATH: z.string().default("/var/lib/easyshell-runner/runner.db"),
     LOG_LEVEL: z
       .enum(["trace", "debug", "info", "warn", "error", "fatal"])

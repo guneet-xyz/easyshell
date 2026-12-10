@@ -18,6 +18,7 @@ vi.mock("../../src/env", () => ({
   env: {
     WORKING_DIR,
     RUNNER_DB_PATH: ":memory:",
+    SESSION_IDLE_TIMEOUT_MS: 15 * 60 * 1000,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
   },
@@ -51,22 +52,52 @@ vi.mock("../../src/services/capacity", () => ({
 }))
 
 const { endSession } = await import("../../src/services/session-lifecycle")
-const { reapExpiredSessions } = await import("../../src/workers/reconciliation")
+const { markInFlight, clearInFlight } =
+  await import("../../src/services/in-flight")
+const { reapExpiredSessions, reapIdleSessions } =
+  await import("../../src/workers/reconciliation")
 const { drainCleanupQueue } = await import("../../src/workers/recovery")
 
-function seedSession(db: Database.Database, name: string): void {
-  const now = Date.now()
+function seedSession(
+  db: Database.Database,
+  name: string,
+  opts: {
+    createdAt?: number
+    lastExecAt?: number | null
+    status?: string
+    dockerState?: string
+  } = {},
+): void {
+  const createdAt = opts.createdAt ?? Date.now()
+  const status = opts.status ?? "running"
+  const dockerState = opts.dockerState ?? "running"
   db.prepare(
     "INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at) VALUES (?,?,?,?,?,?)",
-  ).run(`session-${name}`, name, "easyshell-foo-1", "session", "running", now)
+  ).run(
+    `session-${name}`,
+    name,
+    "easyshell-foo-1",
+    "session",
+    status,
+    createdAt,
+  )
   db.prepare(
     "INSERT INTO container (container_name, job_id, docker_state, working_dir, created_at) VALUES (?,?,?,?,?)",
   ).run(
     name,
     `session-${name}`,
-    "running",
+    dockerState,
     `${WORKING_DIR}/sessions/${name}`,
-    now,
+    createdAt,
+  )
+  db.prepare(
+    "INSERT INTO terminal_session (container_name, job_id, socket_path, created_at, last_exec_at) VALUES (?,?,?,?,?)",
+  ).run(
+    name,
+    `session-${name}`,
+    `${WORKING_DIR}/sessions/${name}/main.sock`,
+    createdAt,
+    opts.lastExecAt ?? null,
   )
 }
 
@@ -144,5 +175,115 @@ describe("session lifecycle", () => {
     expect(
       db.prepare("SELECT count(*) AS n FROM cleanup_pending").get(),
     ).toEqual({ n: 0 })
+  })
+
+  describe("reapIdleSessions", () => {
+    const NOW = 1_700_000_000_000
+    const IDLE_MS = 15 * 60 * 1000
+
+    it("reaps sessions whose last_exec_at is older than SESSION_IDLE_TIMEOUT_MS", async () => {
+      const db = dbHolder.db!
+      seedSession(db, "sess-idle-exec", {
+        createdAt: NOW - 40 * 60 * 1000,
+        lastExecAt: NOW - IDLE_MS - 1_000,
+      })
+      seedSession(db, "sess-active-exec", {
+        createdAt: NOW - 40 * 60 * 1000,
+        lastExecAt: NOW - 5 * 60 * 1000,
+      })
+      dockerState.kill.mockResolvedValue({ ok: true })
+
+      const reaped = await reapIdleSessions(NOW)
+
+      expect(reaped).toBe(1)
+      expect(dockerState.kill).toHaveBeenCalledExactlyOnceWith("sess-idle-exec")
+      expect(capacity.decrementSession).toHaveBeenCalledTimes(1)
+
+      const idleJob = db
+        .prepare(
+          "SELECT status, error_message, push_acked FROM accepted_job WHERE container_name='sess-idle-exec'",
+        )
+        .get() as {
+        status: string
+        error_message: string | null
+        push_acked: number
+      }
+      expect(idleJob).toEqual({
+        status: "cancelled",
+        error_message: "session reaped due to inactivity",
+        push_acked: 0,
+      })
+
+      const activeJob = db
+        .prepare(
+          "SELECT status FROM accepted_job WHERE container_name='sess-active-exec'",
+        )
+        .get() as { status: string }
+      expect(activeJob.status).toBe("running")
+
+      const pending = db
+        .prepare(
+          "SELECT reason FROM cleanup_pending WHERE container_name='sess-idle-exec'",
+        )
+        .get()
+      expect(pending).toEqual({ reason: "cancelled" })
+    })
+
+    it("falls back to created_at when no command has ever run (last_exec_at is null)", async () => {
+      const db = dbHolder.db!
+      seedSession(db, "sess-never-used-old", {
+        createdAt: NOW - IDLE_MS,
+        lastExecAt: null,
+      })
+      seedSession(db, "sess-never-used-fresh", {
+        createdAt: NOW - IDLE_MS + 60_000,
+        lastExecAt: null,
+      })
+      dockerState.kill.mockResolvedValue({ ok: true })
+
+      const reaped = await reapIdleSessions(NOW)
+
+      expect(reaped).toBe(1)
+      expect(dockerState.kill).toHaveBeenCalledExactlyOnceWith(
+        "sess-never-used-old",
+      )
+      expect(capacity.decrementSession).toHaveBeenCalledTimes(1)
+    })
+
+    it("skips starting and in-flight sessions even if created_at is old", async () => {
+      const db = dbHolder.db!
+      seedSession(db, "sess-starting", {
+        createdAt: NOW - IDLE_MS - 60_000,
+        status: "starting",
+        dockerState: "starting",
+      })
+      seedSession(db, "sess-inflight", {
+        createdAt: NOW - IDLE_MS - 60_000,
+      })
+      markInFlight("session-sess-inflight")
+      try {
+        const reaped = await reapIdleSessions(NOW)
+        expect(reaped).toBe(0)
+        expect(dockerState.kill).not.toHaveBeenCalled()
+        expect(capacity.decrementSession).not.toHaveBeenCalled()
+      } finally {
+        clearInFlight("session-sess-inflight")
+      }
+    })
+
+    it("continues reaping remaining idle sessions if dockerKill throws for one", async () => {
+      const db = dbHolder.db!
+      seedSession(db, "sess-bad", { createdAt: NOW - IDLE_MS - 10_000 })
+      seedSession(db, "sess-good", { createdAt: NOW - IDLE_MS - 10_000 })
+      dockerState.kill
+        .mockRejectedValueOnce(new Error("docker daemon hiccup"))
+        .mockResolvedValueOnce({ ok: true })
+
+      const reaped = await reapIdleSessions(NOW)
+
+      expect(reaped).toBe(1)
+      expect(dockerState.kill).toHaveBeenCalledTimes(2)
+      expect(capacity.decrementSession).toHaveBeenCalledTimes(1)
+    })
   })
 })

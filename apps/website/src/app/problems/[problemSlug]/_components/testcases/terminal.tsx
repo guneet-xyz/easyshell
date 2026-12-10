@@ -31,9 +31,9 @@ import { killTerminalSessions } from "@/lib/server/actions/kill-terminal-session
 import { submitTerminalSessionCommand } from "@/lib/server/actions/submit-terminal-session-command"
 import { cn } from "@/lib/utils"
 
-type TerminalSession = Exclude<
+type TerminalSession = Extract<
   Awaited<ReturnType<typeof getTerminalSession>>,
-  null
+  { id: number }
 >
 
 type TerminalState =
@@ -76,6 +76,12 @@ export function TestcaseTerminal({
             "You can have up to 5 open terminals. Close one and try again.",
         })
         return { status: "limit_reached" }
+      }
+      if ("error" in session) {
+        toast.error("Rate limit reached", {
+          description: session.message,
+        })
+        return { status: "error", message: session.message }
       }
       return { status: "ready", session }
     } catch {
@@ -485,6 +491,10 @@ function LoadedTestcaseTerminal({
       }))
       setPromptHistory(nextHistory)
       setPromptHistoryIndex(nextHistory.length - 1)
+    } else if (submissionResponse.type === "rate_limited") {
+      toast.error("Slow down", {
+        description: submissionResponse.message,
+      })
     } else {
       setOnlineStatus({
         isOnline: false,

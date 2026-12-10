@@ -33,6 +33,11 @@ export const env = createEnv({
 
     // PostHog is optional; without it the /ph proxy rewrites are omitted.
     POSTHOG_HOST: z.string().optional(),
+
+    // Comma-separated reverse-proxy IPs or CIDR ranges trusted to append to
+    // X-Forwarded-For (e.g. "127.0.0.1,10.0.0.0/8"). When unset, Better Auth
+    // only trusts single-value IP headers (such as X-Real-IP).
+    TRUSTED_PROXIES: z.string().optional(),
   },
 
   clientPrefix: "NEXT_PUBLIC_",

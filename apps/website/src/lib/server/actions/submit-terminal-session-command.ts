@@ -10,6 +10,7 @@ import {
   coordinatorExec,
   insertTerminalSessionLog,
 } from "@/lib/server/coordinator"
+import { checkTerminalCommandRateLimit } from "@/lib/server/rate-limit"
 
 import type { getTerminalSession } from "./get-terminal-session"
 
@@ -24,9 +25,9 @@ export async function submitTerminalSessionCommand({
 }): Promise<
   | {
       status: "success"
-      log: Exclude<
+      log: Extract<
         Awaited<ReturnType<typeof getTerminalSession>>,
-        null
+        { logs: unknown }
       >["logs"][0]
     }
   | ({
@@ -35,6 +36,11 @@ export async function submitTerminalSessionCommand({
       | Awaited<ReturnType<typeof coordinatorExec>>
       | {
           type: "not-authenticated"
+        }
+      | {
+          type: "rate_limited"
+          message: string
+          retryAfterSeconds: number
         }
     ))
 > {
@@ -57,6 +63,16 @@ export async function submitTerminalSessionCommand({
     .limit(1)
   if (!terminalSession[0]) {
     throw new Error("Session not found")
+  }
+
+  const rateLimit = await checkTerminalCommandRateLimit(user.id)
+  if (!rateLimit.allowed) {
+    return {
+      status: "error",
+      type: "rate_limited",
+      message: rateLimit.message,
+      retryAfterSeconds: rateLimit.retryAfterSeconds,
+    }
   }
 
   const startedAt = new Date()

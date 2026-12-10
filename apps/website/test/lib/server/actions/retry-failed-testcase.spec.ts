@@ -25,6 +25,8 @@ vi.mock("@/env", () => ({
 const pendingMock = vi.hoisted(() => ({ count: 0 }))
 vi.mock("@/lib/server/user-limits", () => ({
   MAX_PENDING_TESTCASES: 20,
+  ANONYMOUS_MAX_PENDING_TESTCASES: 5,
+  getMaxPendingTestcases: (isAnonymous = false) => (isAnonymous ? 5 : 20),
   countPendingTestcases: async () => pendingMock.count,
 }))
 

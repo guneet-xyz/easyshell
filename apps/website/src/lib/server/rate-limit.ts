@@ -34,16 +34,54 @@ export type RateLimitResult =
       message: string
     }
 
-/** Max terminal sessions a single user may create within a rolling 10-minute window. */
+/** Max terminal sessions a registered user may create within a rolling 10-minute window. */
 export const SESSION_CREATION_RATE_LIMIT: RateLimitConfig = {
   max: 15,
   windowMs: 10 * 60 * 1000,
 }
 
-/** Max submissions a single user may create within a rolling 1-hour window. */
+/** Max terminal sessions an anonymous guest may create within a rolling 10-minute window. */
+export const ANONYMOUS_SESSION_CREATION_RATE_LIMIT: RateLimitConfig = {
+  max: 3,
+  windowMs: 10 * 60 * 1000,
+}
+
+/** Max anonymous terminal sessions a single IP may create within a rolling 10-minute window. */
+export const ANONYMOUS_SESSION_IP_RATE_LIMIT: RateLimitConfig = {
+  max: 10,
+  windowMs: 10 * 60 * 1000,
+}
+
+/** Max anonymous guest accounts a single IP may create within a rolling 1-hour window. */
+export const ANONYMOUS_SIGN_IN_IP_RATE_LIMIT: RateLimitConfig = {
+  max: 20,
+  windowMs: 60 * 60 * 1000,
+}
+
+/** Max submissions a registered user may create within a rolling 1-hour window. */
 export const SUBMISSION_RATE_LIMIT: RateLimitConfig = {
   max: 60,
   windowMs: 60 * 60 * 1000,
+}
+
+/** Max submissions an anonymous guest may create within a rolling 1-hour window. */
+export const ANONYMOUS_SUBMISSION_RATE_LIMIT: RateLimitConfig = {
+  max: 5,
+  windowMs: 60 * 60 * 1000,
+}
+
+export function getSessionCreationRateLimitConfig(
+  isAnonymous = false,
+): RateLimitConfig {
+  return isAnonymous
+    ? ANONYMOUS_SESSION_CREATION_RATE_LIMIT
+    : SESSION_CREATION_RATE_LIMIT
+}
+
+export function getSubmissionRateLimitConfig(
+  isAnonymous = false,
+): RateLimitConfig {
+  return isAnonymous ? ANONYMOUS_SUBMISSION_RATE_LIMIT : SUBMISSION_RATE_LIMIT
 }
 
 /** Max terminal commands a single user may execute within a rolling 1-minute window. */
@@ -86,7 +124,16 @@ export type MagicLinkRateLimitResult =
  */
 export const MAGIC_LINK_RATE_LIMIT_IDENTIFIER = "magic-link-rl:send"
 
+/**
+ * Identifiers stored in `easyshell_verification` for per-IP anonymous guest
+ * rate-limit audit entries.
+ */
+export const ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER = "anon-session-rl:ip"
+export const ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER = "anon-signin-rl:ip"
+
 const MAGIC_LINK_LOCK_KEY = "magic-link-rate-limit"
+const ANONYMOUS_SESSION_IP_LOCK_KEY = "anon-session-ip-rate-limit"
+const ANONYMOUS_SIGN_IN_IP_LOCK_KEY = "anon-signin-ip-rate-limit"
 
 /** Forwarded IP headers checked in order by Better Auth and magic-link limits. */
 export const AUTH_IP_ADDRESS_HEADERS = ["x-forwarded-for", "x-real-ip"] as const
@@ -129,12 +176,14 @@ function formatWaitTime(seconds: number): string {
 export async function checkSessionCreationRateLimit(
   userId: string,
   options?: {
+    isAnonymous?: boolean
     config?: RateLimitConfig
     now?: Date
     executor?: SelectExecutor
   },
 ): Promise<RateLimitResult> {
-  const cfg = options?.config ?? SESSION_CREATION_RATE_LIMIT
+  const cfg =
+    options?.config ?? getSessionCreationRateLimitConfig(options?.isAnonymous)
   const now = options?.now ?? new Date()
   const nowMs = now.getTime()
   const windowStart = new Date(nowMs - cfg.windowMs)
@@ -162,13 +211,14 @@ export async function checkSessionCreationRateLimit(
       cfg.windowMs,
       nowMs,
     )
+    const guestHint = options?.isAnonymous ? " Sign in for higher limits." : ""
     return {
       allowed: false,
       remaining: 0,
       limit: cfg.max,
       windowMs: cfg.windowMs,
       retryAfterSeconds,
-      message: `You have created too many terminal sessions recently. Please wait about ${formatWaitTime(retryAfterSeconds)} and try again.`,
+      message: `You have created too many terminal sessions recently. Please wait about ${formatWaitTime(retryAfterSeconds)} and try again.${guestHint}`,
     }
   }
 
@@ -188,12 +238,14 @@ export async function checkSessionCreationRateLimit(
 export async function checkSubmissionRateLimit(
   userId: string,
   options?: {
+    isAnonymous?: boolean
     config?: RateLimitConfig
     now?: Date
     executor?: SelectExecutor
   },
 ): Promise<RateLimitResult> {
-  const cfg = options?.config ?? SUBMISSION_RATE_LIMIT
+  const cfg =
+    options?.config ?? getSubmissionRateLimitConfig(options?.isAnonymous)
   const now = options?.now ?? new Date()
   const nowMs = now.getTime()
   const windowStart = new Date(nowMs - cfg.windowMs)
@@ -221,13 +273,14 @@ export async function checkSubmissionRateLimit(
       cfg.windowMs,
       nowMs,
     )
+    const guestHint = options?.isAnonymous ? " Sign in for higher limits." : ""
     return {
       allowed: false,
       remaining: 0,
       limit: cfg.max,
       windowMs: cfg.windowMs,
       retryAfterSeconds,
-      message: `You have reached the submission rate limit (${cfg.max} per hour). Please wait about ${formatWaitTime(retryAfterSeconds)} and try again.`,
+      message: `You have reached the submission rate limit (${cfg.max} per hour). Please wait about ${formatWaitTime(retryAfterSeconds)} and try again.${guestHint}`,
     }
   }
 
@@ -627,5 +680,183 @@ export async function checkAndRecordMagicLinkRateLimit(
     })
 
     return { allowed: true as const }
+  })
+}
+
+// ─── Per-IP anonymous abuse rate limiting (PostgreSQL-backed) ────────────────
+
+async function checkAndRecordIpAuditRateLimit(
+  ip: string | null,
+  {
+    identifier,
+    lockKey,
+    config,
+    messageBuilder,
+    now,
+    executor,
+  }: {
+    identifier: string
+    lockKey: string
+    config: RateLimitConfig
+    messageBuilder: (retryAfterSeconds: number) => string
+    now?: Date
+    executor?: typeof db
+  },
+): Promise<RateLimitResult> {
+  if (!ip) {
+    return {
+      allowed: true,
+      remaining: config.max,
+      limit: config.max,
+      windowMs: config.windowMs,
+    }
+  }
+
+  const normalizedIp = ip.trim()
+  if (!normalizedIp) {
+    return {
+      allowed: true,
+      remaining: config.max,
+      limit: config.max,
+      windowMs: config.windowMs,
+    }
+  }
+
+  const currentNow = now ?? new Date()
+  const nowMs = currentNow.getTime()
+  const windowStart = new Date(nowMs - config.windowMs)
+  const dbExecutor = executor ?? db
+
+  return dbExecutor.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${`${lockKey}:${normalizedIp}`}))`,
+    )
+
+    await tx
+      .delete(verification)
+      .where(
+        and(
+          eq(verification.identifier, identifier),
+          lt(verification.expiresAt, currentNow),
+        ),
+      )
+
+    const recentRows = await tx
+      .select({
+        value: verification.value,
+        createdAt: verification.createdAt,
+      })
+      .from(verification)
+      .where(
+        and(
+          eq(verification.identifier, identifier),
+          gte(verification.createdAt, windowStart),
+        ),
+      )
+
+    let ipCount = 0
+    let oldestIpMs: number | null = null
+
+    for (const row of recentRows) {
+      const createdMs =
+        row.createdAt instanceof Date
+          ? row.createdAt.getTime()
+          : new Date(row.createdAt).getTime()
+      if (!Number.isFinite(createdMs)) continue
+
+      let parsed: { ip?: unknown } | null = null
+      try {
+        parsed = JSON.parse(row.value) as { ip?: unknown }
+      } catch {
+        continue
+      }
+
+      if (parsed.ip === normalizedIp) {
+        ipCount++
+        if (oldestIpMs === null || createdMs < oldestIpMs) {
+          oldestIpMs = createdMs
+        }
+      }
+    }
+
+    if (ipCount >= config.max) {
+      const retryAfterSeconds = computeRetryAfterSeconds(
+        oldestIpMs !== null ? new Date(oldestIpMs) : null,
+        config.windowMs,
+        nowMs,
+      )
+      return {
+        allowed: false,
+        remaining: 0,
+        limit: config.max,
+        windowMs: config.windowMs,
+        retryAfterSeconds,
+        message: messageBuilder(retryAfterSeconds),
+      }
+    }
+
+    await tx.insert(verification).values({
+      id: crypto.randomUUID(),
+      identifier,
+      value: JSON.stringify({ ip: normalizedIp }),
+      createdAt: currentNow,
+      updatedAt: currentNow,
+      expiresAt: new Date(nowMs + config.windowMs),
+    })
+
+    return {
+      allowed: true,
+      remaining: Math.max(0, config.max - ipCount - 1),
+      limit: config.max,
+      windowMs: config.windowMs,
+    }
+  })
+}
+
+/**
+ * Limits anonymous terminal session creation per client IP so rotating guest
+ * cookies cannot bypass per-user session limits.
+ */
+export async function checkAndRecordAnonymousSessionIpRateLimit(
+  ip: string | null,
+  options?: {
+    config?: RateLimitConfig
+    now?: Date
+    executor?: typeof db
+  },
+): Promise<RateLimitResult> {
+  const cfg = options?.config ?? ANONYMOUS_SESSION_IP_RATE_LIMIT
+  return checkAndRecordIpAuditRateLimit(ip, {
+    identifier: ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER,
+    lockKey: ANONYMOUS_SESSION_IP_LOCK_KEY,
+    config: cfg,
+    now: options?.now,
+    executor: options?.executor,
+    messageBuilder: (retryAfterSeconds) =>
+      `Too many guest terminal sessions from your network recently. Please wait about ${formatWaitTime(retryAfterSeconds)} or sign in to continue.`,
+  })
+}
+
+/**
+ * Limits anonymous guest account creation per client IP to protect against
+ * automated signup/session storms.
+ */
+export async function checkAndRecordAnonymousSignInIpRateLimit(
+  ip: string | null,
+  options?: {
+    config?: RateLimitConfig
+    now?: Date
+    executor?: typeof db
+  },
+): Promise<RateLimitResult> {
+  const cfg = options?.config ?? ANONYMOUS_SIGN_IN_IP_RATE_LIMIT
+  return checkAndRecordIpAuditRateLimit(ip, {
+    identifier: ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER,
+    lockKey: ANONYMOUS_SIGN_IN_IP_LOCK_KEY,
+    config: cfg,
+    now: options?.now,
+    executor: options?.executor,
+    messageBuilder: (retryAfterSeconds) =>
+      `Too many guest sessions started from your network. Please wait about ${formatWaitTime(retryAfterSeconds)} or sign in to continue.`,
   })
 }

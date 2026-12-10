@@ -4,7 +4,7 @@ import { Suspense } from "react"
 
 import type { getUserSubmissions } from "@/lib/server/queries"
 
-import { LoginToProceed } from "./login-to-proceed"
+import { GuestSessionBanner } from "./guest-session-banner"
 import { Submissions } from "./submissions"
 import { ProblemPageTabs } from "./tabs"
 import { TestcaseTabs } from "./testcases/tabs"
@@ -16,16 +16,21 @@ export function MobileView({
   testcaseIds,
   submissions,
   isAuthenticated,
+  isAnonymous,
+  onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
   problemContent: React.ReactNode
   testcaseIds: number[]
-  submissions: Awaited<ReturnType<typeof getUserSubmissions>> | null
+  submissions: Awaited<ReturnType<typeof getUserSubmissions>>
   isAuthenticated: boolean
+  isAnonymous: boolean
+  onAnonymousSessionStarted: () => void
 }) {
   return (
-    <div className="h-full p-2">
+    <div className="flex h-full flex-col p-2">
+      {isAnonymous ? <GuestSessionBanner /> : null}
       <Suspense fallback={<div className="h-full w-full" />}>
         <ProblemPageTabs
           tabs={[
@@ -37,31 +42,32 @@ export function MobileView({
             {
               title: "Testcases",
               value: "testcases",
-              content: isAuthenticated ? (
+              content: (
                 <Suspense fallback={<div>Loading</div>}>
                   <TestcaseTabs
                     problemId={problemId}
                     problemSlug={problemSlug}
                     testcases={testcaseIds}
+                    isAuthenticated={isAuthenticated}
+                    isAnonymous={isAnonymous}
+                    onAnonymousSessionStarted={onAnonymousSessionStarted}
                   />
                 </Suspense>
-              ) : (
-                <LoginToProceed />
               ),
             },
             {
               title: "Submissions",
               value: "submissions",
-              content: submissions ? (
+              content: (
                 <Suspense fallback={<div>Loading</div>}>
                   <Submissions
                     problemId={problemId}
                     problemSlug={problemSlug}
                     pastSubmissions={submissions}
+                    isAuthenticated={isAuthenticated}
+                    onAnonymousSessionStarted={onAnonymousSessionStarted}
                   />
                 </Suspense>
-              ) : (
-                <LoginToProceed />
               ),
             },
           ]}

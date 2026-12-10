@@ -28,8 +28,10 @@ export async function setUserImage(file: File): Promise<{
       }
     }
 
-    const userId = (await auth())?.user.id
-    if (!userId) return { success: false, message: "Not authenticated." }
+    const user = (await auth())?.user
+    if (!user || user.isAnonymous)
+      return { success: false, message: "Not authenticated." }
+    const userId = user.id
 
     const imageBlob = await file.arrayBuffer()
     const extension = file.name.split(".").pop() ?? "jpg"

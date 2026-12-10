@@ -1,9 +1,18 @@
 "use server"
 
+import { headers } from "next/headers"
+
+import { env } from "@/env"
 import { auth } from "@/lib/server/auth"
 import { getTerminalSession as _getTerminalSession } from "@/lib/server/coordinator"
 import { isPublicTestcase } from "@/lib/server/problems"
-import { checkSessionCreationRateLimit } from "@/lib/server/rate-limit"
+import {
+  AUTH_IP_ADDRESS_HEADERS,
+  checkAndRecordAnonymousSessionIpRateLimit,
+  checkSessionCreationRateLimit,
+  parseTrustedProxies,
+  resolveClientIp,
+} from "@/lib/server/rate-limit"
 
 export async function getTerminalSession({
   problemId,
@@ -16,7 +25,10 @@ export async function getTerminalSession({
   if (!user) return null
   if (!(await isPublicTestcase(problemId, testcaseId))) return null
 
-  const rateLimit = await checkSessionCreationRateLimit(user.id)
+  const isAnonymous = Boolean(user.isAnonymous)
+  const rateLimit = await checkSessionCreationRateLimit(user.id, {
+    isAnonymous,
+  })
   if (!rateLimit.allowed) {
     return {
       error: "rate_limited" as const,
@@ -25,10 +37,27 @@ export async function getTerminalSession({
     }
   }
 
+  if (isAnonymous) {
+    const clientIp = resolveClientIp(await headers(), {
+      ipAddressHeaders: AUTH_IP_ADDRESS_HEADERS,
+      trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES),
+    })
+    const ipRateLimit =
+      await checkAndRecordAnonymousSessionIpRateLimit(clientIp)
+    if (!ipRateLimit.allowed) {
+      return {
+        error: "rate_limited" as const,
+        message: ipRateLimit.message,
+        retryAfterSeconds: ipRateLimit.retryAfterSeconds,
+      }
+    }
+  }
+
   const session = await _getTerminalSession({
     userId: user.id,
     problemId,
     testcaseId,
+    isAnonymous,
   })
   return session
 }

@@ -135,12 +135,23 @@ vi.mock("../../src/db", () => {
   }
 })
 
+const purgeAbandonedAnonymousUsersSpy = vi
+  .fn()
+  .mockResolvedValue({ purgedIds: [] })
+
+vi.mock("@easyshell/db/anonymous-cleanup", () => ({
+  ANONYMOUS_USER_RETENTION_MS: 48 * 60 * 60 * 1000,
+  ANONYMOUS_CLEANUP_BATCH_SIZE: 50,
+  purgeAbandonedAnonymousUsers: purgeAbandonedAnonymousUsersSpy,
+}))
+
 // ── Import the SUT after all mocks are in place ─────────────────────────────
 const {
   markStaleRunners,
   watchdogJobs,
   requeueLostJobs,
   expireTerminalSessions,
+  cleanupAbandonedAnonymousUsers,
 } = await import("../../src/workers/watchdog")
 
 beforeEach(() => {
@@ -162,6 +173,9 @@ beforeEach(() => {
   logInfoSpy.mockReset()
   logWarnSpy.mockReset()
   logErrorSpy.mockReset()
+  purgeAbandonedAnonymousUsersSpy.mockReset().mockResolvedValue({
+    purgedIds: [],
+  })
 })
 
 describe("watchdog.markStaleRunners", () => {
@@ -350,5 +364,39 @@ describe("watchdog.expireTerminalSessions", () => {
     await expireTerminalSessions()
 
     expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("watchdog.cleanupAbandonedAnonymousUsers", () => {
+  it("delegates to purgeAbandonedAnonymousUsers and logs when users are purged", async () => {
+    purgeAbandonedAnonymousUsersSpy.mockResolvedValueOnce({
+      purgedIds: ["anon-1", "anon-2"],
+    })
+    const now = new Date("2026-12-10T12:00:00.000Z")
+
+    const count = await cleanupAbandonedAnonymousUsers({ now })
+
+    expect(count).toBe(2)
+    expect(purgeAbandonedAnonymousUsersSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        now,
+        retentionMs: 48 * 60 * 60 * 1000,
+        batchSize: 50,
+      },
+    )
+    expect(logInfoSpy).toHaveBeenCalledWith(
+      { count: 2, user_ids: ["anon-1", "anon-2"] },
+      "watchdog.anonymous-users-purged",
+    )
+  })
+
+  it("returns 0 and does not log when no abandoned anonymous users are purged", async () => {
+    purgeAbandonedAnonymousUsersSpy.mockResolvedValueOnce({ purgedIds: [] })
+
+    const count = await cleanupAbandonedAnonymousUsers()
+
+    expect(count).toBe(0)
+    expect(logInfoSpy).not.toHaveBeenCalled()
   })
 })

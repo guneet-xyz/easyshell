@@ -1,7 +1,9 @@
 "use client"
 
-import { Power, X } from "lucide-react"
+import { Power, Terminal as TerminalIcon, X } from "lucide-react"
 import moment from "moment"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { BsGearWideConnected } from "react-icons/bs"
 import { ImSpinner3 } from "react-icons/im"
@@ -20,6 +22,7 @@ import {
 } from "@/components/ui/dialog"
 import { Slider } from "@/components/ui/slider"
 import { EasyTooltip } from "@/components/ui/tooltip"
+import { authClient } from "@/lib/auth-client"
 import {
   getActiveTerminalSessions,
   type ActiveTerminalSessionSummary,
@@ -47,16 +50,24 @@ export function TestcaseTerminal({
   problemId,
   problemSlug,
   testcase,
+  isAuthenticated,
+  isAnonymous,
+  onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
   testcase: number
+  isAuthenticated: boolean
+  isAnonymous: boolean
+  onAnonymousSessionStarted?: () => void
 }) {
   const targetKey = `${problemId}:${testcase}`
+  const maxActiveSessions = isAnonymous ? 1 : 5
   const [entry, setEntry] = useState<{ key: string; state: TerminalState }>({
     key: targetKey,
     state: { status: "loading" },
   })
+  const [launching, setLaunching] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [closing, setClosing] = useState(false)
   const requestIdRef = useRef(0)
@@ -72,8 +83,9 @@ export function TestcaseTerminal({
       })
       if (!session) {
         toast.error("Could not open a terminal", {
-          description:
-            "You can have up to 5 open terminals. Close one and try again.",
+          description: isAnonymous
+            ? "Guest sessions can have 1 open terminal at a time. Close it or sign in for up to 5."
+            : "You can have up to 5 open terminals. Close one and try again.",
         })
         return { status: "limit_reached" }
       }
@@ -91,7 +103,7 @@ export function TestcaseTerminal({
       })
       return { status: "error", message }
     }
-  }, [problemId, testcase])
+  }, [problemId, testcase, isAnonymous])
 
   const reloadSession = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -102,6 +114,7 @@ export function TestcaseTerminal({
   }, [fetchSessionState, targetKey])
 
   useEffect(() => {
+    if (!isAuthenticated) return
     const requestId = ++requestIdRef.current
     void (async () => {
       const nextState = await fetchSessionState()
@@ -111,7 +124,30 @@ export function TestcaseTerminal({
     return () => {
       requestIdRef.current += 1
     }
-  }, [fetchSessionState, targetKey])
+  }, [isAuthenticated, fetchSessionState, targetKey])
+
+  const handleLaunchGuestTerminal = useCallback(async () => {
+    if (launching) return
+    setLaunching(true)
+    try {
+      const res = await authClient.signIn.anonymous()
+      if (res?.error) {
+        toast.error("Could not launch terminal", {
+          description:
+            res.error.message ?? "Please try again or sign in to continue.",
+        })
+        return
+      }
+      setEntry({ key: targetKey, state: { status: "loading" } })
+      onAnonymousSessionStarted?.()
+    } catch {
+      toast.error("Could not launch terminal", {
+        description: "Something went wrong. Please try again.",
+      })
+    } finally {
+      setLaunching(false)
+    }
+  }, [launching, onAnonymousSessionStarted, targetKey])
 
   const handleRestartTerminal = useCallback(async () => {
     setRestarting(true)
@@ -156,6 +192,17 @@ export function TestcaseTerminal({
     [targetKey],
   )
 
+  if (!isAuthenticated) {
+    return (
+      <LaunchLiveTerminal
+        problemSlug={problemSlug}
+        testcase={testcase}
+        launching={launching}
+        onLaunch={() => void handleLaunchGuestTerminal()}
+      />
+    )
+  }
+
   if (state.status === "loading") {
     return (
       <LoadingTestcaseTerminal
@@ -197,6 +244,8 @@ export function TestcaseTerminal({
       <TerminalLimitReached
         problemSlug={problemSlug}
         testcase={testcase}
+        isAnonymous={isAnonymous}
+        maxActiveSessions={maxActiveSessions}
         onRetry={() => void reloadSession()}
       />
     )
@@ -208,6 +257,7 @@ export function TestcaseTerminal({
       problemId={problemId}
       problemSlug={problemSlug}
       testcase={testcase}
+      maxActiveSessions={maxActiveSessions}
       session={state.session}
       updateSession={updateSession}
       restarting={restarting}
@@ -218,6 +268,69 @@ export function TestcaseTerminal({
         setEntry({ key: targetKey, state: { status: "closed" } })
       }
     />
+  )
+}
+
+function LaunchLiveTerminal({
+  problemSlug,
+  testcase,
+  launching,
+  onLaunch,
+}: {
+  problemSlug: string
+  testcase: number
+  launching: boolean
+  onLaunch: () => void
+}) {
+  const pathname = usePathname()
+  const loginHref = pathname ? `/login?callback=${pathname}` : "/login"
+
+  return (
+    <div className="flex h-full flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-3 px-6 py-8 text-center">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white select-none">
+          {problemSlug}-{testcase}
+        </p>
+        <div className="flex size-11 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900 text-emerald-400">
+          <TerminalIcon className="size-5" />
+        </div>
+        <p className="font-sans text-lg font-semibold text-white">
+          Try it in a live Linux sandbox
+        </p>
+        <p className="max-w-md font-sans text-sm text-neutral-400">
+          Launch an isolated container for this testcase and run shell commands
+          right in your browser — no sign-up required.
+        </p>
+        <Button
+          onClick={onLaunch}
+          disabled={launching}
+          className="mt-2 gap-2 font-sans"
+        >
+          {launching ? (
+            <>
+              <ImSpinner3 className="size-4 animate-spin" />
+              <span>Launching...</span>
+            </>
+          ) : (
+            <>
+              <TerminalIcon className="size-4" />
+              <span>Launch Live Terminal</span>
+            </>
+          )}
+        </Button>
+        <p className="mt-1 font-sans text-xs text-neutral-500">
+          Have an account?{" "}
+          <Link
+            href={loginHref}
+            prefetch={true}
+            className="text-neutral-300 underline underline-offset-2 hover:text-white"
+          >
+            Sign in
+          </Link>{" "}
+          to save progress and streaks.
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -306,10 +419,14 @@ function TerminalPlaceholder({
 function TerminalLimitReached({
   problemSlug,
   testcase,
+  isAnonymous,
+  maxActiveSessions,
   onRetry,
 }: {
   problemSlug: string
   testcase: number
+  isAnonymous: boolean
+  maxActiveSessions: number
   onRetry: () => void
 }) {
   const [sessions, setSessions] = useState<ActiveTerminalSessionSummary[]>([])
@@ -369,8 +486,9 @@ function TerminalLimitReached({
             Active terminal limit reached
           </p>
           <p className="mt-1 text-sm text-neutral-400">
-            You can have up to 5 open terminals at once. Close an active session
-            below, then open a new terminal.
+            {isAnonymous
+              ? "Guest sessions can have 1 open terminal at a time. Close your active session below, or sign in for up to 5 concurrent terminals."
+              : `You can have up to ${maxActiveSessions} open terminals at once. Close an active session below, then open a new terminal.`}
           </p>
         </div>
 
@@ -425,6 +543,7 @@ function TerminalLimitReached({
 function LoadedTestcaseTerminal({
   problemSlug,
   testcase,
+  maxActiveSessions,
   session,
   updateSession,
   restarting,
@@ -436,6 +555,7 @@ function LoadedTestcaseTerminal({
   problemId: number
   problemSlug: string
   testcase: number
+  maxActiveSessions: number
   session: TerminalSession
   updateSession: (updater: (prev: TerminalSession) => TerminalSession) => void
   restarting: boolean
@@ -840,7 +960,7 @@ function LoadedTestcaseTerminal({
               </Card>
               <Card className="space-y-2">
                 <p className="font-semibold">
-                  Active Terminals ({activeSessions.length}/5)
+                  Active Terminals ({activeSessions.length}/{maxActiveSessions})
                 </p>
                 {loadingActiveSessions ? (
                   <p className="text-sm text-neutral-500">Loading...</p>

@@ -38,6 +38,7 @@ export const users = createTable(
     username: varchar("username", { length: 255 }),
     email: varchar("email", { length: 255 }).notNull(),
     emailVerified: boolean("email_verified").notNull().default(false),
+    isAnonymous: boolean("is_anonymous").notNull().default(false),
     image: text("image"),
     // better-auth's createdAt (mapped in its user field config).
     joinedAt: timestamp("joined_at", { mode: "date", withTimezone: true })
@@ -53,6 +54,7 @@ export const users = createTable(
     uniqueIndex("idx_email_lower").on(lower(t.email)),
     uniqueIndex("idx_username").on(t.username),
     uniqueIndex("idx_username_lower").on(lower(t.username)),
+    index("user_is_anonymous_joined_at_idx").on(t.isAnonymous, t.joinedAt),
   ],
 )
 

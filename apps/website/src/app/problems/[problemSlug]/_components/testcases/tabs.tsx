@@ -11,10 +11,16 @@ export function TestcaseTabs({
   problemId,
   problemSlug,
   testcases,
+  isAuthenticated,
+  isAnonymous,
+  onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
   testcases: number[]
+  isAuthenticated: boolean
+  isAnonymous: boolean
+  onAnonymousSessionStarted?: () => void
 }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -50,6 +56,9 @@ export function TestcaseTabs({
             problemId={problemId}
             problemSlug={problemSlug}
             testcase={testcase}
+            isAuthenticated={isAuthenticated}
+            isAnonymous={isAnonymous}
+            onAnonymousSessionStarted={onAnonymousSessionStarted}
           />
         </Suspense>
       </div>

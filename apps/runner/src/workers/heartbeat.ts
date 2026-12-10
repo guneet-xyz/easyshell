@@ -10,6 +10,7 @@ import {
   onAuthSuccess,
   onNonAuthError,
 } from "../services/auth-state"
+import { getAdvertisedRunnerLabels } from "../services/resource-limits"
 
 const log = createLogger("runner:heartbeat")
 
@@ -67,13 +68,20 @@ export async function heartbeatLoop(
         heartbeat: {
           mutate: (input: {
             capacity: CapacitySnapshot
+            labels?: Record<string, string>
           }) => Promise<{ status: "ack" | "drain" | "deregister" }>
         }
       }
     }
   ).runners.heartbeat.mutate
 
-  log.info({ runner_id: runnerId }, "runner.heartbeat.loop-started")
+  const advertisedLabels = getAdvertisedRunnerLabels()
+  const hasAdvertisedLabels = Object.keys(advertisedLabels).length > 0
+
+  log.info(
+    { runner_id: runnerId, labels: advertisedLabels },
+    "runner.heartbeat.loop-started",
+  )
 
   while (true) {
     await new Promise((r) => setTimeout(r, getBackoffMs(5_000)))
@@ -87,6 +95,7 @@ export async function heartbeatLoop(
           submission_used: capacity.submission_used,
           submission_max: capacity.submission_max,
         },
+        ...(hasAdvertisedLabels ? { labels: advertisedLabels } : {}),
       })
 
       onAuthSuccess()

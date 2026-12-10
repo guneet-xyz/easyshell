@@ -41,3 +41,11 @@ export async function rotateRunnerToken(runner_id: string) {
   await requireAdmin("/admin/runners")
   return client().admin.runners.rotateToken.mutate({ runner_id })
 }
+
+export async function updateRunnerLabels(
+  runner_id: string,
+  labels: Record<string, string>,
+) {
+  await requireAdmin("/admin/runners")
+  return client().admin.runners.updateLabels.mutate({ runner_id, labels })
+}

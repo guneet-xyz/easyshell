@@ -1,5 +1,24 @@
 import { z } from "zod"
 
+// ─── Shared runtime & resource-limit primitives ──────────────────────────────
+
+export const RuntimeSchema = z.enum([
+  "alpine-shell",
+  "linux-systemd",
+  "docker-dind",
+  "k8s-cluster",
+])
+
+export const NetworkModeSchema = z.enum(["none", "bridge"])
+
+export const RunnerResourceLimitsInputSchema = z.object({
+  memory_mb: z.number().int().positive().optional(),
+  memory: z.string().optional(),
+  cpus: z.union([z.number().positive(), z.string()]).optional(),
+  network_mode: NetworkModeSchema.optional(),
+  timeout_ms: z.number().int().positive().optional(),
+})
+
 // ─── jobs.* (Coordinator → Runner dispatch) ───────────────────────────────────
 
 export const AcceptJobInputSchema = z.object({
@@ -8,12 +27,8 @@ export const AcceptJobInputSchema = z.object({
   mode: z.enum(["session", "submission"]),
   image: z.string().min(1),
   input: z.string().optional(),
-  resource_limits: z
-    .object({
-      memory: z.string().default("64m"),
-      cpus: z.string().default("0.1"),
-    })
-    .default({ memory: "64m", cpus: "0.1" }),
+  runtime: RuntimeSchema.optional(),
+  resource_limits: RunnerResourceLimitsInputSchema.optional(),
 })
 export const AcceptJobOutputSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("accepted") }),
@@ -53,12 +68,15 @@ export const CreateSessionInputSchema = z.object({
   // The coordinator's execution_job id, so job status polls and the final
   // result push refer to the same job on both sides.
   job_id: z.string().min(1).max(64).optional(),
+  runtime: RuntimeSchema.optional(),
+  resource_limits: RunnerResourceLimitsInputSchema.optional(),
 })
 export const CreateSessionOutputSchema = z.object({ ok: z.literal(true) })
 
 export const ExecSessionInputSchema = z.object({
   container_name: z.string(),
   command: z.string(),
+  timeout_ms: z.number().int().positive().optional(),
 })
 export const ExecSessionOutputSchema = z.discriminatedUnion("status", [
   z.object({

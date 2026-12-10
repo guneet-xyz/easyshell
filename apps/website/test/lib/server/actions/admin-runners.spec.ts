@@ -18,6 +18,9 @@ const revokeMutateMock = vi
 const rotateMutateMock = vi
   .fn()
   .mockResolvedValue({ runner_id: "r-1", runner_token: "t-rotated" })
+const updateLabelsMutateMock = vi
+  .fn()
+  .mockResolvedValue({ runner_id: "r-1", labels: { runtime: "linux-systemd" } })
 
 function makeCoordinatorClient() {
   return {
@@ -27,6 +30,7 @@ function makeCoordinatorClient() {
         create: { mutate: createMutateMock },
         revoke: { mutate: revokeMutateMock },
         rotateToken: { mutate: rotateMutateMock },
+        updateLabels: { mutate: updateLabelsMutateMock },
       },
     },
   }
@@ -68,8 +72,13 @@ vi.mock("@/lib/server/admin", () => ({
 }))
 
 // ─── SUT import (dynamic, after mocks) ──────────────────────────────────────
-const { listRunners, createRunner, revokeRunner, rotateRunnerToken } =
-  await import("@/lib/server/actions/admin-runners")
+const {
+  listRunners,
+  createRunner,
+  revokeRunner,
+  rotateRunnerToken,
+  updateRunnerLabels,
+} = await import("@/lib/server/actions/admin-runners")
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -92,6 +101,10 @@ beforeEach(() => {
   rotateMutateMock.mockResolvedValue({
     runner_id: "r-1",
     runner_token: "t-rotated",
+  })
+  updateLabelsMutateMock.mockResolvedValue({
+    runner_id: "r-1",
+    labels: { runtime: "linux-systemd" },
   })
   // `createCoordinatorClientMock`'s implementation survives clearAllMocks,
   // but re-setting is cheap insurance against a future switch to
@@ -124,6 +137,7 @@ async function expectForbiddenBeforeCoordinator(
   expect(createMutateMock).not.toHaveBeenCalled()
   expect(revokeMutateMock).not.toHaveBeenCalled()
   expect(rotateMutateMock).not.toHaveBeenCalled()
+  expect(updateLabelsMutateMock).not.toHaveBeenCalled()
 }
 
 // ─── listRunners ───────────────────────────────────────────────────────────
@@ -259,5 +273,30 @@ describe("rotateRunnerToken", () => {
     // the regression this pin catches.
     rejectAsForbidden()
     await expectForbiddenBeforeCoordinator(() => rotateRunnerToken("r-1"))
+  })
+})
+
+// ─── updateRunnerLabels ────────────────────────────────────────────────────
+describe("updateRunnerLabels", () => {
+  it("happy path: forwards runner_id and labels to admin.runners.updateLabels.mutate", async () => {
+    const result = await updateRunnerLabels("r-1", {
+      runtime: "linux-systemd",
+    })
+    expect(requireAdminMock).toHaveBeenCalledWith("/admin/runners")
+    expect(updateLabelsMutateMock).toHaveBeenCalledWith({
+      runner_id: "r-1",
+      labels: { runtime: "linux-systemd" },
+    })
+    expect(result).toEqual({
+      runner_id: "r-1",
+      labels: { runtime: "linux-systemd" },
+    })
+  })
+
+  it("failure: throws Response(403) BEFORE the coordinator is called when requireAdmin rejects", async () => {
+    rejectAsForbidden()
+    await expectForbiddenBeforeCoordinator(() =>
+      updateRunnerLabels("r-1", { runtime: "linux-systemd" }),
+    )
   })
 })

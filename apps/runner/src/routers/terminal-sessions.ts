@@ -59,6 +59,11 @@ import {
   tryReserveSession,
 } from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
+import {
+  clampExecTimeoutMs,
+  ResourceLimitError,
+  validateAndClampResourceLimits,
+} from "../services/resource-limits"
 import { endSession } from "../services/session-lifecycle"
 
 const log = createLogger("runner:terminal-sessions")
@@ -300,6 +305,22 @@ export const terminalSessionsRouter = router({
           })
         }
 
+        let validatedLimits
+        try {
+          validatedLimits = validateAndClampResourceLimits(
+            input.resource_limits,
+            "session",
+          )
+        } catch (err: unknown) {
+          if (err instanceof ResourceLimitError) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: err.message,
+            })
+          }
+          throw err
+        }
+
         if (!tryReserveSession()) {
           const capacity = getCapacity()
           log.warn(
@@ -366,16 +387,18 @@ export const terminalSessionsRouter = router({
               containerName: input.container_name,
               image: input.image,
               mode: "session",
-              // Problem daemons alone peak at 15-23 MiB at startup; 10m was
-              // OOM-killed on some kernels.
-              memory: "64m",
-              cpus: "0.1",
+              memoryMb: validatedLimits.memoryMb,
+              cpus: validatedLimits.cpus,
+              networkMode: validatedLimits.networkMode,
               extraVolumes: [`${sessionDir}:/tmp/easyshell`],
               detach: true,
               labels: {
                 [SESSION_EXPIRES_LABEL]: String(
                   Math.floor((now + SESSION_LIFETIME_MS) / 1000),
                 ),
+                ...(input.runtime
+                  ? { "easyshell.runtime": input.runtime }
+                  : {}),
               },
               // Covers pulling the testcase image from the registry.
               timeoutMs: 120_000,
@@ -515,7 +538,12 @@ export const terminalSessionsRouter = router({
           }
         }
 
-        const result = await execViaSocket(row.socket_path, input.command, 5000)
+        const execTimeoutMs = clampExecTimeoutMs(input.timeout_ms)
+        const result = await execViaSocket(
+          row.socket_path,
+          input.command,
+          execTimeoutMs,
+        )
         const finishedAt = Date.now()
 
         db.prepare(

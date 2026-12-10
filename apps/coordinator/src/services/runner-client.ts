@@ -18,11 +18,20 @@ import { createTRPCClient, httpBatchLink } from "@trpc/client"
 import { eq } from "drizzle-orm"
 
 import { runners } from "@easyshell/db/schema"
+import type { NetworkMode, ProblemRuntime } from "@easyshell/problems/schema"
 
 import { db } from "../db"
 import { decryptSecret } from "./secret"
 
 // ─── Procedure shapes (mirrors apps/runner/src/schemas.ts) ─────────────────
+
+export type RunnerResourceLimitsPayload = {
+  memory?: string
+  memory_mb?: number
+  cpus?: string | number
+  network_mode?: NetworkMode
+  timeout_ms?: number
+}
 
 export type AcceptJobInput = {
   job_id: string
@@ -30,7 +39,8 @@ export type AcceptJobInput = {
   mode: "session" | "submission"
   image: string
   input?: string
-  resource_limits?: { memory: string; cpus: string }
+  runtime?: ProblemRuntime
+  resource_limits?: RunnerResourceLimitsPayload
 }
 
 export type AcceptJobOutput =
@@ -60,10 +70,16 @@ export type CreateSessionInput = {
   container_name: string
   image: string
   job_id?: string
+  runtime?: ProblemRuntime
+  resource_limits?: RunnerResourceLimitsPayload
 }
 export type CreateSessionOutput = { ok: true }
 
-export type ExecSessionInput = { container_name: string; command: string }
+export type ExecSessionInput = {
+  container_name: string
+  command: string
+  timeout_ms?: number
+}
 export type ExecSessionOutput =
   | { status: "success"; stdout: string; stderr: string }
   | {

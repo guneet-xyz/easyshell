@@ -85,6 +85,31 @@ const AdminRotateRunnerTokenOutputSchema = z.object({
   runner_token: z.string(),
 })
 
+const AdminUpdateRunnerLabelsInputSchema = z.object({
+  runner_id: z.string(),
+  labels: z.record(z.string(), z.string()),
+})
+const AdminUpdateRunnerLabelsOutputSchema = z.object({
+  runner_id: z.string(),
+  labels: z.record(z.string(), z.string()),
+})
+
+function normalizeLabels(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {}
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string") {
+      out[k] = v
+    } else if (Array.isArray(v)) {
+      const items = v.filter((x): x is string => typeof x === "string")
+      if (items.length > 0) out[k] = items.join(",")
+    } else if (v !== null && v !== undefined) {
+      out[k] = String(v)
+    }
+  }
+  return out
+}
+
 function issueRunnerToken(): {
   plaintext: string
   hash: string
@@ -151,7 +176,7 @@ export const adminRouter = router({
             name: r.name,
             public_url: r.publicUrl,
             region: r.region,
-            labels: r.labels as Record<string, string>,
+            labels: normalizeLabels(r.labels),
             version: r.version,
             status: r.revokedAt ? ("revoked" as const) : r.status,
             last_seen_at: r.lastSeenAt,
@@ -246,6 +271,23 @@ export const adminRouter = router({
           })
         }
         return { runner_id: input.runner_id, runner_token: plaintext }
+      }),
+    updateLabels: websiteProcedure
+      .input(AdminUpdateRunnerLabelsInputSchema)
+      .output(AdminUpdateRunnerLabelsOutputSchema)
+      .mutation(async ({ input }) => {
+        const updated = await db
+          .update(runners)
+          .set({ labels: input.labels })
+          .where(eq(runners.id, input.runner_id))
+          .returning({ id: runners.id })
+        if (updated.length === 0) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "runner not found",
+          })
+        }
+        return { runner_id: input.runner_id, labels: input.labels }
       }),
   }),
 })

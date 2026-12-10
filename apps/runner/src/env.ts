@@ -11,6 +11,40 @@ export const env = createEnv({
       .string()
       .default("{}")
       .transform((s) => JSON.parse(s) as Record<string, string>),
+    RUNNER_RUNTIME_LABELS: z
+      .string()
+      .optional()
+      .transform((s) =>
+        s
+          ? s
+              .split(",")
+              .map((v) => v.trim())
+              .filter(Boolean)
+          : [],
+      ),
+    RUNNER_MAX_MEMORY_MB: z.coerce
+      .number()
+      .int()
+      .min(32)
+      .max(65_536)
+      .default(256),
+    RUNNER_MAX_CPUS: z.coerce.number().min(0.05).max(64).default(0.5),
+    RUNNER_MAX_SUBMISSION_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(600_000)
+      .default(120_000),
+    RUNNER_MAX_EXEC_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(300_000)
+      .default(30_000),
+    RUNNER_ALLOW_BRIDGE_NETWORK: z
+      .enum(["true", "false", "1", "0"])
+      .default("false")
+      .transform((v) => v === "true" || v === "1"),
     RUNNER_ID: z.string().min(1),
     RUNNER_TOKEN: z.string().min(1),
     COORDINATOR_URL: z.url(),

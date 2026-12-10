@@ -7,6 +7,10 @@ import { and, asc, count, eq, gt, isNull } from "drizzle-orm"
 import { createCoordinatorClient } from "@easyshell/coordinator/client"
 import { terminalSessionLogs, terminalSessions } from "@easyshell/db/schema"
 import { problemImageName } from "@easyshell/problems/image"
+import type {
+  ProblemResourceLimits,
+  ProblemRuntime,
+} from "@easyshell/problems/schema"
 
 import { db } from "@/db"
 import { env } from "@/env"
@@ -41,6 +45,9 @@ export type CoordinatorExecResult =
 export async function coordinatorCreate(args: {
   terminal_session_id: number
   image: string
+  problem_id?: number
+  runtime?: ProblemRuntime
+  resource_limits?: ProblemResourceLimits
 }): Promise<void> {
   await _cClient.terminalSessions.create.mutate(args)
 }
@@ -84,12 +91,14 @@ export async function runTerminalSession({
   testcaseId: string
   sessionId: number
 }) {
-  const problemSlug = await getProblemSlugFromId(parseInt(problemId))
+  const numericProblemId = parseInt(problemId, 10)
+  const problemSlug = await getProblemSlugFromId(numericProblemId)
   if (!problemSlug) throw new Error("Problem not found")
 
   await coordinatorCreate({
     terminal_session_id: sessionId,
     image: problemImageName(problemSlug, testcaseId),
+    problem_id: numericProblemId,
   })
 }
 

@@ -213,6 +213,7 @@ input = z.object({
     submission_used: z.number().int().nonnegative(),
     submission_max: z.number().int().nonnegative(),
   }),
+  labels: z.record(z.string(), z.string()).optional(), // merged into easyshell_runner.labels when non-empty
 })
 output = z.object({ status: z.enum(["ack", "drain", "deregister"]) })
 
@@ -337,16 +338,29 @@ output = z.object({ acked: z.literal(true) })
 input = z.object({
   terminal_session_id: z.number().int().positive(),
   image: z.string().min(1), // e.g. easyshell-foo-7
+  problem_id: z.number().int().positive().optional(),
+  runtime: z
+    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .optional(),
+  resource_limits: z
+    .object({
+      memory_mb: z.number().int().min(32).max(16384).optional(),
+      cpus: z.number().min(0.05).max(16).optional(),
+      network_mode: z.enum(["none", "bridge"]).optional(),
+      timeout_ms: z.number().int().min(1000).max(600000).optional(),
+    })
+    .optional(),
 })
 output = z.object({
   container_name: z.string(), // easyshell-{uuid}, opaque to caller
   runner_id: z.string(),
 })
 
-// terminalSessions.exec — auth: WEBSITE_TOKEN; 5s timeout
+// terminalSessions.exec — auth: WEBSITE_TOKEN; default 5s timeout (clamped by runner)
 input = z.object({
   terminal_session_id: z.number().int().positive(),
   command: z.string(),
+  timeout_ms: z.number().int().min(1000).max(300000).optional(),
 })
 output = z.discriminatedUnion("status", [
   z.object({
@@ -462,12 +476,18 @@ input = z.object({
   mode: z.enum(["session", "submission"]),
   image: z.string().min(1),
   input: z.string().optional(), // required when mode=submission
+  runtime: z
+    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .optional(),
   resource_limits: z
     .object({
-      memory: z.string().default("64m"),
-      cpus: z.string().default("0.1"),
+      memory_mb: z.number().int().positive().optional(),
+      memory: z.string().optional(),
+      cpus: z.union([z.number().positive(), z.string()]).optional(),
+      network_mode: z.enum(["none", "bridge"]).optional(),
+      timeout_ms: z.number().int().positive().optional(),
     })
-    .default({ memory: "64m", cpus: "0.1" }),
+    .optional(),
 })
 output = z.discriminatedUnion("status", [
   z.object({ status: z.literal("accepted") }),
@@ -505,11 +525,31 @@ output = z.object({ ok: z.literal(true), was_running: z.boolean() })
 // terminalSessions.create — auth: per-runner bearer; idempotent on container_name
 // This is the dispatch path for a session-mode execution job. Coordinator may call jobs.accept instead with mode=session
 // and skip this; this procedure is the explicit terminal-session API for the Coordinator's terminal-routing module.
-input = z.object({ container_name: z.string(), image: z.string().min(1) })
+input = z.object({
+  container_name: z.string(),
+  image: z.string().min(1),
+  job_id: z.string().min(1).max(64).optional(),
+  runtime: z
+    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .optional(),
+  resource_limits: z
+    .object({
+      memory_mb: z.number().int().positive().optional(),
+      memory: z.string().optional(),
+      cpus: z.union([z.number().positive(), z.string()]).optional(),
+      network_mode: z.enum(["none", "bridge"]).optional(),
+      timeout_ms: z.number().int().positive().optional(),
+    })
+    .optional(),
+})
 output = z.object({ ok: z.literal(true) })
 
-// terminalSessions.exec — auth: per-runner bearer; 5s timeout enforced server-side
-input = z.object({ container_name: z.string(), command: z.string() })
+// terminalSessions.exec — auth: per-runner bearer; default 5s timeout enforced & clamped server-side
+input = z.object({
+  container_name: z.string(),
+  command: z.string(),
+  timeout_ms: z.number().int().positive().optional(),
+})
 output = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("success"),

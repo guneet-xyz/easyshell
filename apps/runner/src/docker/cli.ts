@@ -84,8 +84,14 @@ export interface DockerRunArgs {
   containerName: string
   image: string
   mode: "session" | "submission"
+  /** Validated memory limit in MiB (preferred over legacy `memory`). */
+  memoryMb?: number
+  /** Legacy Docker memory string (e.g. "64m"), used only when `memoryMb` is omitted. */
   memory?: string
-  cpus?: string
+  /** Validated CPU quota (number or numeric string, e.g. 0.5 or "0.1"). */
+  cpus?: number | string
+  /** Validated Docker network mode ("none" or "bridge"). Defaults to "none". */
+  networkMode?: "none" | "bridge"
   extraVolumes?: string[]
   extraEnv?: string[]
   detach?: boolean
@@ -100,6 +106,8 @@ export interface DockerRunArgs {
   pull?: boolean
 }
 
+const SAFE_MEMORY_FLAG = /^\d+[kmg]$/i
+
 /**
  * Runs a Docker container and waits for completion.
  * Uses execFile with an argv array — no shell interpolation.
@@ -112,8 +120,10 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     containerName,
     image,
     mode,
+    memoryMb,
     memory = "64m",
     cpus = "0.1",
+    networkMode = "none",
     extraVolumes = [],
     extraEnv = [],
     detach = false,
@@ -131,15 +141,59 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
       exitCode: 1,
     }
   }
+  if (networkMode !== "none" && networkMode !== "bridge") {
+    log.warn(
+      { container_name: containerName, network_mode: networkMode },
+      "docker.run.refused",
+    )
+    return {
+      stdout: "",
+      stderr: "invalid network mode",
+      exitCode: 1,
+    }
+  }
+  if (networkMode === "bridge" && !env.RUNNER_ALLOW_BRIDGE_NETWORK) {
+    log.warn(
+      { container_name: containerName, network_mode: networkMode },
+      "docker.run.bridge-refused",
+    )
+    return {
+      stdout: "",
+      stderr: "bridge network mode is not allowed on this runner",
+      exitCode: 1,
+    }
+  }
+
+  const memoryFlag =
+    memoryMb !== undefined ? `${Math.round(memoryMb)}m` : memory
+  const cpusNumber = typeof cpus === "number" ? cpus : Number(cpus)
+  if (
+    !SAFE_MEMORY_FLAG.test(memoryFlag) ||
+    !Number.isFinite(cpusNumber) ||
+    cpusNumber <= 0
+  ) {
+    log.warn(
+      { container_name: containerName, memory: memoryFlag, cpus },
+      "docker.run.invalid-limits",
+    )
+    return {
+      stdout: "",
+      stderr: "invalid resource limits",
+      exitCode: 1,
+    }
+  }
+  const cpusFlag = String(cpusNumber)
+
   const argv: string[] = [
     "run",
     "--rm",
     "--name",
     containerName,
-    // User code is untrusted: no network (problem daemons use loopback) and a
-    // bounded process count on top of the memory/CPU limits.
+    // User code is untrusted: default no network (problem daemons use loopback)
+    // unless bridge is explicitly enabled on this runner, plus bounded process
+    // count on top of the memory/CPU limits.
     "--network",
-    "none",
+    networkMode,
     "--pids-limit",
     "256",
     // Bounds each file user code writes, including bind-mounted ones in the
@@ -149,9 +203,9 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     "--ulimit",
     "core=0",
     "-m",
-    memory,
+    memoryFlag,
     "--cpus",
-    cpus,
+    cpusFlag,
     "--label",
     `easyshell.mode=${mode}`,
     ...Object.entries(labels).flatMap(([k, v]) => ["--label", `${k}=${v}`]),

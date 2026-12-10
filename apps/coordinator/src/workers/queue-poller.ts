@@ -4,13 +4,17 @@ import { and, asc, eq, sql } from "drizzle-orm"
 import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 import { problemImageName } from "@easyshell/problems/image"
+import type {
+  ProblemResourceLimits,
+  ProblemRuntime,
+} from "@easyshell/problems/schema"
 import { sleep } from "@easyshell/utils"
 
 import { db } from "../db"
 import { dispatch } from "../services/dispatcher"
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob, UNASSIGNED_RUNNER_ID } from "../services/jobs"
-import { getProblemSlugFromId } from "../services/problems"
+import { getProblemInfo, getProblemSlugFromId } from "../services/problems"
 
 const log = createLogger("coordinator:queue-poller")
 
@@ -21,6 +25,8 @@ export type ClaimedQueueItem = {
   testcaseId: number
   input: string
   image: string
+  runtime?: ProblemRuntime
+  resourceLimits?: ProblemResourceLimits
 }
 
 /**
@@ -139,6 +145,7 @@ async function resolveClaim(
   }
 
   const problemSlug = await getProblemSlugFromId(submission.problemId)
+  const problemInfo = await getProblemInfo(problemSlug)
   const image = problemImageName(problemSlug, updated.testcaseId)
 
   return {
@@ -148,6 +155,8 @@ async function resolveClaim(
     testcaseId: updated.testcaseId,
     input: submission.input,
     image,
+    runtime: problemInfo.runtime,
+    resourceLimits: problemInfo.resource_limits,
   }
 }
 
@@ -213,7 +222,13 @@ export async function processClaimedItem(
         submissionId: item.submissionId,
         testcaseId: item.testcaseId,
         attempt: 1,
-        result: { input: item.input },
+        result: {
+          input: item.input,
+          ...(item.runtime ? { runtime: item.runtime } : {}),
+          ...(item.resourceLimits
+            ? { resource_limits: item.resourceLimits }
+            : {}),
+        },
       })
     })
 

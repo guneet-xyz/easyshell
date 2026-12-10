@@ -59,9 +59,15 @@ vi.mock("../../src/env", () => ({
     SUBMISSION_MAX_CONCURRENCY: 4,
     SESSION_MAX_CONCURRENCY: 64,
     SESSION_IDLE_TIMEOUT_MS: 15 * 60 * 1000,
+    RUNNER_MAX_MEMORY_MB: 256,
+    RUNNER_MAX_CPUS: 0.5,
+    RUNNER_MAX_SUBMISSION_TIMEOUT_MS: 120_000,
+    RUNNER_MAX_EXEC_TIMEOUT_MS: 30_000,
+    RUNNER_ALLOW_BRIDGE_NETWORK: false,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     RUNNER_LABELS: {},
+    RUNNER_RUNTIME_LABELS: [],
     DOCKER_REGISTRY: undefined,
   },
 }))
@@ -449,6 +455,54 @@ describe("routers/terminal-sessions", () => {
       resolveRun({ stdout: "ok\n", stderr: "", exitCode: 0 })
       await expect(first).resolves.toEqual({ ok: true })
       expect(capState.sessionUsed).toBe(1)
+    })
+
+    it("passes validated & clamped resource_limits to dockerRun", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "id\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      await caller.create({
+        container_name: "easyshell-sess-limits",
+        image: "easyshell-linux",
+        runtime: "linux-systemd",
+        resource_limits: { memory_mb: 1024, cpus: 2, network_mode: "none" },
+      })
+
+      expect(dockerState.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          memoryMb: 256,
+          cpus: 0.5,
+          networkMode: "none",
+          labels: expect.objectContaining({
+            "easyshell.runtime": "linux-systemd",
+          }),
+        }),
+      )
+    })
+
+    it("rejects network_mode='bridge' with BAD_REQUEST without reserving capacity or running docker", async () => {
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-bridge",
+          image: "easyshell-linux",
+          resource_limits: { network_mode: "bridge" },
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      })
+
+      expect(capState.sessionUsed).toBe(0)
+      expect(dockerState.run).not.toHaveBeenCalled()
     })
   })
 

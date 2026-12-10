@@ -28,7 +28,7 @@ vi.mock("@easyshell/logger", () => ({
 }))
 
 // Select chain: db.select(cols).from(t).innerJoin(...).leftJoin(...)
-//   .where(...).orderBy(...).limit(1)
+//   .where(...).orderBy(...)
 type AnyFn = (...args: unknown[]) => unknown
 const selectColumnsSpy = vi.fn<AnyFn>()
 const selectFromSpy = vi.fn<AnyFn>()
@@ -36,7 +36,6 @@ const innerJoinSpy = vi.fn<AnyFn>()
 const leftJoinSpy = vi.fn<AnyFn>()
 const selectWhereSpy = vi.fn<AnyFn>()
 const orderBySpy = vi.fn<AnyFn>()
-const limitSpy = vi.fn<AnyFn>()
 
 vi.mock("../../src/db", () => {
   const chain = {
@@ -56,11 +55,7 @@ vi.mock("../../src/db", () => {
       selectWhereSpy(c)
       return chain
     },
-    orderBy: (c: unknown) => {
-      orderBySpy(c)
-      return chain
-    },
-    limit: (n: number) => limitSpy(n),
+    orderBy: (c: unknown) => orderBySpy(c),
   }
   return {
     db: {
@@ -73,7 +68,8 @@ vi.mock("../../src/db", () => {
 })
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
-const { pickRunner } = await import("../../src/services/runner-picker")
+const { extractRunnerRuntimes, pickRunner, runnerMatchesRuntime } =
+  await import("../../src/services/runner-picker")
 
 beforeEach(() => {
   selectColumnsSpy.mockReset()
@@ -81,8 +77,7 @@ beforeEach(() => {
   innerJoinSpy.mockReset()
   leftJoinSpy.mockReset()
   selectWhereSpy.mockReset()
-  orderBySpy.mockReset()
-  limitSpy.mockReset().mockResolvedValue([])
+  orderBySpy.mockReset().mockResolvedValue([])
 })
 
 /**
@@ -104,21 +99,73 @@ function flattenChunks(node: unknown): unknown[] {
   return [node]
 }
 
-describe("pickRunner", () => {
-  it("returns null when the query returns no rows", async () => {
-    limitSpy.mockResolvedValueOnce([])
-    expect(await pickRunner("submission")).toBeNull()
-    expect(selectColumnsSpy).toHaveBeenCalledTimes(1)
-    expect(limitSpy).toHaveBeenCalledWith(1)
+describe("extractRunnerRuntimes & runnerMatchesRuntime", () => {
+  it("treats empty / unlabeled runners as matching ONLY alpine-shell (backward compatibility)", () => {
+    for (const labels of [{}, null, undefined, { tier: "prod" }]) {
+      expect(extractRunnerRuntimes(labels)).toEqual([])
+      expect(runnerMatchesRuntime(labels, "alpine-shell")).toBe(true)
+      expect(runnerMatchesRuntime(labels, "linux-systemd")).toBe(false)
+      expect(runnerMatchesRuntime(labels, "docker-dind")).toBe(false)
+      expect(runnerMatchesRuntime(labels, "k8s-cluster")).toBe(false)
+    }
   })
 
-  it("returns null when the best row has spareCapacity <= 0", async () => {
-    limitSpy.mockResolvedValueOnce([
+  it("matches explicit single runtime string strictly", () => {
+    const labels = { runtime: "linux-systemd" }
+    expect(extractRunnerRuntimes(labels)).toEqual(["linux-systemd"])
+    expect(runnerMatchesRuntime(labels, "linux-systemd")).toBe(true)
+    expect(runnerMatchesRuntime(labels, "alpine-shell")).toBe(false)
+    expect(runnerMatchesRuntime(labels, "k8s-cluster")).toBe(false)
+  })
+
+  it("supports comma-separated runtime strings", () => {
+    const labels = { runtime: "alpine-shell, linux-systemd" }
+    expect(extractRunnerRuntimes(labels)).toEqual([
+      "alpine-shell",
+      "linux-systemd",
+    ])
+    expect(runnerMatchesRuntime(labels, "alpine-shell")).toBe(true)
+    expect(runnerMatchesRuntime(labels, "linux-systemd")).toBe(true)
+    expect(runnerMatchesRuntime(labels, "docker-dind")).toBe(false)
+  })
+
+  it("supports runtimes array and comma-separated runtimes string", () => {
+    expect(
+      runnerMatchesRuntime(
+        { runtimes: ["docker-dind", "k8s-cluster"] },
+        "k8s-cluster",
+      ),
+    ).toBe(true)
+    expect(
+      runnerMatchesRuntime(
+        { runtimes: ["docker-dind", "k8s-cluster"] },
+        "alpine-shell",
+      ),
+    ).toBe(false)
+    expect(
+      runnerMatchesRuntime(
+        { runtimes: "linux-systemd,k8s-cluster" },
+        "linux-systemd",
+      ),
+    ).toBe(true)
+  })
+})
+
+describe("pickRunner", () => {
+  it("returns null when the query returns no rows", async () => {
+    orderBySpy.mockResolvedValueOnce([])
+    expect(await pickRunner("submission")).toBeNull()
+    expect(selectColumnsSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("returns null when the best compatible row has spareCapacity <= 0", async () => {
+    orderBySpy.mockResolvedValueOnce([
       {
         id: "r1",
         publicUrl: "http://localhost:4200",
         secretCiphertext: "c",
         secretNonce: "n",
+        labels: {},
         spareCapacity: 0,
       },
     ])
@@ -126,25 +173,27 @@ describe("pickRunner", () => {
   })
 
   it("returns null when spareCapacity is negative", async () => {
-    limitSpy.mockResolvedValueOnce([
+    orderBySpy.mockResolvedValueOnce([
       {
         id: "r1",
         publicUrl: "http://localhost:4200",
         secretCiphertext: "c",
         secretNonce: "n",
+        labels: {},
         spareCapacity: -3,
       },
     ])
     expect(await pickRunner("session")).toBeNull()
   })
 
-  it("returns the runner row when spareCapacity > 0 (PickedRunner shape)", async () => {
-    limitSpy.mockResolvedValueOnce([
+  it("returns an unlabeled runner for default alpine-shell when spareCapacity > 0", async () => {
+    orderBySpy.mockResolvedValueOnce([
       {
         id: "runner-best",
         publicUrl: "http://10.0.0.5:4200",
         secretCiphertext: "cipher-abc",
         secretNonce: "nonce-xyz",
+        labels: {},
         spareCapacity: 3,
       },
     ])
@@ -157,15 +206,14 @@ describe("pickRunner", () => {
     })
   })
 
-  it("trusts the SQL ordering — only the first row (highest spare_capacity) is returned", async () => {
-    // The SUT uses `.limit(1)` and reads `results[0]`. To prove this we make
-    // the mock return two rows; the picker must take the first.
-    limitSpy.mockResolvedValueOnce([
+  it("picks the first compatible runner in SQL capacity order", async () => {
+    orderBySpy.mockResolvedValueOnce([
       {
         id: "first",
         publicUrl: "http://first",
         secretCiphertext: "c1",
         secretNonce: "n1",
+        labels: { runtime: "alpine-shell" },
         spareCapacity: 5,
       },
       {
@@ -173,6 +221,7 @@ describe("pickRunner", () => {
         publicUrl: "http://second",
         secretCiphertext: "c2",
         secretNonce: "n2",
+        labels: {},
         spareCapacity: 1,
       },
     ])
@@ -180,8 +229,96 @@ describe("pickRunner", () => {
     expect(result?.id).toBe("first")
   })
 
+  it("routes linux-systemd and k8s-cluster only to explicitly labeled runners, skipping higher-capacity alpine runners", async () => {
+    const runnersList = [
+      {
+        id: "musashi-alpine",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c1",
+        secretNonce: "n1",
+        labels: {},
+        spareCapacity: 60,
+      },
+      {
+        id: "linux-box",
+        publicUrl: "http://linux:4200",
+        secretCiphertext: "c2",
+        secretNonce: "n2",
+        labels: { runtime: "linux-systemd" },
+        spareCapacity: 8,
+      },
+      {
+        id: "k8s-box",
+        publicUrl: "http://k8s:4200",
+        secretCiphertext: "c3",
+        secretNonce: "n3",
+        labels: { runtimes: ["k8s-cluster"] },
+        spareCapacity: 4,
+      },
+    ]
+
+    orderBySpy.mockResolvedValueOnce(runnersList)
+    expect((await pickRunner("session", "linux-systemd"))?.id).toBe("linux-box")
+
+    orderBySpy.mockResolvedValueOnce(runnersList)
+    expect((await pickRunner("session", "k8s-cluster"))?.id).toBe("k8s-box")
+
+    orderBySpy.mockResolvedValueOnce(runnersList)
+    expect((await pickRunner("session", "alpine-shell"))?.id).toBe(
+      "musashi-alpine",
+    )
+  })
+
+  it("returns null when no online runner matches the requested non-default runtime", async () => {
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "musashi-alpine",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c1",
+        secretNonce: "n1",
+        labels: {},
+        spareCapacity: 60,
+      },
+    ])
+    expect(await pickRunner("submission", "linux-systemd")).toBeNull()
+
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "musashi-alpine",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c1",
+        secretNonce: "n1",
+        labels: { runtime: "alpine-shell" },
+        spareCapacity: 60,
+      },
+    ])
+    expect(await pickRunner("session", "k8s-cluster")).toBeNull()
+  })
+
+  it("returns null when the only matching runtime runner has zero spare capacity", async () => {
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "musashi-alpine",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c1",
+        secretNonce: "n1",
+        labels: {},
+        spareCapacity: 50,
+      },
+      {
+        id: "linux-full",
+        publicUrl: "http://linux:4200",
+        secretCiphertext: "c2",
+        secretNonce: "n2",
+        labels: { runtime: "linux-systemd" },
+        spareCapacity: 0,
+      },
+    ])
+    expect(await pickRunner("session", "linux-systemd")).toBeNull()
+  })
+
   it("selects the submission concurrency columns when mode='submission'", async () => {
-    limitSpy.mockResolvedValueOnce([])
+    orderBySpy.mockResolvedValueOnce([])
     await pickRunner("submission")
 
     expect(selectColumnsSpy).toHaveBeenCalledTimes(1)
@@ -196,7 +333,7 @@ describe("pickRunner", () => {
   })
 
   it("selects the session concurrency columns when mode='session'", async () => {
-    limitSpy.mockResolvedValueOnce([])
+    orderBySpy.mockResolvedValueOnce([])
     await pickRunner("session")
 
     const cols = selectColumnsSpy.mock.calls[0]?.[0] as {

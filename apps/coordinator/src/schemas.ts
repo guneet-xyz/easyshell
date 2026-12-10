@@ -1,6 +1,13 @@
 import { z } from "zod"
 
+import {
+  ProblemResourceLimitsSchema,
+  ProblemRuntimeSchema,
+} from "@easyshell/problems/schema"
+
 // ─── Shared primitives ───────────────────────────────────────────────────────
+
+export { ProblemResourceLimitsSchema, ProblemRuntimeSchema }
 
 export const ExecutionModeSchema = z.enum(["session", "submission"])
 export const RunnerStatusSchema = z.enum([
@@ -28,6 +35,7 @@ export const HeartbeatInputSchema = z.object({
     submission_used: z.number().int().nonnegative(),
     submission_max: z.number().int().nonnegative(),
   }),
+  labels: z.record(z.string(), z.string()).optional(),
 })
 export const HeartbeatOutputSchema = z.object({
   status: z.enum(["ack", "drain", "deregister"]),
@@ -68,6 +76,9 @@ export const ReportProgressOutputSchema = z.object({ acked: z.literal(true) })
 export const CreateTerminalSessionInputSchema = z.object({
   terminal_session_id: z.number().int().positive(),
   image: z.string().min(1),
+  problem_id: z.number().int().positive().optional(),
+  runtime: ProblemRuntimeSchema.optional(),
+  resource_limits: ProblemResourceLimitsSchema.optional(),
 })
 export const CreateTerminalSessionOutputSchema = z.object({
   container_name: z.string(),
@@ -77,6 +88,7 @@ export const CreateTerminalSessionOutputSchema = z.object({
 export const ExecTerminalSessionInputSchema = z.object({
   terminal_session_id: z.number().int().positive(),
   command: z.string(),
+  timeout_ms: z.number().int().min(1_000).max(300_000).optional(),
 })
 export const ExecTerminalSessionOutputSchema = z.discriminatedUnion("status", [
   z.object({

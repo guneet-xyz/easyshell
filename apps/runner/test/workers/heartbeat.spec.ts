@@ -33,6 +33,7 @@ const {
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     RUNNER_LABELS: {} as Record<string, string>,
+    RUNNER_RUNTIME_LABELS: [] as string[],
     DOCKER_REGISTRY: undefined as string | undefined,
   },
   heartbeatMutateMock: vi.fn(),
@@ -99,6 +100,8 @@ describe("workers/heartbeat", () => {
     httpBatchLinkMock.mockReset()
     envState.RUNNER_ID = undefined
     envState.RUNNER_TOKEN = undefined
+    envState.RUNNER_LABELS = {}
+    envState.RUNNER_RUNTIME_LABELS = []
     vi.useFakeTimers()
   })
 
@@ -131,6 +134,25 @@ describe("workers/heartbeat", () => {
     await tick(5_001)
 
     expect(heartbeatMutateMock).toHaveBeenCalledWith({ capacity: snapshot })
+  })
+
+  it("includes advertised runtime labels on heartbeat when RUNNER_RUNTIME_LABELS is set", async () => {
+    envState.RUNNER_ID = "runner-linux"
+    envState.RUNNER_TOKEN = "secret"
+    envState.RUNNER_RUNTIME_LABELS = ["linux-systemd"]
+    heartbeatMutateMock.mockResolvedValue({ status: "ack" })
+
+    const { heartbeatLoop } = await import("../../src/workers/heartbeat")
+    void heartbeatLoop(() => DEFAULT_SNAPSHOT).catch(() => {
+      /* loop is infinite */
+    })
+
+    await tick(5_001)
+
+    expect(heartbeatMutateMock).toHaveBeenCalledWith({
+      capacity: DEFAULT_SNAPSHOT,
+      labels: { runtime: "linux-systemd" },
+    })
   })
 
   it("flips draining=true when coordinator responds with 'drain'", async () => {

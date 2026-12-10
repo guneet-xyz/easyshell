@@ -22,6 +22,12 @@ import { and, eq, sql } from "drizzle-orm"
 
 import { executionJobs, submissionTestcaseQueue } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
+import {
+  DEFAULT_PROBLEM_RUNTIME,
+  ProblemResourceLimitsSchema,
+  ProblemRuntimeSchema,
+  resolveProblemResourceLimits,
+} from "@easyshell/problems/schema"
 
 import { db } from "../db"
 import {
@@ -114,17 +120,34 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     return false
   }
 
-  const runner = await pickRunner(job.mode)
+  // queue-poller stashes submission input, runtime, and resource_limits in
+  // execution_job.result. Older in-flight rows may carry only `input`.
+  const jobMeta =
+    job.result && typeof job.result === "object"
+      ? (job.result as Record<string, unknown>)
+      : undefined
+  const payload =
+    jobMeta && typeof jobMeta.input === "string" ? jobMeta.input : undefined
+  const parsedRuntime = ProblemRuntimeSchema.safeParse(jobMeta?.runtime)
+  const runtime = parsedRuntime.success
+    ? parsedRuntime.data
+    : DEFAULT_PROBLEM_RUNTIME
+  const parsedLimits = ProblemResourceLimitsSchema.safeParse(
+    jobMeta?.resource_limits,
+  )
+  const resolvedLimits = resolveProblemResourceLimits(
+    parsedLimits.success ? parsedLimits.data : undefined,
+    job.mode,
+  )
+
+  const runner = await pickRunner(job.mode, runtime)
   if (!runner) {
+    const reason = `no runner available for runtime "${runtime}"`
     if (job.submissionId != null && job.testcaseId != null) {
-      await revertQueueRow(
-        job.submissionId,
-        job.testcaseId,
-        "no runner available",
-      )
+      await revertQueueRow(job.submissionId, job.testcaseId, reason)
     }
-    await markJobFailed(jobId, "no runner available")
-    log.warn({ job_id: jobId, mode: job.mode }, "dispatch.no-runner")
+    await markJobFailed(jobId, reason)
+    log.warn({ job_id: jobId, mode: job.mode, runtime }, "dispatch.no-runner")
     return false
   }
 
@@ -150,22 +173,20 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     runner.id,
   )
 
-  // queue-poller stored the submission script in execution_job.result.input.
-  const payload =
-    job.result &&
-    typeof job.result === "object" &&
-    "input" in (job.result as Record<string, unknown>)
-      ? ((job.result as Record<string, unknown>).input as string)
-      : undefined
-
   const acceptInput: AcceptJobInput = {
     job_id: job.id,
     container_name: job.containerName,
     mode: job.mode,
     image: job.image,
     input: job.mode === "submission" ? payload : undefined,
-    // Problem daemons alone peak at 15-23 MiB at startup.
-    resource_limits: { memory: "64m", cpus: "0.1" },
+    runtime,
+    resource_limits: {
+      memory: `${resolvedLimits.memory_mb}m`,
+      memory_mb: resolvedLimits.memory_mb,
+      cpus: String(resolvedLimits.cpus),
+      network_mode: resolvedLimits.network_mode,
+      timeout_ms: resolvedLimits.timeout_ms,
+    },
   }
 
   try {

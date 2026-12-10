@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/guneet-xyz/easyshell/compare/v0.2.2...v0.2.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** migrate zod to v4 and update fixture requests pin ([#451](https://github.com/guneet-xyz/easyshell/issues/451)) ([dcfe211](https://github.com/guneet-xyz/easyshell/commit/dcfe211f61de9c91ade54dae44839ba8d3f5f9dd))
+
 ## [0.2.2](https://github.com/guneet-xyz/easyshell/compare/v0.2.1...v0.2.2) (2026-12-10)
 
 

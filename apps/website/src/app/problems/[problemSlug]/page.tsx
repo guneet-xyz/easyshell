@@ -1,9 +1,11 @@
 import type { Metadata } from "next"
 
+import { buildProblemMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import {
   getProblemInfo,
   getProblems,
+  getPublicProblemInfo,
   getPublicTestcaseInfo,
 } from "@/lib/server/problems"
 import { getUserSubmissions } from "@/lib/server/queries"
@@ -18,9 +20,12 @@ export async function generateMetadata({
   params: Promise<{ problemSlug: string }>
 }): Promise<Metadata> {
   const { problemSlug } = await params
-  return {
-    title: `easyshell - ${problemSlug}`,
+  const valid = (await getProblems()).includes(problemSlug)
+  if (!valid) {
+    return buildProblemMetadata(null)
   }
+  const info = await getPublicProblemInfo(problemSlug)
+  return buildProblemMetadata(info)
 }
 
 export default async function Page({

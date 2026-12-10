@@ -1,13 +1,18 @@
 import moment from "moment"
+import type { Metadata } from "next"
 import Link from "next/link"
 
 import { Footer } from "@/components/footer"
 import { Card } from "@/components/ui/card"
 import { getWikiPages } from "@/lib/server/wiki"
 
-export const metadata = {
-  title: "easyshell - wiki",
-  description: "Wiki for easyshell",
+export const metadata: Metadata = {
+  title: "Wiki",
+  description:
+    "Linux, Bash, and shell command editorials and reference guides on easyshell.",
+  alternates: {
+    canonical: "/wiki",
+  },
 }
 
 export default async function Page() {

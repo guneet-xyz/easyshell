@@ -139,7 +139,9 @@ website)
     --env ADMIN_EMAILS=admin@example.com \
     --env NODE_ENV=production \
     "$image" >/dev/null
-  expect_http 3000 / 'Using the terminal should be'
+  expect_http 3000 / 'Master the Linux terminal'
+  expect_http 3000 /robots.txt 'Disallow: /admin'
+  expect_http 3000 /sitemap.xml '/series/shell-basics</loc>'
   expect_http 3000 /api/auth/ok '"ok":true'
   ;;
 *)

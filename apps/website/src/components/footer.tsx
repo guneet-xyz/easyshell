@@ -1,25 +1,49 @@
 import Link from "next/link"
 
+import { GITHUB_REPO_URL } from "@/lib/seo"
 import { cn } from "@/lib/utils"
 
 export function Footer({ className }: { className?: string }) {
   return (
-    <div
+    <footer
       className={cn(
-        "w-full border-t border-neutral-200 bg-neutral-100 px-4 py-2 text-center text-xs text-neutral-500 sm:text-sm dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400",
+        "w-full border-t border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-xs text-neutral-500 sm:text-sm dark:border-neutral-800 dark:bg-neutral-950/60 dark:text-neutral-400",
         className,
       )}
       id="footer"
     >
-      {`Source code on `}
-      <Link
-        href="https://github.com/kvqn/easyshell"
-        className="inline underline underline-offset-2"
-        target="_blank"
-      >
-        GitHub
-      </Link>
-      {`. All feedback is welcome!`}
-    </div>
+      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 sm:flex-row">
+        <div className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300">
+          <span>easy</span>
+          <span className="-ml-1.5 text-green-500">shell</span>
+          <span className="text-neutral-400 dark:text-neutral-600">·</span>
+          <span className="font-normal text-neutral-500 dark:text-neutral-400">
+            Interactive Linux, Shell &amp; DevOps practice
+          </span>
+        </div>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/browse"
+            className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            Browse
+          </Link>
+          <Link
+            href="/wiki"
+            className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            Wiki
+          </Link>
+          <Link
+            href={GITHUB_REPO_URL}
+            className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </Link>
+        </div>
+      </div>
+    </footer>
   )
 }

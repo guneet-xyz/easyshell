@@ -2,7 +2,7 @@
 
 import { auth } from "@/lib/server/auth"
 import { getTerminalSession as _getTerminalSession } from "@/lib/server/coordinator"
-import { isKnownTestcase } from "@/lib/server/problems"
+import { isPublicTestcase } from "@/lib/server/problems"
 
 export async function getTerminalSession({
   problemId,
@@ -13,7 +13,7 @@ export async function getTerminalSession({
 }) {
   const user = (await auth())?.user
   if (!user) return null
-  if (!(await isKnownTestcase(problemId, testcaseId))) return null
+  if (!(await isPublicTestcase(problemId, testcaseId))) return null
 
   const session = await _getTerminalSession({
     userId: user.id,

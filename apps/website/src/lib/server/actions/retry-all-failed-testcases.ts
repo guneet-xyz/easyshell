@@ -6,7 +6,7 @@ import { env } from "@/env"
 import { auth } from "@/lib/server/auth"
 import {
   countPendingTestcases,
-  MAX_PENDING_TESTCASES,
+  getMaxPendingTestcases,
 } from "@/lib/server/user-limits"
 
 export async function retryAllFailedTestcases({
@@ -16,9 +16,9 @@ export async function retryAllFailedTestcases({
 }) {
   const user = (await auth())?.user
   if (!user) return null
+  const maxPendingTestcases = getMaxPendingTestcases(Boolean(user.isAnonymous))
   // Retries requeue testcases, so they respect the same per-user cap.
-  if ((await countPendingTestcases(user.id)) >= MAX_PENDING_TESTCASES)
-    return null
+  if ((await countPendingTestcases(user.id)) >= maxPendingTestcases) return null
 
   const client = createCoordinatorClient({
     url: env.COORDINATOR_URL,

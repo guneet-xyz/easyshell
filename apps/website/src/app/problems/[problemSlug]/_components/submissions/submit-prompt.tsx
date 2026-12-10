@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { EasyTooltip } from "@/components/ui/tooltip"
+import { authClient } from "@/lib/auth-client"
 import { clientOS } from "@/lib/client"
 import { newSubmission } from "@/lib/server/actions/new-submission"
 import { cn } from "@/lib/utils"
@@ -30,9 +31,13 @@ import { cn } from "@/lib/utils"
 export function SubmitPrompt({
   problemId,
   problemSlug,
+  isAuthenticated,
+  onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
+  isAuthenticated: boolean
+  onAnonymousSessionStarted?: () => void
 }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -45,33 +50,55 @@ export function SubmitPrompt({
   const [dialogOpen, setDialogOpen] = useState(false)
 
   async function handleSubmit() {
+    if (input.trim() === "") {
+      toast.error("Enter a command to submit")
+      return
+    }
     setSubmitting(true)
-    posthog.capture("submission", {
-      problemSlug,
-    })
-    const resp = await newSubmission({
-      problemId,
-      input,
-    })
-    if (!resp) {
+    try {
+      if (!isAuthenticated) {
+        const anonResult = await authClient.signIn.anonymous()
+        if (anonResult?.error) {
+          toast.error("Could not start guest session", {
+            description:
+              anonResult.error.message ??
+              "Please try again or sign in to submit.",
+          })
+          return
+        }
+        onAnonymousSessionStarted?.()
+      }
+
+      posthog.capture("submission", {
+        problemSlug,
+      })
+      const resp = await newSubmission({
+        problemId,
+        input,
+      })
+      if (!resp) {
+        toast.error("Failed to submit command", {
+          description:
+            "Check your input or wait for pending submissions to finish.",
+        })
+        return
+      }
+      if ("error" in resp) {
+        toast.error("Rate limit reached", {
+          description: resp.message,
+        })
+        return
+      }
+      router.replace(
+        `${pathname}?tab=submissions&submission=${resp.submissionId}`,
+      )
+    } catch {
       toast.error("Failed to submit command", {
-        description:
-          "Sign in, check your input, or wait for pending submissions to finish.",
+        description: "Something went wrong. Please try again.",
       })
+    } finally {
       setSubmitting(false)
-      return
     }
-    if ("error" in resp) {
-      toast.error("Rate limit reached", {
-        description: resp.message,
-      })
-      setSubmitting(false)
-      return
-    }
-    router.replace(
-      `${pathname}?tab=submissions&submission=${resp.submissionId}`,
-    )
-    setSubmitting(false)
   }
 
   const { multiline } = usePromptSettingsContext()

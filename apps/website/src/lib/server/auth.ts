@@ -1,14 +1,20 @@
+import crypto from "node:crypto"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { APIError } from "better-auth/api"
-import { magicLink } from "better-auth/plugins"
-import { count, eq } from "drizzle-orm"
+import { anonymous, magicLink } from "better-auth/plugins"
+import { count, eq, sql } from "drizzle-orm"
 import { headers } from "next/headers"
 
 import {
   accounts,
+  bookmarks,
   lower,
   sessions,
+  submissions,
+  terminalSessions,
+  userDailyActivity,
+  userHintReveals,
   users,
   verification,
 } from "@easyshell/db/schema"
@@ -18,6 +24,7 @@ import { env } from "@/env"
 import { sendEmail } from "@/lib/server/email"
 import {
   AUTH_IP_ADDRESS_HEADERS,
+  checkAndRecordAnonymousSignInIpRateLimit,
   checkAndRecordMagicLinkRateLimit,
   parseTrustedProxies,
   resolveClientIp,
@@ -70,11 +77,24 @@ export async function isNameValid(
   return { valid: true }
 }
 
+function buildGuestUsernameCandidate(userId: string): string {
+  const cleaned = userId
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toLowerCase()
+    .slice(0, 8)
+  const suffix =
+    cleaned.length >= 4 ? cleaned : crypto.randomBytes(4).toString("hex")
+  return `guest-${suffix}`
+}
+
 /**
  * Generates a valid username from an existing username that might be invalid.
  * It also checks for uniqueness, i.e. if the name already exists, a unique suffix is added.
  */
-async function generateValidUsername(username: string): Promise<string> {
+async function generateValidUsername(
+  username: string,
+  options?: { isAnonymous?: boolean },
+): Promise<string> {
   let newUsername = ""
   for (const char of username) {
     if (/[a-zA-Z0-9_-]/.test(char)) {
@@ -84,6 +104,10 @@ async function generateValidUsername(username: string): Promise<string> {
     } else {
       newUsername += "-"
     }
+  }
+  newUsername = newUsername.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "")
+  if (newUsername.length > 16) {
+    newUsername = newUsername.slice(0, 16).replace(/[^a-zA-Z0-9]+$/g, "")
   }
 
   let suffix = 0
@@ -106,9 +130,16 @@ async function generateValidUsername(username: string): Promise<string> {
     }
 
     if (exists.error === "already-exists") {
-      suffix++
+      if (options?.isAnonymous && suffix >= 3) {
+        newUsername = `guest-${crypto.randomBytes(4).toString("hex")}`
+        suffix = 0
+      } else {
+        suffix++
+      }
     } else {
-      newUsername = await generateAnonymousName()
+      newUsername = options?.isAnonymous
+        ? `guest-${crypto.randomBytes(4).toString("hex")}`
+        : await generateAnonymousName()
       suffix = 0
     }
   }
@@ -129,26 +160,53 @@ async function generateAnonymousName(): Promise<string> {
   return name
 }
 
+function isSyntheticGuestName(name: string | null | undefined): boolean {
+  if (!name) return true
+  const trimmed = name.trim()
+  if (trimmed.length === 0) return true
+  if (trimmed.toLowerCase() === "anonymous") return true
+  if (/^temp-[a-zA-Z0-9_-]+$/i.test(trimmed)) return true
+  return false
+}
+
 /**
  * Attempts to fix missing fields for user. Safe to use on a good user.
  */
-async function fixUser(userId: string) {
+export async function fixUser(userId: string) {
   const user = (
     await db.select().from(users).where(eq(users.id, userId)).limit(1)
   )[0]!
 
-  // Magic-link sign-up leaves the name empty; start from the email local part.
-  let name = user.name || user.email.split("@")[0]!
-  const validName = await isNameValid(name)
-  if (!validName.valid) {
-    name = await generateAnonymousName()
+  const isAnonymous = Boolean(user.isAnonymous)
+
+  let name: string
+  if (isAnonymous) {
+    if (
+      !isSyntheticGuestName(user.name) &&
+      (await isNameValid(user.name!)).valid
+    ) {
+      name = user.name!
+    } else {
+      name = "Guest"
+    }
+  } else {
+    // Magic-link sign-up leaves the name empty; start from the email local part.
+    const emailLocal = (user.email ?? "").split("@")[0] ?? ""
+    name = user.name || emailLocal
+    const validName = await isNameValid(name)
+    if (!validName.valid) {
+      name = await generateAnonymousName()
+    }
   }
 
   let username = user.username
   const validUsername =
     username !== null &&
     (await isUsernameValid({ username: username, checkUnique: false })).valid
-  if (!validUsername) username = await generateValidUsername(name)
+  if (!validUsername) {
+    const candidate = isAnonymous ? buildGuestUsernameCandidate(user.id) : name
+    username = await generateValidUsername(candidate, { isAnonymous })
+  }
 
   if (username !== user.username || name !== user.name) {
     await db
@@ -167,7 +225,111 @@ async function fixUser(userId: string) {
     username: username!,
     image: user.image ?? undefined,
     joinedAt: user.joinedAt,
+    isAnonymous,
   }
+}
+
+/**
+ * Transfers all guest progress rows from an anonymous user to the signed-in
+ * user account, handling composite primary-key conflicts safely and merging
+ * daily activity counts before Better Auth deletes the anonymous user row.
+ */
+export async function linkAnonymousAccountData(
+  {
+    anonymousUserId,
+    newUserId,
+  }: {
+    anonymousUserId: string
+    newUserId: string
+  },
+  executor: Pick<typeof db, "transaction"> = db,
+): Promise<void> {
+  if (!anonymousUserId || !newUserId || anonymousUserId === newUserId) return
+
+  await executor.transaction(async (tx) => {
+    await tx
+      .update(terminalSessions)
+      .set({ userId: newUserId })
+      .where(eq(terminalSessions.userId, anonymousUserId))
+
+    await tx
+      .update(submissions)
+      .set({ userId: newUserId })
+      .where(eq(submissions.userId, anonymousUserId))
+
+    const anonBookmarks = await tx
+      .select({ problemId: bookmarks.problemId })
+      .from(bookmarks)
+      .where(eq(bookmarks.userId, anonymousUserId))
+    if (anonBookmarks.length > 0) {
+      await tx
+        .insert(bookmarks)
+        .values(
+          anonBookmarks.map((b) => ({
+            userId: newUserId,
+            problemId: b.problemId,
+          })),
+        )
+        .onConflictDoNothing()
+      await tx.delete(bookmarks).where(eq(bookmarks.userId, anonymousUserId))
+    }
+
+    const anonHints = await tx
+      .select({
+        problemId: userHintReveals.problemId,
+        hintIndex: userHintReveals.hintIndex,
+        revealedAt: userHintReveals.revealedAt,
+      })
+      .from(userHintReveals)
+      .where(eq(userHintReveals.userId, anonymousUserId))
+    if (anonHints.length > 0) {
+      await tx
+        .insert(userHintReveals)
+        .values(
+          anonHints.map((h) => ({
+            userId: newUserId,
+            problemId: h.problemId,
+            hintIndex: h.hintIndex,
+            revealedAt: h.revealedAt,
+          })),
+        )
+        .onConflictDoNothing()
+      await tx
+        .delete(userHintReveals)
+        .where(eq(userHintReveals.userId, anonymousUserId))
+    }
+
+    const anonActivity = await tx
+      .select({
+        activityDate: userDailyActivity.activityDate,
+        solvesCount: userDailyActivity.solvesCount,
+        updatedAt: userDailyActivity.updatedAt,
+      })
+      .from(userDailyActivity)
+      .where(eq(userDailyActivity.userId, anonymousUserId))
+    if (anonActivity.length > 0) {
+      await tx
+        .insert(userDailyActivity)
+        .values(
+          anonActivity.map((a) => ({
+            userId: newUserId,
+            activityDate: a.activityDate,
+            solvesCount: a.solvesCount,
+            updatedAt: a.updatedAt,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [userDailyActivity.userId, userDailyActivity.activityDate],
+          set: {
+            solvesCount: sql`${userDailyActivity.solvesCount} + excluded.solves_count`,
+            updatedAt: new Date(),
+          },
+        })
+      await tx
+        .delete(userDailyActivity)
+        .where(eq(userDailyActivity.userId, anonymousUserId))
+    }
+  })
 }
 
 /**
@@ -276,38 +438,62 @@ export function createAuthServer() {
         ([, value]) => value !== undefined,
       ),
     ),
-    plugins: env.EMAIL_FROM
-      ? [
-          magicLink({
-            expiresIn: 60 * 10,
-            storeToken: "hashed",
-            sendMagicLink: async ({ email, url }, ctx) => {
-              const ip = resolveClientIp(
-                ctx?.headers ?? ctx?.request?.headers,
-                {
-                  ipAddressHeaders: AUTH_IP_ADDRESS_HEADERS,
-                  trustedProxies,
-                },
-              )
-              const rateLimit = await checkAndRecordMagicLinkRateLimit({
-                email,
-                ip,
-              })
-              if (!rateLimit.allowed) {
-                throw new APIError("TOO_MANY_REQUESTS", {
-                  message: rateLimit.message,
+    plugins: [
+      anonymous({
+        emailDomainName: "easyshell.invalid",
+        generateName: async (ctx) => {
+          const ip = resolveClientIp(ctx?.headers ?? ctx?.request?.headers, {
+            ipAddressHeaders: AUTH_IP_ADDRESS_HEADERS,
+            trustedProxies,
+          })
+          const rateLimit = await checkAndRecordAnonymousSignInIpRateLimit(ip)
+          if (!rateLimit.allowed) {
+            throw new APIError("TOO_MANY_REQUESTS", {
+              message: rateLimit.message,
+            })
+          }
+          return "Guest"
+        },
+        onLinkAccount: async ({ anonymousUser, newUser }) => {
+          await linkAnonymousAccountData({
+            anonymousUserId: anonymousUser.user.id,
+            newUserId: newUser.user.id,
+          })
+        },
+      }),
+      ...(env.EMAIL_FROM
+        ? [
+            magicLink({
+              expiresIn: 60 * 10,
+              storeToken: "hashed",
+              sendMagicLink: async ({ email, url }, ctx) => {
+                const ip = resolveClientIp(
+                  ctx?.headers ?? ctx?.request?.headers,
+                  {
+                    ipAddressHeaders: AUTH_IP_ADDRESS_HEADERS,
+                    trustedProxies,
+                  },
+                )
+                const rateLimit = await checkAndRecordMagicLinkRateLimit({
+                  email,
+                  ip,
                 })
-              }
-              await sendEmail({
-                to: email,
-                subject: "Sign in to easyshell",
-                text: `Sign in to easyshell.sh with this link (valid for 10 minutes):\n\n${url}\n\nIf you did not request this, you can ignore this email.`,
-                html: `<p>Sign in to easyshell.sh with the link below. It is valid for 10 minutes.</p><p><a href="${escapeHtml(url)}">Sign in to easyshell</a></p><p>If you did not request this, you can ignore this email.</p>`,
-              })
-            },
-          }),
-        ]
-      : [],
+                if (!rateLimit.allowed) {
+                  throw new APIError("TOO_MANY_REQUESTS", {
+                    message: rateLimit.message,
+                  })
+                }
+                await sendEmail({
+                  to: email,
+                  subject: "Sign in to easyshell",
+                  text: `Sign in to easyshell.sh with this link (valid for 10 minutes):\n\n${url}\n\nIf you did not request this, you can ignore this email.`,
+                  html: `<p>Sign in to easyshell.sh with the link below. It is valid for 10 minutes.</p><p><a href="${escapeHtml(url)}">Sign in to easyshell</a></p><p>If you did not request this, you can ignore this email.</p>`,
+                })
+              },
+            }),
+          ]
+        : []),
+    ],
     databaseHooks: {
       user: {
         create: {
@@ -335,6 +521,7 @@ export type Session = {
     name: string
     username: string
     image?: string
+    isAnonymous: boolean
   }
 }
 
@@ -344,11 +531,16 @@ export async function auth(): Promise<Session | null> {
     headers: await headers(),
   })
   if (!session) return null
+  const sessionUser = session.user as typeof session.user & {
+    username?: string | null
+    isAnonymous?: boolean | null
+  }
   let user = {
-    id: session.user.id,
-    name: session.user.name,
-    username: (session.user as { username?: string | null }).username ?? "",
-    image: session.user.image ?? undefined,
+    id: sessionUser.id,
+    name: sessionUser.name,
+    username: sessionUser.username ?? "",
+    image: sessionUser.image ?? undefined,
+    isAnonymous: Boolean(sessionUser.isAnonymous),
   }
   if (
     !(await isNameValid(user.name)).valid ||
@@ -363,6 +555,7 @@ export async function auth(): Promise<Session | null> {
       name: user.name,
       username: user.username,
       image: user.image,
+      isAnonymous: user.isAnonymous,
     },
   }
 }

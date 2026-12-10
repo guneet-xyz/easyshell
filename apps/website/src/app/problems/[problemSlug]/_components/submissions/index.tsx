@@ -22,10 +22,14 @@ export function Submissions({
   problemId,
   problemSlug,
   pastSubmissions,
+  isAuthenticated,
+  onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  isAuthenticated: boolean
+  onAnonymousSessionStarted?: () => void
 }) {
   const searchParams = useSearchParams()
 
@@ -37,7 +41,12 @@ export function Submissions({
       <Suspense fallback={<div>Loading</div>}>
         <div className="flex h-full flex-col gap-4">
           <PromptSettingsContextProvider>
-            <SubmitPrompt problemId={problemId} problemSlug={problemSlug} />
+            <SubmitPrompt
+              problemId={problemId}
+              problemSlug={problemSlug}
+              isAuthenticated={isAuthenticated}
+              onAnonymousSessionStarted={onAnonymousSessionStarted}
+            />
           </PromptSettingsContextProvider>
           <PastSubmissions
             problemSlug={problemSlug}

@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ─── Mocks must be registered before importing the SUT ──────────────────────
 
-const authMock = vi.fn().mockResolvedValue({ user: { id: "u-1" } })
+const authMock = vi.fn().mockResolvedValue({
+  user: { id: "u-1", isAnonymous: false },
+})
 const coordinatorGetTerminalSessionMock = vi.fn()
 const checkSessionCreationRateLimitMock = vi.fn().mockResolvedValue({
   allowed: true,
@@ -10,6 +12,27 @@ const checkSessionCreationRateLimitMock = vi.fn().mockResolvedValue({
   limit: 15,
   windowMs: 10 * 60 * 1000,
 })
+const checkAndRecordAnonymousSessionIpRateLimitMock = vi
+  .fn()
+  .mockResolvedValue({
+    allowed: true,
+    remaining: 9,
+    limit: 10,
+    windowMs: 10 * 60 * 1000,
+  })
+const headersMock = vi.fn(
+  async () => new Headers({ "x-real-ip": "203.0.113.25" }),
+)
+
+vi.mock("next/headers", () => ({
+  headers: headersMock,
+}))
+
+vi.mock("@/env", () => ({
+  env: {
+    TRUSTED_PROXIES: undefined,
+  },
+}))
 
 vi.mock("@/lib/server/auth", () => ({
   auth: authMock,
@@ -19,9 +42,16 @@ vi.mock("@/lib/server/coordinator", () => ({
   getTerminalSession: coordinatorGetTerminalSessionMock,
 }))
 
-vi.mock("@/lib/server/rate-limit", () => ({
-  checkSessionCreationRateLimit: checkSessionCreationRateLimitMock,
-}))
+vi.mock("@/lib/server/rate-limit", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/server/rate-limit")>()
+  return {
+    ...actual,
+    checkSessionCreationRateLimit: checkSessionCreationRateLimitMock,
+    checkAndRecordAnonymousSessionIpRateLimit:
+      checkAndRecordAnonymousSessionIpRateLimitMock,
+  }
+})
 
 vi.mock("@/lib/server/queries", () => ({
   getUserSubmissionStats: vi.fn(),
@@ -74,7 +104,7 @@ const sampleSession = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  authMock.mockResolvedValue({ user: { id: "u-1" } })
+  authMock.mockResolvedValue({ user: { id: "u-1", isAnonymous: false } })
   coordinatorGetTerminalSessionMock.mockResolvedValue(sampleSession)
   checkSessionCreationRateLimitMock.mockResolvedValue({
     allowed: true,
@@ -82,6 +112,13 @@ beforeEach(() => {
     limit: 15,
     windowMs: 10 * 60 * 1000,
   })
+  checkAndRecordAnonymousSessionIpRateLimitMock.mockResolvedValue({
+    allowed: true,
+    remaining: 9,
+    limit: 10,
+    windowMs: 10 * 60 * 1000,
+  })
+  headersMock.mockResolvedValue(new Headers({ "x-real-ip": "203.0.113.25" }))
 })
 
 describe("getTerminalSession", () => {
@@ -89,12 +126,64 @@ describe("getTerminalSession", () => {
     const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
 
     expect(result).toEqual(sampleSession)
+    expect(checkSessionCreationRateLimitMock).toHaveBeenCalledWith("u-1", {
+      isAnonymous: false,
+    })
+    expect(checkAndRecordAnonymousSessionIpRateLimitMock).not.toHaveBeenCalled()
     expect(coordinatorGetTerminalSessionMock).toHaveBeenCalledTimes(1)
     expect(coordinatorGetTerminalSessionMock).toHaveBeenCalledWith({
       userId: "u-1",
       problemId: 1,
       testcaseId: 1,
+      isAnonymous: false,
     })
+  })
+
+  it("enforces anonymous user and per-IP rate limits and passes isAnonymous=true to coordinator", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual(sampleSession)
+    expect(checkSessionCreationRateLimitMock).toHaveBeenCalledWith("anon-1", {
+      isAnonymous: true,
+    })
+    expect(checkAndRecordAnonymousSessionIpRateLimitMock).toHaveBeenCalledWith(
+      "203.0.113.25",
+    )
+    expect(coordinatorGetTerminalSessionMock).toHaveBeenCalledWith({
+      userId: "anon-1",
+      problemId: 1,
+      testcaseId: 1,
+      isAnonymous: true,
+    })
+  })
+
+  it("blocks anonymous session creation when the per-IP rate limit rejects", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    checkAndRecordAnonymousSessionIpRateLimitMock.mockResolvedValueOnce({
+      allowed: false,
+      remaining: 0,
+      limit: 10,
+      windowMs: 10 * 60 * 1000,
+      retryAfterSeconds: 240,
+      message:
+        "Too many guest terminal sessions from your network recently. Please wait about 4 minutes or sign in to continue.",
+    })
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "rate_limited",
+      retryAfterSeconds: 240,
+      message:
+        "Too many guest terminal sessions from your network recently. Please wait about 4 minutes or sign in to continue.",
+    })
+    expect(coordinatorGetTerminalSessionMock).not.toHaveBeenCalled()
   })
 
   it("rejects private testcases (public: false) and never calls the coordinator", async () => {

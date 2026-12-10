@@ -34,6 +34,7 @@ vi.mock("better-auth/adapters/drizzle", () => ({
 }))
 
 vi.mock("better-auth/plugins", () => ({
+  anonymous: vi.fn((opts) => ({ id: "anonymous", options: opts })),
   magicLink: vi.fn((opts) => {
     capturedMagicLinkOptions.push(opts)
     return { id: "magic-link", options: opts }
@@ -54,8 +55,13 @@ vi.mock("@/db", () => ({
 
 vi.mock("@easyshell/db/schema", () => ({
   accounts: {},
+  bookmarks: {},
   lower: vi.fn(),
   sessions: {},
+  submissions: {},
+  terminalSessions: {},
+  userDailyActivity: {},
+  userHintReveals: {},
   users: {},
   verification: {},
 }))

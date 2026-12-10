@@ -1,5 +1,8 @@
 "use client"
 
+import { useRouter } from "next/navigation"
+import { useCallback, useState } from "react"
+
 import { useIsDesktop } from "@/components/media"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
@@ -13,15 +16,29 @@ export function WorkspaceView({
   testcaseIds,
   submissions,
   isAuthenticated,
+  isAnonymous,
 }: {
   problemId: number
   problemSlug: string
   problemContent: React.ReactNode
   testcaseIds: number[]
-  submissions: Awaited<ReturnType<typeof getUserSubmissions>> | null
+  submissions: Awaited<ReturnType<typeof getUserSubmissions>>
   isAuthenticated: boolean
+  isAnonymous: boolean
 }) {
   const isDesktop = useIsDesktop()
+  const router = useRouter()
+  const [guestStartedLocally, setGuestStartedLocally] = useState(false)
+
+  const effectiveIsAuthenticated = isAuthenticated || guestStartedLocally
+  const effectiveIsAnonymous = isAuthenticated
+    ? isAnonymous
+    : guestStartedLocally
+
+  const handleAnonymousSessionStarted = useCallback(() => {
+    setGuestStartedLocally(true)
+    router.refresh()
+  }, [router])
 
   if (isDesktop === null) {
     return <div className="h-full w-full" />
@@ -35,7 +52,9 @@ export function WorkspaceView({
         problemContent={problemContent}
         testcaseIds={testcaseIds}
         submissions={submissions}
-        isAuthenticated={isAuthenticated}
+        isAuthenticated={effectiveIsAuthenticated}
+        isAnonymous={effectiveIsAnonymous}
+        onAnonymousSessionStarted={handleAnonymousSessionStarted}
       />
     )
   }
@@ -47,7 +66,9 @@ export function WorkspaceView({
       problemContent={problemContent}
       testcaseIds={testcaseIds}
       submissions={submissions}
-      isAuthenticated={isAuthenticated}
+      isAuthenticated={effectiveIsAuthenticated}
+      isAnonymous={effectiveIsAnonymous}
+      onAnonymousSessionStarted={handleAnonymousSessionStarted}
     />
   )
 }

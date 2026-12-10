@@ -165,7 +165,7 @@ export default async function Page({
   if (username !== username.toLowerCase()) redirect(`${username.toLowerCase()}`)
 
   const user = await getUserByUsername(username)
-  if (!user) notFound()
+  if (!user || user.isAnonymous) notFound()
 
   const recentlySolved = await Promise.all(
     (await getRecentlySolved(user.id)).map(async (rs) => ({

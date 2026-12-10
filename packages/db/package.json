@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
+    "./anonymous-cleanup": "./anonymous-cleanup.ts",
     "./schema": "./schema.ts"
   },
   "dependencies": {

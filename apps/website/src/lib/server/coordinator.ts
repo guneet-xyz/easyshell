@@ -11,7 +11,12 @@ import { problemImageName } from "@easyshell/problems/image"
 import { db } from "@/db"
 import { env } from "@/env"
 import { getProblemSlugFromId } from "@/lib/server/problems"
-import { withUserLock } from "@/lib/server/user-limits"
+import {
+  getMaxActiveSessions,
+  getTerminalSessionTtlMs,
+  TERMINAL_SESSION_TTL_MS,
+  withUserLock,
+} from "@/lib/server/user-limits"
 
 const _cClient = createCoordinatorClient({
   url: env.COORDINATOR_URL,
@@ -97,10 +102,12 @@ export async function getTerminalSession({
   userId,
   problemId,
   testcaseId,
+  isAnonymous = false,
 }: {
   userId: string
   problemId: number
   testcaseId: number
+  isAnonymous?: boolean
 }) {
   let session = await getActiveTerminalSession({
     userId,
@@ -108,6 +115,8 @@ export async function getTerminalSession({
     testcaseId,
   })
   if (!session) {
+    const maxActiveSessions = getMaxActiveSessions(isAnonymous)
+    const ttlMs = getTerminalSessionTtlMs(isAnonymous)
     // Count and insert under a per-user lock so parallel requests cannot
     // exceed the cap or start two sessions for the same testcase.
     const created = await withUserLock(userId, "sessions", async (tx) => {
@@ -115,11 +124,9 @@ export async function getTerminalSession({
         await hasLiveTerminalSessionRow({ userId, problemId, testcaseId }, tx)
       )
         return "exists" as const
-      if (
-        (await countActiveTerminalSessions(userId, tx)) >= MAX_ACTIVE_SESSIONS
-      )
+      if ((await countActiveTerminalSessions(userId, tx)) >= maxActiveSessions)
         return null
-      return insertTerminalSession({ userId, problemId, testcaseId }, tx)
+      return insertTerminalSession({ userId, problemId, testcaseId, ttlMs }, tx)
     })
     if (created === null) return null
     if (created !== "exists") {
@@ -141,8 +148,6 @@ export async function getTerminalSession({
   }
 }
 
-/** Live terminal containers one user may have at once. */
-const MAX_ACTIVE_SESSIONS = 5
 /**
  * How long a session may take to start (the runner allows 120s, including
  * pulling the image). A younger session that is not running yet is starting,
@@ -291,10 +296,12 @@ export async function insertTerminalSession(
     problemId,
     userId,
     testcaseId,
+    ttlMs = TERMINAL_SESSION_TTL_MS,
   }: {
     userId: string
     problemId: number
     testcaseId: number
+    ttlMs?: number
   },
   tx: Pick<typeof db, "insert"> = db,
 ) {
@@ -304,7 +311,7 @@ export async function insertTerminalSession(
       userId: userId,
       problemId: problemId,
       testcaseId: testcaseId,
-      expiresAt: new Date(Date.now() + 1000 * 60 * 60),
+      expiresAt: new Date(Date.now() + ttlMs),
     })
     .returning({ id: terminalSessions.id })
   if (!inserted[0]) {

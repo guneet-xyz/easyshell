@@ -49,6 +49,8 @@ vi.mock("@/lib/server/rate-limit", () => ({
 
 vi.mock("@/lib/server/user-limits", () => ({
   MAX_PENDING_TESTCASES: 20,
+  ANONYMOUS_MAX_PENDING_TESTCASES: 5,
+  getMaxPendingTestcases: (isAnonymous = false) => (isAnonymous ? 5 : 20),
   countPendingTestcases: countPendingTestcasesMock,
   withUserLock: vi.fn(
     async <T>(
@@ -89,11 +91,29 @@ describe("newSubmission", () => {
     expect(res).toEqual({ submissionId: 77 })
     expect(checkSubmissionRateLimitMock).toHaveBeenCalledWith("u-1", {
       executor: mockTx,
+      isAnonymous: false,
     })
     expect(insertQueueValuesSpy).toHaveBeenCalledWith([
       { submissionId: 77, testcaseId: 1, status: "pending" },
       { submissionId: 77, testcaseId: 2, status: "pending" },
     ])
+  })
+
+  it("enforces stricter pending testcase cap (5) and anonymous rate limit for guest users", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    // 4 pending + 2 new testcases = 6 > 5 (anonymous cap), even though < 20 (registered cap)
+    countPendingTestcasesMock.mockResolvedValueOnce(4)
+
+    const res = await newSubmission({ problemId: 1, input: "ls -la" })
+
+    expect(checkSubmissionRateLimitMock).toHaveBeenCalledWith("anon-1", {
+      executor: mockTx,
+      isAnonymous: true,
+    })
+    expect(res).toBeNull()
+    expect(mockTx.insert).not.toHaveBeenCalled()
   })
 
   it("returns rate_limited without inserting rows when hourly limit is exceeded", async () => {

@@ -7,3 +7,5 @@ export function createDb(connectionString: string) {
   const client = postgres(connectionString)
   return drizzle(client, { schema })
 }
+
+export type Database = ReturnType<typeof createDb>

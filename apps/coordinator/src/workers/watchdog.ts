@@ -1,7 +1,7 @@
 // ==========================================
 // watchdog.ts — coordinator-side periodic sweepers.
 //
-// 4 sweepers per the protocol contract:
+// 5 sweepers per the protocol contract:
 //   1. markStaleRunners     — every 10s — flip runners with no heartbeat
 //                            in 30s+ from "active" → "stale".
 //   2. watchdogJobs         — every  5s — for in-flight jobs with no
@@ -14,6 +14,9 @@
 //                            for crashes mid-markJobLost.
 //   4. expireTerminalSessions — every 60s — soft-delete terminal_session
 //                              rows past their expiresAt.
+//   5. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
+//                                       user rows older than 48h once their
+//                                       sessions have expired/deleted.
 //
 // All sweeper bodies are wrapped in try/catch at the setInterval call
 // site so a single iteration's failure never tears down the loop.
@@ -21,6 +24,11 @@
 
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm"
 
+import {
+  ANONYMOUS_CLEANUP_BATCH_SIZE,
+  ANONYMOUS_USER_RETENTION_MS,
+  purgeAbandonedAnonymousUsers,
+} from "@easyshell/db/anonymous-cleanup"
 import {
   executionJobs,
   runners,
@@ -40,6 +48,7 @@ const STALE_INTERVAL_MS = 10_000
 const WATCHDOG_INTERVAL_MS = 5_000
 const REQUEUE_INTERVAL_MS = 15_000
 const TERMINAL_EXPIRY_INTERVAL_MS = 60_000
+const ANONYMOUS_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 
 const RUNNER_STALE_AFTER_MS = 30_000
 const JOB_STALE_AFTER_MS = 10_000
@@ -321,6 +330,27 @@ export async function expireTerminalSessions(): Promise<void> {
   }
 }
 
+// ─── 5. Abandoned anonymous user cleanup sweeper ────────────────────────────
+
+export async function cleanupAbandonedAnonymousUsers(options?: {
+  now?: Date
+  retentionMs?: number
+  batchSize?: number
+}): Promise<number> {
+  const { purgedIds } = await purgeAbandonedAnonymousUsers(db, {
+    now: options?.now,
+    retentionMs: options?.retentionMs ?? ANONYMOUS_USER_RETENTION_MS,
+    batchSize: options?.batchSize ?? ANONYMOUS_CLEANUP_BATCH_SIZE,
+  })
+  if (purgedIds.length > 0) {
+    log.info(
+      { count: purgedIds.length, user_ids: purgedIds },
+      "watchdog.anonymous-users-purged",
+    )
+  }
+  return purgedIds.length
+}
+
 // ─── boot ────────────────────────────────────────────────────────────────────
 
 function runSafely(name: string, fn: () => Promise<void>): () => void {
@@ -345,12 +375,19 @@ export function startWatchdog(): void {
     runSafely("terminal-expiry", expireTerminalSessions),
     TERMINAL_EXPIRY_INTERVAL_MS,
   )
+  setInterval(
+    runSafely("anonymous-cleanup", async () => {
+      await cleanupAbandonedAnonymousUsers()
+    }),
+    ANONYMOUS_CLEANUP_INTERVAL_MS,
+  )
   log.info(
     {
       staleness_ms: STALE_INTERVAL_MS,
       watchdog_ms: WATCHDOG_INTERVAL_MS,
       requeue_ms: REQUEUE_INTERVAL_MS,
       terminal_expiry_ms: TERMINAL_EXPIRY_INTERVAL_MS,
+      anonymous_cleanup_ms: ANONYMOUS_CLEANUP_INTERVAL_MS,
     },
     "watchdog.started",
   )

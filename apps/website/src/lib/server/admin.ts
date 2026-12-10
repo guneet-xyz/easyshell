@@ -46,7 +46,7 @@ export type AdminUser = {
  */
 export async function requireAdmin(pathname: string): Promise<AdminUser> {
   const session = await auth()
-  if (!session?.user)
+  if (!session?.user || session.user.isAnonymous)
     redirect(`/login?callback=${encodeURIComponent(pathname)}`)
   const rows = await db
     .select({

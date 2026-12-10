@@ -51,7 +51,7 @@ export default async function Page({
   const testcaseIds = testcases.map((testcase) => testcase.id)
   const submissions = user
     ? await getUserSubmissions({ problemId, userId: user.id })
-    : null
+    : []
 
   return (
     <WorkspaceView
@@ -61,6 +61,7 @@ export default async function Page({
       testcaseIds={testcaseIds}
       submissions={submissions}
       isAuthenticated={Boolean(user)}
+      isAnonymous={Boolean(user?.isAnonymous)}
     />
   )
 }

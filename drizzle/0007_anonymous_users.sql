@@ -1,0 +1,2 @@
+ALTER TABLE "easyshell_user" ADD COLUMN "is_anonymous" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE INDEX "user_is_anonymous_joined_at_idx" ON "easyshell_user" USING btree ("is_anonymous","joined_at");

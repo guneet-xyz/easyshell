@@ -43,23 +43,54 @@ export function NavbarAuth({ drawer = false }: { drawer?: boolean }) {
   }
 
   const user = session?.user
-  if (!user) {
+  const isAnonymous = Boolean(
+    (user as { isAnonymous?: boolean | null } | undefined)?.isAnonymous,
+  )
+
+  if (!user || isAnonymous) {
+    if (drawer) {
+      return (
+        <div className="flex w-full flex-col gap-2">
+          {isAnonymous ? (
+            <div className="flex items-center justify-center gap-1.5 rounded-md border border-amber-300/70 bg-amber-50/80 px-3 py-1.5 text-xs font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+              <span
+                className="size-1.5 rounded-full bg-amber-500"
+                aria-hidden="true"
+              />
+              <span>Guest session</span>
+            </div>
+          ) : null}
+          <DrawerLinkWrapper drawer>
+            <Link href="/login" className="w-full" prefetch={true}>
+              <Button size="default" className="w-full" aria-label="Sign in">
+                Sign in
+              </Button>
+            </Link>
+          </DrawerLinkWrapper>
+        </div>
+      )
+    }
+
     return (
-      <DrawerLinkWrapper drawer={drawer}>
-        <Link
-          href="/login"
-          className={drawer ? "w-full" : undefined}
-          prefetch={true}
-        >
-          <Button
-            size={drawer ? "default" : "sm"}
-            className={drawer ? "w-full" : undefined}
-            aria-label="Sign in"
+      <div className="flex items-center gap-2">
+        {isAnonymous ? (
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200"
+            title="Guest session — sign in to save your progress"
           >
+            <span
+              className="size-1.5 rounded-full bg-amber-500"
+              aria-hidden="true"
+            />
+            <span>Guest</span>
+          </span>
+        ) : null}
+        <Link href="/login" prefetch={true}>
+          <Button size="sm" aria-label="Sign in">
             Sign in
           </Button>
         </Link>
-      </DrawerLinkWrapper>
+      </div>
     )
   }
 

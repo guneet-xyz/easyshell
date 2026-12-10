@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 
 export default async function Page() {
   const user = (await auth())?.user
-  if (!user) {
+  if (!user || user.isAnonymous) {
     const pathname = await getPathname()
     redirect(`/login?callback=${pathname}`)
   }

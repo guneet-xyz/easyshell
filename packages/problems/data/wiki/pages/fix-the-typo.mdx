@@ -1,0 +1,28 @@
+## Approach
+
+Use `jq` both to build the valid JSON body `{"content": ...}` (safely preserving quotes, backslashes, tabs, newlines, and emoji) and to read the post `id`, then pipe that JSON body into `curl -X PUT` with `-d @-` and the bearer token from `token.txt`.
+
+## Verified Solution
+
+```bash
+jq -c '{content}' fix.json \
+  | curl -s -X PUT \
+      -H "Authorization: Bearer $(cat token.txt)" \
+      -H 'Content-Type: application/json' \
+      -d @- \
+      "http://localhost:4000/posts/$(jq -r .id fix.json)" \
+  | jq -r .revision
+```
+
+## Step-by-Step Breakdown
+
+- `jq -c '{content}' fix.json` constructs a properly escaped JSON object containing only the `content` field from `fix.json`.
+- `-d @-` tells `curl` to read the request body directly from stdin, avoiding shell-escaping nightmares with quotes, backslashes, or newlines.
+- `-X PUT` sends the `PUT` request to `/posts/<id>` with the `Authorization: Bearer $(cat token.txt)` header.
+- `| jq -r .revision` extracts and prints only the returned revision string.
+
+## Common Pitfalls
+
+- **Hand-building JSON in double quotes (`-d "{\"content\": \"$(jq -r .content fix.json)\"}"`)**: Breaks immediately whenever `content` contains double quotes, backslashes, tabs, or newlines. Always let `jq` serialize JSON!
+- **Sending `POST` instead of `PUT`**: The endpoint expects `PUT /posts/<id>`.
+- **Sending multiple `PUT` requests**: Each `PUT` increments the edit counter in `revision`, so make only one `PUT` call.

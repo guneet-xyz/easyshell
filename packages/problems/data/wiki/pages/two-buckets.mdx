@@ -1,0 +1,20 @@
+## Approach
+
+Redirect stdout (`1>` or `>`) to `deploy.out` and stderr (`2>`) to `deploy.err` independently in a single command so each stream lands in its own overwritten file.
+
+## Verified Solution
+
+```bash
+./deploy.sh > deploy.out 2> deploy.err
+```
+
+## Step-by-Step Breakdown
+
+- `> deploy.out` truncates or creates `deploy.out` and routes stdout there.
+- `2> deploy.err` truncates or creates `deploy.err` and routes stderr there.
+- Because the shell opens both files before starting `./deploy.sh`, both files are always created (even if one stream produces no output) and any previous contents are replaced.
+
+## Common Pitfalls
+
+- **Merging streams with `2>&1`**: Running `./deploy.sh > deploy.out 2>&1` puts both stdout and stderr into `deploy.out` and never creates `deploy.err`.
+- **Appending with `>>` and `2>>`**: If `deploy.out` or `deploy.err` already exists from an earlier deploy, append mode keeps stale lines instead of replacing them.

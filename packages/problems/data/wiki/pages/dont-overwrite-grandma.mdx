@@ -1,0 +1,20 @@
+## Approach
+
+Use append redirection (`>>`) to add the new line to the end of `recipes.txt` without overwriting any existing recipes.
+
+## Verified Solution
+
+```bash
+echo "- 1 pinch of shell magic" >> recipes.txt
+```
+
+## Step-by-Step Breakdown
+
+- `echo "- 1 pinch of shell magic"` prints the exact ingredient line with a trailing newline.
+- `>> recipes.txt` opens `recipes.txt` in append mode so all previous lines remain untouched in their original order.
+
+## Common Pitfalls
+
+- **Using `>` instead of `>>`**: A single `>` truncates `recipes.txt` and destroys all existing recipes.
+- **Prepending instead of appending**: Putting the new line at the top of the file fails because the line must be added to the end.
+- **Leading dash with some `echo` implementations**: While BusyBox `echo` prints `"- 1 pinch of shell magic"` safely, `printf '%s\n' '- 1 pinch of shell magic' >> recipes.txt` is completely immune to leading-dash option parsing across every shell.

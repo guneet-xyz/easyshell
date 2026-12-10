@@ -1,12 +1,14 @@
 import { BackgroundHeroTexture } from "@/components/backgrounds/hero-texture"
 import { Markdown } from "@/components/markdown"
+import { auth } from "@/lib/server/auth"
+import { getUserRevealedHintsForProblem } from "@/lib/server/daily-activity"
 import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion"
-import { getProblemHintBody, getProblemHintCount } from "@/lib/server/problems"
+  getProblemHintBody,
+  getProblemHintCount,
+  getProblemInfo,
+} from "@/lib/server/problems"
+
+import { HintsAccordion } from "./hints-accordion"
 
 export function Wrapper({ children }: { children: React.ReactNode }) {
   return (
@@ -27,31 +29,34 @@ export async function ProblemHints({ slug }: { slug: string }) {
         </BackgroundHeroTexture>
       </Wrapper>
     )
-  const hints = await Promise.all(
-    Array.from({ length: hintCount }).map(async (_, hint) => {
-      return {
-        hint: hint + 1,
-        node: <Markdown source={await getProblemHintBody(slug, hint + 1)} />,
-      }
-    }),
-  )
+
+  const [problemInfo, session, hints] = await Promise.all([
+    getProblemInfo(slug),
+    auth(),
+    Promise.all(
+      Array.from({ length: hintCount }).map(async (_, hint) => {
+        return {
+          hint: hint + 1,
+          node: <Markdown source={await getProblemHintBody(slug, hint + 1)} />,
+        }
+      }),
+    ),
+  ])
+
+  const initialRevealedHints = session?.user
+    ? await getUserRevealedHintsForProblem(session.user.id, problemInfo.id)
+    : []
 
   hints.sort((a, b) => a.hint - b.hint)
 
   return (
     <Wrapper>
-      <Accordion type="single" collapsible className="space-y-4">
-        {hints.map(({ node }, i) => (
-          <AccordionItem
-            value={`${i + 1}`}
-            key={i + 1}
-            className="border-top-0 rounded-lg border bg-neutral-100 shadow-sm dark:bg-neutral-900"
-          >
-            <AccordionTrigger className="text-md rounded-lg border bg-white px-4 py-2 font-semibold shadow-sm hover:bg-neutral-50 dark:bg-black">{`Hint #${i + 1}`}</AccordionTrigger>
-            <AccordionContent className="px-4 py-2">{node}</AccordionContent>
-          </AccordionItem>
-        ))}
-      </Accordion>
+      <HintsAccordion
+        problemId={problemInfo.id}
+        hints={hints}
+        initialRevealedHints={initialRevealedHints}
+        isAuthenticated={Boolean(session?.user)}
+      />
     </Wrapper>
   )
 }

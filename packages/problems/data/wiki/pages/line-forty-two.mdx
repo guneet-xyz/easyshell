@@ -1,0 +1,21 @@
+## Approach
+
+Extract a single specific line by number using `sed -n '42p'` (or `awk 'NR == 42'` or `head -n 42 | tail -n 1`).
+
+## Verified Solution
+
+```bash
+sed -n '42p' guide.txt
+```
+
+## Step-by-Step Breakdown
+
+- `-n` suppresses `sed`'s default behavior of printing every line.
+- `42p` prints only line 42 verbatim, preserving leading or internal spaces.
+- `awk 'NR == 42' guide.txt` and `head -n 42 guide.txt | tail -n 1` are equally accurate alternatives.
+
+## Common Pitfalls
+
+- **Running `head -n 42 guide.txt` alone**: Prints lines 1 through 42 instead of only line 42.
+- **Using `tail -n 42 | head -n 1`**: Prints the 42nd line from the _end_ of the file, not line 42 from the start.
+- **Searching for text with `grep`**: The log contains decoy lines; trust the line number, not keywords.

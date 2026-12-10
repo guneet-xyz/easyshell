@@ -1,0 +1,18 @@
+## Approach
+
+Use `tr` to translate every ASCII lowercase character (`a-z`) into its uppercase counterpart (`A-Z`), leaving digits, punctuation, spaces, newlines, and emoji untouched.
+
+## Verified Solution
+
+```bash
+tr 'a-z' 'A-Z' < announcement.txt
+```
+
+## Step-by-Step Breakdown
+
+- `tr` reads strictly from standard input (it does not accept a filename argument), so `< announcement.txt` feeds the file into it.
+- `'a-z' 'A-Z'` maps each lowercase ASCII letter to its uppercase equivalent while passing all other bytes (including UTF-8 emoji) through unchanged.
+
+## Common Pitfalls
+
+- **Passing the filename directly to `tr`**: `tr 'a-z' 'A-Z' announcement.txt` fails with a usage error because `tr` only reads from stdin.

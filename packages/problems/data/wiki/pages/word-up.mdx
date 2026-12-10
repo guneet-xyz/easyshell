@@ -1,0 +1,43 @@
+## Approach
+
+Split `shakespeare.txt` into maximal runs of ASCII letters (`A-Za-z`), lowercase every word, count frequencies, sort by count descending then word ascending, take the top 5, and print each line as `<word> <count>`.
+
+## Verified Solution
+
+```bash
+grep -oE '[A-Za-z]+' shakespeare.txt \
+  | tr 'A-Z' 'a-z' \
+  | sort \
+  | uniq -c \
+  | sort -k1,1nr -k2 \
+  | head -n 5 \
+  | awk '{ print $2, $1 }'
+```
+
+You can also use `tr -cs 'A-Za-z' '\n'` instead of `grep -oE`:
+
+```bash
+tr -cs 'A-Za-z' '\n' < shakespeare.txt \
+  | tr 'A-Z' 'a-z' \
+  | grep -v '^$' \
+  | sort \
+  | uniq -c \
+  | sort -k1,1nr -k2 \
+  | head -n 5 \
+  | awk '{ print $2, $1 }'
+```
+
+## Step-by-Step Breakdown
+
+- `grep -oE '[A-Za-z]+' shakespeare.txt` extracts every maximal run of letters on its own line—so `summer's` becomes `summer` and `s`, and `To-morrow` becomes `To` and `morrow`.
+- `tr 'A-Z' 'a-z'` normalizes all words to lowercase.
+- `sort | uniq -c` counts occurrences of each word.
+- `sort -k1,1nr -k2` orders by highest count first, breaking ties alphabetically ascending.
+- `head -n 5` selects the top 5 words.
+- `awk '{ print $2, $1 }'` swaps `uniq -c`'s `<count> <word>` format into the required `<word> <count>` format while stripping leading spaces.
+
+## Common Pitfalls
+
+- **Splitting only on spaces**: Punctuation like `summer's` or `To-morrow` stays attached unless you extract `[A-Za-z]+` (or replace the complement `-cs 'A-Za-z'`).
+- **Forgetting to swap columns**: `uniq -c` prints `<count> <word>`, whereas this problem asks for `<word> <count>`.
+- **Forgetting to drop empty lines with `tr -cs`**: If the file starts with punctuation or digits, `tr -cs 'A-Za-z' '\n'` emits a leading blank line; `grep -v '^$'` removes it.

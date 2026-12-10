@@ -1,0 +1,27 @@
+## Approach
+
+Count identical song lines with `sort | uniq -c`, sort the counts numerically descending with an alphabetical tie-break on the title, keep the top 3 lines with `head -n 3`, and strip the leading spaces added by `uniq -c`.
+
+## Verified Solution
+
+```bash
+sort plays.log | uniq -c | sort -k1,1nr -k2 | head -n 3 | sed 's/^ *//'
+```
+
+An `awk` + `sort` alternative avoids leading-space cleanup completely:
+
+```bash
+awk '{ c[$0]++ } END { for (s in c) print c[s], s }' plays.log | sort -k1,1nr -k2 | head -n 3
+```
+
+## Step-by-Step Breakdown
+
+- `sort plays.log | uniq -c` groups identical lines and prefixes each with its play count (e.g., `      3 Reptilia`).
+- `sort -k1,1nr -k2` sorts field 1 numerically in reverse (`nr`, highest count first), and breaks ties using field 2 through end of line (`-k2`) in ascending byte order.
+- `head -n 3` takes the top 3 songs.
+- `sed 's/^ *//'` removes the leading indentation produced by `uniq -c`.
+
+## Common Pitfalls
+
+- **Using `sort -nr` without key specs**: Global `-r` reverses the alphabetical tie-breaker too (putting `Someday` before `Last Nite` on a tie). Using `-k1,1nr -k2` reverses _only_ the count.
+- **Forgetting to trim leading whitespace from `uniq -c`**: BusyBox `uniq -c` pads counts with spaces on the left; leaving them breaks the exact `<count> <title>` format.

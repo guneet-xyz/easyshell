@@ -1,0 +1,32 @@
+## Approach
+
+Format each request line as `<ms> <method> <path>` using `awk` (stripping the leading quote from field `$6`), sort numerically descending on field 1 with **stable sort** (`-s`) so ties keep their original log order, and take the first 5 lines with `head -n 5`.
+
+## Verified Solution
+
+```bash
+awk '{ print $NF, substr($6, 2), $7 }' access.log | sort -s -k1,1nr | head -n 5
+```
+
+If you want to make tie ordering completely explicit without relying on `-s`, carry `NR` (original line number) as a secondary sort key:
+
+```bash
+awk '{ print NR, $NF, substr($6, 2), $7 }' access.log \
+  | sort -k2,2nr -k1,1n \
+  | head -n 5 \
+  | cut -d' ' -f2-
+```
+
+## Step-by-Step Breakdown
+
+- `$NF` is the last field (response time in milliseconds).
+- `substr($6, 2)` removes the opening double quote from `"GET` to produce `GET`.
+- `$7` is the full request path, including any query string.
+- `sort -s -k1,1nr` sorts strictly by field 1 numerically descending (`10500` before `9950`), and `-s` (stable) disables the last-resort full-line comparison so tied latencies remain in original log order.
+- `head -n 5` prints up to 5 slowest requests (or all requests if fewer than 5 exist).
+
+## Common Pitfalls
+
+- **Forgetting `-s` on `sort -k1,1nr`**: Without `-s`, `sort` breaks ties lexicographically on the rest of the line instead of preserving original log order.
+- **Using lexicographical `sort -r` instead of numeric `-n`**: Places `9950` above `10500` because `"9" > "1"`.
+- **Keeping the quote on `$6`**: Printing `"GET` instead of `GET` fails exact format matching.

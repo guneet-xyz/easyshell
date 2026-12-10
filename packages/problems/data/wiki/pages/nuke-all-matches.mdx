@@ -1,0 +1,20 @@
+## Approach
+
+Use `find` to recursively locate every file matching `*.log` across all subdirectories and remove them without disturbing any other files or folders.
+
+## Verified Solution
+
+```bash
+find . -type f -name '*.log' -exec rm {} +
+```
+
+## Step-by-Step Breakdown
+
+- `find . -type f -name '*.log'` finds every regular file ending in `.log` at any depth.
+- `-exec rm {} +` batches the matched file paths into `rm` invocations safely, even if paths contain spaces.
+- In Alpine BusyBox `find`, `find . -type f -name '*.log' -delete` is another concise equivalent.
+
+## Common Pitfalls
+
+- **Using `rm **/_.log`**: BusyBox `sh`does not enable recursive`**`globbing;`rm **/_.log`only matches one directory level deep and fails when`.log` files live in the current directory or deeper subdirectories.
+- **Forgetting quotes around `'*.log'`**: Always quote the pattern so `find` receives `*.log` rather than an expanded list of files from the current folder.

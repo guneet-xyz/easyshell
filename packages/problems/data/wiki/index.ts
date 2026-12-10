@@ -4,6 +4,76 @@ export const wiki_pages: Array<{
   type: "editorial"
 }> = [
   {
+    slug: "say-hello",
+    title: "Say Hello to the Shell",
+    type: "editorial",
+  },
+  {
+    slug: "cat-out-loud",
+    title: "Read a File",
+    type: "editorial",
+  },
+  {
+    slug: "find-that-file",
+    title: "Find That File",
+    type: "editorial",
+  },
+  {
+    slug: "move-that-file",
+    title: "Move That File",
+    type: "editorial",
+  },
+  {
+    slug: "move-and-rename",
+    title: "Move And Rename",
+    type: "editorial",
+  },
+  {
+    slug: "bulk-move",
+    title: "Bulk Move",
+    type: "editorial",
+  },
+  {
+    slug: "rm-that-file",
+    title: "Remove That File",
+    type: "editorial",
+  },
+  {
+    slug: "wipe-that-folder",
+    title: "Wipe That Folder",
+    type: "editorial",
+  },
+  {
+    slug: "nuke-all-matches",
+    title: "Nuke All Matches",
+    type: "editorial",
+  },
+  {
+    slug: "get-it-curl",
+    title: "Get it Curl",
+    type: "editorial",
+  },
+  {
+    slug: "post-it",
+    title: "Make a Post Request",
+    type: "editorial",
+  },
+  {
+    slug: "post-with-token",
+    title: "Make a POST Request using an Auth Token",
+    type: "editorial",
+  },
+  {
+    slug: "grep-mail",
+    title: "Extract All the E-mails",
+    type: "editorial",
+  },
+  {
+    slug: "mdx-no-more",
+    title: "Bye Bye MDX, Hello MD!",
+    type: "editorial",
+  },
+  {
     slug: "grep-version",
     title: "Grep Version",
     type: "editorial",
@@ -11,6 +81,371 @@ export const wiki_pages: Array<{
   {
     slug: "grep-version-2",
     title: "Grep Version 2",
+    type: "editorial",
+  },
+  {
+    slug: "combine-json",
+    title: "Combine multiple JSON files",
+    type: "editorial",
+  },
+  {
+    slug: "filter-logs",
+    title: "Filter JSON Logs",
+    type: "editorial",
+  },
+  {
+    slug: "count-files",
+    title: "Count Files",
+    type: "editorial",
+  },
+  {
+    slug: "count-lines",
+    title: "Count Lines",
+    type: "editorial",
+  },
+  {
+    slug: "count-words",
+    title: "Count Words",
+    type: "editorial",
+  },
+  {
+    slug: "csv-to-json",
+    title: "CSV to JSON",
+    type: "editorial",
+  },
+  {
+    slug: "show-hidden-files",
+    title: "Show Hidden Files",
+    type: "editorial",
+  },
+  {
+    slug: "csv-to-json-2",
+    title: "CSV to JSON 2",
+    type: "editorial",
+  },
+  {
+    slug: "flaky-or-not",
+    title: "Flaky or Not",
+    type: "editorial",
+  },
+  {
+    slug: "dear-diary",
+    title: "Dear Diary",
+    type: "editorial",
+  },
+  {
+    slug: "dont-overwrite-grandma",
+    title: "Don't Overwrite Grandma",
+    type: "editorial",
+  },
+  {
+    slug: "shhh-errors",
+    title: "Shhh, Errors",
+    type: "editorial",
+  },
+  {
+    slug: "two-buckets",
+    title: "Two Buckets",
+    type: "editorial",
+  },
+  {
+    slug: "coffee-or-takeout",
+    title: "Coffee or Takeout",
+    type: "editorial",
+  },
+  {
+    slug: "mission-briefing",
+    title: "Mission Briefing",
+    type: "editorial",
+  },
+  {
+    slug: "spaces-are-evil",
+    title: "Spaces Are Evil",
+    type: "editorial",
+  },
+  {
+    slug: "literally-dollars",
+    title: "Literally Dollars",
+    type: "editorial",
+  },
+  {
+    slug: "exit-stage-left",
+    title: "Exit Stage Left",
+    type: "editorial",
+  },
+  {
+    slug: "traffic-light",
+    title: "Traffic Light",
+    type: "editorial",
+  },
+  {
+    slug: "thirty-days-of-files",
+    title: "Thirty Days of Files",
+    type: "editorial",
+  },
+  {
+    slug: "shout-it-out",
+    title: "Shout It Out",
+    type: "editorial",
+  },
+  {
+    slug: "line-forty-two",
+    title: "Line Forty-Two",
+    type: "editorial",
+  },
+  {
+    slug: "crew-manifest",
+    title: "Crew Manifest",
+    type: "editorial",
+  },
+  {
+    slug: "backwards-day",
+    title: "Backwards Day",
+    type: "editorial",
+  },
+  {
+    slug: "one-of-each",
+    title: "One of Each",
+    type: "editorial",
+  },
+  {
+    slug: "top-of-the-pops",
+    title: "Top of the Pops",
+    type: "editorial",
+  },
+  {
+    slug: "word-up",
+    title: "Word Up",
+    type: "editorial",
+  },
+  {
+    slug: "redact-the-ex",
+    title: "Redact the Ex",
+    type: "editorial",
+  },
+  {
+    slug: "between-the-lines",
+    title: "Between the Lines",
+    type: "editorial",
+  },
+  {
+    slug: "does-it-spark-joy",
+    title: "Does It Spark Joy?",
+    type: "editorial",
+  },
+  {
+    slug: "penny-pincher",
+    title: "Penny Pincher",
+    type: "editorial",
+  },
+  {
+    slug: "backup-before-you-wreck",
+    title: "Backup Before You Wreck",
+    type: "editorial",
+  },
+  {
+    slug: "sort-by-extension",
+    title: "Sort by Extension",
+    type: "editorial",
+  },
+  {
+    slug: "flatten-the-folders",
+    title: "Flatten the Folders",
+    type: "editorial",
+  },
+  {
+    slug: "who-knocked",
+    title: "Who Knocked?",
+    type: "editorial",
+  },
+  {
+    slug: "status-report",
+    title: "Status Report",
+    type: "editorial",
+  },
+  {
+    slug: "rush-hour",
+    title: "Rush Hour",
+    type: "editorial",
+  },
+  {
+    slug: "five-hundred-reasons",
+    title: "Five Hundred Reasons",
+    type: "editorial",
+  },
+  {
+    slug: "snail-mail",
+    title: "Snail Mail",
+    type: "editorial",
+  },
+  {
+    slug: "crime-scene",
+    title: "Crime Scene",
+    type: "editorial",
+  },
+  {
+    slug: "rotated-and-zipped",
+    title: "Rotated and Zipped",
+    type: "editorial",
+  },
+  {
+    slug: "bot-hunter",
+    title: "Bot Hunter",
+    type: "editorial",
+  },
+  {
+    slug: "unwrap-the-present",
+    title: "Unwrap the Present",
+    type: "editorial",
+  },
+  {
+    slug: "zip-peek",
+    title: "Zip Peek",
+    type: "editorial",
+  },
+  {
+    slug: "matryoshka",
+    title: "Matryoshka",
+    type: "editorial",
+  },
+  {
+    slug: "the-heavyweight",
+    title: "The Heavyweight",
+    type: "editorial",
+  },
+  {
+    slug: "ghost-files",
+    title: "Ghost Files",
+    type: "editorial",
+  },
+  {
+    slug: "double-trouble",
+    title: "Double Trouble",
+    type: "editorial",
+  },
+  {
+    slug: "disk-hog",
+    title: "Disk Hog",
+    type: "editorial",
+  },
+  {
+    slug: "group-chat",
+    title: "Group Chat",
+    type: "editorial",
+  },
+  {
+    slug: "json-to-csv",
+    title: "JSON to CSV",
+    type: "editorial",
+  },
+  {
+    slug: "buried-treasure",
+    title: "Buried Treasure",
+    type: "editorial",
+  },
+  {
+    slug: "env-to-json",
+    title: "Env to JSON",
+    type: "editorial",
+  },
+  {
+    slug: "ini-detective",
+    title: "INI Detective",
+    type: "editorial",
+  },
+  {
+    slug: "join-the-party",
+    title: "Join the Party",
+    type: "editorial",
+  },
+  {
+    slug: "pivot-the-grades",
+    title: "Pivot the Grades",
+    type: "editorial",
+  },
+  {
+    slug: "comma-chaos",
+    title: "Comma Chaos",
+    type: "editorial",
+  },
+  {
+    slug: "pulse-check",
+    title: "Pulse Check",
+    type: "editorial",
+  },
+  {
+    slug: "header-whisperer",
+    title: "Header Whisperer",
+    type: "editorial",
+  },
+  {
+    slug: "search-party",
+    title: "Search Party",
+    type: "editorial",
+  },
+  {
+    slug: "grandpas-vault",
+    title: "Grandpa's Vault",
+    type: "editorial",
+  },
+  {
+    slug: "cookie-monster",
+    title: "Cookie Monster",
+    type: "editorial",
+  },
+  {
+    slug: "fix-the-typo",
+    title: "Fix the Typo",
+    type: "editorial",
+  },
+  {
+    slug: "delete-the-evidence",
+    title: "Delete the Evidence",
+    type: "editorial",
+  },
+  {
+    slug: "page-turner",
+    title: "Page Turner",
+    type: "editorial",
+  },
+  {
+    slug: "try-try-again",
+    title: "Try, Try Again",
+    type: "editorial",
+  },
+  {
+    slug: "base64-postcard",
+    title: "Base64 Postcard",
+    type: "editorial",
+  },
+  {
+    slug: "rot13-roulette",
+    title: "ROT13 Roulette",
+    type: "editorial",
+  },
+  {
+    slug: "hex-marks-the-spot",
+    title: "Hex Marks the Spot",
+    type: "editorial",
+  },
+  {
+    slug: "strings-attached",
+    title: "Strings Attached",
+    type: "editorial",
+  },
+  {
+    slug: "trust-but-verify",
+    title: "Trust but Verify",
+    type: "editorial",
+  },
+  {
+    slug: "caesar-salad",
+    title: "Caesar Salad",
+    type: "editorial",
+  },
+  {
+    slug: "layer-cake",
+    title: "Layer Cake",
     type: "editorial",
   },
 ]

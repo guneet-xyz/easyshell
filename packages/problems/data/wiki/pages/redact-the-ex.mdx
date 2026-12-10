@@ -1,0 +1,21 @@
+## Approach
+
+Use `sed -i` with a global substitution (`g` flag) to replace every occurrence of `Kevin` with `[REDACTED]` in place inside `speech.txt`, leaving no extra files behind.
+
+## Verified Solution
+
+```bash
+sed -i 's/Kevin/[REDACTED]/g' speech.txt
+```
+
+## Step-by-Step Breakdown
+
+- `-i` edits `speech.txt` in place without creating leftover temporary files.
+- `s/Kevin/[REDACTED]/g` substitutes every exact `Kevin` substring on every line—including multiple occurrences on one line and substrings like `Kevin's` or `#TeamKevin`.
+
+## Common Pitfalls
+
+- **Omitting the `g` flag**: `s/Kevin/[REDACTED]/` only replaces the _first_ `Kevin` on each line.
+- **Omitting `-i`**: Prints the redacted speech to stdout without modifying `speech.txt`.
+- **Adding word boundaries (`\bKevin\b`)**: Fails to redact `#TeamKevin` (where `m` is a word character directly before `Kevin`).
+- **Leaving a temp file behind**: Writing to `redacted.txt` without replacing `speech.txt` leaves extra files in the directory.

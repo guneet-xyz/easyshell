@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { matchesProblemTagFilter } from "@/lib/browse-filters"
 import type { getPublicProblemInfo } from "@/lib/server/problems"
 import { cn } from "@/lib/utils"
 
@@ -79,7 +80,7 @@ export function ProblemList({
                   .replaceAll(" ", ""),
               )) &&
           filter.difficulty[problem.difficulty] &&
-          problem.tags.some((tag) => filter.tags.has(tag)),
+          matchesProblemTagFilter(problem.tags, filter.tags, tags.length),
       )
       .sort((a, b) => {
         if (sortOptions.difficulty === "asc" && a.difficulty !== b.difficulty) {
@@ -98,7 +99,7 @@ export function ProblemList({
         }
         return sortOptions.id === "asc" ? a.id - b.id : b.id - a.id
       })
-  }, [filter, problems, sortOptions])
+  }, [filter, problems, sortOptions, tags.length])
 
   const filtersComponent = (
     <div className="flex w-60 flex-col gap-4">

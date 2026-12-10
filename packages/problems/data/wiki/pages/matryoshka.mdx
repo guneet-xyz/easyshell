@@ -1,0 +1,34 @@
+## Approach
+
+Use a `while` loop that inspects the current file's extension from the end of its name using `case`, unpacks one layer at a time (quietly!), deletes the outer archive so only the next layer remains, and stops once `secret.txt` exists—then prints `secret.txt`.
+
+## Verified Solution
+
+```bash
+while [ ! -f secret.txt ]; do
+  f=$(ls)
+  case "$f" in
+    *.tar.gz)  tar -xzf "$f" && rm "$f" ;;
+    *.tar.bz2) tar -xjf "$f" && rm "$f" ;;
+    *.tar.xz)  tar -xJf "$f" && rm "$f" ;;
+    *.tar)     tar -xf "$f" && rm "$f" ;;
+    *.zip)     unzip -q "$f" && rm "$f" ;;
+    *.gz)      gunzip "$f" ;;
+    *.bz2)     bunzip2 "$f" ;;
+    *.xz)      unxz "$f" ;;
+  esac
+done
+cat secret.txt
+```
+
+## Step-by-Step Breakdown
+
+- `while [ ! -f secret.txt ]` handles any number of layers dynamically (no hardcoded iteration count or filenames).
+- Ordering `*.tar.gz`, `*.tar.bz2`, and `*.tar.xz` _before_ `*.gz`, `*.bz2`, and `*.xz` unpacks compressed tarballs in a single step (though decompressing first and untarring on the next iteration also works!).
+- `unzip -q` silences `Archive: ... inflating: ...` status lines so stdout stays completely clean until `cat secret.txt`.
+- `gunzip`, `bunzip2`, and `unxz` automatically remove the compressed file after writing the decompressed file, while `tar` and `unzip` need an explicit `&& rm "$f"`.
+
+## Common Pitfalls
+
+- **Forgetting `-q` on `unzip`**: `unzip` prints archive progress to stdout, corrupting the final output.
+- **Hardcoding a fixed number of layers or filenames**: Each testcase wraps `secret.txt` in a different sequence and depth of archives.

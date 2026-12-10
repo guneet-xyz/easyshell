@@ -1,0 +1,20 @@
+## Approach
+
+Use `find` with `-name target.txt` to recursively locate every file named `target.txt`, and pipe through `sort` to guarantee alphabetical output order. Starting from `*` instead of `.` prints relative paths without a leading `./` prefix.
+
+## Verified Solution
+
+```bash
+find * -name target.txt | sort
+```
+
+## Step-by-Step Breakdown
+
+- `*` expands to every non-hidden top-level entry in the current directory, so `find` outputs paths like `dir/sub/target.txt` rather than `./dir/sub/target.txt`.
+- `-name target.txt` matches entries whose basename is exactly `target.txt` at any depth.
+- `| sort` orders the matching paths alphabetically, since `find` traverses directories in filesystem order.
+
+## Common Pitfalls
+
+- **Leading `./` prefix**: Running `find . -name target.txt` or `find -name target.txt` prepends `./` to every path, which does not match expected paths like `sub/target.txt`.
+- **Unsorted output**: Relying on `find`'s traversal order can fail when multiple matches exist across directories; always pipe to `sort`.

@@ -1,0 +1,28 @@
+## Approach
+
+Track the current INI section header in `awk` (updating whenever a line starts with `[`), and when inside `[database]` match a key whose trimmed left-hand side is exactly `port`, printing its trimmed value.
+
+## Verified Solution
+
+```bash
+awk -F= '
+  /^\[/ { section = $0; next }
+  section == "[database]" && $1 ~ /^[ \t]*port[ \t]*$/ {
+    gsub(/^[ \t]+|[ \t]+$/, "", $2)
+    print $2
+  }
+' config.ini
+```
+
+## Step-by-Step Breakdown
+
+- `-F=` splits key/value lines on `=`.
+- `/^\[/ { section = $0; next }` records the exact section header (e.g., `[database]`, `[database_replica]`, `[server]`) so sections never bleed into each other.
+- `section == "[database]"` ensures only the exact `[database]` section matches (ignoring `[database_replica]`, `[database-old]`, and lines before the first section).
+- `$1 ~ /^[ \t]*port[ \t]*$/` matches only an uncommented key named exactly `port` (ignoring `;port = ...`, `port_admin`, and `replica_port`).
+- `gsub(/^[ \t]+|[ \t]+$/, "", $2)` trims spaces around the value before printing.
+
+## Common Pitfalls
+
+- **Grepping `port` globally or with `grep -A5 '[database'`**: Matches `port` from other sections, `[database_replica]`, commented `;port = 1234`, or keys like `port_admin`.
+- **Forgetting exact section matching**: `/^\[database/` without the closing `\]$` matches `[database_replica]` too.

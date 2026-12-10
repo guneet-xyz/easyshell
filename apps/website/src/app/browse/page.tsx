@@ -1,6 +1,11 @@
 import { auth } from "@/lib/server/auth"
 import { getUserBookmarks } from "@/lib/server/bookmarks"
 import {
+  getDailyChallengeForDate,
+  getUserStreak,
+} from "@/lib/server/daily-activity"
+import { getUtcDateString } from "@/lib/server/daily-challenge"
+import {
   getAllTags,
   getProblems,
   getPublicProblemInfo,
@@ -9,6 +14,7 @@ import { getUserSubmissionStats } from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
 
 import { RecentActivity } from "./_components/activity"
+import { DailyChallengeCard } from "./_components/daily-challenge-card"
 import { ProblemList } from "./_components/problems"
 import { SeriesCarousel } from "./_components/series"
 
@@ -37,6 +43,12 @@ export default async function Page() {
   const tags = await getAllTags()
   const allSeries = await getAllSeries()
 
+  const today = getUtcDateString()
+  const [daily, streak] = await Promise.all([
+    getDailyChallengeForDate(today),
+    user ? getUserStreak(user.id, today) : Promise.resolve(null),
+  ])
+
   const user_bookmarks = user ? await getUserBookmarks(user.id) : []
   const user_attempted = submission_stats
     ? Object.keys(submission_stats.problems).filter(
@@ -44,8 +56,17 @@ export default async function Page() {
       )
     : []
 
+  const dailySolved =
+    submission_stats?.problems[daily.problem.slug] === "solved"
+
   return (
     <div className="flex flex-col">
+      <DailyChallengeCard
+        date={daily.date}
+        problem={daily.problem}
+        solved={dailySolved}
+        streak={streak}
+      />
       <div className="flex flex-col-reverse gap-4 md:flex-row">
         <div className="flex grow flex-col overflow-hidden">
           <div className="font-clash-display text-2xl font-semibold">

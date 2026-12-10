@@ -1,0 +1,22 @@
+## Approach
+
+Recursively locate every regular file under `storage/` (including hidden files and paths with spaces), inspect each file's byte size with `stat -c '%s %n'`, sort numerically, take the last line, and strip the leading size field.
+
+## Verified Solution
+
+```bash
+find storage -type f -exec stat -c '%s %n' {} + | sort -n | tail -n 1 | cut -d' ' -f2-
+```
+
+## Step-by-Step Breakdown
+
+- `find storage -type f` traverses every subdirectory (including hidden folders) and matches only regular files, ignoring directories.
+- `-exec stat -c '%s %n' {} +` prints `<bytes> <path>` for every file safely, even when filenames contain spaces.
+- `sort -n | tail -n 1` selects the file with the largest exact byte count.
+- `cut -d' ' -f2-` removes the byte size and first space while keeping the rest of the path intact (including any spaces inside the path).
+
+## Common Pitfalls
+
+- **Using `du -a storage`**: `du` reports disk block allocation (not exact byte size) and includes directory totals, which will always outrank individual files.
+- **Using `ls -S storage`**: Only inspects top-level entries, skips hidden files, and includes directories.
+- **Piping `find` into plain `xargs`**: `xargs` splits paths on spaces unless null-delimited (`-print0 | xargs -0`). Using `-exec ... {} +` avoids the problem entirely.

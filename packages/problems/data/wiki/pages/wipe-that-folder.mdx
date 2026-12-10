@@ -1,0 +1,19 @@
+## Approach
+
+Plain `rm` refuses to remove directories, and `rmdir` only deletes empty directories. Pass `-r` (recursive) to `rm` to remove `logs/` and everything inside it.
+
+## Verified Solution
+
+```bash
+rm -r logs
+```
+
+## Step-by-Step Breakdown
+
+- `-r` instructs `rm` to recursively delete all files and subdirectories inside `logs/` before removing `logs/` itself.
+- Adding `-f` (`rm -rf logs`) is also common in scripts to suppress prompts or missing-file errors.
+
+## Common Pitfalls
+
+- **Using `rm logs` or `rmdir logs`**: Both fail on a non-empty directory.
+- **Trailing wildcard `rm -r logs/*`**: Deleting only `logs/*` empties the folder (and misses hidden files) while leaving the `logs/` directory itself behind.

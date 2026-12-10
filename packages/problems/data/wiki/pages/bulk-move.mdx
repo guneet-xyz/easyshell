@@ -1,0 +1,26 @@
+## Approach
+
+Create the `logs/` directory if needed, then use `find` to locate every file ending in `.log` anywhere in the directory tree and move them into `logs/` with `-exec`.
+
+## Verified Solution
+
+```bash
+mkdir -p logs && find . -type f -name '*.log' -exec mv {} logs/ \;
+```
+
+## Step-by-Step Breakdown
+
+- `mkdir -p logs` ensures the `logs/` folder exists without failing if it is already present.
+- `find . -type f -name '*.log'` searches recursively for regular files whose names end in `.log`.
+- `-exec mv {} logs/ \;` invokes `mv` for each matched file, moving it into `logs/` while preserving its basename.
+- Note that if a `.log` file is already inside `logs/`, adding `! -path './logs/*'` avoids a harmless "are the same file" warning:
+
+```bash
+mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' -exec mv {} logs/ \;
+```
+
+## Common Pitfalls
+
+- **Unquoted glob `*.log`**: Writing `-name *.log` without quotes lets the shell expand `*.log` in the current directory before `find` sees it. Always quote `'*.log'`.
+- **Relying on `**/\*.log`**: Alpine's default shell is BusyBox `sh`, which does not support Bash's `globstar` (`\*\*`) recursion. Use `find` instead.
+- **Using `mv $(find ...)`**: Command substitution splits filenames containing spaces; `-exec` handles any filename safely.

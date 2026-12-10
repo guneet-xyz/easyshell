@@ -1,0 +1,27 @@
+## Approach
+
+Skip the CSV header row with `tail -n +2`, extract the second column (email) with `cut -d, -f2` (or `awk -F,`), convert each raw line into a JSON string with `jq -R .`, and slurp all strings into a single JSON array with `jq -s`.
+
+## Verified Solution
+
+```bash
+tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s .
+```
+
+You can also do the `jq` step in a single invocation:
+
+```bash
+tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s
+```
+
+## Step-by-Step Breakdown
+
+- `tail -n +2 clients.csv` prints starting from line 2, skipping the `id,email,name` header.
+- `cut -d, -f2` splits each line on `,` and keeps only field 2 (the email address).
+- `jq -R .` reads each line as a raw string and outputs it as a properly escaped JSON string.
+- `jq -s` (slurp) wraps the stream of JSON strings into a formatted JSON array.
+
+## Common Pitfalls
+
+- **Forgetting to skip the header**: Without `tail -n +2`, `"email"` appears as the first element of the JSON array.
+- **Omitting `-R` in `jq`**: Plain `jq` expects valid JSON input and fails on raw email strings like `alice@example.com`.

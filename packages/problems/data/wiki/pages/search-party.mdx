@@ -1,0 +1,20 @@
+## Approach
+
+Use `curl -sG --data-urlencode` so `curl` sends a `GET` request with the `q` parameter properly percent-encoded (handling spaces, `&`, `#`, `+`, `%`, `=`, and UTF-8 emoji), then extract `.count` with `jq`.
+
+## Verified Solution
+
+```bash
+curl -sG --data-urlencode "q=$(cat query.txt)" http://localhost:4000/search | jq .count
+```
+
+## Step-by-Step Breakdown
+
+- `-G` (`--get`) instructs `curl` to append `--data-urlencode` data to the URL as a query string (`?q=...`) and use `GET` instead of `POST`.
+- `--data-urlencode "q=$(cat query.txt)"` reads the query (command substitution strips the trailing newline) and URL-encodes every reserved character (`&` becomes `%26`, `+` becomes `%2B`, `#` becomes `%23`, spaces become `%20`, etc.).
+- `| jq .count` prints only the numeric `count` field from the JSON response.
+
+## Common Pitfalls
+
+- **Interpolating `?q=$(cat query.txt)` directly into the URL**: Spaces make `curl` reject the URL, and characters like `&` or `#` split or truncate the query string.
+- **Only replacing spaces with `%20`**: Fails as soon as the query contains `&` (`rock & roll`), `+`, `#`, `=`, or `%`.

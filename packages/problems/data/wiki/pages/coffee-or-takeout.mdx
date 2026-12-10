@@ -1,0 +1,21 @@
+## Approach
+
+Use short-circuit boolean operators `&&` and `||` so `./brew-coffee.sh` runs only if `./boil-water.sh` exits with `0`, and the takeout fallback prints whenever either command fails.
+
+## Verified Solution
+
+```bash
+./boil-water.sh && ./brew-coffee.sh || echo 'Ordering takeout 🍜'
+```
+
+## Step-by-Step Breakdown
+
+- `./boil-water.sh && ./brew-coffee.sh`: If boiling fails (non-zero exit), `&&` skips `./brew-coffee.sh` and preserves the non-zero status. If boiling succeeds (`0`), `./brew-coffee.sh` runs.
+- `|| echo 'Ordering takeout 🍜'`: Runs only if the preceding `&&` chain ended with a non-zero exit status (either boiling failed or brewing failed).
+- Neither script's output is redirected, so all progress messages pass through untouched.
+
+## Common Pitfalls
+
+- **Using `;` instead of `&&`**: Writing `./boil-water.sh; ./brew-coffee.sh` always brews coffee even when the kettle failed.
+- **Using `;` before `echo`**: Always prints `Ordering takeout 🍜` even when both scripts succeeded.
+- **Wrong operator order (`||` before `&&`)**: In `./boil-water.sh || echo ... && ./brew-coffee.sh`, when boiling fails, `echo` succeeds (exit `0`), which then triggers `&& ./brew-coffee.sh` on cold water!

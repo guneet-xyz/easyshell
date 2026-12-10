@@ -1,0 +1,25 @@
+## Approach
+
+Track an `inside` boolean flag in `awk` (toggled on when a line is _exactly_ `-----BEGIN SECRET-----` and off when a line is _exactly_ `-----END SECRET-----`), printing lines only while `inside` is true and skipping the marker lines themselves.
+
+## Verified Solution
+
+```bash
+awk '
+  $0 == "-----BEGIN SECRET-----" { inside = 1; next }
+  $0 == "-----END SECRET-----"   { inside = 0; next }
+  inside { print }
+' vault.txt
+```
+
+## Step-by-Step Breakdown
+
+- `$0 == "-----BEGIN SECRET-----"` performs an exact whole-line match, sets `inside = 1`, and skips printing the marker via `next`.
+- `$0 == "-----END SECRET-----"` turns `inside` back to `0` and skips printing the end marker.
+- `inside { print }` prints every line inside any secret block—including blank lines and lines containing dashes—in original file order.
+
+## Common Pitfalls
+
+- **Using substring regexes like `/BEGIN SECRET/`**: Matches ordinary prose or disclaimer lines that merely mention `BEGIN SECRET`, corrupting the state toggle.
+- **Forgetting to strip marker lines**: `sed -n '/^-----BEGIN SECRET-----$/,/^-----END SECRET-----$/p'` includes both marker lines unless you explicitly delete them afterwards.
+- **Filtering out blank lines or `-----`**: Blank lines inside a secret block must be preserved verbatim.

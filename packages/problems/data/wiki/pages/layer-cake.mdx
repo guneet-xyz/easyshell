@@ -1,0 +1,35 @@
+## Approach
+
+Since `recipe.txt` lists layers in the order they were _applied_ (first line first, last line outermost), reverse `recipe.txt` with `tac` so you peel layers from the top down. Copy `message.txt` to a temporary file and apply the inverse of each layer (`base64 -d`, `rev`, ROT13 `tr`, `xxd -r -p`) in a `case` loop, then `cat` the final decoded result.
+
+## Verified Solution
+
+```bash
+cp message.txt /tmp/cake
+tac recipe.txt | while IFS= read -r step; do
+  case "$step" in
+    base64) base64 -d /tmp/cake > /tmp/layer ;;
+    rev)    rev /tmp/cake > /tmp/layer ;;
+    rot13)  tr 'A-Za-z' 'N-ZA-Mn-za-m' < /tmp/cake > /tmp/layer ;;
+    hex)    xxd -r -p /tmp/cake > /tmp/layer ;;
+  esac
+  mv /tmp/layer /tmp/cake
+done
+cat /tmp/cake
+```
+
+## Step-by-Step Breakdown
+
+- `cp message.txt /tmp/cake` works on a scratch copy in `/tmp` so the original files stay untouched and each step can safely write to `/tmp/layer` before replacing `/tmp/cake` (avoiding reading and redirecting to the same file simultaneously).
+- `tac recipe.txt` reverses the recipe so the last-applied layer is undone first and the first-applied layer is undone last.
+- Each `case` branch runs the exact inverse:
+  - `base64` -> `base64 -d`
+  - `rev` -> `rev` (self-inverse)
+  - `rot13` -> `tr 'A-Za-z' 'N-ZA-Mn-za-m'` (self-inverse)
+  - `hex` -> `xxd -r -p`
+- `cat /tmp/cake` prints the recovered plaintext message verbatim (preserving exact trailing newlines, unlike command substitution `$(...)` which strips trailing newlines).
+
+## Common Pitfalls
+
+- **Reading `recipe.txt` top-to-bottom instead of bottom-to-top**: Applying decoders in forward order fails immediately on the wrong outer encoding.
+- **Redirecting output into the same file being read (`base64 -d /tmp/cake > /tmp/cake`)**: The shell truncates `/tmp/cake` to 0 bytes before `base64` opens it! Always write to a separate temp file and `mv`.

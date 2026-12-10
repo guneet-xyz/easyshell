@@ -1,0 +1,25 @@
+## Approach
+
+Iterate only over regular files in the current directory whose names contain a space, quote every variable expansion, and replace every space with `_` using `tr ' ' '_'`.
+
+## Verified Solution
+
+```bash
+for f in *\ *; do
+  [ -f "$f" ] && mv -- "$f" "$(printf '%s' "$f" | tr ' ' '_')"
+done
+```
+
+## Step-by-Step Breakdown
+
+- `*\ *` is a shell glob matching entries directly in the current directory that contain at least one space (and skipping subdirectories' contents).
+- `[ -f "$f" ]` verifies the match is a regular file—skipping directories (like `Marketing Assets`) and guarding against the literal pattern `* *` if no files match.
+- `printf '%s' "$f" | tr ' ' '_'` translates every single space character into `_` (preserving consecutive spaces as consecutive underscores, leading/trailing spaces, and special characters like `$`, `'`, `(`, and `)`).
+- `mv -- "$f" "..."` uses `--` so filenames starting with `-` are not mistaken for options, and double quotes protect spaces and special characters from word splitting or globbing.
+
+## Common Pitfalls
+
+- **Looping with `for f in $(ls)`**: Word splitting breaks filenames on spaces, treating `my cat photo.png` as three separate tokens.
+- **Unquoted destination `mv "$f" $(...)`**: Even if `"$f"` is quoted, leaving the command substitution unquoted still splits or globs special characters.
+- **Forgetting `[ -f "$f" ]`**: Renames directories whose names contain spaces (and fails if a folder matches `* *`).
+- **Using `find . -type f` without `-maxdepth 1`**: Recurses into subdirectories, violating the instruction to touch only files directly in the current directory.

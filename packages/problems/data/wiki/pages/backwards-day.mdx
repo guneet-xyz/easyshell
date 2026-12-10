@@ -1,0 +1,18 @@
+## Approach
+
+Undo both reversals by piping `tac` (which reverses the order of lines) into `rev` (which reverses the characters within each line). Both operations commute, so `rev | tac` gives the exact same result.
+
+## Verified Solution
+
+```bash
+tac message.txt | rev
+```
+
+## Step-by-Step Breakdown
+
+- `tac message.txt` prints the file from its last line to its first line (preserving blank lines).
+- `| rev` reverses the characters on every line, turning `,tnegA` into `Agent,` and `.noon ta teeM` into `Meet at noon.`.
+
+## Common Pitfalls
+
+- **Running only `rev` or only `tac`**: Each fixes only one axis of the reversal; you need both in a pipeline.

@@ -1,0 +1,26 @@
+## Approach
+
+Extract the first space-separated field (the client IP address, whether IPv4 or IPv6) from every line of `access.log`, deduplicate with `sort -u`, and count the unique lines with `wc -l`.
+
+## Verified Solution
+
+```bash
+cut -d' ' -f1 access.log | sort -u | wc -l
+```
+
+A single-pass `awk` alternative also works cleanly:
+
+```bash
+awk '!seen[$1]++' access.log | wc -l
+```
+
+## Step-by-Step Breakdown
+
+- `cut -d' ' -f1 access.log` extracts the client IP address (field 1) from each log entry.
+- `sort -u` sorts and collapses duplicate IP addresses anywhere in the file.
+- `wc -l` prints the total count of unique IPs without a filename.
+
+## Common Pitfalls
+
+- **Running `uniq` without `sort`**: Non-adjacent requests from the same IP are counted multiple times unless sorted first.
+- **Counting lines directly (`wc -l < access.log`)**: Counts total requests instead of unique visitors.

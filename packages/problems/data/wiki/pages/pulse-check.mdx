@@ -1,0 +1,20 @@
+## Approach
+
+Use `curl`'s `-w '%{http_code}'` format string while discarding the response body (`-o /dev/null`) and silencing progress output (`-s`) to print strictly the 3-digit HTTP status code.
+
+## Verified Solution
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4000/health
+```
+
+## Step-by-Step Breakdown
+
+- `-s` suppresses progress meters and error bars.
+- `-o /dev/null` discards the HTML response body so decoy numbers inside the page are never printed.
+- `-w '%{http_code}\n'` prints only the actual HTTP status code returned by the server (e.g., `200` or `503`).
+
+## Common Pitfalls
+
+- **Parsing the response body**: The HTML body can contain decoy 3-digit numbers; always read the status code from the HTTP response line itself.
+- **Forgetting `-o /dev/null`**: Prints the entire HTML page right before the status code.

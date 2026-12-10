@@ -24,7 +24,11 @@ export async function getWikiPages(): Promise<
     lastEdited: parsedData[slug]!.lastEdited,
   }))
 
-  pages.sort((a, b) => b.lastEdited.getTime() - a.lastEdited.getTime())
+  pages.sort(
+    (a, b) =>
+      b.lastEdited.getTime() - a.lastEdited.getTime() ||
+      a.title.localeCompare(b.title),
+  )
 
   return pages
 }

@@ -1,0 +1,21 @@
+## Approach
+
+Pass the `username:password` line from `creds.txt` directly to `curl -u` (wrapped in double quotes so spaces and special characters stay intact), then extract `.treasure` as raw text with `jq -r`.
+
+## Verified Solution
+
+```bash
+curl -s -u "$(cat creds.txt)" http://localhost:4000/vault | jq -r .treasure
+```
+
+## Step-by-Step Breakdown
+
+- `"$(cat creds.txt)"` reads the single `username:password` line while stripping its trailing newline and keeping spaces inside the password intact.
+- `curl -u <user:pass>` splits strictly on the **first** `:` (so colons inside the password are preserved!) and automatically base64-encodes the `Authorization: Basic ...` header.
+- `| jq -r .treasure` prints the treasure value without surrounding JSON quotes.
+
+## Common Pitfalls
+
+- **Unquoted `-u $(cat creds.txt)`**: If the password contains spaces, the shell splits it into separate arguments and `curl` treats the second word as a URL!
+- **Splitting with `cut -d: -f2`**: Truncates passwords that themselves contain a `:` character.
+- **Encoding with `base64` without stripping the newline**: Including the trailing `\n` from `creds.txt` in the Base64 payload sends the wrong password (use `tr -d '\n' < creds.txt | base64 -w 0` if building the header manually).

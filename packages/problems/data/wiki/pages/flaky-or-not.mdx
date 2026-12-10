@@ -1,0 +1,34 @@
+## Approach
+
+Run `./flaky-command.sh` with both stdout and stderr redirected to `/dev/null`, inspect its exit status (either directly in an `if` statement or via `$?`), and print `Passed` on exit code `0` or `Failed` otherwise.
+
+## Verified Solution
+
+```bash
+if ./flaky-command.sh >/dev/null 2>&1; then
+  echo "Passed"
+else
+  echo "Failed"
+fi
+```
+
+An explicit `$?` version works identically:
+
+```bash
+./flaky-command.sh > /dev/null 2>&1
+if [ $? -eq 0 ]; then
+  echo "Passed"
+else
+  echo "Failed"
+fi
+```
+
+## Step-by-Step Breakdown
+
+- `>/dev/null 2>&1` redirects standard output (fd 1) to `/dev/null` and then redirects standard error (fd 2) to the same destination, silencing all output from the flaky script.
+- `if ./flaky-command.sh ...` tests the script's exit code directly: `0` enters the `then` branch (`Passed`), any non-zero exit enters `else` (`Failed`).
+
+## Common Pitfalls
+
+- **Reversing redirection order (`2>&1 >/dev/null`)**: Redirections are evaluated left to right. Putting `2>&1` first sends stderr to the original stdout (the terminal) instead of `/dev/null`.
+- **Forgetting `2>&1`**: Redirecting only `>/dev/null` lets error messages from stderr leak into the output.

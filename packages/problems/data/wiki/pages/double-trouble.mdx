@@ -1,0 +1,24 @@
+## Approach
+
+Hash every file in `memes/` with `md5sum` (or `sha256sum`), sort by filename in byte order (or sort the hash output—since filenames sort ascending within each identical hash), and delete every file whose hash has already been seen once.
+
+## Verified Solution
+
+```bash
+cd memes && md5sum * | sort | awk 'seen[$1]++ { sub(/^[^ ]+  /, ""); print }' | while IFS= read -r f; do
+  rm -- "$f"
+done
+```
+
+## Step-by-Step Breakdown
+
+- `cd memes && md5sum *` computes the MD5 digest of each file, outputting `<hash>  <filename>` (two spaces between hash and name).
+- `sort` sorts lines by `<hash>` first and then by `<filename>` in standard byte order—so within every duplicate group, the filename that sorts first always appears first!
+- `awk 'seen[$1]++ { sub(/^[^ ]+  /, ""); print }'` skips the first file for each unique hash (`seen[$1]++` is `0`, falsy) and prints the full filename (preserving spaces and parentheses) of every subsequent duplicate.
+- `while IFS= read -r f; do rm -- "$f"; done` safely deletes each duplicate file without word-splitting.
+
+## Common Pitfalls
+
+- **Using `awk '{ print $2 }'` or unquoted `rm $(...)`**: Breaks on filenames containing spaces like `frog (1).jpg`.
+- **Sorting in reverse (`sort -r`)**: Keeps the lexicographically _last_ filename instead of the first.
+- **Guessing duplicates by filename (`*copy*`, `*final*`)**: Two files with similar names can have different contents (even by a trailing newline), and identical files can have completely unrelated names.

@@ -1,0 +1,30 @@
+## Approach
+
+Read `.env` line by line as raw input in `jq -Rn`, ignore empty lines and comment lines starting with `#`, split each remaining line on the **first** `=` only (preserving any `=`, `#`, spaces, or quotes inside the value), and merge all `{key: value}` objects into one JSON object in file order.
+
+## Verified Solution
+
+```bash
+jq -Rn '
+  [inputs
+    | select(test("^[^#].*="))
+    | capture("^(?<k>[^=]+)=(?<v>.*)$")
+    | {(.k): .v}
+  ] | add // {}
+' .env
+```
+
+## Step-by-Step Breakdown
+
+- `-R` reads raw lines (not JSON), and `-n` lets `inputs` stream all lines from `.env` cleanly.
+- `select(test("^[^#].*="))` skips blank lines and comment lines starting with `#`.
+- `capture("^(?<k>[^=]+)=(?<v>.*)$")` splits strictly on the **first** `=`—keeping subsequent `=` characters (like `?sslmode=require`), inline `#`, quotes, spaces, and empty values intact.
+- `{(.k): .v}` keeps every value as a JSON string (including numbers like `"4000"` and booleans like `"false"`) and properly JSON-escapes quotes and backslashes.
+- `add // {}` combines all entries in original file order into a single pretty-printed JSON object.
+
+## Common Pitfalls
+
+- **Splitting with `split("=")` and taking `.[1]`**: Truncates values containing `=` (like `DATABASE_URL=...?sslmode=require`). Use `capture` or `split("=")[1:] | join("=")`.
+- **Stripping quotes or trimming whitespace from values**: Values must remain verbatim (e.g. `NAME="Chirp"` becomes `"\"Chirp\""`).
+- **Building JSON manually with `sed`**: Fails to escape double quotes, backslashes, or special characters inside values.
+- **Using `while IFS== read -r key value`**: `read` trims leading/trailing `IFS` characters and can mishandle trailing empty values or backslashes.

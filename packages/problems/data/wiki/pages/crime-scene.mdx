@@ -1,0 +1,20 @@
+## Approach
+
+Use `grep -B 2 FATAL app.log`, which natively prints each line matching `FATAL` along with the 2 lines before it, merges overlapping/adjacent context groups automatically, and inserts `--` between non-adjacent groups.
+
+## Verified Solution
+
+```bash
+grep -B 2 FATAL app.log
+```
+
+## Step-by-Step Breakdown
+
+- `FATAL` is a case-sensitive pattern matching any line containing uppercase `FATAL` (even inside another word).
+- `-B 2` (before-context 2) prints up to 2 preceding lines before every match, handles matches near the top of the file gracefully, deduplicates overlapping contexts, and places `--` separators strictly between non-adjacent groups.
+
+## Common Pitfalls
+
+- **Using `-A 2` instead of `-B 2`**: `-A` prints lines _after_ the crash rather than before it.
+- **Passing `-i` (case-insensitive)**: Matches lowercase `fatal`, which must be ignored.
+- **Omitting `-B 2`**: Prints only the `FATAL` lines without the preceding context.

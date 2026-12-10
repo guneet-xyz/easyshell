@@ -1,0 +1,20 @@
+## Approach
+
+To print a fixed line of text to standard output in POSIX `sh`, use the built-in `echo` command (or `printf`). Quoting the string ensures spaces and punctuation like `!` are passed cleanly as a single argument.
+
+## Verified Solution
+
+```bash
+echo "Hello, World!"
+```
+
+## Step-by-Step Breakdown
+
+- `echo` writes its arguments separated by spaces followed by a trailing newline to stdout.
+- Wrapping `Hello, World!` in double quotes (`"Hello, World!"`) preserves the exact spacing and prevents the shell from interpreting punctuation.
+- You can also use single quotes (`echo 'Hello, World!'`) or `printf 'Hello, World!\n'`, which avoids any shell expansion inside the text.
+
+## Common Pitfalls
+
+- **Capitalization and punctuation**: Output must match `Hello, World!` character for character—missing the comma, space, or exclamation mark fails the check.
+- **Extra output**: Avoid printing anything else before or after the greeting.

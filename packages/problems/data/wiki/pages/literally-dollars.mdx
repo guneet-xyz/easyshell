@@ -1,0 +1,27 @@
+## Approach
+
+Use a **quoted heredoc** (`<<'EOF'`) with `cat > pay-day.sh`. Quoting the delimiter disables all parameter expansion (`$USER`, `$1`), command substitution (`$(date +%A)`, backticks), and backslash escaping inside the body so every character is written verbatim.
+
+## Verified Solution
+
+```bash
+cat > pay-day.sh <<'EOF'
+#!/bin/sh
+# pay-day.sh: pays whoever runs it. What could possibly go wrong?
+echo "Paying $USER on $(date +%A)..."
+echo "Signed off by: `whoami`"
+printf 'Amount: $1,000,000\nStatus: "definitely pending"\n'
+echo "Grandma's cut: \$5 (she insisted)"
+EOF
+```
+
+## Step-by-Step Breakdown
+
+- `cat > pay-day.sh` overwrites (or creates) `pay-day.sh` cleanly.
+- `<<'EOF'` starts a literal here-document. Because `EOF` is quoted (single quotes, double quotes, or `\EOF`), the shell copies every line byte-for-byte until a line containing only `EOF`.
+- `$USER`, `$(date +%A)`, backticks, `\n`, and `\$5` are never expanded or unescaped.
+
+## Common Pitfalls
+
+- **Unquoted `<<EOF`**: Without quotes around `EOF`, the shell expands `$USER`, executes `$(date +%A)` and backticks, and strips the backslash in `\$5`.
+- **Using `>>` instead of `>`**: Fails if an older `pay-day.sh` already exists because old content remains at the top.

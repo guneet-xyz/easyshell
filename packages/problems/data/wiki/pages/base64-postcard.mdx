@@ -1,0 +1,18 @@
+## Approach
+
+Decode `postcard.txt` directly using `base64 -d`, which ignores embedded line wraps in Base64 input and writes the exact decoded UTF-8 bytes (including newlines and emoji) to standard output.
+
+## Verified Solution
+
+```bash
+base64 -d postcard.txt
+```
+
+## Step-by-Step Breakdown
+
+- `-d` puts `base64` into decode mode.
+- BusyBox `base64 -d` automatically handles both single-line and multi-line wrapped Base64 strings and restores the exact original bytes.
+
+## Common Pitfalls
+
+- **Omitting `-d`**: Running `base64 postcard.txt` _encodes_ the already-encoded postcard a second time instead of decoding it.

@@ -1,0 +1,27 @@
+## Approach
+
+Find every regular file at depth 2 or deeper inside `inbox/` (`-mindepth 2`), strip the leading `inbox/` prefix, replace every `/` in the relative path with `-`, and move the file directly into `inbox/`.
+
+## Verified Solution
+
+```bash
+find inbox -mindepth 2 -type f | while IFS= read -r f; do
+  rel=${f#inbox/}
+  mv -- "$f" "inbox/$(printf '%s' "$rel" | tr '/' '-')"
+done
+```
+
+## Step-by-Step Breakdown
+
+- `find inbox -mindepth 2 -type f` finds every nested regular file inside `inbox/` (including hidden files and files inside hidden directories) while skipping files already directly in `inbox/` (which are at depth 1).
+- `while IFS= read -r f` reads each full path intact, preserving spaces and special characters.
+- `rel=${f#inbox/}` removes the `inbox/` prefix so `inbox/2024/q3/report.txt` becomes `2024/q3/report.txt`.
+- `printf '%s' "$rel" | tr '/' '-'` replaces _every_ slash with a hyphen (`2024-q3-report.txt`).
+- `mv -- "$f" "inbox/..."` moves the file directly into `inbox/` under its flattened name.
+
+## Common Pitfalls
+
+- **Using `sed 's|/|-|'` without `g`**: Replaces only the _first_ slash, breaking paths nested more than one folder deep.
+- **Using `for f in $(find ...)`**: Word splitting breaks paths with spaces like `inbox/Q3 Reports/final (2).pdf`.
+- **Filtering by `-name '*.*'` or `! -name '.*'`**: Drops extensionless files or hidden files.
+- **Plain `mv {} inbox/`**: Loses the parent folder names instead of joining them with `-`.

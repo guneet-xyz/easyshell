@@ -1,0 +1,25 @@
+## Approach
+
+Read the bearer token from `token.txt` using command substitution inside the `Authorization` header of a `curl` `POST` request, then parse `post_id` from the JSON response with `jq`.
+
+## Verified Solution
+
+```bash
+curl -s -X POST http://localhost:4000/new-post \
+  -H "Authorization: Bearer $(cat token.txt)" \
+  -H 'Content-Type: application/json' \
+  -d '{"content": "Easyshell is a great platform"}' \
+  | jq .post_id
+```
+
+## Step-by-Step Breakdown
+
+- `$(cat token.txt)` reads the token and strips its trailing newline automatically.
+- `-H "Authorization: Bearer ..."` uses double quotes so `$(cat token.txt)` expands inside the header value.
+- `-d '{"content": "..."}'` sends the required JSON body.
+- `| jq .post_id` prints only the returned `post_id`.
+
+## Common Pitfalls
+
+- **Single quotes around the header**: Writing `-H 'Authorization: Bearer $(cat token.txt)'` prevents command substitution and sends the literal text `$(cat token.txt)`.
+- **Missing `Bearer ` prefix**: The server expects `Authorization: Bearer <token>`, with a single space after `Bearer`.

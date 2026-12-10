@@ -1,0 +1,26 @@
+## Approach
+
+Stream every plain-text log (`access.log`, `access.log.1`) with `cat` and every gzipped archive (`access.log.*.gz`) with `zcat` into a single pipeline, then count lines whose 9th field (HTTP status code) equals `404`.
+
+## Verified Solution
+
+```bash
+for f in access.log*; do
+  case "$f" in
+    *.gz) zcat "$f" ;;
+    *)    cat "$f" ;;
+  esac
+done | awk '$9 == 404 { n++ } END { print n + 0 }'
+```
+
+## Step-by-Step Breakdown
+
+- `for f in access.log*` automatically adapts to whichever rotated files exist—even if `access.log.1` or `*.gz` files are missing or `access.log` is empty.
+- `case "$f" in *.gz)` decompresses `.gz` files to stdout with `zcat` and prints uncompressed logs with `cat`.
+- `awk '$9 == 404 { n++ } END { print n + 0 }'` checks strictly the status-code column (`$9`) and prints `0` if there are no 404s.
+
+## Common Pitfalls
+
+- **Running `grep -c 404 access.log*`**: Fails on binary `.gz` files, prints per-file counts instead of a single total, and falsely matches `/api/posts/404`, 404 bytes, or 404 ms.
+- **Assuming `access.log.1` always exists**: Hardcoding `cat access.log access.log.1` without suppressing errors or using a loop fails when `access.log.1` is absent.
+- **Grepping `' 404 '` on decompressed lines**: Still falsely matches 404-byte responses or 404 ms latencies; always inspect field `$9`.

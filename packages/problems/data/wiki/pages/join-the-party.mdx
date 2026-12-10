@@ -1,0 +1,33 @@
+## Approach
+
+Since BusyBox has no `join` command, use a classic two-file `awk` hash join: load `customer_id -> name` from `customers.csv` while `NR == FNR`, then sum order amounts per `customer_id` while reading `orders.csv`, print `<name>,<total>` formatted to two decimal places for every customer who placed at least one order, and sort by total descending then name ascending.
+
+## Verified Solution
+
+```bash
+awk -F, '
+  FNR == 1 { next }
+  NR == FNR { name[$1] = $2; next }
+  { total[$2] += $3 }
+  END {
+    for (id in total) {
+      printf "%s,%.2f\n", name[id], total[id]
+    }
+  }
+' customers.csv orders.csv | sort -t, -k2,2nr -k1,1
+```
+
+## Step-by-Step Breakdown
+
+- `FNR == 1 { next }` skips the header row in _both_ files (`FNR` resets to 1 on each new input file).
+- `NR == FNR { name[$1] = $2; next }` executes only for the first file (`customers.csv`), building an in-memory map from `customer_id` to customer name.
+- `{ total[$2] += $3 }` executes for the second file (`orders.csv`), summing `amount` (`$3`) by `customer_id` (`$2`).
+- Iterating `for (id in total)` (not `for (id in name)`) automatically omits customers with zero orders.
+- `printf "%s,%.2f\n"` formats every total with exactly two decimal places (`421.00`, `7.50`).
+- `sort -t, -k2,2nr -k1,1` sorts by column 2 numerically descending, breaking ties alphabetically by customer name.
+
+## Common Pitfalls
+
+- **Forgetting `FNR == 1 { next }`**: Causes the header row `customer_id,amount` to appear in the output as a fake customer with total `0.00`.
+- **Iterating over `name` instead of `total`**: Includes customers with zero orders, who should not be printed.
+- **Using `print` instead of `printf "%.2f"`**: Prints `421` or `7.5` instead of `421.00` or `7.50`.

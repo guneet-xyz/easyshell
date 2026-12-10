@@ -1,0 +1,22 @@
+## Approach
+
+Measure the total disk usage of each teammate's directory inside `home-dirs/` with `du -s home-dirs/*/`, sort numerically to find the largest total, extract the path, and strip the parent directory and trailing slash with `basename`.
+
+## Verified Solution
+
+```bash
+du -s home-dirs/*/ | sort -n | tail -n 1 | cut -f2 | xargs basename
+```
+
+## Step-by-Step Breakdown
+
+- `du -s home-dirs/*/` summarizes (`-s`) the total recursive space (including hidden files and subdirectories) used by each teammate directory inside `home-dirs/`, outputting `<size><TAB><path>`.
+- `sort -n | tail -n 1` picks the directory with the largest total usage.
+- `cut -f2` extracts the path column (e.g., `home-dirs/intern/`).
+- `xargs basename` strips `home-dirs/` and the trailing `/`, printing just `intern`.
+
+## Common Pitfalls
+
+- **Finding only the single largest file**: A teammate with thousands of small files can use more total space than someone with one big file. Always aggregate per teammate folder.
+- **Printing the full path (`home-dirs/intern/`)**: Only the teammate's folder name (`intern`) should be printed.
+- **Using `head -n 1` instead of `tail -n 1` with `sort -n`**: `sort -n` sorts ascending, so the hog is at the bottom (`tail -n 1`), or use `sort -nr | head -n 1`.

@@ -1,0 +1,20 @@
+## Approach
+
+Use `cp -r project project.bak` (or `cp -a project project.bak`) to recursively copy the entire `project/` directory—including all hidden files, hidden subdirectories, empty files, and names with spaces—into a new sibling directory `project.bak/`.
+
+## Verified Solution
+
+```bash
+cp -r project project.bak
+```
+
+## Step-by-Step Breakdown
+
+- Because `project.bak` does not exist yet, `cp -r project project.bak` creates `project.bak` and copies the entire directory tree of `project/` directly inside it (so `project/README.md` becomes `project.bak/README.md`).
+- Copying the directory itself (rather than `project/*`) automatically includes hidden dotfiles like `.env` and `.gitkeep`, empty files, and filenames with spaces.
+
+## Common Pitfalls
+
+- **Using `cp -r project/* project.bak/`**: Shell glob `*` ignores hidden files and hidden directories starting with `.`.
+- **Using `mv` instead of `cp`**: Moves `project/` instead of backing it up, destroying the original directory.
+- **Unquoted `for f in $(find ...)`**: Splits filenames containing spaces.

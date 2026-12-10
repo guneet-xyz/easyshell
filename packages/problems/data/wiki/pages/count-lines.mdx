@@ -1,0 +1,19 @@
+## Approach
+
+`wc -l` counts lines, but passing a filename as an argument makes `wc` print both the count and the filename (for example, `42 notes.txt`). Redirecting the file into stdin with `<` makes `wc -l` print only the number.
+
+## Verified Solution
+
+```bash
+wc -l < notes.txt
+```
+
+## Step-by-Step Breakdown
+
+- `< notes.txt` feeds `notes.txt` to `wc`'s standard input.
+- Because `wc -l` reads from stdin rather than a named argument, it outputs only the line count with no filename attached.
+- `cat notes.txt | wc -l` and `wc -l notes.txt | awk '{print $1}'` also produce the exact same numeric output.
+
+## Common Pitfalls
+
+- **Running `wc -l notes.txt` directly**: This prints `<count> notes.txt` instead of just `<count>`.

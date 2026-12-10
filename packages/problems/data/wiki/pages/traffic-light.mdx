@@ -1,0 +1,25 @@
+## Approach
+
+Use a POSIX `case` statement (or `if / elif / else`) on the contents of `light.txt` to match the three exact lowercase colours and catch everything else with the default `*` branch.
+
+## Verified Solution
+
+```bash
+case "$(cat light.txt)" in
+  red)    echo "STOP" ;;
+  yellow) echo "SLOW DOWN" ;;
+  green)  echo "GO" ;;
+  *)      echo "CALL A MECHANIC" ;;
+esac
+```
+
+## Step-by-Step Breakdown
+
+- `"$(cat light.txt)"` reads the single line from `light.txt` (with trailing newline stripped).
+- Each `case` pattern is case-sensitive and exact: `red`, `yellow`, and `green`.
+- `*)` handles every unexpected value—including `Red`, `GREEN`, `purple`, or empty input—by printing `CALL A MECHANIC`.
+
+## Common Pitfalls
+
+- **Omitting the `*` fallback**: Unknown colours would print nothing instead of `CALL A MECHANIC`.
+- **Lowercasing the input with `tr`**: The problem requires case-sensitive matching, so `Red` or `GREEN` must trigger `CALL A MECHANIC`, not `STOP` or `GO`.

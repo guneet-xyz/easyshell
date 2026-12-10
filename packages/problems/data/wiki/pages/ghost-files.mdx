@@ -1,0 +1,28 @@
+## Approach
+
+Use `find` to locate all regular files (`-type f`) that are exactly 0 bytes (`-empty` or `-size 0`) at any depth (including hidden files and paths with spaces), and delete them safely without removing any directories.
+
+## Verified Solution
+
+```bash
+find . -type f -empty -delete
+```
+
+An equally portable POSIX alternative:
+
+```bash
+find . -type f -size 0 -exec rm {} +
+```
+
+## Step-by-Step Breakdown
+
+- `find .` searches recursively, including hidden files and hidden directories.
+- `-type f` guarantees only regular files are targeted—empty directories are never deleted.
+- `-empty` (or `-size 0`) matches files whose size is _exactly_ 0 bytes, preserving files that contain even a single space or newline (1 byte).
+- `-delete` (or `-exec rm {} +`) removes matched files safely regardless of spaces or special characters in their names.
+
+## Common Pitfalls
+
+- **Omitting `-type f` (`find . -empty -delete`)**: Also deletes empty directories, which is forbidden.
+- **Using `rm $(find . -empty)` or `| xargs rm`**: Word-splitting breaks on filenames containing spaces like `untitled 2`.
+- **Using `-size -2c`**: Matches 1-byte files (like a file containing a single newline) in addition to 0-byte files.

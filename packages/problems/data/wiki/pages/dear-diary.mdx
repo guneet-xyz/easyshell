@@ -1,0 +1,19 @@
+## Approach
+
+Use single-arrow output redirection (`>`) to write the exact line to `diary.txt`, creating the file if it does not exist or truncating any existing contents so nothing old survives.
+
+## Verified Solution
+
+```bash
+echo "Dear Diary, today I learned redirection." > diary.txt
+```
+
+## Step-by-Step Breakdown
+
+- `echo "Dear Diary, today I learned redirection."` outputs the exact sentence followed by a newline.
+- `> diary.txt` redirects stdout to `diary.txt`, overwriting the entire file if it already exists and keeping stdout silent.
+
+## Common Pitfalls
+
+- **Using `>>` instead of `>`**: Double-arrow `>>` appends to any existing `diary.txt`, leaving the old contents behind.
+- **Printing to stdout**: Running `cat diary.txt` afterwards prints to the terminal, which fails the requirement to keep stdout empty.

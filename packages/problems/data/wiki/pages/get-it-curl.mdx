@@ -1,0 +1,19 @@
+## Approach
+
+Fetch the JSON payload from `http://localhost:4000/most-recent-post` using `curl -s` (silent mode), then extract the `content` string without JSON quotes using `jq -r`.
+
+## Verified Solution
+
+```bash
+curl -s http://localhost:4000/most-recent-post | jq -r .content
+```
+
+## Step-by-Step Breakdown
+
+- `curl -s` sends an HTTP `GET` request and suppresses the progress meter so only the response body is piped forward.
+- `jq -r .content` selects the `content` field from the JSON object and outputs it as raw text (`-r`) without surrounding double quotes.
+
+## Common Pitfalls
+
+- **Omitting `-r` in `jq`**: Plain `jq .content` prints `"The weather is great today!"` with literal quotes around the text.
+- **Omitting `-s` in `curl`**: Without `-s`, `curl` may write progress info to stderr.

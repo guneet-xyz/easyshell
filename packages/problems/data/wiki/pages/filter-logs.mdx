@@ -1,0 +1,21 @@
+## Approach
+
+`services.log` contains newline-delimited JSON (NDJSON) objects—one JSON object per line. Use `jq` with `select(...)` to keep only objects matching the `authentication` service and a `warning` or `error` level, and pass `-c` for compact single-line JSON output.
+
+## Verified Solution
+
+```bash
+jq -c 'select(.service == "authentication" and (.level == "warning" or .level == "error"))' services.log
+```
+
+## Step-by-Step Breakdown
+
+- `jq` natively reads streams of consecutive JSON objects from a file without needing `-s`.
+- `select(...)` emits an object unchanged if the boolean expression is true, preserving original structure and line order, and drops it otherwise.
+- Parentheses around `(.level == "warning" or .level == "error")` are essential because `and` binds tighter than `or` in `jq`.
+- `-c` formats each matching JSON object onto a single compact line, matching NDJSON format.
+
+## Common Pitfalls
+
+- **Missing parentheses around `or`**: Writing `.service == "authentication" and .level == "warning" or .level == "error"` accidentally includes `error` logs from _all_ services.
+- **Omitting `-c`**: Default `jq` output is multi-line pretty-printed JSON rather than one compact JSON object per line.

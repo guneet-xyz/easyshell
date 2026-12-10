@@ -46,7 +46,7 @@ export const ReportResultInputSchema = z.object({
       stdout: z.string(),
       stderr: z.string(),
       exit_code: z.number().int(),
-      fs: z.record(z.string()).default({}),
+      fs: z.record(z.string(), z.string()).default({}),
       started_at: z.string(),
       finished_at: z.string(),
     }),

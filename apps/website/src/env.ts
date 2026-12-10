@@ -8,7 +8,7 @@ export const env = createEnv({
 
     // better-auth also reads these two directly.
     BETTER_AUTH_SECRET: z.string().min(32),
-    BETTER_AUTH_URL: z.string().url(),
+    BETTER_AUTH_URL: z.url(),
 
     // Each OAuth provider is enabled only when both of its values are set.
     DISCORD_CLIENT_ID: z.string().optional(),
@@ -20,7 +20,7 @@ export const env = createEnv({
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
 
-    COORDINATOR_URL: z.string().url(),
+    COORDINATOR_URL: z.url(),
     WEBSITE_TOKEN: z.string(),
 
     ADMIN_EMAILS: z.string().min(1),

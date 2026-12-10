@@ -1,0 +1,32 @@
+## Approach
+
+Pair each client IP (`$1`) with its exact calendar minute (`DD/Mon/YYYY:HH:MM`, extracted via `substr($4, 2, 17)`), count requests per `(IP, minute)` bucket, filter buckets with count strictly greater than `20`, and print unique bot IPs sorted in plain byte order.
+
+## Verified Solution
+
+```bash
+awk '{ print $1, substr($4, 2, 17) }' access.log \
+  | sort \
+  | uniq -c \
+  | awk '$1 > 20 { print $2 }' \
+  | sort -u
+```
+
+A compact single-`awk` version that triggers the moment an IP hits its 21st request in the same minute:
+
+```bash
+awk '{ k = $1 " " substr($4, 2, 17); if (++c[k] == 21) print $1 }' access.log | sort -u
+```
+
+## Step-by-Step Breakdown
+
+- `substr($4, 2, 17)` extracts `14/Nov/2026:03:14` from `[14/Nov/2026:03:14:07`—including the full date so the same clock minute on two different days never collides.
+- `sort | uniq -c` counts how many requests each IP made in each calendar minute.
+- `awk '$1 > 20 { print $2 }'` selects IPs that exceeded 20 requests in a single minute (20 itself is still human).
+- `sort -u` deduplicates IPs that triggered the threshold in multiple minutes and sorts them in standard byte order.
+
+## Common Pitfalls
+
+- **Using `>= 20` instead of `> 20`**: Exactly 20 requests in a minute is explicitly allowed and not a bot.
+- **Extracting only `HH:MM` without the date**: Combines `03:17` on 13 Nov and `03:17` on 14 Nov into the same bucket.
+- **Counting total requests per IP across the whole log**: Falsely bans steady human users like Grandma who refresh twice a minute all night.

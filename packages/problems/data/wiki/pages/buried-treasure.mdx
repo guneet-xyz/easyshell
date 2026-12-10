@@ -1,0 +1,23 @@
+## Approach
+
+Use `jq`'s recursive descent operator `..` to visit every value at any nesting depth, keep only `objects`, look up `.gold`, filter strictly to `numbers`, collect into an array, and sum them with `add // 0`.
+
+## Verified Solution
+
+```bash
+jq '[.. | objects | .gold | numbers] | add // 0' map.json
+```
+
+## Step-by-Step Breakdown
+
+- `..` recursively yields every JSON value in `map.json` (objects, arrays, and primitives at every depth).
+- `objects` keeps only JSON objects so `.gold` never errors on arrays or primitives.
+- `.gold` extracts the exact, case-sensitive `gold` property (yielding `null` if the object has no `gold` key).
+- `numbers` keeps only numeric values—discarding `null`, strings, booleans, arrays, or nested objects under `gold`.
+- `[ ... ] | add // 0` sums all numeric values and falls back to `0` if the array is empty (no gold found).
+
+## Common Pitfalls
+
+- **Using `grep` on raw JSON**: Fails on nested formatting, spaces before colons, negative numbers, or string values that contain `"gold": 100`.
+- **Forgetting `// 0`**: `[] | add` returns `null` instead of `0` when there is no gold.
+- **Omitting `numbers`**: Adding non-numeric `.gold` values (such as strings or `null`) causes `jq`'s `add` to fail or misbehave.

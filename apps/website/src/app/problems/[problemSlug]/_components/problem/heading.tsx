@@ -1,5 +1,9 @@
+import Link from "next/link"
+import { PiCalendarCheckDuotone } from "react-icons/pi"
+
 import { AlternativeProblemStatus } from "@/components/problem-status"
 import { auth } from "@/lib/server/auth"
+import { getDailyChallengeForDate } from "@/lib/server/daily-activity"
 import {
   getProblemDifficulty,
   getProblemInfo,
@@ -13,7 +17,11 @@ import { ProblemBookmark } from "./bookmark"
 export async function ProblemHeading({ slug }: { slug: string }) {
   const session = await auth()
   const user = session?.user
-  const { id, title, description } = await getProblemInfo(slug)
+  const [{ id, title, description }, daily] = await Promise.all([
+    getProblemInfo(slug),
+    getDailyChallengeForDate(),
+  ])
+  const isDailyChallenge = daily.problem.slug === slug
   const isBookmarked = user
     ? await isProblemBookmarked({ userId: user.id, problemId: id })
     : false
@@ -36,7 +44,19 @@ export async function ProblemHeading({ slug }: { slug: string }) {
       <div className="flex items-center gap-4">
         <p className="text-6xl font-black">#{id}</p>
         <div className="flex grow flex-col">
-          <h1 className="text-xl font-bold">{title}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold">{title}</h1>
+            {isDailyChallenge ? (
+              <Link
+                href="/daily"
+                prefetch={true}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+              >
+                <PiCalendarCheckDuotone className="size-3.5" />
+                <span>Daily Challenge</span>
+              </Link>
+            ) : null}
+          </div>
           <p className="font-mono text-sm text-neutral-500">{slug}</p>
         </div>
         <div className="flex items-center">

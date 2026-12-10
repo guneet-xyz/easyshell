@@ -1,0 +1,39 @@
+## Approach
+
+Check whether the contents of `verdict.txt` match `ship it` exactly (line-for-line, case-sensitive), print the appropriate message, and explicitly terminate with `exit 0` or `exit 1`.
+
+## Verified Solution
+
+```bash
+if [ "$(cat verdict.txt)" = "ship it" ]; then
+  echo '🚀 shipping'
+  exit 0
+else
+  echo '🛑 blocked'
+  exit 1
+fi
+```
+
+Using `grep -qx` (quiet, exact full-line match) is also very clean:
+
+```bash
+if grep -qx 'ship it' verdict.txt; then
+  echo '🚀 shipping'
+  exit 0
+else
+  echo '🛑 blocked'
+  exit 1
+fi
+```
+
+## Step-by-Step Breakdown
+
+- `[ "$(cat verdict.txt)" = "ship it" ]` checks exact equality against the entire file line (command substitution strips the trailing newline).
+- On match, the script prints `🚀 shipping` and exits `0`.
+- Otherwise, it prints `🛑 blocked` and exits `1` so CI knows the release is blocked.
+
+## Common Pitfalls
+
+- **Forgetting `exit 1`**: `echo '🛑 blocked'` itself succeeds with exit status `0`, so without `exit 1` the script exits `0` even when blocked.
+- **Using `grep -q` without `-x`**: Substring matching wrongly matches `please don't ship it` or `ship it later`.
+- **`&& ... || ...` trap**: `grep -qx 'ship it' verdict.txt && echo '🚀 shipping' || echo '🛑 blocked'` prints `🛑 blocked` on failure, but `echo` then sets the overall exit status to `0`.

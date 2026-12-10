@@ -1,0 +1,27 @@
+## Approach
+
+Filter `access.log` for 5xx server errors (`$9 >= 500 && $9 < 600` or `$9 ~ /^5/`), strip any `?query` string from the path in field `$7`, count occurrences per path, and print only the top path.
+
+## Verified Solution
+
+```bash
+awk '$9 ~ /^5/ { split($7, p, "?"); print p[1] }' access.log \
+  | sort \
+  | uniq -c \
+  | sort -nr \
+  | head -n 1 \
+  | awk '{ print $2 }'
+```
+
+## Step-by-Step Breakdown
+
+- `$9 ~ /^5/` inspects strictly the status code field and matches all `5xx` errors (`500`, `502`, `503`, `504`, etc.) while ignoring `4xx` client errors and `200` responses of `500` bytes.
+- `split($7, p, "?"); print p[1]` strips everything from the first `?` onward so `/api/feed?page=2` and `/api/feed?page=3` group together under `/api/feed`.
+- `sort | uniq -c | sort -nr | head -n 1 | awk '{ print $2 }'` finds the single most frequent failing path and prints only the path.
+
+## Common Pitfalls
+
+- **Not stripping query strings**: Treating `/api/feed?page=2` and `/api/feed?page=3` as separate endpoints splits the error count.
+- **Checking only `$9 == 500`**: Misses `502`, `503`, `504`, and other `5xx` server errors.
+- **Checking `$9 >= 400`**: Includes `404` and other `4xx` client errors, which must be ignored.
+- **Grepping `' 5[0-9]{2} '` anywhere on the line**: Falsely matches response sizes or latencies between 500 and 599.

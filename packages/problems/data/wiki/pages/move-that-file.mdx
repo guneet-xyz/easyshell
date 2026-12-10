@@ -1,0 +1,20 @@
+## Approach
+
+Ensure the destination directory `datadir` exists first with `mkdir -p`, then move `payload.json` into it using `mv`. Chaining with `&&` makes sure `mv` runs only after the directory is ready.
+
+## Verified Solution
+
+```bash
+mkdir -p datadir && mv payload.json datadir
+```
+
+## Step-by-Step Breakdown
+
+- `mkdir -p datadir` creates `datadir/` if it is missing and succeeds silently without error if it already exists.
+- `&&` runs the second command only when the first exits with status `0`.
+- `mv payload.json datadir` moves `payload.json` inside `datadir/`, keeping its original filename (`datadir/payload.json`).
+
+## Common Pitfalls
+
+- **Skipping `mkdir -p`**: If `datadir/` does not exist yet, `mv payload.json datadir` silently renames the _file_ `payload.json` to a regular file named `datadir` instead of moving it into a folder.
+- **Using `mkdir` without `-p`**: Plain `mkdir datadir` fails on testcases where `datadir/` already exists, which stops an `&&` chain.

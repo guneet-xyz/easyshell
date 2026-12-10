@@ -1,0 +1,25 @@
+## Approach
+
+Filter out comment lines starting with `#` using `grep -v '^#'`, then extract the first colon-delimited field with `cut -d: -f1`.
+
+## Verified Solution
+
+```bash
+grep -v '^#' manifest.txt | cut -d: -f1
+```
+
+A single `awk` command does the same thing without a pipe:
+
+```bash
+awk -F: '!/^#/ { print $1 }' manifest.txt
+```
+
+## Step-by-Step Breakdown
+
+- `grep -v '^#' manifest.txt` keeps every line that does _not_ begin with `#` (anchor `^` ensures data lines like `Unit #7:...`, which have `#` later in the line, are preserved).
+- `cut -d: -f1` splits each remaining line on `:` and prints the first field—preserving spaces inside names like `Captain Shellbeard`.
+
+## Common Pitfalls
+
+- **Forgetting the `^` anchor (`grep -v '#'`)**: Accidentally drops crew members whose names contain `#`, such as `Unit #7`.
+- **Splitting on spaces**: Names can contain spaces, so never use default whitespace splitting on the extracted name.

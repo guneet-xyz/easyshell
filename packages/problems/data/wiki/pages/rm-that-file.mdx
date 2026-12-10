@@ -1,0 +1,17 @@
+## Approach
+
+Use `rm` to permanently delete the single target file `logs.txt` from the current directory.
+
+## Verified Solution
+
+```bash
+rm logs.txt
+```
+
+## Step-by-Step Breakdown
+
+- `rm logs.txt` unlinks `logs.txt` while leaving all other files and directories intact.
+
+## Common Pitfalls
+
+- **Wildcards**: Avoid `rm logs*` when you only want to remove `logs.txt`, as it could accidentally delete other files or folders starting with `logs`.

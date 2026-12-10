@@ -1,0 +1,20 @@
+## Approach
+
+Use `jq`'s built-in `@csv` formatter on both the header array `["id", "name", "email"]` and each user's `[.id, .name, .email]` array so numbers stay unquoted, strings are double-quoted, and embedded double quotes are properly escaped as `""`.
+
+## Verified Solution
+
+```bash
+jq -r '["id", "name", "email"], (.[] | [.id, .name, .email]) | @csv' users.json
+```
+
+## Step-by-Step Breakdown
+
+- `-r` (raw output) prints the formatted CSV lines directly without wrapping each line in extra JSON quotes.
+- `["id", "name", "email"], (.[] | [.id, .name, .email])` emits the header row array first, followed by one 3-element array per user object in original order (ignoring any extra fields).
+- `| @csv` formats every array according to RFC 4180 CSV rules: numeric `id` values stay unquoted, strings are enclosed in `"`, commas inside `"Usk, Melon"` are preserved safely, and inner `"` becomes `""`.
+
+## Common Pitfalls
+
+- **Manually interpolating `"\(.id),\(.name),\(.email)"`**: Breaks immediately when a name contains a comma (`Usk, Melon`) or double quotes (`Dwayne "The Rock" Johnson`).
+- **Printing an unquoted header (`id,name,email`)**: The header must follow `@csv` formatting too: `"id","name","email"`.

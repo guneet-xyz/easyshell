@@ -1,0 +1,21 @@
+## Approach
+
+Use GNU `grep` with `-oP` (print only matching substrings, Perl-compatible regex) to pull every email address out of `email.txt`, then pipe to `sort -u` to sort and deduplicate the list.
+
+## Verified Solution
+
+```bash
+grep -oP '[^@\s]+@[^@\s]+' email.txt | sort -u
+```
+
+## Step-by-Step Breakdown
+
+- `-o` outputs each matched email on its own line instead of printing the whole surrounding line.
+- `-P` enables PCRE syntax so `\s` matches any whitespace character.
+- `[^@\s]+@[^@\s]+` matches non-whitespace, non-`@` characters on both sides of an `@` sign.
+- `| sort -u` sorts the extracted email addresses alphabetically and removes duplicates in a single pass.
+
+## Common Pitfalls
+
+- **Forgetting `-o`**: Without `-o`, `grep` outputs entire lines containing emails rather than just the addresses.
+- **Using `uniq` without `sort`**: `uniq` only removes _adjacent_ duplicate lines; `sort -u` (or `sort | uniq`) handles duplicates anywhere in the file.

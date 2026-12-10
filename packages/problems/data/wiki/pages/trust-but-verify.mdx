@@ -1,0 +1,28 @@
+## Approach
+
+Change into `downloads/`, verify every file listed in `SHA256SUMS` with `sha256sum -c SHA256SUMS 2>/dev/null`, extract the filenames whose lines end with `: FAILED`, sort them alphabetically, and print `ALL CLEAR` if no files failed.
+
+## Verified Solution
+
+```bash
+cd downloads
+bad=$(sha256sum -c SHA256SUMS 2>/dev/null | sed -n 's/: FAILED$//p' | sort)
+if [ -n "$bad" ]; then
+  printf '%s\n' "$bad"
+else
+  echo "ALL CLEAR"
+fi
+```
+
+## Step-by-Step Breakdown
+
+- `cd downloads` ensures `sha256sum -c` resolves the relative filenames in `SHA256SUMS` inside `downloads/` and automatically ignores unlisted files.
+- `sha256sum -c SHA256SUMS 2>/dev/null` prints `<file>: OK` or `<file>: FAILED` to stdout while suppressing the stderr warning summary (`sha256sum: WARNING: ...`).
+- `sed -n 's/: FAILED$//p'` anchors strictly to `: FAILED` at the _end_ of the line—so a valid file whose own name contains `FAILED` (printing `my_FAILED_test.bin: OK`) is not falsely flagged!
+- `sort` outputs failing filenames in alphabetical order; if `$bad` is empty, the script prints `ALL CLEAR`.
+
+## Common Pitfalls
+
+- **Matching `grep FAILED` without anchoring to `: FAILED$`**: A filename containing the word `FAILED` (with status `: OK`) gets falsely reported as tampered.
+- **Forgetting `2>/dev/null`**: `sha256sum -c` writes a warning line to stderr whenever any checksum fails.
+- **Hashing `*` directly**: Unlisted files in `downloads/` must be ignored; only files listed in `SHA256SUMS` should be checked.

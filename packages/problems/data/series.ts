@@ -17,6 +17,12 @@ export const SeriesList: Array<{
     image: "",
     sections: [
       {
+        title: "First Steps",
+        description:
+          "Start at square one: print text to the terminal with `echo` and read files with `cat`.",
+        problems: ["say-hello", "cat-out-loud"],
+      },
+      {
         title: "Talking Back",
         description:
           "Your commands have a lot to say. Point it at a file with `>` and `>>`, and learn which of the two is a paper shredder.",
@@ -44,7 +50,12 @@ export const SeriesList: Array<{
         title: "Decisions & Loops",
         description:
           "Exit codes, `if`, `case` and `for`: teach your scripts to make choices, and to do the boring stuff thirty times so you don't have to.",
-        problems: ["exit-stage-left", "traffic-light", "thirty-days-of-files"],
+        problems: [
+          "flaky-or-not",
+          "exit-stage-left",
+          "traffic-light",
+          "thirty-days-of-files",
+        ],
       },
     ],
   },
@@ -57,7 +68,7 @@ export const SeriesList: Array<{
       {
         title: "Locating Files",
         description: "When locating files, `find` is your best friend.",
-        problems: ["find-that-file"],
+        problems: ["find-that-file", "show-hidden-files", "count-files"],
       },
       {
         title: "Moving And Renaming",
@@ -128,6 +139,12 @@ export const SeriesList: Array<{
     image: "",
     sections: [
       {
+        title: "Counting Text",
+        description:
+          "`wc` counts lines and words in a flash—just watch out for that filename it likes to sneak into the output.",
+        problems: ["count-lines", "count-words"],
+      },
+      {
         title: "Slicing & Dicing",
         description:
           "Pick out exactly the characters, lines and columns you need, and leave the rest on the cutting board.",
@@ -175,7 +192,13 @@ export const SeriesList: Array<{
         title: "CSV & Friends",
         description:
           "Joins, pivots and the horrors of quoted fields. Spreadsheets were a mistake, but now they're your mistake.",
-        problems: ["join-the-party", "pivot-the-grades", "comma-chaos"],
+        problems: [
+          "csv-to-json",
+          "csv-to-json-2",
+          "join-the-party",
+          "pivot-the-grades",
+          "comma-chaos",
+        ],
       },
       {
         title: "Config Files",

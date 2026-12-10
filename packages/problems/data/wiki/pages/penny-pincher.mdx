@@ -1,0 +1,21 @@
+## Approach
+
+Use `awk` with comma field separation (`-F,`) to sum column 3 (`$3`) only on rows where column 2 (`$2`) equals `"coffee"` exactly, and format the final sum with `printf "%.2f\n"`.
+
+## Verified Solution
+
+```bash
+awk -F, '$2 == "coffee" { sum += $3 } END { printf "%.2f\n", sum }' expenses.csv
+```
+
+## Step-by-Step Breakdown
+
+- `-F,` splits each CSV row on commas into `$1` (date), `$2` (category), and `$3` (amount).
+- `$2 == "coffee"` matches only rows whose category is _exactly_ `coffee`, automatically skipping the header row and excluding `coffee beans` or `iced coffee`.
+- `sum += $3` accumulates the floating-point amounts. If no row matches, `sum` defaults to `0`.
+- `END { printf "%.2f\n", sum }` always prints exactly two decimal places (e.g., `7.50` or `0.00`).
+
+## Common Pitfalls
+
+- **Substring matching (`grep coffee` or `$2 ~ /coffee/`)**: Accidentally includes `coffee beans` and `iced coffee`.
+- **Using `print sum` instead of `printf "%.2f\n", sum`**: Prints `7.5` or blank (when `sum` is uninitialized) instead of `7.50` or `0.00`.

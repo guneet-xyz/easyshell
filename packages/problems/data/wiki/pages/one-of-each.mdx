@@ -1,0 +1,19 @@
+## Approach
+
+Sort `rsvps.txt` in standard byte order and remove duplicates in one step with `sort -u` (or `sort rsvps.txt | uniq`).
+
+## Verified Solution
+
+```bash
+sort -u rsvps.txt
+```
+
+## Step-by-Step Breakdown
+
+- `sort` orders lines in plain byte order by default in Alpine/BusyBox (`Bob`, `Grandma`, `alice`—uppercase before lowercase).
+- `-u` outputs only the first occurrence of each identical line, keeping case-distinct names like `Alice` and `alice` separate.
+
+## Common Pitfalls
+
+- **Running `uniq` without sorting first**: `uniq` only collapses _adjacent_ duplicates, so non-adjacent repeat RSVPs survive.
+- **Using `sort -uf` (case-insensitive)**: Folding case merges `alice` and `Alice` into one person, violating the requirement that they are separate guests.

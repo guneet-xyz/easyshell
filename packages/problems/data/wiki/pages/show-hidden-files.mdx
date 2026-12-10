@@ -1,0 +1,20 @@
+## Approach
+
+Use `find . -path '*/.*'` to match every hidden file, every hidden directory, and every file or subdirectory nested inside a hidden directory, then sort the output alphabetically with `sort`.
+
+## Verified Solution
+
+```bash
+find . -path '*/.*' | sort
+```
+
+## Step-by-Step Breakdown
+
+- `find .` walks the entire current directory tree.
+- `-path '*/.*'` matches any path containing a `/` immediately followed by `.`—which matches both `./.hidden` and anything inside it like `./.secret/nested/file.txt`, while excluding the root `.` itself.
+- `| sort` orders the output alphabetically.
+
+## Common Pitfalls
+
+- **Using `-name '.*'` instead of `-path '*/.*'`**: `-name '.*'` only matches items whose _own_ name starts with a dot; it misses non-hidden files inside a hidden folder (like `./.config/app.conf`).
+- **Using `ls -a`**: `ls -a` includes `.` and `..`, lists non-hidden files too, and does not recursively print paths in `find`'s format.

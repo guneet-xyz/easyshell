@@ -1,0 +1,37 @@
+## Approach
+
+Because fields like `"Rock & Roll Hall, Main Stage"` and `"Portland, OR"` contain commas inside double quotes, naive comma splitting fails. Parse each CSV line character-by-character (or strip the first CSV field with an extended regex that respects quotes) in `awk` so commas inside quotes do not advance the field counter, then count rows whose exact second field is `Portland, OR`.
+
+## Verified Solution
+
+```bash
+awk '{
+  field = 1; quoted = 0; city = ""
+  for (i = 1; i <= length($0); i++) {
+    c = substr($0, i, 1)
+    if (c == "\"") quoted = !quoted
+    else if (c == "," && !quoted) field++
+    else if (field == 2) city = city c
+  }
+  if (city == "Portland, OR") count++
+} END { print count + 0 }' venues.csv
+```
+
+A concise alternative using `sed -E` to strip field 1 (quoted or unquoted) and `grep -c` on the start of field 2:
+
+```bash
+sed -E 's/^("[^"]*"|[^",]*),//' venues.csv | grep -c '^"Portland, OR",'
+```
+
+## Step-by-Step Breakdown
+
+- Tracking `quoted = !quoted` toggles quote state on every `"`.
+- Commas increment `field` _only_ when `!quoted`, so commas inside `"Rock & Roll Hall, Main Stage"` stay inside field 1, and the comma in `"Portland, OR"` stays inside field 2.
+- Characters belonging to `field == 2` (excluding surrounding quotes) are appended to `city`.
+- Only rows where `city == "Portland, OR"` increment `count`, ignoring `Portland, ME` and mentions of `Portland, OR` in field 4 (`notes`).
+- `print count + 0` guarantees `0` is printed if no venues match.
+
+## Common Pitfalls
+
+- **Running `grep -c 'Portland, OR' venues.csv`**: Falsely counts rows that only mention `Portland, OR` in the `notes` column (like `Neumos`).
+- **Using `cut -d, -f2` or `^[^,]*,"Portland, OR"`**: Breaks on venues whose _first_ field contains a comma inside quotes (e.g., `"Rock & Roll Hall, Main Stage"`).

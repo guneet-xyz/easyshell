@@ -1,0 +1,57 @@
+## Approach
+
+Collect the sorted unique subjects and sorted unique students from `scores.csv`, load all `(student, subject) -> score` pairs into a lookup table, and emit a pivoted CSV table with `-` for any missing pair—taking care to treat a score of `0` as present (not missing!).
+
+## Verified Solution
+
+Using `jq` in a single clean pipeline:
+
+```bash
+tail -n +2 scores.csv | jq -Rrn '
+  [inputs | split(",")] as $rows
+  | ($rows | map(.[1]) | unique) as $subjects
+  | (["student"] + $subjects | join(",")),
+    ($rows
+      | group_by(.[0])[]
+      | .[0][0] as $student
+      | (map({(.[1]): .[2]}) | add) as $scores
+      | [$student] + [$subjects[] | $scores[.] // "-"]
+      | join(",")
+    )
+'
+```
+
+An `awk` + `sort` alternative:
+
+```bash
+subjects=$(tail -n +2 scores.csv | cut -d, -f2 | sort -u | paste -sd, -)
+tail -n +2 scores.csv | cut -d, -f1 | sort -u | awk -F, -v subjects="$subjects" '
+  NR == FNR { if (FNR > 1) score[$1 FS $2] = $3; next }
+  FNR == 1 {
+    n = split(subjects, s, ",")
+    printf "student"
+    for (i = 1; i <= n; i++) printf ",%s", s[i]
+    print ""
+  }
+  {
+    printf "%s", $0
+    for (i = 1; i <= n; i++) {
+      k = $0 FS s[i]
+      printf ",%s", (k in score) ? score[k] : "-"
+    }
+    print ""
+  }
+' scores.csv -
+```
+
+## Step-by-Step Breakdown
+
+- `tail -n +2 scores.csv` strips the `student,subject,score` header.
+- `unique` in `jq` (or `sort -u`) deduplicates and sorts all subjects alphabetically for the header columns.
+- `group_by(.[0])` sorts and groups rows by student name alphabetically.
+- For each student, `$scores[.] // "-"` (or `(k in score) ? score[k] : "-"` in `awk`) looks up each subject in header order—printing the string `"0"` as `0` and only substituting `-` when the key is truly absent.
+
+## Common Pitfalls
+
+- **Testing `score[k] ? score[k] : "-"` in `awk`**: In `awk`, the numeric value `0` is falsy! Always test membership with `(k in score)` so a score of `0` is printed as `0`, not `-`.
+- **Preserving first-seen subject order instead of sorting**: Both subject columns and student rows must be sorted alphabetically.

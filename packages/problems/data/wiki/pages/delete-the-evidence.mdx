@@ -1,0 +1,24 @@
+## Approach
+
+Fetch all posts from `GET /posts`, filter in `jq` for posts whose `author` equals `"Melon Usk"` _exactly_ (case-sensitive), send `DELETE /posts/<id>` for each matching ID (silencing output), and finally fetch `GET /legal/clearance` to print `.certificate`.
+
+## Verified Solution
+
+```bash
+for id in $(curl -s http://localhost:4000/posts | jq -r '.[] | select(.author == "Melon Usk") | .id'); do
+  curl -s -X DELETE "http://localhost:4000/posts/$id" > /dev/null
+done
+curl -s http://localhost:4000/legal/clearance | jq -r .certificate
+```
+
+## Step-by-Step Breakdown
+
+- `curl -s http://localhost:4000/posts | jq -r '.[] | select(.author == "Melon Usk") | .id'` lists the IDs of posts whose `author` matches `"Melon Usk"` strictly—sparing `Melon Usk Fan Club`, `melon usk`, and posts that merely mention him in `content`.
+- If no posts match, the `for` loop runs zero times cleanly without making any `DELETE` calls.
+- Each matching ID is deleted with `curl -s -X DELETE ... > /dev/null`.
+- Finally, `GET /legal/clearance` confirms every right post (and only those posts) was deleted, and `jq -r .certificate` prints the clearance certificate.
+
+## Common Pitfalls
+
+- **Substring or case-insensitive matching (`contains("Melon")` or `ascii_downcase`)**: Accidentally deletes posts by `Melon Usk Fan Club` or `melon usk`, causing `/legal/clearance` to return `"cleared": false`.
+- **Forgetting `> /dev/null` on `DELETE` calls**: Leaves delete response bodies mixed into stdout before the certificate.

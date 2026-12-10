@@ -1,0 +1,42 @@
+## Approach
+
+Skip the CSV header with `tail -n +2`, then parse each `id,email,name` row into a JSON object with a numeric `id` and string `email` and `name` fields (in that exact key order), wrapped in a formatted JSON array.
+
+## Verified Solution
+
+Using `jq` directly on the header-stripped CSV:
+
+```bash
+tail -n +2 clients.csv | jq -R -s '
+  split("\n")
+  | map(select(length > 0) | split(",") | {
+      id: (.[0] | tonumber),
+      email: .[1],
+      name: .[2]
+    })
+'
+```
+
+Or using `awk` and `jq -s 'transpose'` (as in the verified test suite):
+
+```bash
+ids=$(tail -n +2 clients.csv | awk -F, '{print $1}' | jq --slurp)
+emails=$(tail -n +2 clients.csv | awk -F, '{print $2}' | jq -R . | jq --slurp)
+names=$(tail -n +2 clients.csv | awk -F, '{print $3}' | jq -R . | jq --slurp)
+
+echo "$ids" "$emails" "$names" | jq -s 'transpose[] | {id: .[0], email: .[1], name: .[2]}' | jq --slurp
+```
+
+## Step-by-Step Breakdown
+
+- `tail -n +2 clients.csv` drops the header row.
+- `jq -R -s` reads the remaining lines as a single raw string.
+- `split("\n") | map(select(length > 0) | ...)` splits into non-empty lines and transforms each row.
+- `split(",")` splits a row into `[id, email, name]`, and `(.[0] | tonumber)` converts `id` from a string to a JSON number.
+- Constructing `{id: ..., email: ..., name: ...}` preserves exact key ordering and `jq`'s default 2-space pretty-printing.
+
+## Common Pitfalls
+
+- **Leaving `id` as a string**: `"id": "1"` instead of `"id": 1` fails the expected JSON format.
+- **Wrong key order**: Ensure keys appear in `id`, `email`, `name` order.
+- **Trailing empty line**: When using `split("\n")`, always filter out empty lines with `select(length > 0)` so you do not generate a bogus `null` entry at the end.

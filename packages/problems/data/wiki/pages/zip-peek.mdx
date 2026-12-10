@@ -1,0 +1,21 @@
+## Approach
+
+Inspect `backup.zip` without extracting anything using `unzip -Z1` (zipinfo bare-filename mode), filter out directory entries (which end with `/`), and sort the resulting file paths.
+
+## Verified Solution
+
+```bash
+unzip -Z1 backup.zip | grep -v '/$' | sort
+```
+
+## Step-by-Step Breakdown
+
+- `unzip -Z1 backup.zip` lists one archive entry per line with no headers, totals, sizes, or timestamps—handling filenames with spaces and hidden files cleanly.
+- `grep -v '/$'` removes directory entries like `dump/` while keeping every regular file (including 0-byte files and dotfiles like `.passwords.txt`).
+- `sort` outputs the file paths in standard byte order.
+
+## Common Pitfalls
+
+- **Extracting `backup.zip`**: Modifies the working directory and risks overwriting existing files.
+- **Forgetting `grep -v '/$'`**: Leaves folder entries like `dump/` in the output.
+- **Parsing `unzip -l` with `awk '{ print $4 }'`**: Truncates filenames containing spaces and can drop empty files if filtered by `$1 > 0`.

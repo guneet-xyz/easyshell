@@ -1,0 +1,18 @@
+## Approach
+
+`cat` (short for _concatenate_) reads one or more files and writes their exact bytes to standard output, making it the standard tool for printing a file's contents.
+
+## Verified Solution
+
+```bash
+cat notes.txt
+```
+
+## Step-by-Step Breakdown
+
+- `cat notes.txt` opens `notes.txt` in the current working directory and streams its contents directly to stdout without altering whitespace, blank lines, or trailing newlines.
+
+## Common Pitfalls
+
+- **Using `echo` instead of `cat`**: `echo notes.txt` prints the literal word `notes.txt`, not the file's contents.
+- **Wrong filename or case**: Unix filesystems are case-sensitive, so `Notes.txt` is not the same file as `notes.txt`.

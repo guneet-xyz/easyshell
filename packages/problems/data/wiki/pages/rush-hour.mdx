@@ -1,0 +1,27 @@
+## Approach
+
+Extract the two-digit UTC hour (`00`–`23`) directly from timestamp field `$4` (characters 14–15 of `[14/Nov/2026:21:05:33`), count requests per hour across all days, sort by highest count then earliest hour, and print `<hour> <count>`.
+
+## Verified Solution
+
+```bash
+awk '{ print substr($4, 14, 2) }' access.log \
+  | sort \
+  | uniq -c \
+  | sort -k1,1nr -k2,2n \
+  | head -n 1 \
+  | awk '{ print $2, $1 }'
+```
+
+## Step-by-Step Breakdown
+
+- Field `$4` always has the fixed format `[DD/Mon/YYYY:HH:MM:SS`, so `substr($4, 14, 2)` extracts the two-digit hour `HH` reliably (without touching IPv6 colons in field `$1`).
+- `sort | uniq -c` aggregates requests for the same hour across multiple dates.
+- `sort -k1,1nr -k2,2n` orders by count descending (`-k1,1nr`), breaking ties by earliest hour ascending (`-k2,2n`, so `09` beats `18`).
+- `head -n 1 | awk '{ print $2, $1 }'` outputs the winning hour (with two digits) followed by its request count.
+
+## Common Pitfalls
+
+- **Splitting the whole line on `:` (`cut -d: -f2`)**: IPv6 client addresses like `2001:db8::1` contain colons, shifting field numbers and corrupting the extracted hour!
+- **Grouping by date+hour instead of hour-of-day**: Requests at `21:05` on 13 Nov and `21:40` on 14 Nov must both count toward hour `21`.
+- **Using `sort -nr` without key specs**: Reverses the tie-break order so later hours wrongly win ties over earlier hours.

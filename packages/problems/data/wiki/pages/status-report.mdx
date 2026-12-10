@@ -1,0 +1,26 @@
+## Approach
+
+Read field 9 (the HTTP status code right after the quoted request line) from `access.log` using `awk`, count occurrences per status code, sort numerically by status code, and print each line as `<status> <count>`.
+
+## Verified Solution
+
+```bash
+awk '{ print $9 }' access.log | sort | uniq -c | awk '{ print $2, $1 }'
+```
+
+Or tally directly in `awk` and sort numerically:
+
+```bash
+awk '{ c[$9]++ } END { for (s in c) print s, c[s] }' access.log | sort -n
+```
+
+## Step-by-Step Breakdown
+
+- Because paths never contain spaces, the HTTP status code is always space-separated field `$9`.
+- `sort | uniq -c` groups identical 3-digit status codes in ascending order and prefixes each with its count.
+- `awk '{ print $2, $1 }'` flips `uniq -c`'s `<count> <status>` output into `<status> <count>` and removes leading padding spaces.
+
+## Common Pitfalls
+
+- **Searching for any 3-digit number with `grep`**: Matches paths like `/api/posts/404`, 500-byte responses, or 200 ms latencies that are not HTTP status codes.
+- **Leaving `uniq -c`'s column order**: `uniq -c` prints `<count> <status>` with leading spaces, whereas the expected output is `<status> <count>`.

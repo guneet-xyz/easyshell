@@ -1,0 +1,20 @@
+## Approach
+
+Locate all `.json` files under `products/`, stream their contents into `jq --slurp` (`-s`) to collect them into a single JSON array, sort the array by `.id`, and redirect the result into `products.json`.
+
+## Verified Solution
+
+```bash
+find products -type f -name '*.json' -exec cat {} + | jq -s 'sort_by(.id)' > products.json
+```
+
+## Step-by-Step Breakdown
+
+- `find products -type f -name '*.json' -exec cat {} +` concatenates every product JSON file under `products/` onto stdout.
+- `jq -s 'sort_by(.id)'` reads the stream of separate JSON objects into one array (`-s` / `--slurp`) and sorts the array in ascending order of each object's `id` field.
+- `> products.json` writes the final JSON array to `products.json` in the current directory.
+
+## Common Pitfalls
+
+- **Scanning `.` while redirecting to `products.json`**: The shell creates `products.json` _before_ running the pipeline. If you run `find . -name '*.json'` instead of `find products -name '*.json'`, `find` can pick up the newly created empty `products.json` (or fail if run twice). Targeting `products` avoids that race cleanly.
+- **Forgetting `-s`**: Without `-s`, `jq` runs `sort_by(.id)` on each individual object instead of an array of all objects, which throws an error.

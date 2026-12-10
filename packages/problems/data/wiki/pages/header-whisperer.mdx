@@ -1,0 +1,29 @@
+## Approach
+
+Use `curl`'s `%header{name}` write-out variable (which handles case-insensitive header lookup and strips `\r` automatically), or dump response headers with `-D - -o /dev/null`, match `^x-secret-codename:` case-insensitively, extract everything after the first space, and strip `\r`.
+
+## Verified Solution
+
+```bash
+curl -s -o /dev/null -w '%header{x-secret-codename}\n' http://localhost:4000/
+```
+
+Or using classic header inspection + text tools:
+
+```bash
+curl -s -D - -o /dev/null http://localhost:4000/ \
+  | grep -i '^x-secret-codename:' \
+  | cut -d' ' -f2- \
+  | tr -d '\r'
+```
+
+## Step-by-Step Breakdown
+
+- `-w '%header{x-secret-codename}\n'` asks `curl` directly for the exact `X-Secret-Codename` header (case-insensitively), ignoring similar headers like `X-Secret-Codename-Old`, preserving spaces and colons inside its value, and omitting HTTP `\r\n` carriage returns.
+- In the pipeline variant: `^x-secret-codename:` anchors both the start and the colon so decoy headers cannot match; `cut -d' ' -f2-` preserves spaces and colons in the value; `tr -d '\r'` strips the HTTP CRLF carriage return.
+
+## Common Pitfalls
+
+- **Forgetting `tr -d '\r'` when parsing raw HTTP headers**: HTTP headers end with `\r\n`, leaving an invisible trailing `\r` that causes exact stdout comparisons to fail.
+- **Using `cut -d: -f2`**: Truncates header values that contain colons (like `Project: Bluebird`).
+- **Matching without anchors (`grep -i secret-codename`)**: Matches decoy headers like `X-Secret-Codename-Old` or `X-Not-Secret-Codename`.

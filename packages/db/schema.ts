@@ -290,6 +290,43 @@ export const bookmarks = createTable(
   ],
 )
 
+export const userHintReveals = createTable(
+  "user_hint_reveal",
+  {
+    userId: varchar("user_id", { length: 255 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    problemId: integer("problem_id").notNull(),
+    hintIndex: integer("hint_index").notNull(),
+    revealedAt: timestamp("revealed_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.problemId, t.hintIndex] }),
+    index("user_hint_reveal_user_problem_idx").on(t.userId, t.problemId),
+  ],
+)
+
+export const userDailyActivity = createTable(
+  "user_daily_activity",
+  {
+    userId: varchar("user_id", { length: 255 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    activityDate: varchar("activity_date", { length: 10 }).notNull(),
+    solvesCount: integer("solves_count").notNull().default(0),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.activityDate] }),
+    index("user_daily_activity_user_date_idx").on(t.userId, t.activityDate),
+  ],
+)
+
 export const images = createTable("images", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
   name: varchar("name", { length: 255 }).notNull().unique(),

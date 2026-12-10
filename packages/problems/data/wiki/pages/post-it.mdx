@@ -1,0 +1,24 @@
+## Approach
+
+Send an HTTP `POST` request with a JSON payload containing `content` and `author` to `http://localhost:4000/new-post` via `curl`, then extract the numeric `post_id` field from the JSON response with `jq`.
+
+## Verified Solution
+
+```bash
+curl -s -X POST http://localhost:4000/new-post \
+  -H 'Content-Type: application/json' \
+  -d '{"content": "Easyshell is a great platform", "author": "Alice"}' \
+  | jq .post_id
+```
+
+## Step-by-Step Breakdown
+
+- `-s` silences `curl`'s progress output.
+- `-X POST` specifies the `POST` method (note: `-d` also defaults `curl` to `POST`).
+- `-d '...'` sends the JSON body. Single quotes around the JSON prevent the shell from altering the double quotes inside.
+- `| jq .post_id` extracts the numeric `post_id` field from the response JSON.
+
+## Common Pitfalls
+
+- **Broken JSON quoting**: Wrapping JSON in double quotes without escaping inner `"` produces invalid JSON. Use single quotes around the `-d` payload whenever possible.
+- **Making multiple posts**: Each `POST` increments the post ID on the server; only send one request in your submission.

@@ -1,0 +1,20 @@
+## Approach
+
+Use `find . -type f` to list every regular file recursively (including hidden files, because `find` does not skip dotfiles), then pipe the list to `wc -l` to count the lines.
+
+## Verified Solution
+
+```bash
+find . -type f | wc -l
+```
+
+## Step-by-Step Breakdown
+
+- `find .` traverses the current directory and all subdirectories, including hidden files and hidden directories.
+- `-type f` restricts matches to regular files so directories are excluded.
+- `| wc -l` counts how many lines `find` printed—one per file—and outputs only the number (no filename, because input comes from stdin).
+
+## Common Pitfalls
+
+- **Using `ls -R`**: `ls` omits hidden files by default, includes directory headers and blank lines, and prints multiple names per line in some modes.
+- **Omitting `-type f`**: Without `-type f`, `find .` also counts `.` and every subdirectory.

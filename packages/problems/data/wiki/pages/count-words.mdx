@@ -1,0 +1,18 @@
+## Approach
+
+Use `wc -w` with stdin redirection (`<`) so `wc` counts whitespace-separated words in `notes.txt` and prints only the number without the filename.
+
+## Verified Solution
+
+```bash
+wc -w < notes.txt
+```
+
+## Step-by-Step Breakdown
+
+- `-w` tells `wc` to count words instead of lines or bytes.
+- `< notes.txt` redirects the file into standard input so `wc` omits the filename from its output.
+
+## Common Pitfalls
+
+- **Passing `notes.txt` as a positional argument**: `wc -w notes.txt` outputs `<count> notes.txt` rather than just the count.

@@ -1,0 +1,29 @@
+## Approach
+
+Find every regular file ending in `.mdx` and rename it so its trailing `.mdx` extension becomes `.md`. You can do this cleanly with a POSIX `while read` loop using parameter expansion or with `sed` + `xargs`.
+
+## Verified Solution
+
+```bash
+find . -type f -name '*.mdx' | while IFS= read -r f; do
+  mv "$f" "${f%.mdx}.md"
+done
+```
+
+An equivalent one-liner using `sed` and `xargs`:
+
+```bash
+find . -type f -name '*.mdx' | sed 's/\.mdx$/.md/' | xargs -I {} mv {}x {}
+```
+
+## Step-by-Step Breakdown
+
+- `find . -type f -name '*.mdx'` recursively finds every `.mdx` file.
+- `while IFS= read -r f` reads one path per line without mangling spaces or backslashes.
+- `${f%.mdx}.md` strips the trailing `.mdx` suffix from `$f` using POSIX parameter expansion and appends `.md`.
+- Quoting `"$f"` and `"${f%.mdx}.md"` keeps filenames containing spaces intact.
+
+## Common Pitfalls
+
+- **Replacing `.mdx` anywhere in the path**: A global substitution like `sed 's/.mdx/.md/'` can corrupt a directory named `mdx-docs`. Always anchor to the end (`\.mdx$`) or use suffix removal (`${f%.mdx}`).
+- **Unquoted loop variables**: Using `for f in $(find ...)` breaks on filenames containing spaces.

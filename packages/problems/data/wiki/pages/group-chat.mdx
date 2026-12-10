@@ -1,0 +1,27 @@
+## Approach
+
+Use `jq`'s `group_by(.user)` to group messages by exact username—which also sorts groups alphabetically by user—map each group to `{(.[0].user): length}`, and merge them with `add // {}` so an empty array `[]` cleanly produces `{}`.
+
+## Verified Solution
+
+```bash
+jq 'group_by(.user) | map({(.[0].user): length}) | add // {}' messages.json
+```
+
+Another idiomatic `jq` solution using `reduce` plus `-S` (sort object keys):
+
+```bash
+jq -S 'reduce .[] as $m ({}; .[$m.user] += 1)' messages.json
+```
+
+## Step-by-Step Breakdown
+
+- `group_by(.user)` sorts messages by `.user` in standard character order and groups equal usernames into sub-arrays.
+- `map({(.[0].user): length})` turns each user's sub-array into a single-key object mapping their username to their message count.
+- `add // {}` merges all single-key objects into one JSON object, falling back to `{}` when `messages.json` is `[]` (since `[] | add` evaluates to `null`).
+- `jq` pretty-prints the final object with 2-space indentation by default.
+
+## Common Pitfalls
+
+- **Forgetting `-S` with `reduce`**: Without `-S`, `reduce` outputs keys in first-seen order rather than alphabetical order.
+- **Forgetting `// {}` with `add`**: On an empty chat `[]`, `group_by(.user) | ... | add` prints `null` instead of `{}`.

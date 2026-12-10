@@ -1,0 +1,25 @@
+## Approach
+
+Extract all printable ASCII character runs from the binary file `app.bin` with `strings`, match only the line that **starts** with `PASSWORD=` (`^PASSWORD=`), and strip the `PASSWORD=` prefix while keeping everything after the first `=` (including any `=` inside the password).
+
+## Verified Solution
+
+```bash
+strings app.bin | sed -n 's/^PASSWORD=//p'
+```
+
+An equivalent pipeline using `grep` and `cut`:
+
+```bash
+strings app.bin | grep '^PASSWORD=' | cut -d= -f2-
+```
+
+## Step-by-Step Breakdown
+
+- `strings app.bin` scans the binary and prints every contiguous run of printable ASCII characters on its own line.
+- `sed -n 's/^PASSWORD=//p'` matches only a string beginning at column 1 with `PASSWORD=`, removes that prefix, and prints the remainder of the line—even if the password itself contains `=`.
+
+## Common Pitfalls
+
+- **Forgetting the `^` anchor**: Matches decoy strings like `OLD_PASSWORD=password1`.
+- **Using `cut -d= -f2` without the trailing `-`**: Truncates passwords that contain `=` characters (like Base64 tokens or `a=b=c`). Always use `-f2-` or `sed -n 's/^PASSWORD=//p'`.

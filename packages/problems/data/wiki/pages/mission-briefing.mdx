@@ -1,0 +1,20 @@
+## Approach
+
+Source `mission.env` into the current shell using the POSIX dot built-in (`.`) so the shell natively parses comments, blank lines, quotes, and spaces inside variable assignments, then interpolate `$AGENT`, `$TARGET`, and `$DEADLINE`.
+
+## Verified Solution
+
+```bash
+. ./mission.env && echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."
+```
+
+## Step-by-Step Breakdown
+
+- `. ./mission.env` executes `mission.env` in the _current_ shell process (not a subshell), setting `AGENT`, `TARGET`, and `DEADLINE` with shell quoting already stripped.
+- Double quotes around the `echo` string allow `$AGENT`, `$TARGET`, and `$DEADLINE` to expand while preserving all spacing and punctuation.
+
+## Common Pitfalls
+
+- **Manual `grep`/`cut` parsing**: Parsing `.env` files with `cut -d= -f2` breaks on quoted values like `TARGET="the Golden Rubber Duck"` (leaving literal quotes) or values containing `=`.
+- **Running `sh mission.env` instead of sourcing**: Running it in a child process discards the variables as soon as the subshell exits.
+- **Using `source` without care**: POSIX `sh` guarantees `.` (with `./mission.env` so it does not search `$PATH`), whereas `source` is a shell extension (supported by BusyBox `ash`, but `.` is universally portable).

@@ -1,0 +1,19 @@
+## Approach
+
+Use `xxd -r -p` (reverse plain hex dump) to turn the raw hex digits in `map.hex` directly back into the original text bytes, automatically ignoring line wraps and accepting both uppercase and lowercase hex digits.
+
+## Verified Solution
+
+```bash
+xxd -r -p map.hex
+```
+
+## Step-by-Step Breakdown
+
+- `-r` reverses a hex dump back into binary/text bytes.
+- `-p` (`plain` / continuous hex dump mode) tells `xxd` that the input contains only raw hex pairs with no offset addresses or ASCII sidebar, ignoring newlines between wrapped lines while turning `0a` bytes into real newlines.
+
+## Common Pitfalls
+
+- **Omitting `-p` (`xxd -r map.hex`)**: Without `-p`, `xxd -r` expects standard formatted hex dump output with address prefixes like `00000000:` and fails to decode plain hex.
+- **Omitting `-r` (`xxd map.hex`)**: Hex-dumps the hex file itself instead of decoding it.

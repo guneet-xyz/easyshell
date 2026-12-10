@@ -1,0 +1,21 @@
+## Approach
+
+ROT13 maps `A-M` to `N-Z` and `N-Z` to `A-M` (and the same for lowercase `a-z`). Express that bijection directly with `tr 'A-Za-z' 'N-ZA-Mn-za-m'`, which preserves case and leaves digits, punctuation, spaces, and newlines untouched.
+
+## Verified Solution
+
+```bash
+tr 'A-Za-z' 'N-ZA-Mn-za-m' < invitation.txt
+```
+
+## Step-by-Step Breakdown
+
+- `< invitation.txt` feeds the file to `tr` via standard input.
+- `'A-Za-z'` lists all 26 uppercase letters followed by all 26 lowercase letters.
+- `'N-ZA-Mn-za-m'` rotates each 26-letter alphabet by 13 positions while keeping uppercase mapped to uppercase and lowercase mapped to lowercase.
+- Non-letter characters are not in set 1, so `tr` passes them through unchanged.
+
+## Common Pitfalls
+
+- **Rotating only lowercase (`tr 'a-z' 'n-za-m'`)**: Leaves uppercase letters encrypted (e.g., `FRPERG` stays `FRPERG` instead of `SECRET`).
+- **Rotating digits too**: Digits must remain untouched (`9` stays `9`, not `4`).

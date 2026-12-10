@@ -1,0 +1,19 @@
+## Approach
+
+Run `./fortune-teller.sh` and redirect only file descriptor `2` (standard error) to `/dev/null`, leaving file descriptor `1` (standard output) untouched.
+
+## Verified Solution
+
+```bash
+./fortune-teller.sh 2>/dev/null
+```
+
+## Step-by-Step Breakdown
+
+- File descriptor `1` is stdout (the fortunes) and file descriptor `2` is stderr (the complaints).
+- `2>/dev/null` discards everything written to stderr while allowing every line of stdout to pass straight through unchanged.
+
+## Common Pitfalls
+
+- **Redirecting stdout (`>/dev/null`)**: Without the `2`, `>` redirects stdout instead of stderr, discarding the fortunes and keeping the errors.
+- **Filtering text with `grep -v`**: Some fortunes legitimately contain words like `WARNING`, and some stderr lines look like fortunes. Always separate streams by file descriptor rather than text content.

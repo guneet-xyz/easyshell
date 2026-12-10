@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/guneet-xyz/easyshell/compare/v0.2.1...v0.2.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** patch vulnerable direct and transitive dependencies ([#439](https://github.com/guneet-xyz/easyshell/issues/439)) ([dc91050](https://github.com/guneet-xyz/easyshell/commit/dc91050a80190ed6469ab015192099e02adecd75)), closes [#438](https://github.com/guneet-xyz/easyshell/issues/438)
+
 ## [0.2.1](https://github.com/guneet-xyz/easyshell/compare/v0.2.0...v0.2.1) (2026-11-14)
 
 

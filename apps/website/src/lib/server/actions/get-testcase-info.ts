@@ -58,6 +58,8 @@ export async function getTestcaseInfo({
   if (!testcase)
     throw new Error("CRITITCAL: Testcase not found (This should not happen)")
 
+  const isPublic = testcase.public === true
+
   const testcaseInfo = {
     input: dataFromDb.input,
     stdout: dataFromDb.stdout,
@@ -65,10 +67,14 @@ export async function getTestcaseInfo({
     exitCode: dataFromDb.exitCode,
     fs: dataFromDb.fs,
     passed: dataFromDb.passed,
-    expected_stdout: testcase.expected_stdout,
-    expected_stderr: testcase.expected_stderr,
-    expected_exit_code: testcase.expected_exit_code,
-    expected_fs: testcase.expected_fs,
+    ...(isPublic
+      ? {
+          expected_stdout: testcase.expected_stdout,
+          expected_stderr: testcase.expected_stderr,
+          expected_exit_code: testcase.expected_exit_code,
+          expected_fs: testcase.expected_fs,
+        }
+      : {}),
   }
 
   return testcaseInfo

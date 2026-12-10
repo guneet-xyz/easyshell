@@ -50,6 +50,26 @@ export async function isKnownTestcase(
   }
 }
 
+/**
+ * Whether the ids name a real public testcase. Interactive terminals must only
+ * be opened for public testcases so private testcase environments stay hidden.
+ */
+export async function isPublicTestcase(
+  problemId: unknown,
+  testcaseId: unknown,
+): Promise<boolean> {
+  if (!Number.isInteger(problemId) || !Number.isInteger(testcaseId))
+    return false
+  try {
+    const info = await getProblemInfo(
+      await getProblemSlugFromId(problemId as number),
+    )
+    return info.testcases.some((t) => t.id === testcaseId && t.public === true)
+  } catch {
+    return false
+  }
+}
+
 export async function isKnownProblem(problemId: unknown): Promise<boolean> {
   if (!Number.isInteger(problemId)) return false
   try {

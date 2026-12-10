@@ -53,7 +53,11 @@ import {
   type IsRunningOutputSchema,
   type KillSessionOutputSchema,
 } from "../schemas"
-import { incrementSession } from "../services/capacity"
+import {
+  decrementSession,
+  getCapacity,
+  tryReserveSession,
+} from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
 import { endSession } from "../services/session-lifecycle"
 
@@ -295,16 +299,35 @@ export const terminalSessionsRouter = router({
             message: "invalid container name",
           })
         }
-        fs.mkdirSync(sessionDir, { recursive: true })
-        // The sandbox engine remaps container root to an unprivileged host
-        // UID, which must be able to create the session socket here.
-        fs.chmodSync(sessionDir, 0o777)
 
-        const now = Date.now()
+        if (!tryReserveSession()) {
+          const capacity = getCapacity()
+          log.warn(
+            {
+              container_name: input.container_name,
+              used: capacity.session_used,
+              max: capacity.session_max,
+            },
+            "terminal-session.at-capacity",
+          )
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "runner at session capacity",
+          })
+        }
+
+        let slotHeld = true
 
         // Until create settles, reconciliation leaves this job alone.
         markInFlight(jobId)
         try {
+          fs.mkdirSync(sessionDir, { recursive: true })
+          // The sandbox engine remaps container root to an unprivileged host
+          // UID, which must be able to create the session socket here.
+          fs.chmodSync(sessionDir, 0o777)
+
+          const now = Date.now()
+
           // Insert accepted_job + container + terminal_session rows atomically.
           // Use INSERT OR IGNORE so a retried create on an existing container
           // is idempotent — the docker run below is also a no-op for an
@@ -337,24 +360,46 @@ export const terminalSessionsRouter = router({
 
           // docker run -d --rm --name {name} -m 64m --cpus 0.1
           //            -v {sessionDir}:/tmp/easyshell {image} -mode session
-          const result = await dockerRun({
-            containerName: input.container_name,
-            image: input.image,
-            mode: "session",
-            // Problem daemons alone peak at 15-23 MiB at startup; 10m was
-            // OOM-killed on some kernels.
-            memory: "64m",
-            cpus: "0.1",
-            extraVolumes: [`${sessionDir}:/tmp/easyshell`],
-            detach: true,
-            labels: {
-              [SESSION_EXPIRES_LABEL]: String(
-                Math.floor((now + SESSION_LIFETIME_MS) / 1000),
-              ),
-            },
-            // Covers pulling the testcase image from the registry.
-            timeoutMs: 120_000,
-          })
+          let result: Awaited<ReturnType<typeof dockerRun>>
+          try {
+            result = await dockerRun({
+              containerName: input.container_name,
+              image: input.image,
+              mode: "session",
+              // Problem daemons alone peak at 15-23 MiB at startup; 10m was
+              // OOM-killed on some kernels.
+              memory: "64m",
+              cpus: "0.1",
+              extraVolumes: [`${sessionDir}:/tmp/easyshell`],
+              detach: true,
+              labels: {
+                [SESSION_EXPIRES_LABEL]: String(
+                  Math.floor((now + SESSION_LIFETIME_MS) / 1000),
+                ),
+              },
+              // Covers pulling the testcase image from the registry.
+              timeoutMs: 120_000,
+            })
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err)
+            db.prepare(
+              "UPDATE accepted_job SET status='failed', error_message=?, finished_at=? WHERE job_id=? AND status='starting'",
+            ).run(`docker run failed: ${msg.slice(0, 500)}`, Date.now(), jobId)
+            db.prepare(
+              "UPDATE container SET docker_state='removed' WHERE container_name=?",
+            ).run(input.container_name)
+            db.prepare(
+              "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
+            ).run(input.container_name, "finished", Date.now())
+            log.error(
+              { container_name: input.container_name, error: msg },
+              "terminal-session.create-error",
+            )
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: `docker run failed: ${msg}`,
+            })
+          }
 
           if (result.exitCode !== 0) {
             db.prepare(
@@ -385,12 +430,21 @@ export const terminalSessionsRouter = router({
           }
 
           // Only if still starting: the session may have been killed while
-          // its container was being pulled or created.
-          const promoted = db
-            .prepare(
-              "UPDATE accepted_job SET status='running', started_at=? WHERE job_id=? AND status='starting'",
-            )
-            .run(now, jobId).changes
+          // its container was being pulled or created. Promote job + container
+          // atomically so endSession() never observes a half-promoted row.
+          const promoted = db.transaction(() => {
+            const changed = db
+              .prepare(
+                "UPDATE accepted_job SET status='running', started_at=? WHERE job_id=? AND status='starting'",
+              )
+              .run(now, jobId).changes
+            if (changed > 0) {
+              db.prepare(
+                "UPDATE container SET docker_state='running' WHERE container_name=?",
+              ).run(input.container_name)
+            }
+            return changed
+          })()
           if (promoted === 0) {
             await dockerKill(input.container_name)
             db.prepare(
@@ -405,10 +459,10 @@ export const terminalSessionsRouter = router({
               message: "session ended while starting",
             })
           }
-          db.prepare(
-            "UPDATE container SET docker_state='running' WHERE container_name=?",
-          ).run(input.container_name)
-          incrementSession()
+
+          // Slot ownership now transfers to the running session and will be
+          // released once by endSession().
+          slotHeld = false
 
           log.info(
             { container_name: input.container_name },
@@ -416,6 +470,9 @@ export const terminalSessionsRouter = router({
           )
           return { ok: true }
         } finally {
+          if (slotHeld) {
+            decrementSession()
+          }
           clearInFlight(jobId)
         }
       },

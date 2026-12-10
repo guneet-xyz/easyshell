@@ -8,6 +8,7 @@ import {
   getProblemSlugFromId,
   isKnownProblem,
 } from "@/lib/server/problems"
+import { checkSubmissionRateLimit } from "@/lib/server/rate-limit"
 import {
   countPendingTestcases,
   MAX_PENDING_TESTCASES,
@@ -35,7 +36,16 @@ export async function newSubmission({
 
   const problem = await getProblemInfo(await getProblemSlugFromId(problemId))
 
-  const submissionId = await withUserLock(user.id, "queue", async (tx) => {
+  const result = await withUserLock(user.id, "queue", async (tx) => {
+    const rateLimit = await checkSubmissionRateLimit(user.id, { executor: tx })
+    if (!rateLimit.allowed) {
+      return {
+        error: "rate_limited" as const,
+        message: rateLimit.message,
+        retryAfterSeconds: rateLimit.retryAfterSeconds,
+      }
+    }
+
     // The new submission's testcases count toward the cap too.
     const pending = await countPendingTestcases(user.id, tx)
     if (pending + problem.testcases.length > MAX_PENDING_TESTCASES) return null
@@ -55,9 +65,8 @@ export async function newSubmission({
         status: "pending" as const,
       })),
     )
-    return id
+    return { submissionId: id }
   })
 
-  if (!submissionId) return null
-  return { submissionId }
+  return result
 }

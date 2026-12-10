@@ -54,6 +54,7 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 | `WORKING_DIR`                | no       | Defaults to `/tmp/easyshell`. Mount this if you need host-visible work directories.                     |
 | `SUBMISSION_MAX_CONCURRENCY` | no       | Defaults to `4`.                                                                                        |
 | `SESSION_MAX_CONCURRENCY`    | no       | Defaults to `64`.                                                                                       |
+| `SESSION_IDLE_TIMEOUT_MS`    | no       | Idle inactivity timeout for terminal sessions in milliseconds. Defaults to `900000` (15 minutes).       |
 | `DOCKER_REGISTRY`            | optional | Prefix used when pulling testcase images.                                                               |
 | `LOG_LEVEL`                  | no       | Use `info` or `warn` in production.                                                                     |
 | `NODE_ENV`                   | no       | Use `production` for deployed services.                                                                 |
@@ -81,6 +82,7 @@ The runner starts every user container with `--network none`, `--pids-limit 256`
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`   | no       | As above.                                                                                                    |
 | `POSTHOG_HOST`                                | no       | Server-side PostHog host. Without it the `/ph` proxy is disabled.                                            |
 | `NEXT_PUBLIC_POSTHOG_KEY`                     | no       | Public PostHog key, compiled in at build time. Without it analytics are off.                                 |
+| `TRUSTED_PROXIES`                             | no       | Comma-separated reverse-proxy IPs/CIDRs trusted for `X-Forwarded-For` IP resolution in auth rate limiting.   |
 
 Configure at least one sign-in method (email or an OAuth provider). OAuth callback URLs are `${BETTER_AUTH_URL}/api/auth/callback/<provider>`.
 

@@ -107,9 +107,78 @@ export async function reapExpiredSessions(): Promise<void> {
   }
 }
 
+interface IdleSessionRow {
+  job_id: string
+  container_name: string
+  created_at: number
+  last_exec_at: number | null
+}
+
+/**
+ * Kill running session containers that have been idle for at least
+ * `env.SESSION_IDLE_TIMEOUT_MS` (measured from `last_exec_at`, falling back
+ * to `created_at` when no command has run yet). Ending the session marks its
+ * `accepted_job` row `cancelled` (push-retry notifies the coordinator),
+ * enqueues container/workdir cleanup, and releases the capacity slot once.
+ */
+export async function reapIdleSessions(now = Date.now()): Promise<number> {
+  const db = getDb(env.RUNNER_DB_PATH)
+  const cutoff = now - env.SESSION_IDLE_TIMEOUT_MS
+  const idle = db
+    .prepare(
+      `SELECT ts.job_id, ts.container_name, ts.created_at, ts.last_exec_at
+         FROM terminal_session ts
+         JOIN accepted_job aj ON aj.job_id = ts.job_id
+         JOIN container c ON c.container_name = ts.container_name
+        WHERE aj.mode = 'session'
+          AND aj.status = 'running'
+          AND c.docker_state = 'running'
+          AND COALESCE(ts.last_exec_at, ts.created_at) <= ?`,
+    )
+    .all(cutoff) as IdleSessionRow[]
+
+  let reaped = 0
+  for (const row of idle) {
+    if (isInFlight(row.job_id)) continue
+    try {
+      await dockerKill(row.container_name)
+      const ended = endSession(
+        db,
+        row.container_name,
+        "cancelled",
+        "cancelled",
+        "session reaped due to inactivity",
+      )
+      if (ended) {
+        reaped++
+        log.info(
+          {
+            job_id: row.job_id,
+            container_name: row.container_name,
+            idle_ms: now - (row.last_exec_at ?? row.created_at),
+            idle_timeout_ms: env.SESSION_IDLE_TIMEOUT_MS,
+          },
+          "reconciliation.session-idle-reaped",
+        )
+      }
+    } catch (err: unknown) {
+      log.error(
+        {
+          job_id: row.job_id,
+          container_name: row.container_name,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        "reconciliation.idle-reap-failed",
+      )
+    }
+  }
+  return reaped
+}
+
 async function tick(): Promise<void> {
   await scanOnce()
   await reapExpiredSessions()
+  await reapIdleSessions()
   // Remove finished containers' working directories during normal operation,
   // not only at boot, so the shared work volume does not fill up.
   await drainCleanupQueue(getDb(env.RUNNER_DB_PATH))

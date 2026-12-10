@@ -89,6 +89,21 @@ describe("services/capacity", () => {
       cap.incrementSubmission()
       expect(cap.getCapacity().session_used).toBe(0)
     })
+
+    it("tryReserveSession reserves slots atomically up to SESSION_MAX_CONCURRENCY", () => {
+      for (let i = 0; i < 64; i++) {
+        expect(cap.tryReserveSession()).toBe(true)
+      }
+      expect(cap.getCapacity().session_used).toBe(64)
+      expect(cap.tryReserveSession()).toBe(false)
+      expect(cap.getCapacity().session_used).toBe(64)
+
+      cap.decrementSession()
+      expect(cap.getCapacity().session_used).toBe(63)
+      expect(cap.tryReserveSession()).toBe(true)
+      expect(cap.getCapacity().session_used).toBe(64)
+      expect(cap.tryReserveSession()).toBe(false)
+    })
   })
 
   describe("session counters", () => {

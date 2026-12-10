@@ -4,8 +4,9 @@ import { decrementSession } from "./capacity"
 /**
  * Mark a session container as ended and queue its cleanup. The session
  * capacity slot is released only on the first transition, and only if the
- * session had started (a slot is taken when `create` promotes it to running),
- * so repeated kills, expiry and reconciliation never double-count.
+ * session had reached `running` (while `starting`, `create` owns the reserved
+ * slot and releases it in `finally` if promotion fails), so repeated kills,
+ * expiry, idle reaping, and reconciliation never double-count.
  */
 export function endSession(
   db: ReturnType<typeof getDb>,

@@ -4,6 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const authMock = vi.fn().mockResolvedValue({ user: { id: "u-1" } })
 const coordinatorGetTerminalSessionMock = vi.fn()
+const checkSessionCreationRateLimitMock = vi.fn().mockResolvedValue({
+  allowed: true,
+  remaining: 14,
+  limit: 15,
+  windowMs: 10 * 60 * 1000,
+})
 
 vi.mock("@/lib/server/auth", () => ({
   auth: authMock,
@@ -11,6 +17,10 @@ vi.mock("@/lib/server/auth", () => ({
 
 vi.mock("@/lib/server/coordinator", () => ({
   getTerminalSession: coordinatorGetTerminalSessionMock,
+}))
+
+vi.mock("@/lib/server/rate-limit", () => ({
+  checkSessionCreationRateLimit: checkSessionCreationRateLimitMock,
 }))
 
 vi.mock("@/lib/server/queries", () => ({
@@ -66,6 +76,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   authMock.mockResolvedValue({ user: { id: "u-1" } })
   coordinatorGetTerminalSessionMock.mockResolvedValue(sampleSession)
+  checkSessionCreationRateLimitMock.mockResolvedValue({
+    allowed: true,
+    remaining: 14,
+    limit: 15,
+    windowMs: 10 * 60 * 1000,
+  })
 })
 
 describe("getTerminalSession", () => {
@@ -104,6 +120,29 @@ describe("getTerminalSession", () => {
     const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
 
     expect(result).toBeNull()
+    expect(checkSessionCreationRateLimitMock).not.toHaveBeenCalled()
+    expect(coordinatorGetTerminalSessionMock).not.toHaveBeenCalled()
+  })
+
+  it("returns a rate_limited error state without calling the coordinator when rate limited", async () => {
+    checkSessionCreationRateLimitMock.mockResolvedValueOnce({
+      allowed: false,
+      remaining: 0,
+      limit: 15,
+      windowMs: 10 * 60 * 1000,
+      retryAfterSeconds: 180,
+      message:
+        "You have created too many terminal sessions recently. Please wait about 3 minutes and try again.",
+    })
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "rate_limited",
+      message:
+        "You have created too many terminal sessions recently. Please wait about 3 minutes and try again.",
+      retryAfterSeconds: 180,
+    })
     expect(coordinatorGetTerminalSessionMock).not.toHaveBeenCalled()
   })
 })

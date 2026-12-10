@@ -311,6 +311,35 @@ describe("jobs.reportResult — cancelled path", () => {
     expect(jobSet.status).toBe("cancelled")
     expect(insertTableSpy).not.toHaveBeenCalled()
   })
+
+  it("soft-deletes the terminal_session row when a session job is cancelled (e.g. idle reaped)", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-sess-1",
+        mode: "session",
+        submissionId: null,
+        testcaseId: null,
+        terminalSessionId: 42,
+        status: "running",
+      },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-sess-1",
+      outcome: { status: "cancelled" },
+    })
+
+    expect(res).toEqual({ acked: true })
+    expect(updateTableSpy).toHaveBeenCalledTimes(2)
+    const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(jobSet.status).toBe("cancelled")
+    const sessionSet = updateSetSpy.mock.calls[1]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(sessionSet.deletedAt).toBeInstanceOf(Date)
+  })
 })
 
 describe("jobs.reportResult — idempotency", () => {

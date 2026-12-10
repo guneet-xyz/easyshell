@@ -16,13 +16,14 @@
 // ==========================================
 
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, isNull } from "drizzle-orm"
 
 import {
   executionJobs,
   submissions,
   submissionTestcaseQueue,
   submissionTestcases,
+  terminalSessions,
 } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 
@@ -282,6 +283,18 @@ export const jobsRouter = router({
             finishedAt: new Date(),
           })
           .where(eq(executionJobs.id, input.job_id))
+
+        if (job.mode === "session" && job.terminalSessionId != null) {
+          await db
+            .update(terminalSessions)
+            .set({ deletedAt: new Date() })
+            .where(
+              and(
+                eq(terminalSessions.id, job.terminalSessionId),
+                isNull(terminalSessions.deletedAt),
+              ),
+            )
+        }
       } else {
         // cancelled
         await db
@@ -292,6 +305,18 @@ export const jobsRouter = router({
             finishedAt: new Date(),
           })
           .where(eq(executionJobs.id, input.job_id))
+
+        if (job.mode === "session" && job.terminalSessionId != null) {
+          await db
+            .update(terminalSessions)
+            .set({ deletedAt: new Date() })
+            .where(
+              and(
+                eq(terminalSessions.id, job.terminalSessionId),
+                isNull(terminalSessions.deletedAt),
+              ),
+            )
+        }
         log.info({ job_id: input.job_id }, "reportResult.cancelled")
       }
 

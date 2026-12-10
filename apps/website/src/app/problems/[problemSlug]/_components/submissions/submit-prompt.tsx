@@ -61,6 +61,13 @@ export function SubmitPrompt({
       setSubmitting(false)
       return
     }
+    if ("error" in resp) {
+      toast.error("Rate limit reached", {
+        description: resp.message,
+      })
+      setSubmitting(false)
+      return
+    }
     router.replace(
       `${pathname}?tab=submissions&submission=${resp.submissionId}`,
     )

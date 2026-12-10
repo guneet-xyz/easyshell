@@ -1,0 +1,137 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const authMock = vi.fn().mockResolvedValue({ user: { id: "u-1" } })
+const isKnownProblemMock = vi.fn().mockResolvedValue(true)
+const getProblemSlugFromIdMock = vi.fn().mockResolvedValue("sample-problem")
+const getProblemInfoMock = vi.fn().mockResolvedValue({
+  id: 1,
+  slug: "sample-problem",
+  testcases: [{ id: 1 }, { id: 2 }],
+})
+const countPendingTestcasesMock = vi.fn().mockResolvedValue(0)
+const checkSubmissionRateLimitMock = vi.fn()
+const insertReturningSpy = vi.fn().mockResolvedValue([{ id: 77 }])
+const insertQueueValuesSpy = vi.fn().mockResolvedValue([])
+
+const mockTx = {
+  insert: vi.fn((table: unknown) => {
+    if (table === "submissions_table") {
+      return {
+        values: vi.fn(() => ({
+          returning: insertReturningSpy,
+        })),
+      }
+    }
+    return {
+      values: insertQueueValuesSpy,
+    }
+  }),
+}
+
+vi.mock("@easyshell/db/schema", () => ({
+  submissions: "submissions_table",
+  submissionTestcaseQueue: "queue_table",
+}))
+
+vi.mock("@/lib/server/auth", () => ({
+  auth: authMock,
+}))
+
+vi.mock("@/lib/server/problems", () => ({
+  isKnownProblem: isKnownProblemMock,
+  getProblemSlugFromId: getProblemSlugFromIdMock,
+  getProblemInfo: getProblemInfoMock,
+}))
+
+vi.mock("@/lib/server/rate-limit", () => ({
+  checkSubmissionRateLimit: checkSubmissionRateLimitMock,
+}))
+
+vi.mock("@/lib/server/user-limits", () => ({
+  MAX_PENDING_TESTCASES: 20,
+  countPendingTestcases: countPendingTestcasesMock,
+  withUserLock: vi.fn(
+    async <T>(
+      _userId: string,
+      _scope: string,
+      fn: (tx: typeof mockTx) => Promise<T>,
+    ): Promise<T> => fn(mockTx),
+  ),
+}))
+
+const { newSubmission } = await import("@/lib/server/actions/new-submission")
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  authMock.mockResolvedValue({ user: { id: "u-1" } })
+  isKnownProblemMock.mockResolvedValue(true)
+  getProblemSlugFromIdMock.mockResolvedValue("sample-problem")
+  getProblemInfoMock.mockResolvedValue({
+    id: 1,
+    slug: "sample-problem",
+    testcases: [{ id: 1 }, { id: 2 }],
+  })
+  countPendingTestcasesMock.mockResolvedValue(0)
+  checkSubmissionRateLimitMock.mockResolvedValue({
+    allowed: true,
+    remaining: 59,
+    limit: 60,
+    windowMs: 60 * 60 * 1000,
+  })
+  insertReturningSpy.mockResolvedValue([{ id: 77 }])
+  insertQueueValuesSpy.mockResolvedValue([])
+})
+
+describe("newSubmission", () => {
+  it("creates a submission and enqueues testcases when allowed", async () => {
+    const res = await newSubmission({ problemId: 1, input: "ls -la" })
+
+    expect(res).toEqual({ submissionId: 77 })
+    expect(checkSubmissionRateLimitMock).toHaveBeenCalledWith("u-1", {
+      executor: mockTx,
+    })
+    expect(insertQueueValuesSpy).toHaveBeenCalledWith([
+      { submissionId: 77, testcaseId: 1, status: "pending" },
+      { submissionId: 77, testcaseId: 2, status: "pending" },
+    ])
+  })
+
+  it("returns rate_limited without inserting rows when hourly limit is exceeded", async () => {
+    checkSubmissionRateLimitMock.mockResolvedValueOnce({
+      allowed: false,
+      remaining: 0,
+      limit: 60,
+      windowMs: 60 * 60 * 1000,
+      retryAfterSeconds: 600,
+      message:
+        "You have reached the submission rate limit (60 per hour). Please wait about 10 minutes and try again.",
+    })
+
+    const res = await newSubmission({ problemId: 1, input: "ls -la" })
+
+    expect(res).toEqual({
+      error: "rate_limited",
+      retryAfterSeconds: 600,
+      message:
+        "You have reached the submission rate limit (60 per hour). Please wait about 10 minutes and try again.",
+    })
+    expect(countPendingTestcasesMock).not.toHaveBeenCalled()
+    expect(mockTx.insert).not.toHaveBeenCalled()
+  })
+
+  it("returns null when pending testcase cap would be exceeded", async () => {
+    countPendingTestcasesMock.mockResolvedValueOnce(19)
+
+    const res = await newSubmission({ problemId: 1, input: "ls -la" })
+
+    expect(res).toBeNull()
+    expect(mockTx.insert).not.toHaveBeenCalled()
+  })
+
+  it("returns null for unauthenticated callers or blank input", async () => {
+    authMock.mockResolvedValueOnce(null)
+    expect(await newSubmission({ problemId: 1, input: "ls" })).toBeNull()
+    expect(await newSubmission({ problemId: 1, input: "   " })).toBeNull()
+    expect(checkSubmissionRateLimitMock).not.toHaveBeenCalled()
+  })
+})

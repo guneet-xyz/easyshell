@@ -29,6 +29,20 @@ export function incrementSession(): void {
   sessionUsed++
 }
 
+/**
+ * Atomically checks and reserves one session slot against
+ * `env.SESSION_MAX_CONCURRENCY`. Returns `true` if a slot was reserved
+ * (caller must release it via `decrementSession()` on failure or when the
+ * session ends), or `false` if the runner is already at capacity.
+ */
+export function tryReserveSession(): boolean {
+  if (sessionUsed >= env.SESSION_MAX_CONCURRENCY) {
+    return false
+  }
+  sessionUsed++
+  return true
+}
+
 export function decrementSession(): void {
   sessionUsed = Math.max(0, sessionUsed - 1)
 }

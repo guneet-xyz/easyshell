@@ -29,8 +29,8 @@ import {
 
 import { migrate } from "../../src/db/migrations"
 
-const { TEST_WORKING_DIR, dockerState, dbHolder, httpRequestMock } = vi.hoisted(
-  () => ({
+const { TEST_WORKING_DIR, dockerState, dbHolder, httpRequestMock, capState } =
+  vi.hoisted(() => ({
     TEST_WORKING_DIR: `/tmp/easyshell-test-terminals-${process.pid}`,
     dockerState: {
       run: vi.fn(),
@@ -39,8 +39,11 @@ const { TEST_WORKING_DIR, dockerState, dbHolder, httpRequestMock } = vi.hoisted(
     },
     dbHolder: { db: null as Database.Database | null },
     httpRequestMock: vi.fn(),
-  }),
-)
+    capState: {
+      sessionUsed: 0,
+      sessionMax: 64,
+    },
+  }))
 
 vi.mock("../../src/env", () => ({
   env: {
@@ -55,6 +58,7 @@ vi.mock("../../src/env", () => ({
     RUNNER_DB_PATH: ":memory:",
     SUBMISSION_MAX_CONCURRENCY: 4,
     SESSION_MAX_CONCURRENCY: 64,
+    SESSION_IDLE_TIMEOUT_MS: 15 * 60 * 1000,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     RUNNER_LABELS: {},
@@ -90,15 +94,24 @@ vi.mock("../../src/db/sqlite", () => ({
 
 vi.mock("../../src/services/capacity", () => ({
   getCapacity: () => ({
-    session_used: 0,
-    session_max: 64,
+    session_used: capState.sessionUsed,
+    session_max: capState.sessionMax,
     submission_used: 0,
     submission_max: 4,
   }),
   incrementSubmission: vi.fn(),
   decrementSubmission: vi.fn(),
-  incrementSession: vi.fn(),
-  decrementSession: vi.fn(),
+  incrementSession: vi.fn(() => {
+    capState.sessionUsed++
+  }),
+  tryReserveSession: vi.fn(() => {
+    if (capState.sessionUsed >= capState.sessionMax) return false
+    capState.sessionUsed++
+    return true
+  }),
+  decrementSession: vi.fn(() => {
+    capState.sessionUsed = Math.max(0, capState.sessionUsed - 1)
+  }),
 }))
 
 vi.mock("node:http", () => ({
@@ -189,6 +202,8 @@ describe("routers/terminal-sessions", () => {
     dockerState.kill.mockReset()
     dockerState.inspect.mockReset()
     httpRequestMock.mockReset()
+    capState.sessionUsed = 0
+    capState.sessionMax = 64
     dbHolder.db = makeMemDb()
     fs.mkdirSync(TEST_WORKING_DIR, { recursive: true })
   })
@@ -286,9 +301,9 @@ describe("routers/terminal-sessions", () => {
       expect(job.job_id).toBe("0b7e4f7e-2c1d-4c55-9a7a-3f0f1c9d2b11")
     })
 
-    it("kills the container and takes no slot when the session ended while starting", async () => {
+    it("kills the container and releases the reserved slot when the session ended while starting", async () => {
       const capacity = await import("../../src/services/capacity")
-      vi.mocked(capacity.incrementSession).mockClear()
+      vi.mocked(capacity.tryReserveSession).mockClear()
       vi.mocked(capacity.decrementSession).mockClear()
       dockerState.kill.mockResolvedValue({ ok: true })
       const caller = terminalSessionsRouter.createCaller({
@@ -308,15 +323,16 @@ describe("routers/terminal-sessions", () => {
       ).rejects.toThrow(/ended while starting/)
 
       expect(dockerState.kill).toHaveBeenCalledTimes(2)
-      expect(capacity.incrementSession).not.toHaveBeenCalled()
-      expect(capacity.decrementSession).not.toHaveBeenCalled()
+      expect(capacity.tryReserveSession).toHaveBeenCalledTimes(1)
+      expect(capacity.decrementSession).toHaveBeenCalledTimes(1)
+      expect(capState.sessionUsed).toBe(0)
       const job = dbHolder
         .db!.prepare("SELECT status FROM accepted_job WHERE container_name=?")
         .get("easyshell-sess-race") as { status: string }
       expect(job.status).toBe("cancelled")
     })
 
-    it("marks status='failed' and throws when docker run fails", async () => {
+    it("marks status='failed', releases reserved capacity, and throws when docker run fails", async () => {
       dockerState.run.mockResolvedValue({
         stdout: "",
         stderr: "pull access denied",
@@ -333,6 +349,7 @@ describe("routers/terminal-sessions", () => {
         }),
       ).rejects.toThrow(/docker run failed/)
 
+      expect(capState.sessionUsed).toBe(0)
       const row = dbHolder
         .db!.prepare(
           "SELECT status, error_message FROM accepted_job WHERE container_name=?",
@@ -343,6 +360,95 @@ describe("routers/terminal-sessions", () => {
       }
       expect(row.status).toBe("failed")
       expect(row.error_message).toContain("pull access denied")
+    })
+
+    it("releases reserved capacity and marks status='failed' when dockerRun rejects", async () => {
+      dockerState.run.mockRejectedValue(new Error("docker socket closed"))
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-throw",
+          image: "easyshell-foo",
+        }),
+      ).rejects.toThrow(/docker socket closed/)
+
+      expect(capState.sessionUsed).toBe(0)
+      const row = dbHolder
+        .db!.prepare(
+          "SELECT status, error_message FROM accepted_job WHERE container_name=?",
+        )
+        .get("easyshell-sess-throw") as {
+        status: string
+        error_message: string | null
+      }
+      expect(row.status).toBe("failed")
+      expect(row.error_message).toContain("docker socket closed")
+    })
+
+    it("rejects with TOO_MANY_REQUESTS before invoking dockerRun when at SESSION_MAX_CONCURRENCY", async () => {
+      capState.sessionMax = 2
+      capState.sessionUsed = 2
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-cap",
+          image: "easyshell-foo",
+        }),
+      ).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        message: "runner at session capacity",
+      })
+
+      expect(dockerState.run).not.toHaveBeenCalled()
+      expect(capState.sessionUsed).toBe(2)
+      const row = dbHolder
+        .db!.prepare("SELECT 1 FROM accepted_job WHERE container_name=?")
+        .get("easyshell-sess-cap")
+      expect(row).toBeUndefined()
+    })
+
+    it("atomically blocks concurrent creates beyond SESSION_MAX_CONCURRENCY while dockerRun is in flight", async () => {
+      capState.sessionMax = 1
+      let resolveRun!: (value: {
+        stdout: string
+        stderr: string
+        exitCode: number
+      }) => void
+      dockerState.run.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveRun = resolve
+          }),
+      )
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      const first = caller.create({
+        container_name: "easyshell-sess-c1",
+        image: "easyshell-foo",
+      })
+      const second = caller.create({
+        container_name: "easyshell-sess-c2",
+        image: "easyshell-foo",
+      })
+
+      await expect(second).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+      })
+      expect(capState.sessionUsed).toBe(1)
+      expect(dockerState.run).toHaveBeenCalledTimes(1)
+
+      resolveRun({ stdout: "ok\n", stderr: "", exitCode: 0 })
+      await expect(first).resolves.toEqual({ ok: true })
+      expect(capState.sessionUsed).toBe(1)
     })
   })
 

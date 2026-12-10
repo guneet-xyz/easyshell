@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/guneet-xyz/easyshell/compare/v0.2.3...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* **coordinator,runner,problems:** add label- and runtime-aware runner routing with resource limits ([#460](https://github.com/guneet-xyz/easyshell/issues/460)) ([23c53c4](https://github.com/guneet-xyz/easyshell/commit/23c53c42afd363b26bd36944aa71b73b0c99d164))
+* **entrypoint,runner,coordinator,website:** add PTY xterm.js terminal and live-environment verification grading ([#461](https://github.com/guneet-xyz/easyshell/issues/461)) ([65e79e5](https://github.com/guneet-xyz/easyshell/commit/65e79e56f54d545acb258e149080567ff3fe1a2a))
+* **problems,website:** assign orphaned problems, add all 89 editorials, and launch Daily Challenge ([#458](https://github.com/guneet-xyz/easyshell/issues/458)) ([3f8c85a](https://github.com/guneet-xyz/easyshell/commit/3f8c85a2e57d07d987f0ae52ce07bed54a402925))
+* **runner,website:** add idle session reaper, runner concurrency cap, and rate limiting ([#456](https://github.com/guneet-xyz/easyshell/issues/456)) ([19773af](https://github.com/guneet-xyz/easyshell/commit/19773af5f5cfce7d14e0bcd62b0378b7b0172c29))
+* **website,coordinator:** enable zero-signup anonymous Try Now terminal sessions ([#459](https://github.com/guneet-xyz/easyshell/issues/459)) ([d3104cb](https://github.com/guneet-xyz/easyshell/commit/d3104cb0208919893800dc7aef6682c19f02644e))
+* **website:** add production landing page, SEO metadata/sitemap, and cacheable navbar ([#455](https://github.com/guneet-xyz/easyshell/issues/455)) ([a3e3bfc](https://github.com/guneet-xyz/easyshell/commit/a3e3bfc4a8770f65a7bb58a424f9081ae781dd0a))
+
+
+### Bug Fixes
+
+* **website:** block private testcase leaks in testcase info and terminal sessions ([#453](https://github.com/guneet-xyz/easyshell/issues/453)) ([be19f32](https://github.com/guneet-xyz/easyshell/commit/be19f3261daf0ed2798ffbd0249c061b7f614848))
+* **website:** resolve problem workspace, terminal, and submission UX bugs ([#454](https://github.com/guneet-xyz/easyshell/issues/454)) ([57e1b1f](https://github.com/guneet-xyz/easyshell/commit/57e1b1fd651f42500bbee5f31f8fc8004282654a))
+
 ## [0.2.3](https://github.com/guneet-xyz/easyshell/compare/v0.2.2...v0.2.3) (2026-12-10)
 
 

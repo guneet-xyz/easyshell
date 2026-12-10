@@ -6,11 +6,16 @@ import type { z } from "zod"
 import {
   executionJobs,
   runners,
+  submissions,
+  submissionTestcaseQueue,
+  submissionTestcases,
   terminalSessionRunners,
+  terminalSessions,
 } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 import {
   DEFAULT_PROBLEM_RUNTIME,
+  DEFAULT_VERIFY_COMMAND,
   resolveProblemResourceLimits,
 } from "@easyshell/problems/schema"
 
@@ -19,12 +24,16 @@ import { db } from "../db"
 import {
   CreateTerminalSessionInputSchema,
   CreateTerminalSessionOutputSchema,
+  EvaluateTerminalSessionInputSchema,
+  EvaluateTerminalSessionOutputSchema,
   ExecTerminalSessionInputSchema,
   ExecTerminalSessionOutputSchema,
   GetRouteInputSchema,
   GetRouteOutputSchema,
   IsAliveInputSchema,
   IsAliveOutputSchema,
+  IssuePtyTicketInputSchema,
+  IssuePtyTicketOutputSchema,
   KillTerminalSessionInputSchema,
   KillTerminalSessionOutputSchema,
 } from "../schemas"
@@ -34,6 +43,7 @@ import {
   findProblemInfoById,
   findProblemInfoByImage,
 } from "../services/problems"
+import { signClientPtyTicket } from "../services/pty-ticket"
 import {
   createRunnerClientFromDb,
   type ExecSessionOutput,
@@ -379,6 +389,266 @@ export const terminalSessionsRouter = router({
       return {
         runner_id: route.runnerId,
         container_name: route.containerName,
+      }
+    }),
+
+  issuePtyTicket: websiteProcedure
+    .input(IssuePtyTicketInputSchema)
+    .output(IssuePtyTicketOutputSchema)
+    .mutation(async ({ input }) => {
+      const session = (
+        await db
+          .select({
+            id: terminalSessions.id,
+            userId: terminalSessions.userId,
+            deletedAt: terminalSessions.deletedAt,
+            expiresAt: terminalSessions.expiresAt,
+          })
+          .from(terminalSessions)
+          .where(eq(terminalSessions.id, input.terminal_session_id))
+          .limit(1)
+      )[0]
+
+      if (!session || session.deletedAt !== null) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Active terminal session not found",
+        })
+      }
+      if (session.userId !== input.user_id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Terminal session does not belong to user",
+        })
+      }
+      if (session.expiresAt.getTime() <= Date.now()) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Terminal session has expired",
+        })
+      }
+
+      const route = (
+        await db
+          .select()
+          .from(terminalSessionRunners)
+          .where(
+            eq(
+              terminalSessionRunners.terminalSessionId,
+              input.terminal_session_id,
+            ),
+          )
+          .limit(1)
+      )[0]
+
+      if (!route) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Terminal session route not found",
+        })
+      }
+
+      const runner = (
+        await db
+          .select({ status: runners.status, revokedAt: runners.revokedAt })
+          .from(runners)
+          .where(eq(runners.id, route.runnerId))
+          .limit(1)
+      )[0]
+
+      if (!runner || runner.status !== "active" || runner.revokedAt) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `runner ${route.runnerId} is unavailable`,
+        })
+      }
+
+      const { ticket, expiresAt } = signClientPtyTicket({
+        sessionId: session.id,
+        userId: session.userId,
+        runnerId: route.runnerId,
+        containerName: route.containerName,
+      })
+
+      log.info(
+        {
+          terminal_session_id: session.id,
+          runner_id: route.runnerId,
+          container_name: route.containerName,
+        },
+        "terminal-session.pty-ticket-issued",
+      )
+
+      return {
+        ticket,
+        expires_at: new Date(expiresAt).toISOString(),
+      }
+    }),
+
+  evaluate: websiteProcedure
+    .input(EvaluateTerminalSessionInputSchema)
+    .output(EvaluateTerminalSessionOutputSchema)
+    .mutation(async ({ input }) => {
+      const session = (
+        await db
+          .select({
+            id: terminalSessions.id,
+            userId: terminalSessions.userId,
+            problemId: terminalSessions.problemId,
+            testcaseId: terminalSessions.testcaseId,
+            deletedAt: terminalSessions.deletedAt,
+            expiresAt: terminalSessions.expiresAt,
+          })
+          .from(terminalSessions)
+          .where(eq(terminalSessions.id, input.terminal_session_id))
+          .limit(1)
+      )[0]
+
+      if (
+        !session ||
+        session.deletedAt !== null ||
+        session.expiresAt.getTime() <= Date.now()
+      ) {
+        return {
+          status: "error" as const,
+          type: "not_found" as const,
+          message: "Active terminal session not found",
+        }
+      }
+
+      if (session.userId !== input.user_id) {
+        return {
+          status: "error" as const,
+          type: "forbidden" as const,
+          message: "Terminal session does not belong to user",
+        }
+      }
+
+      const route = (
+        await db
+          .select()
+          .from(terminalSessionRunners)
+          .where(
+            eq(
+              terminalSessionRunners.terminalSessionId,
+              input.terminal_session_id,
+            ),
+          )
+          .limit(1)
+      )[0]
+
+      if (!route) {
+        return {
+          status: "error" as const,
+          type: "session_not_running" as const,
+          message: "session not found",
+        }
+      }
+
+      const runner = (
+        await db
+          .select({ status: runners.status, revokedAt: runners.revokedAt })
+          .from(runners)
+          .where(eq(runners.id, route.runnerId))
+          .limit(1)
+      )[0]
+
+      if (
+        !runner ||
+        runner.status === "stale" ||
+        runner.status === "deregistered" ||
+        runner.revokedAt
+      ) {
+        return {
+          status: "error" as const,
+          type: "runner_unreachable" as const,
+          message: `runner ${route.runnerId} is unavailable`,
+        }
+      }
+
+      const problemInfo = await findProblemInfoById(session.problemId)
+      const verifyCommand =
+        problemInfo?.verify_command ?? DEFAULT_VERIFY_COMMAND
+      const timeoutMs = problemInfo?.resource_limits?.timeout_ms
+
+      let verifyResp
+      try {
+        const runnerClient = await createRunnerClientFromDb(route.runnerId)
+        verifyResp = await runnerClient.terminalSessions.verify.mutate({
+          container_name: route.containerName,
+          verify_command: verifyCommand,
+          ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+        })
+      } catch (err) {
+        return {
+          status: "error" as const,
+          type: "critical_server_error" as const,
+          message: errMessage(err),
+        }
+      }
+
+      if (verifyResp.status === "error") {
+        return {
+          status: "error" as const,
+          type: verifyResp.type,
+          message: verifyResp.message,
+        }
+      }
+
+      const inserted = (
+        await db
+          .insert(submissions)
+          .values({
+            userId: session.userId,
+            problemId: session.problemId,
+            input: `[live verification — session #${session.id}]`,
+          })
+          .returning({ id: submissions.id })
+      )[0]
+
+      if (!inserted) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to record live verification submission",
+        })
+      }
+
+      await db.insert(submissionTestcaseQueue).values({
+        submissionId: inserted.id,
+        testcaseId: session.testcaseId,
+        status: "finished",
+        attempts: 1,
+      })
+
+      await db.insert(submissionTestcases).values({
+        submissionId: inserted.id,
+        testcaseId: session.testcaseId,
+        stdout: verifyResp.stdout,
+        stderr: verifyResp.stderr,
+        exitCode: verifyResp.exit_code,
+        startedAt: new Date(verifyResp.started_at),
+        finishedAt: new Date(verifyResp.finished_at),
+        passed: verifyResp.result.passed,
+        verificationResult: verifyResp.result,
+      })
+
+      log.info(
+        {
+          terminal_session_id: session.id,
+          submission_id: inserted.id,
+          testcase_id: session.testcaseId,
+          passed: verifyResp.result.passed,
+          score: verifyResp.result.score,
+          max_score: verifyResp.result.max_score,
+        },
+        "terminal-session.evaluated",
+      )
+
+      return {
+        status: "success" as const,
+        submission_id: inserted.id,
+        testcase_id: session.testcaseId,
+        result: verifyResp.result,
       }
     }),
 })

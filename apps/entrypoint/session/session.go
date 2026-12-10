@@ -2,8 +2,10 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"entrypoint/daemon"
+	"entrypoint/ptyserver"
 	"fmt"
 	"io"
 	"math/rand"
@@ -175,6 +177,13 @@ func Main() {
 	}
 
 	go daemon.Run()
+
+	go func() {
+		srv := ptyserver.NewServer(ptyserver.Config{})
+		if err := srv.Serve(context.Background(), ptyserver.DefaultSocketPath); err != nil {
+			fmt.Printf("PTY server stopped: %v\n", err)
+		}
+	}()
 
 	cmd = exec.Command("sh")
 	cmd.Dir = "/home"

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"entrypoint/daemon"
+	"entrypoint/ptyserver"
 	"entrypoint/session"
 	"entrypoint/submission"
 	"flag"
@@ -20,11 +22,15 @@ func main() {
 	case "session":
 		fmt.Println("running in session mode")
 		session.Main()
+	case "pty":
+		fmt.Println("running in pty mode")
+		go daemon.Run()
+		ptyserver.Main()
 	case "submission":
 		fmt.Println("running in submission mode")
 		submission.Main()
 	default:
-		panic("-mode: provide a valid value ('session' or 'submission')")
+		panic("-mode: provide a valid value ('session', 'pty', or 'submission')")
 	}
 
 	os.Exit(0)

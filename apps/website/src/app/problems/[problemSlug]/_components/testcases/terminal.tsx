@@ -1,13 +1,19 @@
 "use client"
 
-import { Power, Terminal as TerminalIcon, X } from "lucide-react"
+import { CheckCircle2, Power, Terminal as TerminalIcon, X } from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { BsGearWideConnected } from "react-icons/bs"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
+
+import type {
+  GradingMode,
+  LiveVerifyResult,
+  TerminalMode,
+} from "@easyshell/problems/schema"
 
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -23,6 +29,7 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
+import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import {
   getActiveTerminalSessions,
   type ActiveTerminalSessionSummary,
@@ -33,6 +40,9 @@ import { killTerminalSession } from "@/lib/server/actions/kill-terminal-session"
 import { killTerminalSessions } from "@/lib/server/actions/kill-terminal-sessions"
 import { submitTerminalSessionCommand } from "@/lib/server/actions/submit-terminal-session-command"
 import { cn } from "@/lib/utils"
+
+import { LiveVerifyResults } from "../submissions/live-verify-results"
+import { PtyTerminal } from "./pty-terminal"
 
 type TerminalSession = Extract<
   Awaited<ReturnType<typeof getTerminalSession>>,
@@ -50,6 +60,8 @@ export function TestcaseTerminal({
   problemId,
   problemSlug,
   testcase,
+  terminalMode = "line",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
@@ -57,6 +69,8 @@ export function TestcaseTerminal({
   problemId: number
   problemSlug: string
   testcase: number
+  terminalMode?: TerminalMode
+  gradingMode?: GradingMode
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted?: () => void
@@ -251,12 +265,29 @@ export function TestcaseTerminal({
     )
   }
 
+  if (terminalMode === "pty") {
+    return (
+      <PtyTerminal
+        key={state.session.id}
+        problemSlug={problemSlug}
+        testcase={testcase}
+        session={state.session}
+        gradingMode={gradingMode}
+        restarting={restarting}
+        closing={closing}
+        handleRestartTerminal={handleRestartTerminal}
+        handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
+      />
+    )
+  }
+
   return (
     <LoadedTestcaseTerminal
       key={state.session.id}
       problemId={problemId}
       problemSlug={problemSlug}
       testcase={testcase}
+      gradingMode={gradingMode}
       maxActiveSessions={maxActiveSessions}
       session={state.session}
       updateSession={updateSession}
@@ -543,6 +574,7 @@ function TerminalLimitReached({
 function LoadedTestcaseTerminal({
   problemSlug,
   testcase,
+  gradingMode = "script",
   maxActiveSessions,
   session,
   updateSession,
@@ -555,6 +587,7 @@ function LoadedTestcaseTerminal({
   problemId: number
   problemSlug: string
   testcase: number
+  gradingMode?: GradingMode
   maxActiveSessions: number
   session: TerminalSession
   updateSession: (updater: (prev: TerminalSession) => TerminalSession) => void
@@ -564,7 +597,13 @@ function LoadedTestcaseTerminal({
   handleCloseTerminal: () => void
   onCurrentSessionClosed: () => void
 }) {
+  const router = useRouter()
   const [running, setRunning] = useState(false)
+  const [evaluating, setEvaluating] = useState(false)
+  const [evaluation, setEvaluation] = useState<{
+    submissionId: number
+    result: LiveVerifyResult
+  } | null>(null)
   const [promptHistory, setPromptHistory] = useState<string[]>([
     ...session.logs.map((log) => log.stdin),
     "",
@@ -748,6 +787,36 @@ function LoadedTestcaseTerminal({
     }
   }
 
+  async function handleEvaluateEnvironment() {
+    if (evaluating) return
+    setEvaluating(true)
+    try {
+      const resp = await evaluateLiveSession({ sessionId: session.id })
+      if (resp.status === "error") {
+        toast.error("Evaluation failed", { description: resp.message })
+        return
+      }
+      setEvaluation({
+        submissionId: resp.submissionId,
+        result: resp.result,
+      })
+      if (resp.result.passed) {
+        toast.success("All environment checks passed!")
+      } else {
+        toast.warning(
+          `Passed ${resp.result.score} / ${resp.result.max_score} points`,
+        )
+      }
+      router.refresh()
+    } catch {
+      toast.error("Evaluation failed", {
+        description: "Could not reach the verification service.",
+      })
+    } finally {
+      setEvaluating(false)
+    }
+  }
+
   return (
     <div className="flex h-full min-w-0 flex-col gap-4">
       <div className="relative flex min-h-0 min-w-0 grow flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
@@ -831,6 +900,42 @@ function LoadedTestcaseTerminal({
           </button>
         </div>
       </div>
+      {gradingMode === "live_verify" ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+            <p className="text-xs text-neutral-600 dark:text-neutral-300">
+              Complete the task in this live container, then run environment
+              checks.
+            </p>
+            <Button
+              data-testid="evaluate-environment-btn"
+              size="sm"
+              disabled={evaluating || restarting || closing}
+              onClick={() => void handleEvaluateEnvironment()}
+              className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+            >
+              {evaluating ? (
+                <>
+                  <ImSpinner3 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Evaluating...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Evaluate Environment</span>
+                </>
+              )}
+            </Button>
+          </div>
+          {evaluation ? (
+            <LiveVerifyResults
+              result={evaluation.result}
+              submissionId={evaluation.submissionId}
+              problemSlug={problemSlug}
+            />
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex items-center gap-2">
         <div className="flex h-full min-w-0 grow items-center justify-between rounded-md border bg-neutral-100 px-4 text-xs dark:bg-neutral-800">
           <div className="flex min-w-0 flex-col">

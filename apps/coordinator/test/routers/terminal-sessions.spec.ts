@@ -36,6 +36,7 @@ const runnerClientIsRunningQuery = vi
   .fn()
   .mockResolvedValue({ is_running: true })
 const runnerClientKillMutate = vi.fn().mockResolvedValue({ ok: true })
+const runnerClientVerifyMutate = vi.fn()
 const runnerClientJobsAcceptMutate = vi
   .fn()
   .mockResolvedValue({ status: "accepted" })
@@ -53,6 +54,7 @@ const mockRunnerClient = {
     exec: { mutate: runnerClientExecMutate },
     isRunning: { query: runnerClientIsRunningQuery },
     kill: { mutate: runnerClientKillMutate },
+    verify: { mutate: runnerClientVerifyMutate },
   },
 }
 
@@ -96,6 +98,7 @@ const selectLimitSpy = vi.fn<AnyFn>().mockResolvedValue([])
 const insertTableSpy = vi.fn<AnyFn>()
 const insertValuesSpy = vi.fn<AnyFn>()
 const insertValuesThenSpy = vi.fn<AnyFn>().mockResolvedValue([])
+const insertReturningSpy = vi.fn<AnyFn>().mockResolvedValue([{ id: 777 }])
 
 const updateTableSpy = vi.fn<AnyFn>()
 const updateSetSpy = vi.fn<AnyFn>()
@@ -125,9 +128,14 @@ vi.mock("../../src/db", () => {
   const makeInsertChain = () => ({
     values: (vals: unknown) => {
       insertValuesSpy(vals)
-      const thenable: { then: Then } = {
+      const thenable: {
+        then: Then
+        returning: (cols?: unknown) => Promise<unknown>
+      } = {
         then: (onResolve, onReject) =>
           (insertValuesThenSpy() as Promise<unknown>).then(onResolve, onReject),
+        returning: (cols?: unknown) =>
+          insertReturningSpy(cols) as Promise<unknown>,
       }
       return thenable
     },
@@ -178,6 +186,7 @@ vi.mock("../../src/db", () => {
 // ── Import the SUT after mocks are registered ──────────────────────────────
 const { terminalSessionsRouter } =
   await import("../../src/routers/terminal-sessions")
+const { verifyClientPtyTicket } = await import("../../src/services/pty-ticket")
 
 beforeEach(() => {
   selectColumnsSpy.mockReset()
@@ -187,6 +196,7 @@ beforeEach(() => {
   insertTableSpy.mockReset()
   insertValuesSpy.mockReset()
   insertValuesThenSpy.mockReset().mockResolvedValue([])
+  insertReturningSpy.mockReset().mockResolvedValue([{ id: 777 }])
   updateTableSpy.mockReset()
   updateSetSpy.mockReset()
   updateWhereSpy.mockReset()
@@ -208,6 +218,7 @@ beforeEach(() => {
     .mockResolvedValue({ status: "success", stdout: "hello\n", stderr: "" })
   runnerClientIsRunningQuery.mockReset().mockResolvedValue({ is_running: true })
   runnerClientKillMutate.mockReset().mockResolvedValue({ ok: true })
+  runnerClientVerifyMutate.mockReset()
 })
 
 const websiteCtx = { actor: "website" as const }
@@ -535,5 +546,233 @@ describe("terminalSessions auth", () => {
     await expect(
       caller.exec({ terminal_session_id: 100, command: "ls" }),
     ).rejects.toThrow()
+  })
+})
+
+describe("terminalSessions.issuePtyTicket", () => {
+  it("issues a verifiable short-lived ticket for the session owner", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 100,
+          userId: "u-1",
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 100,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-1",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.issuePtyTicket({
+      terminal_session_id: 100,
+      user_id: "u-1",
+    })
+
+    expect(res.ticket).toBeTruthy()
+    expect(Date.parse(res.expires_at)).toBeGreaterThan(Date.now())
+    const verified = verifyClientPtyTicket(res.ticket)
+    expect(verified).toMatchObject({
+      valid: true,
+      payload: {
+        sessionId: 100,
+        userId: "u-1",
+        runnerId: "r-1",
+        containerName: "easyshell-test-uuid",
+      },
+    })
+  })
+
+  it("rejects with FORBIDDEN when another user requests a ticket", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: 100,
+        userId: "owner-user",
+        deletedAt: null,
+        expiresAt: new Date(Date.now() + 600_000),
+      },
+    ])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await expect(
+      caller.issuePtyTicket({
+        terminal_session_id: 100,
+        user_id: "other-user",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+  })
+
+  it("rejects with NOT_FOUND when the session is deleted or expired", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: 100,
+        userId: "u-1",
+        deletedAt: new Date(),
+        expiresAt: new Date(Date.now() + 600_000),
+      },
+    ])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await expect(
+      caller.issuePtyTicket({ terminal_session_id: 100, user_id: "u-1" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
+  })
+})
+
+describe("terminalSessions.evaluate", () => {
+  it("runs runner verify, records submission + queue + testcase rows, and returns checks", async () => {
+    const verifyResult = {
+      passed: true,
+      score: 100,
+      max_score: 100,
+      checks: [
+        { name: "nginx running", passed: true, weight: 50 },
+        { name: "index.html updated", passed: true, weight: 50 },
+      ],
+    }
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 100,
+          userId: "u-1",
+          problemId: 1,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 100,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-1",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: verifyResult,
+      stdout: JSON.stringify(verifyResult),
+      stderr: "",
+      exit_code: 0,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([{ id: 501 }])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 100,
+      user_id: "u-1",
+    })
+
+    expect(res).toEqual({
+      status: "success",
+      submission_id: 501,
+      testcase_id: 1,
+      result: verifyResult,
+    })
+
+    expect(runnerClientVerifyMutate).toHaveBeenCalledWith({
+      container_name: "easyshell-test-uuid",
+      verify_command: "/verify.sh",
+    })
+
+    // 3 inserts: submissions, submissionTestcaseQueue, submissionTestcases
+    expect(insertTableSpy).toHaveBeenCalledTimes(3)
+    expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({
+      userId: "u-1",
+      problemId: 1,
+    })
+    expect(insertValuesSpy.mock.calls[1]?.[0]).toMatchObject({
+      submissionId: 501,
+      testcaseId: 1,
+      status: "finished",
+    })
+    expect(insertValuesSpy.mock.calls[2]?.[0]).toMatchObject({
+      submissionId: 501,
+      testcaseId: 1,
+      passed: true,
+      verificationResult: verifyResult,
+    })
+  })
+
+  it("returns forbidden when a different user tries to evaluate the session", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: 100,
+        userId: "owner-1",
+        problemId: 1,
+        testcaseId: 1,
+        deletedAt: null,
+        expiresAt: new Date(Date.now() + 600_000),
+      },
+    ])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 100,
+      user_id: "intruder-2",
+    })
+
+    expect(res).toEqual({
+      status: "error",
+      type: "forbidden",
+      message: "Terminal session does not belong to user",
+    })
+    expect(runnerClientVerifyMutate).not.toHaveBeenCalled()
+    expect(insertTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("propagates runner verification timeout without inserting a submission", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 100,
+          userId: "u-1",
+          problemId: 1,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 100,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-1",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "error",
+      type: "took_too_long",
+      message: "verification timed out",
+    })
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 100,
+      user_id: "u-1",
+    })
+
+    expect(res).toEqual({
+      status: "error",
+      type: "took_too_long",
+      message: "verification timed out",
+    })
+    expect(insertTableSpy).not.toHaveBeenCalled()
   })
 })

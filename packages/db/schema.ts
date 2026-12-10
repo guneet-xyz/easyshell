@@ -214,6 +214,20 @@ export const submissions = createTable("submissions", {
     .defaultNow(),
 })
 
+export type LiveVerifyCheckRecord = {
+  name: string
+  passed: boolean
+  message?: string
+  weight?: number
+}
+
+export type LiveVerifyResultRecord = {
+  passed: boolean
+  score: number
+  max_score: number
+  checks: LiveVerifyCheckRecord[]
+}
+
 export const submissionTestcases = createTable(
   "submission_testcase",
   {
@@ -232,6 +246,9 @@ export const submissionTestcases = createTable(
     }).notNull(),
     fs: jsonb("fs").$type<Record<string, string>>(),
     passed: boolean("success").notNull(),
+    verificationResult: jsonb(
+      "verification_result",
+    ).$type<LiveVerifyResultRecord | null>(),
   },
   (submission) => [
     foreignKey({

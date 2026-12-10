@@ -16,6 +16,7 @@ import { retryFailedTestcase } from "@/lib/server/actions/retry-failed-testcase"
 import { cn, sleep } from "@/lib/utils"
 
 import { FsDiff } from "./fs-diff"
+import { LiveVerifyResults } from "./live-verify-results"
 
 export function Submission({ submissionId }: { submissionId: number }) {
   const pathname = usePathname()
@@ -287,6 +288,9 @@ function Testcase({
           {info.passed ? "Passed" : "Failed"}
         </h2>
       </div>
+      {"verificationResult" in info && info.verificationResult ? (
+        <LiveVerifyResults result={info.verificationResult} />
+      ) : null}
       {showExitCode ? (
         <div className="flex flex-col gap-2 rounded-xl border p-6 shadow">
           <div className="text-center text-lg font-semibold">Exit Code</div>

@@ -32,6 +32,8 @@ const log = createLogger("runner:docker")
 const SAFE_CONTAINER_NAME = /^[a-z0-9][a-z0-9_.-]{0,127}$/
 /** Image references, optionally with registry host/port, tag or digest. */
 const SAFE_IMAGE = /^[a-z0-9][a-z0-9._/:@-]{0,254}$/
+/** Absolute path to an in-container verifier executable (no shell metachars or traversal). */
+const SAFE_VERIFY_COMMAND = /^\/[a-zA-Z0-9._/@-]{1,255}$/
 
 export function isSafeContainerName(name: string): boolean {
   return SAFE_CONTAINER_NAME.test(name)
@@ -39,6 +41,10 @@ export function isSafeContainerName(name: string): boolean {
 
 export function isSafeImage(image: string): boolean {
   return SAFE_IMAGE.test(image) && !image.includes("..")
+}
+
+export function isSafeVerifyCommand(command: string): boolean {
+  return SAFE_VERIFY_COMMAND.test(command) && !command.includes("..")
 }
 
 /** Largest file a user container may write. */
@@ -311,6 +317,76 @@ export async function dockerPull(
 export interface DockerKillResult {
   ok: boolean
   error?: string
+}
+
+/**
+ * Runs a command inside a running container via `docker exec` (argv-only, no
+ * shell interpolation). Never kills or removes the container on error/timeout.
+ */
+export async function dockerExec(args: {
+  containerName: string
+  command: string[]
+  timeoutMs?: number
+}): Promise<DockerRunResult> {
+  const { containerName, command, timeoutMs = 15_000 } = args
+  if (!isSafeContainerName(containerName) || command.length === 0) {
+    log.warn({ container_name: containerName }, "docker.exec.refused")
+    return {
+      stdout: "",
+      stderr: "invalid container name or command",
+      exitCode: 1,
+    }
+  }
+
+  const argv = ["exec", containerName, ...command]
+  log.debug({ container_name: containerName, argv }, "docker.exec")
+
+  try {
+    const { stdout, stderr } = await execFileAsync("docker", argv, {
+      timeout: timeoutMs,
+      maxBuffer: MAX_CLI_OUTPUT_BYTES,
+      killSignal: "SIGKILL",
+    })
+    return { stdout, stderr, exitCode: 0 }
+  } catch (err: unknown) {
+    const e = err as {
+      stdout?: string
+      stderr?: string
+      code?: number | string
+      message?: string
+      killed?: boolean
+      signal?: string
+    }
+    if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      log.warn(
+        { container_name: containerName },
+        "docker.exec.output-too-large",
+      )
+      return {
+        stdout: "",
+        stderr: "output too large",
+        exitCode: 1,
+        outputTooLarge: true,
+      }
+    }
+    if (e.killed || e.signal) {
+      log.warn(
+        { container_name: containerName, timeout_ms: timeoutMs },
+        "docker.exec.timeout",
+      )
+      return {
+        stdout: e.stdout ?? "",
+        stderr: "timed out",
+        exitCode: 124,
+        timedOut: true,
+      }
+    }
+    return {
+      stdout: e.stdout ?? "",
+      stderr: e.stderr ?? e.message ?? "unknown error",
+      exitCode: typeof e.code === "number" ? e.code : 1,
+    }
+  }
 }
 
 /**

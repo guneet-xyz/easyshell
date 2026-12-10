@@ -2,6 +2,8 @@
 
 import { Suspense } from "react"
 
+import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+
 import type { getUserSubmissions } from "@/lib/server/queries"
 
 import { GuestSessionBanner } from "./guest-session-banner"
@@ -15,6 +17,8 @@ export function MobileView({
   problemContent,
   testcaseIds,
   submissions,
+  terminalMode = "line",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
@@ -24,6 +28,8 @@ export function MobileView({
   problemContent: React.ReactNode
   testcaseIds: number[]
   submissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  terminalMode?: TerminalMode
+  gradingMode?: GradingMode
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted: () => void
@@ -48,6 +54,8 @@ export function MobileView({
                     problemId={problemId}
                     problemSlug={problemSlug}
                     testcases={testcaseIds}
+                    terminalMode={terminalMode}
+                    gradingMode={gradingMode}
                     isAuthenticated={isAuthenticated}
                     isAnonymous={isAnonymous}
                     onAnonymousSessionStarted={onAnonymousSessionStarted}
@@ -64,6 +72,7 @@ export function MobileView({
                     problemId={problemId}
                     problemSlug={problemSlug}
                     pastSubmissions={submissions}
+                    gradingMode={gradingMode}
                     isAuthenticated={isAuthenticated}
                     onAnonymousSessionStarted={onAnonymousSessionStarted}
                   />

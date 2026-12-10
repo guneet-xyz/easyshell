@@ -3,6 +3,8 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect } from "react"
 
+import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import { TestcaseTerminal } from "./terminal"
@@ -11,6 +13,8 @@ export function TestcaseTabs({
   problemId,
   problemSlug,
   testcases,
+  terminalMode = "line",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
@@ -18,6 +22,8 @@ export function TestcaseTabs({
   problemId: number
   problemSlug: string
   testcases: number[]
+  terminalMode?: TerminalMode
+  gradingMode?: GradingMode
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted?: () => void
@@ -56,6 +62,8 @@ export function TestcaseTabs({
             problemId={problemId}
             problemSlug={problemSlug}
             testcase={testcase}
+            terminalMode={terminalMode}
+            gradingMode={gradingMode}
             isAuthenticated={isAuthenticated}
             isAnonymous={isAnonymous}
             onAnonymousSessionStarted={onAnonymousSessionStarted}

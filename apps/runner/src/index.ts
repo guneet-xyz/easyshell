@@ -10,6 +10,7 @@ import { getDb } from "./db/sqlite"
 import { env } from "./env"
 import { appRouter } from "./router"
 import { getCapacity } from "./services/capacity"
+import { attachPtyWebSocketServer } from "./services/pty-ws"
 import { heartbeatLoop } from "./workers/heartbeat"
 import { pushRetryLoop } from "./workers/push-retry"
 import { startReconciliation } from "./workers/reconciliation"
@@ -60,6 +61,8 @@ async function main(): Promise<void> {
       log.error({ path: p, err: error }, "tRPC error")
     },
   })
+
+  attachPtyWebSocketServer(server)
 
   server.listen(env.RUNNER_PORT, () => {
     log.info({ port: env.RUNNER_PORT }, "runner listening")

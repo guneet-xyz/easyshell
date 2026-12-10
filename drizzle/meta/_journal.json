@@ -57,6 +57,13 @@
       "when": 1796913128143,
       "tag": "0007_anonymous_users",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796914685061,
+      "tag": "0008_verification_result",
+      "breakpoints": true
     }
   ]
 }

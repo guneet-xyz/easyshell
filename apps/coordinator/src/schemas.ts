@@ -1,13 +1,20 @@
 import { z } from "zod"
 
 import {
+  LiveVerifyCheckSchema,
+  LiveVerifyResultSchema,
   ProblemResourceLimitsSchema,
   ProblemRuntimeSchema,
 } from "@easyshell/problems/schema"
 
 // ─── Shared primitives ───────────────────────────────────────────────────────
 
-export { ProblemResourceLimitsSchema, ProblemRuntimeSchema }
+export {
+  LiveVerifyCheckSchema,
+  LiveVerifyResultSchema,
+  ProblemResourceLimitsSchema,
+  ProblemRuntimeSchema,
+}
 
 export const ExecutionModeSchema = z.enum(["session", "submission"])
 export const RunnerStatusSchema = z.enum([
@@ -128,6 +135,44 @@ export const GetRouteOutputSchema = z
     container_name: z.string(),
   })
   .nullable()
+
+export const IssuePtyTicketInputSchema = z.object({
+  terminal_session_id: z.number().int().positive(),
+  user_id: z.string().min(1),
+})
+export const IssuePtyTicketOutputSchema = z.object({
+  ticket: z.string(),
+  expires_at: z.string(),
+})
+
+export const EvaluateTerminalSessionInputSchema = z.object({
+  terminal_session_id: z.number().int().positive(),
+  user_id: z.string().min(1),
+})
+export const EvaluateTerminalSessionOutputSchema = z.discriminatedUnion(
+  "status",
+  [
+    z.object({
+      status: z.literal("success"),
+      submission_id: z.number().int().positive(),
+      testcase_id: z.number().int().positive(),
+      result: LiveVerifyResultSchema,
+    }),
+    z.object({
+      status: z.literal("error"),
+      type: z.enum([
+        "not_found",
+        "forbidden",
+        "session_not_running",
+        "runner_unreachable",
+        "took_too_long",
+        "session_error",
+        "critical_server_error",
+      ]),
+      message: z.string(),
+    }),
+  ],
+)
 
 // ─── submissions.* (Website → Coordinator) ────────────────────────────────────
 

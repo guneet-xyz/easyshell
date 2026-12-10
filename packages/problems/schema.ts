@@ -18,6 +18,38 @@ export const NETWORK_MODES = ["none", "bridge"] as const
 export const NetworkModeSchema = z.enum(NETWORK_MODES)
 export type NetworkMode = z.infer<typeof NetworkModeSchema>
 
+export const TERMINAL_MODES = ["line", "pty"] as const
+export const TerminalModeSchema = z.enum(TERMINAL_MODES)
+export type TerminalMode = z.infer<typeof TerminalModeSchema>
+export const DEFAULT_TERMINAL_MODE: TerminalMode = "line"
+
+export const GRADING_MODES = ["script", "live_verify"] as const
+export const GradingModeSchema = z.enum(GRADING_MODES)
+export type GradingMode = z.infer<typeof GradingModeSchema>
+export const DEFAULT_GRADING_MODE: GradingMode = "script"
+
+export const DEFAULT_VERIFY_COMMAND = "/verify.sh"
+
+export const LiveVerifyCheckSchema = z.object({
+  name: z.string().min(1),
+  passed: z.boolean(),
+  message: z.string().optional(),
+  weight: z.number().positive().optional(),
+})
+export type LiveVerifyCheck = z.infer<typeof LiveVerifyCheckSchema>
+
+export const LiveVerifyResultSchema = z.object({
+  passed: z.boolean(),
+  score: z.number().nonnegative(),
+  max_score: z.number().nonnegative(),
+  checks: z.array(LiveVerifyCheckSchema),
+})
+export type LiveVerifyResult = z.infer<typeof LiveVerifyResultSchema>
+
+export function resolveVerifyCommand(command: string | undefined): string {
+  return command ?? DEFAULT_VERIFY_COMMAND
+}
+
 export const DEFAULT_RESOURCE_LIMITS = {
   memory_mb: 64,
   cpus: 0.1,
@@ -82,6 +114,9 @@ export const ProblemConfigSchema = z
       .default([]),
     runtime: ProblemRuntimeSchema.default(DEFAULT_PROBLEM_RUNTIME),
     resource_limits: ProblemResourceLimitsSchema.optional(),
+    terminal_mode: TerminalModeSchema.default(DEFAULT_TERMINAL_MODE),
+    grading_mode: GradingModeSchema.default(DEFAULT_GRADING_MODE),
+    verify_command: z.string().min(1).optional(),
     testcases: z.array(
       z.object({
         id: z.number().positive(),
@@ -147,6 +182,9 @@ export const ProblemInfoSchema = z.object({
     .default([]),
   runtime: ProblemRuntimeSchema.default(DEFAULT_PROBLEM_RUNTIME),
   resource_limits: ProblemResourceLimitsSchema.optional(),
+  terminal_mode: TerminalModeSchema.default(DEFAULT_TERMINAL_MODE),
+  grading_mode: GradingModeSchema.default(DEFAULT_GRADING_MODE),
+  verify_command: z.string().min(1).optional(),
   testcases: z.array(
     z.object({
       id: z.number().positive(),

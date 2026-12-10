@@ -1,0 +1,1 @@
+ALTER TABLE "easyshell_submission_testcase" ADD COLUMN "verification_result" jsonb;

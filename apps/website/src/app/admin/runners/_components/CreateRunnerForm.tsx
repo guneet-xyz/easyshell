@@ -2,6 +2,12 @@
 
 import { useState } from "react"
 
+import {
+  DEFAULT_PROBLEM_RUNTIME,
+  PROBLEM_RUNTIMES,
+  type ProblemRuntime,
+} from "@easyshell/problems/schema"
+
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -11,10 +17,20 @@ import { TokenBanner } from "./TokenBanner"
 
 type CreatedRunner = { runner_id: string; runner_token: string }
 
+const RUNTIME_DESCRIPTIONS: Record<ProblemRuntime, string> = {
+  "alpine-shell": "Default lightweight Alpine shell sandbox",
+  "linux-systemd": "Full-OS Linux (LFCS / SRE) containers",
+  "docker-dind": "Docker-in-Docker container labs",
+  "k8s-cluster": "Kubernetes (CKAD / CKA) cluster bastion",
+}
+
 export function CreateRunnerForm() {
   const [name, setName] = useState("")
   const [publicUrl, setPublicUrl] = useState("")
   const [region, setRegion] = useState("")
+  const [selectedRuntimes, setSelectedRuntimes] = useState<ProblemRuntime[]>([
+    DEFAULT_PROBLEM_RUNTIME,
+  ])
   const [labelsJson, setLabelsJson] = useState("")
   const [sessionConcurrency, setSessionConcurrency] = useState(64)
   const [submissionConcurrency, setSubmissionConcurrency] = useState(4)
@@ -22,12 +38,20 @@ export function CreateRunnerForm() {
   const [error, setError] = useState<string | null>(null)
   const [created, setCreated] = useState<CreatedRunner | null>(null)
 
+  function toggleRuntime(runtime: ProblemRuntime) {
+    setSelectedRuntimes((prev) =>
+      prev.includes(runtime)
+        ? prev.filter((r) => r !== runtime)
+        : [...prev, runtime],
+    )
+  }
+
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      let labels: Record<string, string> | undefined = undefined
+      let extraLabels: Record<string, string> = {}
       if (labelsJson.trim().length > 0) {
         try {
           const parsed = JSON.parse(labelsJson) as unknown
@@ -44,7 +68,7 @@ export function CreateRunnerForm() {
               throw new Error(`labels.${k} must be a string`)
             }
           }
-          labels = parsed as Record<string, string>
+          extraLabels = parsed as Record<string, string>
         } catch (parseErr) {
           throw new Error(
             `Invalid labels JSON: ${
@@ -53,6 +77,13 @@ export function CreateRunnerForm() {
           )
         }
       }
+
+      const mergedLabels: Record<string, string> = { ...extraLabels }
+      if (selectedRuntimes.length > 0) {
+        mergedLabels.runtime = selectedRuntimes.join(",")
+      }
+      const labels =
+        Object.keys(mergedLabels).length > 0 ? mergedLabels : undefined
 
       const result = await createRunner({
         name,
@@ -71,6 +102,7 @@ export function CreateRunnerForm() {
       setName("")
       setPublicUrl("")
       setRegion("")
+      setSelectedRuntimes([DEFAULT_PROBLEM_RUNTIME])
       setLabelsJson("")
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -122,7 +154,47 @@ export function CreateRunnerForm() {
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium">
-            Labels (JSON)
+            Supported runtimes
+          </label>
+          <p className="mb-2 text-xs text-gray-500">
+            Sets the <code className="font-mono">runtime</code> routing label.
+            Runners with no runtime label default to{" "}
+            <code className="font-mono">alpine-shell</code> only.
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {PROBLEM_RUNTIMES.map((runtime) => {
+              const checked = selectedRuntimes.includes(runtime)
+              return (
+                <label
+                  key={runtime}
+                  className={`flex cursor-pointer items-start gap-2 rounded-md border p-2 text-sm ${
+                    checked
+                      ? "border-blue-500 bg-blue-50/50 dark:bg-blue-950/30"
+                      : "border-gray-200 dark:border-gray-700"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleRuntime(runtime)}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="block font-mono text-xs font-semibold">
+                      {runtime}
+                    </span>
+                    <span className="block text-xs text-gray-500">
+                      {RUNTIME_DESCRIPTIONS[runtime]}
+                    </span>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium">
+            Additional labels (JSON)
           </label>
           <Textarea
             value={labelsJson}

@@ -54,9 +54,15 @@ vi.mock("../../src/env", () => ({
     RUNNER_DB_PATH: ":memory:",
     SUBMISSION_MAX_CONCURRENCY: 4,
     SESSION_MAX_CONCURRENCY: 64,
+    RUNNER_MAX_MEMORY_MB: 256,
+    RUNNER_MAX_CPUS: 0.5,
+    RUNNER_MAX_SUBMISSION_TIMEOUT_MS: 120_000,
+    RUNNER_MAX_EXEC_TIMEOUT_MS: 30_000,
+    RUNNER_ALLOW_BRIDGE_NETWORK: false,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     RUNNER_LABELS: {},
+    RUNNER_RUNTIME_LABELS: [],
     DOCKER_REGISTRY: undefined,
   },
 }))
@@ -121,6 +127,14 @@ function buildInput(overrides: {
   mode?: "submission" | "session"
   image?: string
   input?: string
+  runtime?: "alpine-shell" | "linux-systemd" | "docker-dind" | "k8s-cluster"
+  resource_limits?: {
+    memory?: string
+    memory_mb?: number
+    cpus?: string | number
+    network_mode?: "none" | "bridge"
+    timeout_ms?: number
+  }
 }) {
   return {
     job_id: overrides.job_id,
@@ -128,7 +142,11 @@ function buildInput(overrides: {
     mode: overrides.mode ?? ("submission" as const),
     image: overrides.image ?? "easyshell-foo",
     input: overrides.input ?? "echo hi",
-    resource_limits: { memory: "64m", cpus: "0.1" },
+    runtime: overrides.runtime,
+    resource_limits: overrides.resource_limits ?? {
+      memory: "64m",
+      cpus: "0.1",
+    },
   }
 }
 
@@ -252,6 +270,59 @@ describe("routers/jobs", () => {
       expect(capacityState.submission_used).toBe(1)
       await caller.accept(buildInput({ job_id: "j-cap-2" }))
       expect(capacityState.submission_used).toBe(2)
+    })
+
+    it("clamps oversized resource_limits against runner ceilings before invoking dockerRun", async () => {
+      dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      await caller.accept(
+        buildInput({
+          job_id: "j-clamped",
+          runtime: "linux-systemd",
+          resource_limits: {
+            memory_mb: 2048,
+            cpus: 4,
+            timeout_ms: 500_000,
+          },
+        }),
+      )
+      await flushMicrotasks()
+
+      expect(dockerState.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          memoryMb: 256,
+          cpus: 0.5,
+          networkMode: "none",
+          timeoutMs: 120_000,
+          labels: { "easyshell.runtime": "linux-systemd" },
+        }),
+      )
+    })
+
+    it("rejects network_mode='bridge' with BAD_REQUEST when RUNNER_ALLOW_BRIDGE_NETWORK is false", async () => {
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      await expect(
+        caller.accept(
+          buildInput({
+            job_id: "j-bridge-blocked",
+            resource_limits: {
+              memory_mb: 128,
+              cpus: 0.2,
+              network_mode: "bridge",
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      })
+
+      expect(dockerState.run).not.toHaveBeenCalled()
+      const row = dbHolder
+        .db!.prepare("SELECT job_id FROM accepted_job WHERE job_id=?")
+        .get("j-bridge-blocked")
+      expect(row).toBeUndefined()
     })
   })
 

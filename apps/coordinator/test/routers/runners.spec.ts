@@ -142,6 +142,26 @@ describe("runners.heartbeat", () => {
     expect(updateWhereSpy).toHaveBeenCalledTimes(2)
   })
 
+  it("merges advertised labels into runners.labels when provided on heartbeat", async () => {
+    const caller = runnersRouter.createCaller({
+      actor: "runner",
+      runnerId: "runner-linux",
+    })
+    await caller.heartbeat({
+      capacity: {
+        session_used: 0,
+        session_max: 16,
+        submission_used: 0,
+        submission_max: 4,
+      },
+      labels: { runtime: "linux-systemd" },
+    })
+
+    const firstSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(firstSet.lastSeenAt).toBeInstanceOf(Date)
+    expect(firstSet.labels).toBeDefined()
+  })
+
   it("rejects when no runnerId in context", async () => {
     const caller = runnersRouter.createCaller({ actor: "runner" })
     await expect(

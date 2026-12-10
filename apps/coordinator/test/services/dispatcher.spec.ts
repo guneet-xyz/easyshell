@@ -36,9 +36,10 @@ type PickedRunner = {
   secretCiphertext: string
   secretNonce: string
 } | null
-const pickRunnerSpy = vi.fn<(mode: string) => Promise<PickedRunner>>()
+const pickRunnerSpy =
+  vi.fn<(mode: string, runtime?: string) => Promise<PickedRunner>>()
 vi.mock("../../src/services/runner-picker", () => ({
-  pickRunner: (mode: string) => pickRunnerSpy(mode),
+  pickRunner: (mode: string, runtime?: string) => pickRunnerSpy(mode, runtime),
 }))
 
 const acceptMutateSpy = vi.fn<AnyFn>()
@@ -191,8 +192,51 @@ describe("dispatch — happy path (runner accepts)", () => {
       mode: "submission",
       image: "easyshell-problems/list-files-1",
       input: "ls -la",
-      resource_limits: { memory: "64m", cpus: "0.1" },
+      runtime: "alpine-shell",
+      resource_limits: {
+        memory: "64m",
+        memory_mb: 64,
+        cpus: "0.1",
+        network_mode: "none",
+        timeout_ms: 30_000,
+      },
     })
+  })
+
+  it("routes using job runtime and forwards per-problem resource_limits", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        ...baseJob,
+        result: {
+          input: "systemctl status nginx",
+          runtime: "linux-systemd",
+          resource_limits: {
+            memory_mb: 512,
+            cpus: 0.5,
+            network_mode: "bridge",
+            timeout_ms: 60_000,
+          },
+        },
+      },
+    ])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await dispatch("job-1")
+
+    expect(pickRunnerSpy).toHaveBeenCalledWith("submission", "linux-systemd")
+    expect(acceptMutateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runtime: "linux-systemd",
+        resource_limits: {
+          memory: "512m",
+          memory_mb: 512,
+          cpus: "0.5",
+          network_mode: "bridge",
+          timeout_ms: 60_000,
+        },
+      }),
+    )
   })
 
   it("treats `duplicate` as an idempotent ACK (updates job, no revert)", async () => {
@@ -249,14 +293,14 @@ describe("dispatch — no runner available", () => {
     expect(queueUpdates).toHaveLength(1)
     expect(queueUpdates[0]?.set).toMatchObject({
       status: "pending",
-      lastError: "no runner available",
+      lastError: 'no runner available for runtime "alpine-shell"',
     })
 
     const jobUpdates = updatesForTable(executionJobs)
     expect(jobUpdates).toHaveLength(1)
     expect(jobUpdates[0]?.set).toMatchObject({
       status: "failed",
-      errorMessage: "no runner available",
+      errorMessage: 'no runner available for runtime "alpine-shell"',
     })
 
     // No runner ⇒ no decrypt, no client build, no accept call.

@@ -50,6 +50,11 @@ import {
   incrementSubmission,
 } from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
+import {
+  ResourceLimitError,
+  validateAndClampResourceLimits,
+  type NetworkMode,
+} from "../services/resource-limits"
 
 const log = createLogger("runner:jobs")
 
@@ -88,8 +93,6 @@ type EntrypointOutput = {
 
 /** Pulling the testcase image (an infrastructure step, retried on failure). */
 const IMAGE_PULL_TIMEOUT_MS = 120_000
-/** Running the user's code. Exceeding it is a failed testcase, not retried. */
-const SUBMISSION_TIMEOUT_MS = 30_000
 /** Reported exit code for a timed-out run; the coordinator never passes it. */
 const TIMED_OUT_EXIT_CODE = -1
 /** User code can write /output.json directly; bound what is read back. */
@@ -107,10 +110,23 @@ function runSubmissionJob(params: {
   containerName: string
   image: string
   input: string
-  memory: string
-  cpus: string
+  memoryMb: number
+  cpus: number
+  networkMode: NetworkMode
+  timeoutMs: number
+  runtime?: string
 }): void {
-  const { jobId, containerName, image, input, memory, cpus } = params
+  const {
+    jobId,
+    containerName,
+    image,
+    input,
+    memoryMb,
+    cpus,
+    networkMode,
+    timeoutMs,
+    runtime,
+  } = params
   const db = getDb(env.RUNNER_DB_PATH)
   markInFlight(jobId)
 
@@ -150,10 +166,12 @@ function runSubmissionJob(params: {
         containerName,
         image,
         mode: "submission",
-        memory,
+        memoryMb,
         cpus,
+        networkMode,
+        labels: runtime ? { "easyshell.runtime": runtime } : undefined,
         extraVolumes: [`${inputPath}:/input.sh`, `${outputPath}:/output.json`],
-        timeoutMs: SUBMISSION_TIMEOUT_MS,
+        timeoutMs,
         pull: false,
       })
 
@@ -175,7 +193,7 @@ function runSubmissionJob(params: {
           TIMED_OUT_EXIT_CODE,
           "",
           result.timedOut
-            ? `Timed out after ${SUBMISSION_TIMEOUT_MS / 1000} seconds.`
+            ? `Timed out after ${timeoutMs / 1000} seconds.`
             : "Output too large.",
           "{}",
           jobId,
@@ -279,6 +297,24 @@ export const jobsRouter = router({
           return { status: "duplicate" }
         }
 
+        // 1b. Validate & clamp requested resource limits against runner ceilings
+        //     before reserving capacity or touching SQLite.
+        let validatedLimits
+        try {
+          validatedLimits = validateAndClampResourceLimits(
+            input.resource_limits,
+            input.mode,
+          )
+        } catch (err: unknown) {
+          if (err instanceof ResourceLimitError) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: err.message,
+            })
+          }
+          throw err
+        }
+
         // 2. Capacity gate — only submission mode is implemented in T19.
         //    Session mode (T20) will get its own counter.
         const submissionUsed = getCapacity().submission_used
@@ -335,8 +371,11 @@ export const jobsRouter = router({
             containerName: input.container_name,
             image: input.image,
             input: input.input ?? "",
-            memory: input.resource_limits.memory,
-            cpus: input.resource_limits.cpus,
+            memoryMb: validatedLimits.memoryMb,
+            cpus: validatedLimits.cpus,
+            networkMode: validatedLimits.networkMode,
+            timeoutMs: validatedLimits.timeoutMs,
+            runtime: input.runtime,
           })
         }
         // Session-mode dispatch happens in T20 (terminalSessions router).

@@ -1,5 +1,5 @@
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 
 import { runnerHeartbeats, runners } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
@@ -36,9 +36,18 @@ export const runnersRouter = router({
     .output(HeartbeatOutputSchema)
     .mutation(async ({ ctx, input }) => {
       const now = new Date()
+      const hasLabels =
+        input.labels !== undefined && Object.keys(input.labels).length > 0
       await db
         .update(runners)
-        .set({ lastSeenAt: now })
+        .set(
+          hasLabels
+            ? {
+                lastSeenAt: now,
+                labels: sql`COALESCE(${runners.labels}, '{}'::jsonb) || ${JSON.stringify(input.labels)}::jsonb`,
+              }
+            : { lastSeenAt: now },
+        )
         .where(eq(runners.id, ctx.runnerId))
 
       // The watchdog marks a silent runner stale; a heartbeat brings it back.

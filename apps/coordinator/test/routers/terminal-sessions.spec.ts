@@ -232,10 +232,19 @@ describe("terminalSessions.create", () => {
     expect(insertExecutionJobSpy).toHaveBeenCalledTimes(1)
     const [, params] = insertExecutionJobSpy.mock.calls[0] ?? []
     // The runner tracks the session under the coordinator's job id.
+    expect(pickRunnerSpy).toHaveBeenCalledWith("session", "alpine-shell")
     expect(runnerClientCreateMutate).toHaveBeenCalledWith({
       container_name: "easyshell-test-uuid",
       image: "easyshell-problems/list-files-1",
       job_id: (params as { id: string }).id,
+      runtime: "alpine-shell",
+      resource_limits: {
+        memory: "64m",
+        memory_mb: 64,
+        cpus: "0.1",
+        network_mode: "none",
+        timeout_ms: 5_000,
+      },
     })
     expect(params).toMatchObject({
       runnerId: "r-1",
@@ -261,21 +270,54 @@ describe("terminalSessions.create", () => {
     expect(setArg.acceptedAt).toBeInstanceOf(Date)
   })
 
-  it("throws INTERNAL_SERVER_ERROR when no runner is available", async () => {
+  it("throws INTERNAL_SERVER_ERROR with runtime details when no runner matches", async () => {
     pickRunnerSpy.mockResolvedValueOnce(null)
 
     const caller = terminalSessionsRouter.createCaller(websiteCtx)
     await expect(
       caller.create({
         terminal_session_id: 100,
-        image: "easyshell-problems/list-files-1",
+        image: "easyshell-problems/ckad-pod-1",
+        runtime: "k8s-cluster",
       }),
-    ).rejects.toThrow(/no session-capable runner available/)
+    ).rejects.toThrow(
+      /no session-capable runner available for runtime "k8s-cluster"/,
+    )
 
+    expect(pickRunnerSpy).toHaveBeenCalledWith("session", "k8s-cluster")
     // No DB writes when the picker fails.
     expect(transactionSpy).not.toHaveBeenCalled()
     expect(insertTableSpy).not.toHaveBeenCalled()
     expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("forwards custom runtime and resource_limits to runner.terminalSessions.create", async () => {
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await caller.create({
+      terminal_session_id: 101,
+      image: "easyshell-problems/lfcs-nginx-1",
+      runtime: "linux-systemd",
+      resource_limits: {
+        memory_mb: 512,
+        cpus: 1,
+        network_mode: "bridge",
+        timeout_ms: 15_000,
+      },
+    })
+
+    expect(pickRunnerSpy).toHaveBeenCalledWith("session", "linux-systemd")
+    expect(runnerClientCreateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runtime: "linux-systemd",
+        resource_limits: {
+          memory: "512m",
+          memory_mb: 512,
+          cpus: "1",
+          network_mode: "bridge",
+          timeout_ms: 15_000,
+        },
+      }),
+    )
   })
 
   it("marks the job failed and rethrows when runner.create rejects", async () => {

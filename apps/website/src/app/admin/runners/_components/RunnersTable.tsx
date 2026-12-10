@@ -2,10 +2,18 @@
 
 import { useState } from "react"
 
+import {
+  DEFAULT_PROBLEM_RUNTIME,
+  PROBLEM_RUNTIMES,
+  type ProblemRuntime,
+} from "@easyshell/problems/schema"
+
 import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/textarea"
 import {
   revokeRunner,
   rotateRunnerToken,
+  updateRunnerLabels,
   type listRunners,
 } from "@/lib/server/actions/admin-runners"
 
@@ -28,6 +36,49 @@ type RevokeState =
   | { kind: "idle" }
   | { kind: "confirming"; runner: Runner }
   | { kind: "revoking"; runner: Runner }
+
+type EditLabelsState =
+  | { kind: "idle" }
+  | {
+      kind: "editing"
+      runner: Runner
+      runtimes: ProblemRuntime[]
+      extraLabelsJson: string
+      saving: boolean
+      error?: string
+    }
+
+function parseRunnerRuntimes(labels: Record<string, string>): {
+  explicit: string[]
+  otherEntries: Array<[string, string]>
+} {
+  const runtimes = new Set<string>()
+  const otherEntries: Array<[string, string]> = []
+  for (const [k, v] of Object.entries(labels)) {
+    if (k === "runtime" || k === "runtimes") {
+      for (const part of v.split(",")) {
+        const trimmed = part.trim()
+        if (trimmed) runtimes.add(trimmed)
+      }
+    } else {
+      otherEntries.push([k, v])
+    }
+  }
+  return { explicit: Array.from(runtimes), otherEntries }
+}
+
+function runtimeBadgeClass(runtime: string): string {
+  switch (runtime) {
+    case "linux-systemd":
+      return "bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200"
+    case "docker-dind":
+      return "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200"
+    case "k8s-cluster":
+      return "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200"
+    default:
+      return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
+  }
+}
 
 function statusBadgeClass(status: Runner["status"]): string {
   switch (status) {
@@ -77,7 +128,69 @@ function isConflictError(err: unknown): boolean {
 export function RunnersTable({ runners }: { runners: Runner[] }) {
   const [rotateState, setRotateState] = useState<RotateState>({ kind: "idle" })
   const [revokeState, setRevokeState] = useState<RevokeState>({ kind: "idle" })
+  const [editLabelsState, setEditLabelsState] = useState<EditLabelsState>({
+    kind: "idle",
+  })
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  function openEditLabels(runner: Runner) {
+    const { explicit, otherEntries } = parseRunnerRuntimes(runner.labels)
+    const knownRuntimes = explicit.filter((r): r is ProblemRuntime =>
+      (PROBLEM_RUNTIMES as readonly string[]).includes(r),
+    )
+    const extraObj = Object.fromEntries(otherEntries)
+    setEditLabelsState({
+      kind: "editing",
+      runner,
+      runtimes:
+        knownRuntimes.length > 0 ? knownRuntimes : [DEFAULT_PROBLEM_RUNTIME],
+      extraLabelsJson:
+        otherEntries.length > 0 ? JSON.stringify(extraObj, null, 2) : "",
+      saving: false,
+    })
+  }
+
+  async function onSaveLabels() {
+    if (editLabelsState.kind !== "editing") return
+    setEditLabelsState({ ...editLabelsState, saving: true, error: undefined })
+    try {
+      let extraLabels: Record<string, string> = {}
+      if (editLabelsState.extraLabelsJson.trim().length > 0) {
+        const parsed = JSON.parse(editLabelsState.extraLabelsJson) as unknown
+        if (
+          parsed === null ||
+          typeof parsed !== "object" ||
+          Array.isArray(parsed)
+        ) {
+          throw new Error("labels must be a JSON object")
+        }
+        for (const [k, v] of Object.entries(
+          parsed as Record<string, unknown>,
+        )) {
+          if (typeof v !== "string") {
+            throw new Error(`labels.${k} must be a string`)
+          }
+        }
+        extraLabels = parsed as Record<string, string>
+      }
+      const nextLabels: Record<string, string> = { ...extraLabels }
+      if (editLabelsState.runtimes.length > 0) {
+        nextLabels.runtime = editLabelsState.runtimes.join(",")
+      } else {
+        delete nextLabels.runtime
+        delete nextLabels.runtimes
+      }
+      await updateRunnerLabels(editLabelsState.runner.id, nextLabels)
+      setEditLabelsState({ kind: "idle" })
+      window.location.reload()
+    } catch (err) {
+      setEditLabelsState({
+        ...editLabelsState,
+        saving: false,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
 
   async function onRotateConfirm(runner: Runner) {
     setRotateState({ kind: "rotating", runner })
@@ -140,6 +253,9 @@ export function RunnersTable({ runners }: { runners: Runner[] }) {
               <th className="px-3 py-2 text-left font-medium">Name</th>
               <th className="px-3 py-2 text-left font-medium">Region</th>
               <th className="px-3 py-2 text-left font-medium">Status</th>
+              <th className="px-3 py-2 text-left font-medium">
+                Runtime / Labels
+              </th>
               <th className="px-3 py-2 text-left font-medium">Last seen</th>
               <th className="px-3 py-2 text-left font-medium">Capabilities</th>
               <th className="px-3 py-2 text-left font-medium">Actions</th>
@@ -148,7 +264,7 @@ export function RunnersTable({ runners }: { runners: Runner[] }) {
           <tbody>
             {runners.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-gray-500">
+                <td colSpan={7} className="px-3 py-6 text-center text-gray-500">
                   No runners yet. Create one below.
                 </td>
               </tr>
@@ -157,6 +273,8 @@ export function RunnersTable({ runners }: { runners: Runner[] }) {
                 const terminal =
                   runner.status === "revoked" ||
                   runner.status === "deregistered"
+                const { explicit: explicitRuntimes, otherEntries } =
+                  parseRunnerRuntimes(runner.labels)
                 return (
                   <tr
                     key={runner.id}
@@ -171,6 +289,32 @@ export function RunnersTable({ runners }: { runners: Runner[] }) {
                         {runner.status}
                       </span>
                     </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        {explicitRuntimes.length === 0 ? (
+                          <span className="inline-block rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                            {DEFAULT_PROBLEM_RUNTIME} (default)
+                          </span>
+                        ) : (
+                          explicitRuntimes.map((rt) => (
+                            <span
+                              key={rt}
+                              className={`inline-block rounded px-2 py-0.5 font-mono text-xs font-medium ${runtimeBadgeClass(rt)}`}
+                            >
+                              {rt}
+                            </span>
+                          ))
+                        )}
+                        {otherEntries.map(([k, v]) => (
+                          <span
+                            key={k}
+                            className="inline-block rounded border border-gray-200 px-1.5 py-0.5 font-mono text-xs text-gray-600 dark:border-gray-700 dark:text-gray-400"
+                          >
+                            {k}={v}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
                     <td className="px-3 py-2 text-gray-600 dark:text-gray-400">
                       {formatRelative(runner.last_seen_at)}
                     </td>
@@ -179,6 +323,14 @@ export function RunnersTable({ runners }: { runners: Runner[] }) {
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={terminal}
+                          onClick={() => openEditLabels(runner)}
+                        >
+                          Labels
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -208,6 +360,87 @@ export function RunnersTable({ runners }: { runners: Runner[] }) {
           </tbody>
         </table>
       </div>
+
+      {editLabelsState.kind === "editing" ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-lg bg-white p-6 shadow-xl dark:bg-gray-900">
+            <div>
+              <h3 className="text-lg font-bold">
+                Edit labels —{" "}
+                <span className="font-mono">{editLabelsState.runner.name}</span>
+              </h3>
+              <p className="text-xs text-gray-500">
+                Select which problem runtimes this runner accepts. Leave all
+                unchecked to fall back to default{" "}
+                <code className="font-mono">alpine-shell</code> routing.
+              </p>
+            </div>
+            <div className="space-y-2">
+              {PROBLEM_RUNTIMES.map((rt) => {
+                const checked = editLabelsState.runtimes.includes(rt)
+                return (
+                  <label
+                    key={rt}
+                    className="flex cursor-pointer items-center gap-2 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setEditLabelsState({
+                          ...editLabelsState,
+                          runtimes: checked
+                            ? editLabelsState.runtimes.filter((r) => r !== rt)
+                            : [...editLabelsState.runtimes, rt],
+                        })
+                      }
+                    />
+                    <span className="font-mono text-xs">{rt}</span>
+                  </label>
+                )
+              })}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">
+                Additional labels (JSON)
+              </label>
+              <Textarea
+                value={editLabelsState.extraLabelsJson}
+                onChange={(e) =>
+                  setEditLabelsState({
+                    ...editLabelsState,
+                    extraLabelsJson: e.target.value,
+                  })
+                }
+                placeholder='{"tier": "dedicated"}'
+                rows={3}
+              />
+            </div>
+            {editLabelsState.error ? (
+              <div className="rounded border border-red-500 bg-red-50 p-2 text-xs text-red-900 dark:bg-red-900/20 dark:text-red-200">
+                {editLabelsState.error}
+              </div>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={editLabelsState.saving}
+                onClick={() => setEditLabelsState({ kind: "idle" })}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={editLabelsState.saving}
+                onClick={() => void onSaveLabels()}
+              >
+                {editLabelsState.saving ? "Saving..." : "Save labels"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {rotateState.kind === "confirming" || rotateState.kind === "rotating" ? (
         <ConfirmRotateModal

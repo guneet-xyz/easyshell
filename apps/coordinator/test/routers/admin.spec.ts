@@ -583,6 +583,47 @@ describe("admin.runners.rotateToken", () => {
   })
 })
 
+// ─── admin.runners.updateLabels ────────────────────────────────────────────
+describe("admin.runners.updateLabels", () => {
+  it("updates labels for an existing runner", async () => {
+    updateReturningSpy.mockResolvedValueOnce([{ id: "r-1" }])
+    const caller = adminRouter.createCaller(websiteCtx)
+    const result = await caller.runners.updateLabels({
+      runner_id: "r-1",
+      labels: { runtime: "linux-systemd", tier: "dedicated" },
+    })
+
+    expect(result).toEqual({
+      runner_id: "r-1",
+      labels: { runtime: "linux-systemd", tier: "dedicated" },
+    })
+    expect(updateSetSpy).toHaveBeenCalledWith({
+      labels: { runtime: "linux-systemd", tier: "dedicated" },
+    })
+  })
+
+  it("throws NOT_FOUND when runner does not exist", async () => {
+    updateReturningSpy.mockResolvedValueOnce([])
+    const caller = adminRouter.createCaller(websiteCtx)
+    await expect(
+      caller.runners.updateLabels({
+        runner_id: "missing",
+        labels: { runtime: "k8s-cluster" },
+      }),
+    ).rejects.toThrow(/runner not found/)
+  })
+
+  it("rejects non-website callers", async () => {
+    const caller = adminRouter.createCaller({ actor: "unauth" })
+    await expect(
+      caller.runners.updateLabels({
+        runner_id: "r-1",
+        labels: { runtime: "k8s-cluster" },
+      }),
+    ).rejects.toThrow()
+  })
+})
+
 // ─── Cross-cutting: no hard delete anywhere ────────────────────────────────
 describe("admin — cross-cutting invariants", () => {
   it("guardrail: the mocked db exposes no `delete` method (soft-delete only)", async () => {

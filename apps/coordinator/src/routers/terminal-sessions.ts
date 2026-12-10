@@ -9,6 +9,10 @@ import {
   terminalSessionRunners,
 } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
+import {
+  DEFAULT_PROBLEM_RUNTIME,
+  resolveProblemResourceLimits,
+} from "@easyshell/problems/schema"
 
 import { type Context } from "../context"
 import { db } from "../db"
@@ -26,6 +30,10 @@ import {
 } from "../schemas"
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob } from "../services/jobs"
+import {
+  findProblemInfoById,
+  findProblemInfoByImage,
+} from "../services/problems"
 import {
   createRunnerClientFromDb,
   type ExecSessionOutput,
@@ -85,11 +93,21 @@ export const terminalSessionsRouter = router({
     .input(CreateTerminalSessionInputSchema)
     .output(CreateTerminalSessionOutputSchema)
     .mutation(async ({ input }) => {
-      const runner = await pickRunner("session")
+      const problemInfo = input.problem_id
+        ? await findProblemInfoById(input.problem_id)
+        : await findProblemInfoByImage(input.image)
+      const runtime =
+        input.runtime ?? problemInfo?.runtime ?? DEFAULT_PROBLEM_RUNTIME
+      const resolvedLimits = resolveProblemResourceLimits(
+        input.resource_limits ?? problemInfo?.resource_limits,
+        "session",
+      )
+
+      const runner = await pickRunner("session", runtime)
       if (!runner) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message: "no session-capable runner available",
+          message: `no session-capable runner available for runtime "${runtime}"`,
         })
       }
 
@@ -114,6 +132,14 @@ export const terminalSessionsRouter = router({
           container_name: containerName,
           image: input.image,
           job_id: jobId,
+          runtime,
+          resource_limits: {
+            memory: `${resolvedLimits.memory_mb}m`,
+            memory_mb: resolvedLimits.memory_mb,
+            cpus: String(resolvedLimits.cpus),
+            network_mode: resolvedLimits.network_mode,
+            timeout_ms: resolvedLimits.timeout_ms,
+          },
         })
       } catch (err) {
         const msg = errMessage(err)
@@ -223,6 +249,9 @@ export const terminalSessionsRouter = router({
         const runnerResult = await runnerClient.terminalSessions.exec.mutate({
           container_name: route.containerName,
           command: input.command,
+          ...(input.timeout_ms !== undefined
+            ? { timeout_ms: input.timeout_ms }
+            : {}),
         })
         return mapRunnerExecToCoordinator(runnerResult)
       } catch (err) {

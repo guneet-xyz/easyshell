@@ -30,8 +30,20 @@ vi.mock("@easyshell/utils", () => ({
 }))
 
 const getProblemSlugFromIdSpy = vi.fn<(id: number) => Promise<string>>()
+const getProblemInfoSpy = vi.fn<
+  (slug: string) => Promise<{
+    runtime: "alpine-shell" | "linux-systemd" | "docker-dind" | "k8s-cluster"
+    resource_limits?: {
+      memory_mb?: number
+      cpus?: number
+      network_mode?: "none" | "bridge"
+      timeout_ms?: number
+    }
+  }>
+>()
 vi.mock("../../src/services/problems", () => ({
   getProblemSlugFromId: (id: number) => getProblemSlugFromIdSpy(id),
+  getProblemInfo: (slug: string) => getProblemInfoSpy(slug),
 }))
 
 const insertExecutionJobSpy =
@@ -176,6 +188,10 @@ beforeEach(() => {
   transactionSpy.mockReset()
   dollarWithSpy.mockClear()
   getProblemSlugFromIdSpy.mockReset().mockResolvedValue("test-slug")
+  getProblemInfoSpy.mockReset().mockResolvedValue({
+    runtime: "alpine-shell",
+    resource_limits: undefined,
+  })
   insertExecutionJobSpy.mockReset().mockResolvedValue(undefined)
   dispatchSpy.mockReset().mockResolvedValue(true)
 })
@@ -216,6 +232,10 @@ describe("claimNextQueueItem", () => {
       .mockResolvedValueOnce([{ input: "ls -la", problemId: 5 }])
 
     getProblemSlugFromIdSpy.mockResolvedValueOnce("list-files")
+    getProblemInfoSpy.mockResolvedValueOnce({
+      runtime: "linux-systemd",
+      resource_limits: { memory_mb: 512, cpus: 0.5 },
+    })
 
     const result = await claimNextQueueItem()
     expect(result).not.toBeNull()
@@ -223,6 +243,8 @@ describe("claimNextQueueItem", () => {
     expect(result?.testcaseId).toBe(7)
     expect(result?.input).toBe("ls -la")
     expect(result?.image).toBe("easyshell-problems/list-files-7")
+    expect(result?.runtime).toBe("linux-systemd")
+    expect(result?.resourceLimits).toEqual({ memory_mb: 512, cpus: 0.5 })
     expect(result?.containerName).toBe("easyshell-test-container")
     expect(result?.jobId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,

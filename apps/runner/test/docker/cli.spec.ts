@@ -14,7 +14,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const { envState, execFileMock, loggerMock } = vi.hoisted(() => ({
-  envState: { DOCKER_REGISTRY: "" as string | undefined },
+  envState: {
+    DOCKER_REGISTRY: "" as string | undefined,
+    RUNNER_ALLOW_BRIDGE_NETWORK: false,
+  },
   execFileMock: vi.fn(),
   loggerMock: { debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }))
@@ -51,6 +54,7 @@ describe("docker CLI adapter", () => {
     loggerMock.info.mockReset()
     loggerMock.error.mockReset()
     envState.DOCKER_REGISTRY = ""
+    envState.RUNNER_ALLOW_BRIDGE_NETWORK = false
   })
 
   describe("expandImageName", () => {
@@ -307,6 +311,40 @@ describe("docker CLI adapter", () => {
 
       expect(result.exitCode).toBe(1)
       expect(result.stderr).toBe("spawn ENOENT docker")
+    })
+
+    it("honors custom memoryMb, numeric cpus, and bridge networkMode when enabled", async () => {
+      envState.RUNNER_ALLOW_BRIDGE_NETWORK = true
+      execFileMock.mockResolvedValue({ stdout: "", stderr: "" })
+
+      await dockerRun({
+        containerName: "custom-mb",
+        image: "img",
+        mode: "submission",
+        memoryMb: 512,
+        cpus: 1,
+        networkMode: "bridge",
+      })
+
+      const [, argv] = execFileMock.mock.calls[0] as [string, string[]]
+      expect(argv[argv.indexOf("-m") + 1]).toBe("512m")
+      expect(argv[argv.indexOf("--cpus") + 1]).toBe("1")
+      expect(argv[argv.indexOf("--network") + 1]).toBe("bridge")
+    })
+
+    it("refuses bridge networkMode without invoking docker when RUNNER_ALLOW_BRIDGE_NETWORK is false", async () => {
+      envState.RUNNER_ALLOW_BRIDGE_NETWORK = false
+
+      const result = await dockerRun({
+        containerName: "no-bridge",
+        image: "img",
+        mode: "session",
+        networkMode: "bridge",
+      })
+
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toMatch(/bridge/)
+      expect(execFileMock).not.toHaveBeenCalled()
     })
 
     it("honors custom memory and cpus overrides", async () => {

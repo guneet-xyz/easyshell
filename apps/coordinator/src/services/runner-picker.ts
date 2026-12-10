@@ -6,6 +6,10 @@ import {
   runners,
 } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
+import {
+  DEFAULT_PROBLEM_RUNTIME,
+  type ProblemRuntime,
+} from "@easyshell/problems/schema"
 
 import { db } from "../db"
 
@@ -18,8 +22,60 @@ export type PickedRunner = {
   secretNonce: string
 }
 
+function parseRuntimeValues(raw: unknown): string[] {
+  if (typeof raw === "string") {
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+  }
+  if (Array.isArray(raw)) {
+    return raw.flatMap((entry) =>
+      typeof entry === "string" ? parseRuntimeValues(entry) : [],
+    )
+  }
+  return []
+}
+
+/**
+ * Extracts explicitly declared runtimes from a runner's `labels` JSONB object.
+ * Supports `labels.runtime` (string or comma-separated string / array) and
+ * `labels.runtimes` (comma-separated string or string array).
+ */
+export function extractRunnerRuntimes(labels: unknown): string[] {
+  if (!labels || typeof labels !== "object" || Array.isArray(labels)) {
+    return []
+  }
+  const record = labels as Record<string, unknown>
+  const runtimes = new Set<string>([
+    ...parseRuntimeValues(record.runtime),
+    ...parseRuntimeValues(record.runtimes),
+  ])
+  return Array.from(runtimes)
+}
+
+/**
+ * Checks whether a runner's `labels` satisfy `requiredRuntime`.
+ *
+ * Backward compatibility: runners with `{}` or no explicit `runtime` /
+ * `runtimes` label continue to match ONLY the default `"alpine-shell"` runtime.
+ * Non-default runtimes (`linux-systemd`, `docker-dind`, `k8s-cluster`) require
+ * an explicit matching runtime label.
+ */
+export function runnerMatchesRuntime(
+  labels: unknown,
+  requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
+): boolean {
+  const declared = extractRunnerRuntimes(labels)
+  if (declared.length === 0) {
+    return requiredRuntime === DEFAULT_PROBLEM_RUNTIME
+  }
+  return declared.includes(requiredRuntime)
+}
+
 export async function pickRunner(
   mode: "session" | "submission",
+  requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
 ): Promise<PickedRunner | null> {
   // Per-mode spare capacity from the latest heartbeat. COALESCE handles
   // runners that registered the capability but have not yet posted a
@@ -39,6 +95,7 @@ export async function pickRunner(
       publicUrl: runners.publicUrl,
       secretCiphertext: runners.secretCiphertext,
       secretNonce: runners.secretNonce,
+      labels: runners.labels,
       spareCapacity: sql<number>`COALESCE(${maxCol} - ${usedCol}, 0)`.as(
         "spare_capacity",
       ),
@@ -54,11 +111,23 @@ export async function pickRunner(
     .leftJoin(runnerHeartbeats, eq(runnerHeartbeats.runnerId, runners.id))
     .where(and(eq(runners.status, "active"), isNull(runners.revokedAt)))
     .orderBy(sql`spare_capacity DESC`)
-    .limit(1)
 
-  const best = results[0]
+  const compatible = results.filter((row) =>
+    runnerMatchesRuntime(row.labels, requiredRuntime),
+  )
+  const best = compatible[0]
   if (!best || best.spareCapacity <= 0) {
-    log.warn({ mode }, "runner-picker.no-capacity")
+    log.warn(
+      {
+        mode,
+        runtime: requiredRuntime,
+        compatible_runners: compatible.length,
+        total_active_runners: results.length,
+      },
+      compatible.length === 0
+        ? "runner-picker.no-matching-runtime"
+        : "runner-picker.no-capacity",
+    )
     return null
   }
 

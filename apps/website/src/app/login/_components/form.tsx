@@ -129,7 +129,7 @@ export function LoginForm({
               variant="secondary"
               disabled={sending}
               onClick={async () => {
-                const parsedEmail = z.string().email().safeParse(email)
+                const parsedEmail = z.email().safeParse(email)
                 if (!parsedEmail.success) {
                   toast.error("Please enter a valid email address.")
                   return

@@ -5,7 +5,7 @@ export const env = createEnv({
   server: {
     RUNNER_PORT: z.coerce.number().int().positive().default(4200),
     RUNNER_NAME: z.string().min(1),
-    RUNNER_PUBLIC_URL: z.string().url(),
+    RUNNER_PUBLIC_URL: z.url(),
     RUNNER_REGION: z.string().optional(),
     RUNNER_LABELS: z
       .string()
@@ -13,7 +13,7 @@ export const env = createEnv({
       .transform((s) => JSON.parse(s) as Record<string, string>),
     RUNNER_ID: z.string().min(1),
     RUNNER_TOKEN: z.string().min(1),
-    COORDINATOR_URL: z.string().url(),
+    COORDINATOR_URL: z.url(),
     DOCKER_REGISTRY: z.string().optional(),
     WORKING_DIR: z.string().default("/tmp/easyshell"),
     SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),

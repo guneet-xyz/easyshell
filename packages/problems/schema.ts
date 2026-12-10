@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-const FsSchema = z.record(z.union([z.string(), z.null()]))
+const FsSchema = z.record(z.string(), z.union([z.string(), z.null()]))
 export type FsType = z.infer<typeof FsSchema>
 
 export const ProblemConfigSchema = z
@@ -32,15 +32,16 @@ export const ProblemConfigSchema = z
         expected_exit_code: z.number().optional(),
         expected_fs: FsSchema.optional(),
         daemonSetup: z
-          .function()
-          .args(
-            z.object({
-              image_dir: z.string(),
-              testcase_dir: z.string(),
-              problem_dir: z.string(),
-            }),
-          )
-          .returns(z.promise(z.string()))
+          .function({
+            input: [
+              z.object({
+                image_dir: z.string(),
+                testcase_dir: z.string(),
+                problem_dir: z.string(),
+              }),
+            ],
+            output: z.promise(z.string()),
+          })
           .optional(),
       }),
     ),

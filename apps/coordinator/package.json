@@ -18,11 +18,11 @@
     "@easyshell/db": "workspace:*",
     "@easyshell/logger": "workspace:*",
     "@easyshell/utils": "workspace:*",
-    "@t3-oss/env-core": "^0.12.0",
+    "@t3-oss/env-core": "^0.13.11",
     "@trpc/client": "^11.0.0",
     "@trpc/server": "^11.0.0",
     "drizzle-orm": "^0.45.4",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@easyshell/problems": "workspace:*",

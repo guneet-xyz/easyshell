@@ -4,7 +4,7 @@ import { z } from "zod"
 /** Environment variables for the **coordinator** app (`@easyshell/coordinator`). */
 export const env = createEnv({
   server: {
-    DATABASE_URL: z.string().url(),
+    DATABASE_URL: z.url(),
     WEBSITE_TOKEN: z.string().min(1),
     COORDINATOR_PORT: z.coerce.number().int().positive().default(4100),
     MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),

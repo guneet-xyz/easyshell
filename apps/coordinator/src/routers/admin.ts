@@ -26,9 +26,9 @@ const websiteProcedure = procedure.use(({ ctx, next }) => {
 
 const AdminCreateRunnerInputSchema = z.object({
   name: z.string().min(1).max(255),
-  public_url: z.string().url(),
+  public_url: z.url(),
   region: z.string().max(64).optional(),
-  labels: z.record(z.string()).default({}),
+  labels: z.record(z.string(), z.string()).default({}),
   version: z.string().max(64).optional(),
   capabilities: z
     .array(
@@ -51,7 +51,7 @@ const AdminListRunnersOutputSchema = z.object({
       name: z.string(),
       public_url: z.string(),
       region: z.string().nullable(),
-      labels: z.record(z.string()),
+      labels: z.record(z.string(), z.string()),
       version: z.string().nullable(),
       status: z.enum([
         "active",

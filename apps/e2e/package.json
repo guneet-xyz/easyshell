@@ -9,12 +9,12 @@
   },
   "devDependencies": {
     "@easyshell/coordinator": "workspace:*",
-    "@testcontainers/postgresql": "^10.0.0",
+    "@testcontainers/postgresql": "^12.2.2",
     "@trpc/client": "^11.0.0",
     "@types/node": "^20.17.16",
     "postgres": "^3.4.5",
-    "testcontainers": "^10.0.0",
+    "testcontainers": "^12.2.2",
     "tsx": "^4.19.3",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   }
 }

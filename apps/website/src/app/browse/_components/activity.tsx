@@ -48,10 +48,8 @@ export async function RecentActivity({
   const bookmarks_end = min(4, bookmarks.length)
   const attempted_end = min(4 - bookmarks_end, attempted.length)
 
-  const hidden_items =
-    bookmarks.length +
-    attempted.length -
-    min(5, bookmarks.length + attempted.length)
+  const visible_items = bookmarks_end + attempted_end
+  const hidden_items = bookmarks.length + attempted.length - visible_items
 
   return (
     <div className="min-w-60">
@@ -62,8 +60,8 @@ export async function RecentActivity({
         Pick up where you left off
       </div>
       <div className="flex flex-col gap-2">
-        {bookmarks.length === 0 ? (
-          <div>Your bookmarks will show up here</div>
+        {bookmarks.length === 0 && attempted.length === 0 ? (
+          <div>Your bookmarks and attempted problems will show up here</div>
         ) : (
           <>
             {bookmarks.slice(0, bookmarks_end).map((id) => (

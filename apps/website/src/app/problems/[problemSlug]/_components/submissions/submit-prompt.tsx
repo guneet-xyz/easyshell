@@ -94,10 +94,9 @@ export function SubmitPrompt({
                 (os === "mac" && e.metaKey) ||
                 (os === "linux" && e.ctrlKey)
               ) {
+                e.preventDefault()
                 await handleSubmit()
-              } else if (multiline) {
-                setInput((prev) => prev + "\n")
-              } else {
+              } else if (!multiline) {
                 e.preventDefault()
               }
             }

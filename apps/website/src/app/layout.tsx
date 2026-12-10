@@ -8,12 +8,33 @@ import { GeistSans } from "geist/font/sans"
 import { type Metadata } from "next"
 import { ThemeProvider } from "next-themes"
 
+import { getSiteUrl, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE } from "@/lib/seo"
+
 import { Navbar } from "./_components/navbar"
 import { ClientSideProviders } from "./client-side-providers"
 
 export const metadata: Metadata = {
-  title: "easyshell - practice your shell",
-  description: "Level up your terminal skills!",
+  metadataBase: new URL(getSiteUrl()),
+  title: {
+    default: SITE_TITLE,
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: "/",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
   icons: [{ rel: "icon", url: "/favicon.ico" }],
 }
 

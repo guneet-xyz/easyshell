@@ -1,8 +1,10 @@
 import moment from "moment"
+import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 
 import { Footer } from "@/components/footer"
 import { ProblemLink } from "@/components/problem-link/server"
+import { buildWikiMetadata } from "@/lib/seo"
 import { getWikiFull, getWikiMetadata } from "@/lib/server/wiki"
 
 import { Markdown } from "./_components/markdown"
@@ -11,20 +13,18 @@ export async function generateMetadata({
   params,
 }: {
   params: Promise<{ slug: string }>
-}) {
+}): Promise<Metadata> {
   const { slug } = await params
   const metadata = await getWikiMetadata(slug)
-  if (!metadata)
-    return {
-      title: "easyshell - not found",
-    }
+  if (!metadata) {
+    return buildWikiMetadata(null)
+  }
 
-  if (metadata.type === "editorial")
-    return {
-      title: `editorial - ${slug}`,
-    }
-
-  return { title: `wiki - ${slug}` }
+  return buildWikiMetadata({
+    slug,
+    title: metadata.title,
+    type: metadata.type,
+  })
 }
 
 export default async function Page({

@@ -1,3 +1,4 @@
+import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { PiPlayDuotone } from "react-icons/pi"
@@ -5,6 +6,7 @@ import { PiPlayDuotone } from "react-icons/pi"
 import { AlternativeProblemStatus } from "@/components/problem-status"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { buildSeriesMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import { getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
@@ -16,13 +18,10 @@ export async function generateMetadata({
   params,
 }: {
   params: Promise<{ slug: string }>
-}) {
+}): Promise<Metadata> {
   const { slug } = await params
   const series = await getSeries(slug)
-  return {
-    title: `series - ${slug}`,
-    description: series?.description,
-  }
+  return buildSeriesMetadata(series)
 }
 
 export default async function Page({

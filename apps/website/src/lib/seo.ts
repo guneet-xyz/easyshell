@@ -1,0 +1,190 @@
+import type { Metadata } from "next"
+
+import { env } from "@/env"
+
+export const DEFAULT_SITE_URL = "https://easyshell.sh"
+export const SITE_NAME = "easyshell"
+export const SITE_TITLE =
+  "easyshell — Interactive Linux, Shell & DevOps Practice"
+export const SITE_DESCRIPTION =
+  "Practice Linux, Bash, shell scripting, and DevOps skills in live browser sandbox terminals with real container grading across structured tracks."
+export const GITHUB_REPO_URL = "https://github.com/guneet-xyz/easyshell"
+
+export function getSiteUrl(): string {
+  const configured = env.NEXT_PUBLIC_APP_URL?.trim()
+  const base =
+    configured && configured.length > 0 ? configured : DEFAULT_SITE_URL
+  return base.replace(/\/+$/, "")
+}
+
+export function absoluteUrl(path: string): string {
+  const base = getSiteUrl()
+  if (!path || path === "/") return `${base}/`
+  const normalized = path.startsWith("/") ? path : `/${path}`
+  return `${base}${normalized}`
+}
+
+export function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function capitalize(value: string): string {
+  if (!value) return value
+  return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+export interface ProblemMetadataInput {
+  slug: string
+  title: string
+  description: string
+  difficulty: string
+  tags: Array<string>
+}
+
+export function buildProblemMetadata(
+  problem: ProblemMetadataInput | null,
+): Metadata {
+  if (!problem) {
+    return {
+      title: "Problem Not Found",
+      description:
+        "The requested shell challenge could not be found on easyshell.",
+      robots: { index: false, follow: false },
+    }
+  }
+
+  const cleanDescription = stripInlineMarkdown(problem.description)
+  const difficultyLabel = capitalize(problem.difficulty)
+  const description = cleanDescription
+    ? `${cleanDescription} (${difficultyLabel} Linux & shell challenge with live browser terminal grading.)`
+    : `Solve ${problem.title}, a ${problem.difficulty} Linux and shell challenge with live browser terminal grading on ${SITE_NAME}.`
+  const canonicalPath = `/problems/${problem.slug}`
+  const socialTitle = `${problem.title} | ${SITE_NAME}`
+
+  return {
+    title: problem.title,
+    description,
+    keywords: problem.tags,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "article",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}
+
+export interface SeriesMetadataInput {
+  slug: string
+  name: string
+  description: string
+  sections: Array<{ problems: Array<string> }>
+}
+
+export function buildSeriesMetadata(
+  series: SeriesMetadataInput | null,
+): Metadata {
+  if (!series) {
+    return {
+      title: "Track Not Found",
+      description:
+        "The requested practice track could not be found on easyshell.",
+      robots: { index: false, follow: false },
+    }
+  }
+
+  const uniqueProblemCount = new Set(
+    series.sections.flatMap((section) => section.problems),
+  ).size
+  const cleanDescription = stripInlineMarkdown(series.description)
+  const suffix =
+    uniqueProblemCount > 0
+      ? ` ${uniqueProblemCount} hands-on shell challenges in live Linux sandboxes.`
+      : ""
+  const description = `${cleanDescription}${suffix}`.trim()
+  const title = `${series.name} Track`
+  const canonicalPath = `/series/${series.slug}`
+  const socialTitle = `${title} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "website",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}
+
+export interface WikiMetadataInput {
+  slug: string
+  title: string
+  type: "editorial" | string
+}
+
+export function buildWikiMetadata(page: WikiMetadataInput | null): Metadata {
+  if (!page) {
+    return {
+      title: "Wiki Page Not Found",
+      description: "The requested wiki page could not be found on easyshell.",
+      robots: { index: false, follow: false },
+    }
+  }
+
+  const isEditorial = page.type === "editorial"
+  const title = isEditorial ? `${page.title} Editorial` : page.title
+  const description = isEditorial
+    ? `Step-by-step shell solution walkthrough and editorial for ${page.title} on ${SITE_NAME}.`
+    : `${page.title} — Linux and shell reference guide on ${SITE_NAME}.`
+  const canonicalPath = `/wiki/${page.slug}`
+  const socialTitle = `${title} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "article",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}

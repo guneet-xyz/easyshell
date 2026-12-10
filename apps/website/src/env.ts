@@ -37,11 +37,13 @@ export const env = createEnv({
 
   clientPrefix: "NEXT_PUBLIC_",
   client: {
+    NEXT_PUBLIC_APP_URL: z.url().optional(),
     NEXT_PUBLIC_POSTHOG_KEY: z.string().optional(),
   },
 
   runtimeEnv: {
     ...process.env,
+    NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
     NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
   },
   skipValidation:

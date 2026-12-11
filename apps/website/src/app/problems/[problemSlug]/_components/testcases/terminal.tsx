@@ -65,6 +65,8 @@ export function TestcaseTerminal({
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
+  onEvaluated,
+  hideSubmissionLink = false,
 }: {
   problemId: number
   problemSlug: string
@@ -74,6 +76,11 @@ export function TestcaseTerminal({
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted?: () => void
+  onEvaluated?: (payload: {
+    submissionId: number
+    result: LiveVerifyResult
+  }) => void | Promise<void>
+  hideSubmissionLink?: boolean
 }) {
   const targetKey = `${problemId}:${testcase}`
   const maxActiveSessions = isAnonymous ? 1 : 5
@@ -277,6 +284,8 @@ export function TestcaseTerminal({
         restarting={restarting}
         closing={closing}
         onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
+        onEvaluated={onEvaluated}
+        hideSubmissionLink={hideSubmissionLink}
         handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
       />
     )
@@ -294,6 +303,8 @@ export function TestcaseTerminal({
       updateSession={updateSession}
       restarting={restarting}
       closing={closing}
+      onEvaluated={onEvaluated}
+      hideSubmissionLink={hideSubmissionLink}
       handleRestartTerminal={handleRestartTerminal}
       handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
       onCurrentSessionClosed={() =>
@@ -581,6 +592,8 @@ function LoadedTestcaseTerminal({
   updateSession,
   restarting,
   closing,
+  onEvaluated,
+  hideSubmissionLink = false,
   handleRestartTerminal,
   handleCloseTerminal,
   onCurrentSessionClosed,
@@ -594,6 +607,11 @@ function LoadedTestcaseTerminal({
   updateSession: (updater: (prev: TerminalSession) => TerminalSession) => void
   restarting: boolean
   closing: boolean
+  onEvaluated?: (payload: {
+    submissionId: number
+    result: LiveVerifyResult
+  }) => void | Promise<void>
+  hideSubmissionLink?: boolean
   handleRestartTerminal: () => void
   handleCloseTerminal: () => void
   onCurrentSessionClosed: () => void
@@ -801,14 +819,21 @@ function LoadedTestcaseTerminal({
         submissionId: resp.submissionId,
         result: resp.result,
       })
-      if (resp.result.passed) {
-        toast.success("All environment checks passed!")
+      if (onEvaluated) {
+        await onEvaluated({
+          submissionId: resp.submissionId,
+          result: resp.result,
+        })
       } else {
-        toast.warning(
-          `Passed ${resp.result.score} / ${resp.result.max_score} points`,
-        )
+        if (resp.result.passed) {
+          toast.success("All environment checks passed!")
+        } else {
+          toast.warning(
+            `Passed ${resp.result.score} / ${resp.result.max_score} points`,
+          )
+        }
+        router.refresh()
       }
-      router.refresh()
     } catch {
       toast.error("Evaluation failed", {
         description: "Could not reach the verification service.",
@@ -931,8 +956,10 @@ function LoadedTestcaseTerminal({
           {evaluation ? (
             <LiveVerifyResults
               result={evaluation.result}
-              submissionId={evaluation.submissionId}
-              problemSlug={problemSlug}
+              submissionId={
+                hideSubmissionLink ? undefined : evaluation.submissionId
+              }
+              problemSlug={hideSubmissionLink ? undefined : problemSlug}
             />
           ) : null}
         </div>

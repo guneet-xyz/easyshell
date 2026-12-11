@@ -85,6 +85,10 @@ const schemaTokens = {
     userId: "bookmarks.userId",
     problemId: "bookmarks.problemId",
   },
+  examAttempts: {
+    __table: "exam_attempts_table",
+    userId: "exam_attempts.userId",
+  },
   lower: vi.fn((col: unknown) => col),
   sessions: "sessions_table",
   submissions: {
@@ -343,7 +347,7 @@ describe("linkAnonymousAccountData() (onLinkAccount migration)", () => {
       newUserId: "real-user-1",
     })
 
-    // 1. terminalSessions & submissions reassigned via UPDATE
+    // 1. terminalSessions, submissions & examAttempts reassigned via UPDATE
     expect(txUpdateCalls).toEqual([
       {
         table: schemaTokens.terminalSessions,
@@ -351,6 +355,10 @@ describe("linkAnonymousAccountData() (onLinkAccount migration)", () => {
       },
       {
         table: schemaTokens.submissions,
+        values: { userId: "real-user-1" },
+      },
+      {
+        table: schemaTokens.examAttempts,
         values: { userId: "real-user-1" },
       },
     ])
@@ -412,7 +420,7 @@ describe("linkAnonymousAccountData() (onLinkAccount migration)", () => {
       newUserId: "real-user-2",
     })
 
-    expect(txUpdateCalls).toHaveLength(2)
+    expect(txUpdateCalls).toHaveLength(3)
     expect(txInsertCalls).toHaveLength(0)
     expect(txDeleteCalls).toHaveLength(0)
   })
@@ -450,7 +458,7 @@ describe("createAuthServer() anonymous plugin wiring", () => {
       anonymousUser: { user: { id: "anon-link" }, session: {} },
       newUser: { user: { id: "real-link" }, session: {} },
     })
-    expect(txUpdateCalls).toHaveLength(2)
+    expect(txUpdateCalls).toHaveLength(3)
   })
 
   it("throws 429 APIError from generateName when per-IP anonymous sign-in limit is exceeded", async () => {

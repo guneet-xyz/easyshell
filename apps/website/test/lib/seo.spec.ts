@@ -13,6 +13,8 @@ const {
   absoluteUrl,
   buildProblemMetadata,
   buildSeriesMetadata,
+  buildTrackMetadata,
+  buildTracksCatalogMetadata,
   buildWikiMetadata,
   getSiteUrl,
   stripInlineMarkdown,
@@ -122,6 +124,44 @@ describe("buildWikiMetadata", () => {
   it("returns noindex metadata for missing wiki pages", () => {
     const meta = buildWikiMetadata(null)
     expect(meta.title).toBe("Wiki Page Not Found")
+    expect(meta.robots).toEqual({ index: false, follow: false })
+  })
+})
+
+describe("buildTracksCatalogMetadata & buildTrackMetadata", () => {
+  it("builds catalog metadata with canonical /tracks URL", () => {
+    const meta = buildTracksCatalogMetadata()
+    expect(meta.title).toBe("Certification Tracks")
+    expect(meta.alternates?.canonical).toBe("/tracks")
+    expect(meta.openGraph?.title).toBe("Certification Tracks | easyshell")
+  })
+
+  it("builds track detail metadata with exam facts and canonical URL", () => {
+    const meta = buildTrackMetadata({
+      slug: "lfcs",
+      code: "LFCS",
+      title: "Linux Foundation Certified System Administrator",
+      shortTitle: "LFCS Certification Track",
+      description: "Hands-on prep mapped to official LFCS domains.",
+      exam: {
+        duration: "2 hours",
+        passingScoreLabel: "67% passing score",
+        domainCountLabel: "5 official domains",
+      },
+    })
+
+    expect(meta.title).toBe(
+      "LFCS — Linux Foundation Certified System Administrator",
+    )
+    expect(meta.description).toContain("2 hours")
+    expect(meta.description).toContain("67% passing score")
+    expect(meta.alternates?.canonical).toBe("/tracks/lfcs")
+    expect(meta.openGraph?.title).toBe("LFCS Certification Track | easyshell")
+  })
+
+  it("returns noindex metadata for missing tracks", () => {
+    const meta = buildTrackMetadata(null)
+    expect(meta.title).toBe("Certification Track Not Found")
     expect(meta.robots).toEqual({ index: false, follow: false })
   })
 })

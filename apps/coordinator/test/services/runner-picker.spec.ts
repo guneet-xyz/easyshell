@@ -104,10 +104,32 @@ describe("extractRunnerRuntimes & runnerMatchesRuntime", () => {
     for (const labels of [{}, null, undefined, { tier: "prod" }]) {
       expect(extractRunnerRuntimes(labels)).toEqual([])
       expect(runnerMatchesRuntime(labels, "alpine-shell")).toBe(true)
+      expect(runnerMatchesRuntime(labels, "linux-container")).toBe(false)
       expect(runnerMatchesRuntime(labels, "linux-systemd")).toBe(false)
       expect(runnerMatchesRuntime(labels, "docker-dind")).toBe(false)
       expect(runnerMatchesRuntime(labels, "k8s-cluster")).toBe(false)
     }
+  })
+
+  it("matches linux-container strictly to explicitly labeled runners and keeps it separate from linux-systemd", () => {
+    const musashiLabels = { runtime: "alpine-shell,linux-container" }
+    expect(extractRunnerRuntimes(musashiLabels)).toEqual([
+      "alpine-shell",
+      "linux-container",
+    ])
+    expect(runnerMatchesRuntime(musashiLabels, "alpine-shell")).toBe(true)
+    expect(runnerMatchesRuntime(musashiLabels, "linux-container")).toBe(true)
+    expect(runnerMatchesRuntime(musashiLabels, "linux-systemd")).toBe(false)
+    expect(runnerMatchesRuntime(musashiLabels, "docker-dind")).toBe(false)
+    expect(runnerMatchesRuntime(musashiLabels, "k8s-cluster")).toBe(false)
+
+    const containerOnly = { runtime: "linux-container" }
+    expect(runnerMatchesRuntime(containerOnly, "linux-container")).toBe(true)
+    expect(runnerMatchesRuntime(containerOnly, "alpine-shell")).toBe(false)
+    expect(runnerMatchesRuntime(containerOnly, "linux-systemd")).toBe(false)
+
+    const systemdOnly = { runtime: "linux-systemd" }
+    expect(runnerMatchesRuntime(systemdOnly, "linux-container")).toBe(false)
   })
 
   it("matches explicit single runtime string strictly", () => {
@@ -267,6 +289,48 @@ describe("pickRunner", () => {
     expect((await pickRunner("session", "alpine-shell"))?.id).toBe(
       "musashi-alpine",
     )
+  })
+
+  it("routes linux-container only to explicitly labeled runners, skipping unlabeled and linux-systemd runners", async () => {
+    const runnersList = [
+      {
+        id: "legacy-unlabeled",
+        publicUrl: "http://legacy:4200",
+        secretCiphertext: "c0",
+        secretNonce: "n0",
+        labels: {},
+        spareCapacity: 100,
+      },
+      {
+        id: "vm-systemd",
+        publicUrl: "http://vm:4200",
+        secretCiphertext: "c1",
+        secretNonce: "n1",
+        labels: { runtime: "linux-systemd" },
+        spareCapacity: 32,
+      },
+      {
+        id: "musashi-container",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c2",
+        secretNonce: "n2",
+        labels: { runtime: "alpine-shell,linux-container" },
+        spareCapacity: 12,
+      },
+    ]
+
+    orderBySpy.mockResolvedValueOnce(runnersList)
+    expect((await pickRunner("session", "linux-container"))?.id).toBe(
+      "musashi-container",
+    )
+
+    // Stage B linux-systemd labs must NOT route to musashi-container
+    orderBySpy.mockResolvedValueOnce([runnersList[0]!, runnersList[2]!])
+    expect(await pickRunner("session", "linux-systemd")).toBeNull()
+
+    // Unlabeled + linux-systemd-only runners must NOT accept linux-container
+    orderBySpy.mockResolvedValueOnce([runnersList[0]!, runnersList[1]!])
+    expect(await pickRunner("session", "linux-container")).toBeNull()
   })
 
   it("returns null when no online runner matches the requested non-default runtime", async () => {

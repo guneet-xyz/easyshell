@@ -59,8 +59,10 @@ export function extractRunnerRuntimes(labels: unknown): string[] {
  *
  * Backward compatibility: runners with `{}` or no explicit `runtime` /
  * `runtimes` label continue to match ONLY the default `"alpine-shell"` runtime.
- * Non-default runtimes (`linux-systemd`, `docker-dind`, `k8s-cluster`) require
- * an explicit matching runtime label.
+ * Non-default runtimes (`linux-container`, `linux-systemd`, `docker-dind`,
+ * `k8s-cluster`) require an explicit matching runtime label so Stage A
+ * container labs (`linux-container`) remain cleanly separated from Stage B
+ * VM-only labs (`linux-systemd`).
  */
 export function runnerMatchesRuntime(
   labels: unknown,

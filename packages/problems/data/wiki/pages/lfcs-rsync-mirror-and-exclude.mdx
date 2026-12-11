@@ -1,0 +1,23 @@
+## Approach
+
+Use `rsync -a` (archive mode) with `--delete` and `--exclude` filters to mirror the contents of `/srv/web-src/` (note the trailing slash) directly into `/srv/web-mirror/`, preserving permissions, modification times, and symbolic links while pruning stale files and skipping `*.tmp` and `.cache/`.
+
+## Verified Solution
+
+```bash
+rsync -av --delete --exclude='*.tmp' --exclude='.cache/' /srv/web-src/ /srv/web-mirror/
+```
+
+## Step-by-Step Breakdown
+
+- `-a` (`--archive`, equivalent to `-rlptgoD`) recursively copies directories while preserving symlinks (`-l`), permissions (`-p`), modification timestamps (`-t`), group/owner (`-go`), and special files (`-D`).
+- `--delete` removes files and directories in `/srv/web-mirror/` (such as `stale-old.html` and `old-dir/`) that do not exist in `/srv/web-src/`.
+- `--exclude='*.tmp'` skips temporary files at any depth (`scratch.tmp`, `assets/build.tmp`).
+- `--exclude='.cache/'` skips all `.cache` directories at any depth (`.cache/`, `assets/.cache/`).
+- The trailing slash on `/srv/web-src/` copies the contents directly into `/srv/web-mirror/` instead of nesting `/srv/web-mirror/web-src/`.
+
+## Common Pitfalls
+
+- **Missing the trailing slash on `/srv/web-src/`**: Running `rsync ... /srv/web-src /srv/web-mirror/` nests everything under `/srv/web-mirror/web-src/`.
+- **Forgetting `--delete`**: Without `--delete`, `rsync` is additive and leaves stale files behind in `/srv/web-mirror/`.
+- **Using `cp -r` instead of `rsync -a`**: Plain `cp -r` resets timestamps, follows or alters permissions/symlinks, cannot prune stale destination files, and copies excluded artifacts.

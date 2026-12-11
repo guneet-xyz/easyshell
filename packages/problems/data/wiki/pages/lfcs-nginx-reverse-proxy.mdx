@@ -1,0 +1,40 @@
+## Approach
+
+Write a dedicated Nginx virtual host in `/etc/nginx/sites-available/app-proxy` listening on `127.0.0.1:8080` and proxying `/api/` to `http://127.0.0.1:9000` (without a trailing slash so `/api/info` is forwarded verbatim) while forwarding the `Host` and `X-Forwarded-For` headers. Remove `/etc/nginx/sites-enabled/default`, symlink `app-proxy` into `sites-enabled`, validate with `nginx -t`, start `nginx`, and test the proxied endpoint with `curl`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/nginx/sites-available/app-proxy
+server {
+    listen 127.0.0.1:8080;
+    server_name _;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:9000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+EOF
+
+rm -f /etc/nginx/sites-enabled/default
+ln -sf /etc/nginx/sites-available/app-proxy /etc/nginx/sites-enabled/app-proxy
+nginx -t
+nginx
+curl -fsS -i http://127.0.0.1:8080/api/info
+```
+
+## Step-by-Step Breakdown
+
+- `listen 127.0.0.1:8080;` binds Nginx to loopback port `8080`.
+- `proxy_pass http://127.0.0.1:9000;` (no URI path or trailing slash) preserves the original request URI `/api/info` when forwarding to the upstream backend.
+- `proxy_set_header Host $host;` forwards the original client `Host` header instead of replacing it with `127.0.0.1:9000`.
+- `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends the client's IP address so the backend knows who initiated the request.
+- Removing `/etc/nginx/sites-enabled/default` and symlinking `app-proxy` activates only the intended reverse proxy site.
+
+## Common Pitfalls
+
+- **Adding a trailing slash (`proxy_pass http://127.0.0.1:9000/;`)**: A trailing slash makes Nginx strip the `/api/` prefix, forwarding `/info` instead of `/api/info` and causing a `404`.
+- **Omitting `proxy_set_header Host` / `X-Forwarded-For`**: By default Nginx sends `Host: 127.0.0.1:9000` and omits `X-Forwarded-For`.
+- **Forgetting to remove `/etc/nginx/sites-enabled/default`**: Leaving the default site enabled fails the cleanup check and can bind unexpected ports.

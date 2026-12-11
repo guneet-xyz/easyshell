@@ -22,6 +22,8 @@ import fs from "node:fs"
 import Database from "better-sqlite3"
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ProblemRuntime } from "@easyshell/problems/schema"
+
 import { migrate } from "../../src/db/migrations"
 
 const { TEST_WORKING_DIR, dockerState, dbHolder, capacityState } = vi.hoisted(
@@ -127,7 +129,7 @@ function buildInput(overrides: {
   mode?: "submission" | "session"
   image?: string
   input?: string
-  runtime?: "alpine-shell" | "linux-systemd" | "docker-dind" | "k8s-cluster"
+  runtime?: ProblemRuntime
   resource_limits?: {
     memory?: string
     memory_mb?: number
@@ -296,6 +298,34 @@ describe("routers/jobs", () => {
           networkMode: "none",
           timeoutMs: 120_000,
           labels: { "easyshell.runtime": "linux-systemd" },
+        }),
+      )
+    })
+
+    it("accepts runtime='linux-container' and forwards the runtime label to dockerRun", async () => {
+      dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      const res = await caller.accept(
+        buildInput({
+          job_id: "j-linux-container",
+          runtime: "linux-container",
+          resource_limits: {
+            memory_mb: 256,
+            cpus: 0.5,
+            network_mode: "none",
+          },
+        }),
+      )
+      expect(res).toEqual({ status: "accepted" })
+      await flushMicrotasks()
+
+      expect(dockerState.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          memoryMb: 256,
+          cpus: 0.5,
+          networkMode: "none",
+          labels: { "easyshell.runtime": "linux-container" },
         }),
       )
     })

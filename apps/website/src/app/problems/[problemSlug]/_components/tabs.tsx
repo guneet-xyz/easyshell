@@ -36,9 +36,9 @@ export function ProblemPageTabs({
       defaultValue={defaultValue}
       value={tab}
       onValueChange={setTab}
-      className="flex h-full flex-col"
+      className="flex min-h-0 flex-1 flex-col"
     >
-      <TabsList className="w-full">
+      <TabsList className="w-full shrink-0">
         {tabs.map(({ title, value }) => (
           <TabsTrigger key={value} value={value} className="text-md grow">
             {title}
@@ -46,7 +46,11 @@ export function ProblemPageTabs({
         ))}
       </TabsList>
       {tabs.map(({ value, content }) => (
-        <TabsContent key={value} value={value} className="grow">
+        <TabsContent
+          key={value}
+          value={value}
+          className="min-h-0 flex-1 overflow-y-auto data-[state=active]:flex data-[state=active]:flex-col"
+        >
           {content}
         </TabsContent>
       ))}

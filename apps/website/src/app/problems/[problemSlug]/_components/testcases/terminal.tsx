@@ -60,7 +60,7 @@ export function TestcaseTerminal({
   problemId,
   problemSlug,
   testcase,
-  terminalMode = "line",
+  terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
   isAnonymous,
@@ -819,7 +819,7 @@ function LoadedTestcaseTerminal({
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-col gap-4">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4">
       <div className="relative flex min-h-0 min-w-0 grow flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
         <div
           className="flex min-h-0 grow flex-col overflow-x-auto overflow-y-auto bg-black px-2 py-1"

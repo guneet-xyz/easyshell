@@ -3,20 +3,15 @@ import { z } from "zod"
 import {
   LiveVerifyCheckSchema,
   LiveVerifyResultSchema,
+  NetworkModeSchema,
+  ProblemRuntimeSchema,
 } from "@easyshell/problems/schema"
 
-export { LiveVerifyCheckSchema, LiveVerifyResultSchema }
+export { LiveVerifyCheckSchema, LiveVerifyResultSchema, NetworkModeSchema }
 
 // ─── Shared runtime & resource-limit primitives ──────────────────────────────
 
-export const RuntimeSchema = z.enum([
-  "alpine-shell",
-  "linux-systemd",
-  "docker-dind",
-  "k8s-cluster",
-])
-
-export const NetworkModeSchema = z.enum(["none", "bridge"])
+export const RuntimeSchema = ProblemRuntimeSchema
 
 export const RunnerResourceLimitsInputSchema = z.object({
   memory_mb: z.number().int().positive().optional(),

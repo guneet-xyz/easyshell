@@ -13,7 +13,7 @@ export function TestcaseTabs({
   problemId,
   problemSlug,
   testcases,
-  terminalMode = "line",
+  terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
   isAnonymous,
@@ -46,8 +46,12 @@ export function TestcaseTabs({
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <Tabs value={testcase.toString()} onValueChange={setTestcase}>
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      <Tabs
+        value={testcase.toString()}
+        onValueChange={setTestcase}
+        className="shrink-0"
+      >
         <TabsList className="w-full">
           {testcases.map((tc) => (
             <TabsTrigger key={tc} value={tc.toString()} className="grow">
@@ -56,7 +60,7 @@ export function TestcaseTabs({
           ))}
         </TabsList>
       </Tabs>
-      <div className="grow p-2">
+      <div className="flex min-h-0 flex-1 flex-col p-2">
         <Suspense fallback={<div>Loading</div>}>
           <TestcaseTerminal
             problemId={problemId}

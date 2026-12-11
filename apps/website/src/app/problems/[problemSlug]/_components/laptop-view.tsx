@@ -19,7 +19,7 @@ export function LaptopView({
   problemContent,
   testcaseIds,
   submissions,
-  terminalMode = "line",
+  terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
   isAnonymous,
@@ -37,9 +37,12 @@ export function LaptopView({
   onAnonymousSessionStarted: () => void
 }) {
   return (
-    <ResizablePanelGroup direction="horizontal" className="h-full">
+    <ResizablePanelGroup
+      direction="horizontal"
+      className="h-[calc(100vh-57px)]"
+    >
       <CollapsibleProblemPanel>{problemContent}</CollapsibleProblemPanel>
-      <ResizablePanel className="flex h-full w-full flex-col p-2">
+      <ResizablePanel className="flex h-full min-h-0 w-full flex-col p-2">
         {isAnonymous ? <GuestSessionBanner /> : null}
         <Suspense fallback={<div className="h-full w-full" />}>
           <ProblemPageTabs

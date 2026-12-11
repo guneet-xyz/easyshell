@@ -23,12 +23,12 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
     testcases: [{ id: 1, public: true }],
   }
 
-  it("applies backward-compatible defaults for existing problem configs", () => {
+  it("applies default pty terminal_mode and backward-compatible runtime/grading defaults for existing problem configs", () => {
     const parsedConfig = ProblemConfigSchema.parse(baseProblem)
     expect(parsedConfig.runtime).toBe(DEFAULT_PROBLEM_RUNTIME)
     expect(parsedConfig.runtime).toBe("alpine-shell")
     expect(parsedConfig.terminal_mode).toBe(DEFAULT_TERMINAL_MODE)
-    expect(parsedConfig.terminal_mode).toBe("line")
+    expect(parsedConfig.terminal_mode).toBe("pty")
     expect(parsedConfig.grading_mode).toBe(DEFAULT_GRADING_MODE)
     expect(parsedConfig.grading_mode).toBe("script")
     expect(parsedConfig.verify_command).toBeUndefined()
@@ -38,9 +38,20 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
 
     const parsedInfo = ProblemInfoSchema.parse(baseProblem)
     expect(parsedInfo.runtime).toBe("alpine-shell")
-    expect(parsedInfo.terminal_mode).toBe("line")
+    expect(parsedInfo.terminal_mode).toBe("pty")
     expect(parsedInfo.grading_mode).toBe("script")
     expect(parsedInfo.verify_command).toBeUndefined()
+  })
+
+  it("still accepts explicit line terminal_mode opt-in", () => {
+    const parsedConfig = ProblemConfigSchema.parse({
+      ...baseProblem,
+      terminal_mode: "line",
+    })
+    expect(parsedConfig.terminal_mode).toBe("line")
+
+    const parsedInfo = ProblemInfoSchema.parse(parsedConfig)
+    expect(parsedInfo.terminal_mode).toBe("line")
   })
 
   it("includes linux-container in PROBLEM_RUNTIMES and parses linux-container configs", () => {

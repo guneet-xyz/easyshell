@@ -22,7 +22,7 @@ export type NetworkMode = z.infer<typeof NetworkModeSchema>
 export const TERMINAL_MODES = ["line", "pty"] as const
 export const TerminalModeSchema = z.enum(TERMINAL_MODES)
 export type TerminalMode = z.infer<typeof TerminalModeSchema>
-export const DEFAULT_TERMINAL_MODE: TerminalMode = "line"
+export const DEFAULT_TERMINAL_MODE: TerminalMode = "pty"
 
 export const GRADING_MODES = ["script", "live_verify"] as const
 export const GradingModeSchema = z.enum(GRADING_MODES)

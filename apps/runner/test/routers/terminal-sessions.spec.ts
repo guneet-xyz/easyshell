@@ -494,6 +494,37 @@ describe("routers/terminal-sessions", () => {
       )
     })
 
+    it("accepts runtime='linux-container' and passes the runtime label to dockerRun", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "id\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      const result = await caller.create({
+        container_name: "easyshell-sess-ubuntu",
+        image: "easyshell-lfcs-lab",
+        runtime: "linux-container",
+        resource_limits: { memory_mb: 256, cpus: 0.5, network_mode: "none" },
+      })
+
+      expect(result).toEqual({ ok: true })
+      expect(dockerState.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          containerName: "easyshell-sess-ubuntu",
+          memoryMb: 256,
+          cpus: 0.5,
+          networkMode: "none",
+          labels: expect.objectContaining({
+            "easyshell.runtime": "linux-container",
+          }),
+        }),
+      )
+    })
+
     it("rejects network_mode='bridge' with BAD_REQUEST without reserving capacity or running docker", async () => {
       const caller = terminalSessionsRouter.createCaller({
         actor: "coordinator",

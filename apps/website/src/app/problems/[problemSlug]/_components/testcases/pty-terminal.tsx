@@ -519,9 +519,9 @@ export function PtyTerminal({
     (status === "disconnected" || status === "exited" || status === "error")
 
   return (
-    <div className="flex h-full min-w-0 flex-col gap-3">
-      <div className="relative flex min-h-80 min-w-0 grow flex-col overflow-hidden rounded-md border-4 border-neutral-400 bg-black dark:border-neutral-800">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 text-xs text-neutral-400">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3">
+      <div className="relative flex min-h-80 min-w-0 flex-1 flex-col overflow-hidden rounded-md border-4 border-neutral-400 bg-black dark:border-neutral-800">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 text-xs text-neutral-400">
           <span className="truncate select-none">
             Copy / Paste:{" "}
             <kbd className="rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-300">
@@ -585,13 +585,18 @@ export function PtyTerminal({
         </div>
 
         <div
-          ref={containerRef}
-          data-testid="pty-terminal-canvas"
-          className="h-full min-h-72 w-full grow p-1.5"
-        />
+          className="min-h-0 flex-1 overflow-hidden p-1.5"
+          onClick={() => termRef.current?.focus()}
+        >
+          <div
+            ref={containerRef}
+            data-testid="pty-terminal-canvas"
+            className="h-full w-full overflow-hidden"
+          />
+        </div>
 
         {canReconnect ? (
-          <div className="flex items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-300">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-300">
             <span className="truncate">
               {errorMessage ??
                 (status === "exited"
@@ -612,7 +617,7 @@ export function PtyTerminal({
       </div>
 
       {gradingMode === "live_verify" ? (
-        <div className="flex flex-col gap-2">
+        <div className="flex shrink-0 flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
             <p className="text-xs text-neutral-600 dark:text-neutral-300">
               Complete the task in this live container, then run environment
@@ -648,7 +653,7 @@ export function PtyTerminal({
         </div>
       ) : null}
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <div className="flex h-10 min-w-0 grow items-center justify-between rounded-md border bg-neutral-100 px-4 text-xs dark:bg-neutral-800">
           <div className="flex min-w-0 flex-col">
             <p className="truncate font-semibold">

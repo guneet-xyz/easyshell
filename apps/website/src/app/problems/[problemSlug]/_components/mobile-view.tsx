@@ -17,7 +17,7 @@ export function MobileView({
   problemContent,
   testcaseIds,
   submissions,
-  terminalMode = "line",
+  terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
   isAnonymous,
@@ -35,7 +35,7 @@ export function MobileView({
   onAnonymousSessionStarted: () => void
 }) {
   return (
-    <div className="flex h-full flex-col p-2">
+    <div className="flex h-[calc(100vh-57px)] min-h-0 flex-col p-2">
       {isAnonymous ? <GuestSessionBanner /> : null}
       <Suspense fallback={<div className="h-full w-full" />}>
         <ProblemPageTabs

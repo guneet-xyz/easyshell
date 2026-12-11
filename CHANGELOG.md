@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/guneet-xyz/easyshell/compare/v0.6.1...v0.6.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **db,website:** simplify Report a Bug to 1-click GitHub Issue with Correlation ID ([#493](https://github.com/guneet-xyz/easyshell/issues/493)) ([02881d8](https://github.com/guneet-xyz/easyshell/commit/02881d8b2e05fb41d225322dbc363d9a8d7d8092))
+
 ## [0.6.1](https://github.com/guneet-xyz/easyshell/compare/v0.6.0...v0.6.1) (2026-12-11)
 
 

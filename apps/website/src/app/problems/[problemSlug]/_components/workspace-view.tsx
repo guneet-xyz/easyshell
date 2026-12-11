@@ -17,7 +17,7 @@ export function WorkspaceView({
   problemContent,
   testcaseIds,
   submissions,
-  terminalMode = "line",
+  terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
   isAnonymous,

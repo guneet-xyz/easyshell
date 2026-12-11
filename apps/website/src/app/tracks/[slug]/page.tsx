@@ -429,13 +429,17 @@ function LabRow({
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
         {/* Runtime / Mode Badges */}
-        {lab.terminal_mode === "pty" ? (
-          <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-sky-700 dark:text-sky-300">
-            PTY
+        {lab.runtime === "linux-container" ? (
+          <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            Ubuntu
+          </span>
+        ) : lab.runtime === "linux-systemd" ? (
+          <span className="rounded-md border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-purple-700 dark:text-purple-300">
+            Linux VM
           </span>
         ) : (
           <span className="rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            Shell
+            Alpine
           </span>
         )}
 
@@ -445,11 +449,15 @@ function LabRow({
           </span>
         ) : null}
 
-        {lab.runtime === "linux-container" ? (
-          <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
-            Ubuntu
+        {lab.terminal_mode === "pty" ? (
+          <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-sky-700 dark:text-sky-300">
+            PTY
           </span>
-        ) : null}
+        ) : (
+          <span className="rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+            Shell
+          </span>
+        )}
 
         {/* Difficulty Badge */}
         <span

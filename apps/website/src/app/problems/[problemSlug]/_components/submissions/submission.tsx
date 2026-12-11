@@ -9,6 +9,7 @@ import { toast } from "sonner"
 
 import { Back } from "@/components/back"
 import { Button } from "@/components/ui/button"
+import { setDiagnosticContext } from "@/lib/client/diagnostics"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
 import { getTestcaseInfo } from "@/lib/server/actions/get-testcase-info"
 import { retryAllFailedTestcases } from "@/lib/server/actions/retry-all-failed-testcases"
@@ -76,6 +77,10 @@ export function Submission({ submissionId }: { submissionId: number }) {
       toast.error("Failed to retry testcases")
     }
   }
+
+  useEffect(() => {
+    setDiagnosticContext({ lastSubmissionId: submissionId })
+  }, [submissionId])
 
   useEffect(() => {
     let cancelled = false

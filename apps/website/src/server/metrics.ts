@@ -14,7 +14,6 @@ export interface MetricsSnapshot {
     event: string
     count: number
   }>
-  bugReports: Array<{ category: string; status: string; count: number }>
   users: {
     registered: number
     anonymous: number
@@ -94,26 +93,7 @@ export function formatPrometheusMetrics(snapshot: MetricsSnapshot): string {
     )
   }
 
-  // 3. easyshell_bug_reports_total
-  lines.push(
-    "# HELP easyshell_bug_reports_total Bug reports grouped by category and status.",
-  )
-  lines.push("# TYPE easyshell_bug_reports_total gauge")
-  const sortedBugs = [...snapshot.bugReports].sort((a, b) => {
-    const byCategory = a.category.localeCompare(b.category)
-    if (byCategory !== 0) return byCategory
-    return a.status.localeCompare(b.status)
-  })
-  for (const row of sortedBugs) {
-    lines.push(
-      `easyshell_bug_reports_total${formatLabels({
-        category: row.category,
-        status: row.status,
-      })} ${safeMetricNumber(row.count)}`,
-    )
-  }
-
-  // 4. easyshell_users_total
+  // 3. easyshell_users_total
   lines.push(
     "# HELP easyshell_users_total Total user accounts by account type.",
   )
@@ -175,7 +155,6 @@ export async function queryMetricsSnapshotFromPostgres(
   const [
     telemetryRows,
     problemTelemetryRows,
-    bugReportRows,
     userRows,
     activeSessionRows,
     submissionRows,
@@ -193,11 +172,6 @@ export async function queryMetricsSnapshotFromPostgres(
       GROUP BY problem_slug, event_name
       ORDER BY count DESC, problem_slug ASC, event_name ASC
       LIMIT ${MAX_PROBLEM_TELEMETRY_SERIES}
-    `,
-    sql<{ category: string; status: string; count: string }[]>`
-      SELECT category::text AS category, status::text AS status, COUNT(*)::bigint AS count
-      FROM easyshell_bug_report
-      GROUP BY category, status
     `,
     sql<{ is_anonymous: boolean; count: string }[]>`
       SELECT is_anonymous, COUNT(*)::bigint AS count
@@ -262,11 +236,6 @@ export async function queryMetricsSnapshotFromPostgres(
     problemTelemetryEvents: problemTelemetryRows.map((row) => ({
       problem: row.problem_slug,
       event: row.event_name,
-      count: toCount(row.count),
-    })),
-    bugReports: bugReportRows.map((row) => ({
-      category: row.category,
-      status: row.status,
       count: toCount(row.count),
     })),
     users: {

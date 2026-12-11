@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server"
 
 import { telemetryEvents } from "@easyshell/db/schema"
+import { createLogger } from "@easyshell/logger"
 
 import { db } from "@/db"
 import { env } from "@/env"
-import { utf8ByteLength } from "@/lib/bug-reports"
 import { auth } from "@/lib/server/auth"
 import {
   AUTH_IP_ADDRESS_HEADERS,
@@ -16,7 +16,10 @@ import {
 import {
   MAX_TELEMETRY_BODY_BYTES,
   telemetryPayloadSchema,
+  utf8ByteLength,
 } from "@/lib/telemetry"
+
+const logger = createLogger("website-telemetry")
 
 const telemetryRateLimiter = new SlidingWindowRateLimiter({
   max: TELEMETRY_RATE_LIMIT.max,
@@ -108,6 +111,29 @@ export async function POST(request: Request) {
       properties: event.properties,
     })),
   )
+
+  for (const event of events) {
+    if (
+      event.eventName === "bug_report.open" ||
+      event.eventName === "terminal.error"
+    ) {
+      const correlationId =
+        typeof event.properties?.correlationId === "string"
+          ? event.properties.correlationId
+          : null
+      logger.info(
+        {
+          correlationId,
+          eventName: event.eventName,
+          problemSlug: event.problemSlug,
+          route: event.route,
+          userId,
+          properties: event.properties,
+        },
+        "telemetry event",
+      )
+    }
+  }
 
   return NextResponse.json({ accepted: events.length }, { status: 202 })
 }

@@ -29,7 +29,10 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
-import { pushDiagnosticBreadcrumb } from "@/lib/client/diagnostics"
+import {
+  recordDiagnosticError,
+  setDiagnosticContext,
+} from "@/lib/client/diagnostics"
 import { trackEvent } from "@/lib/client/telemetry"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import {
@@ -113,11 +116,10 @@ export function TestcaseTerminal({
         return { status: "limit_reached" }
       }
       if ("error" in session) {
-        pushDiagnosticBreadcrumb({
-          category: "terminal",
-          message: `Terminal session rate limited: ${session.message}`,
-          data: { problemSlug, testcase },
-        })
+        recordDiagnosticError(
+          "terminal",
+          `Terminal session rate limited: ${session.message}`,
+        )
         trackEvent("terminal.error", {
           problemSlug,
           properties: { testcase, reason: "rate_limited" },
@@ -130,11 +132,10 @@ export function TestcaseTerminal({
       return { status: "ready", session }
     } catch {
       const message = "The terminal service is unavailable. Try again shortly."
-      pushDiagnosticBreadcrumb({
-        category: "terminal",
-        message: `Terminal session creation failed: ${message}`,
-        data: { problemSlug, testcase },
-      })
+      recordDiagnosticError(
+        "terminal",
+        `Terminal session creation failed: ${message}`,
+      )
       trackEvent("terminal.error", {
         problemSlug,
         properties: { testcase, reason: "service_unavailable" },
@@ -746,6 +747,13 @@ function LoadedTestcaseTerminal({
   const sessionId = session.id
 
   useEffect(() => {
+    setDiagnosticContext({
+      problemSlug,
+      terminalSessionId: sessionId,
+    })
+  }, [problemSlug, sessionId])
+
+  useEffect(() => {
     let cancelled = false
 
     const interval = setInterval(() => {
@@ -838,6 +846,11 @@ function LoadedTestcaseTerminal({
       setEvaluation({
         submissionId: resp.submissionId,
         result: resp.result,
+      })
+      setDiagnosticContext({
+        problemSlug,
+        terminalSessionId: session.id,
+        lastSubmissionId: resp.submissionId,
       })
       if (onEvaluated) {
         await onEvaluated({

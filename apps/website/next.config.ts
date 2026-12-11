@@ -10,6 +10,7 @@ const config: NextConfig = {
     mdxRs: true,
   },
   output: "standalone",
+  serverExternalPackages: ["pino", "pino-pretty"],
   async rewrites() {
     if (!env.POSTHOG_HOST) return []
     return [

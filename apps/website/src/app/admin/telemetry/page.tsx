@@ -109,12 +109,10 @@ export default async function AdminTelemetryPage({
           <Card>
             <CardContent className="pt-5">
               <div className="text-xs font-medium text-neutral-500">
-                Bug Reports ({days}d)
+                Bug Report Opens ({days}d)
               </div>
               <div className="mt-1 font-geist-mono text-2xl font-bold">
-                <Link href="/admin/bug-reports" className="hover:underline">
-                  {overview.bugReportsCount.toLocaleString()}
-                </Link>
+                {overview.bugReportOpensCount.toLocaleString()}
               </div>
             </CardContent>
           </Card>
@@ -202,7 +200,7 @@ export default async function AdminTelemetryPage({
                             {row.terminalResets}
                           </td>
                           <td className="py-2 text-right font-semibold">
-                            {row.bugReports}
+                            {row.bugReportOpens}
                           </td>
                         </tr>
                       ))}
@@ -219,8 +217,8 @@ export default async function AdminTelemetryPage({
           <CardHeader>
             <h2 className="text-lg font-bold">Recent error &amp; bug events</h2>
             <p className="text-xs text-neutral-500">
-              Latest 50 terminal errors, failed evaluations, and bug
-              submissions.
+              Latest 50 terminal errors, failed evaluations, and bug report
+              opens.
             </p>
           </CardHeader>
           <CardContent>

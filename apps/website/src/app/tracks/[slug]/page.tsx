@@ -10,6 +10,7 @@ import {
   Play,
   ShieldCheck,
   Terminal,
+  Timer,
 } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
@@ -220,6 +221,15 @@ export default async function TrackDetailPage({
                   All {progress.total} available labs in this track completed!
                 </div>
               ) : null}
+
+              <Link
+                href="/exams"
+                prefetch={true}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+              >
+                <Timer className="size-4" />
+                Take {track.code} Mock Exam
+              </Link>
 
               {!submissionStats ? (
                 <p className="mt-3 text-center text-xs text-neutral-500 dark:text-neutral-400">

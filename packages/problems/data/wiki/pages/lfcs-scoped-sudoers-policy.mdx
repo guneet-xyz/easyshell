@@ -1,0 +1,31 @@
+## Approach
+
+Create the `ops` group and add `omar` to it, then write a tightly scoped drop-in file at `/etc/sudoers.d/ops` targeting `%ops` with `NOPASSWD:` strictly for `/usr/bin/systemctl restart nginx` and `/usr/bin/journalctl`. Lock down file ownership (`root:root`) and permissions (`0440`), validate with `visudo -cf`, and confirm effective privileges with `sudo -l -U omar`.
+
+## Verified Solution
+
+```bash
+groupadd ops
+useradd -m -s /bin/bash -G ops omar
+
+printf '%%ops ALL=(root) NOPASSWD: /usr/bin/systemctl restart nginx, /usr/bin/journalctl\n' > /etc/sudoers.d/ops
+chown root:root /etc/sudoers.d/ops
+chmod 0440 /etc/sudoers.d/ops
+visudo -cf /etc/sudoers.d/ops
+```
+
+_(Note: in an interactive shell without `printf`, write `%ops` with a single `%`, e.g., `echo '%ops ALL=(root) NOPASSWD: /usr/bin/systemctl restart nginx, /usr/bin/journalctl' > /etc/sudoers.d/ops`.)_
+
+## Step-by-Step Breakdown
+
+- `groupadd ops` and `useradd -m -s /bin/bash -G ops omar` provision the operations group and member account.
+- `%ops ALL=(root) NOPASSWD: /usr/bin/systemctl restart nginx, /usr/bin/journalctl` applies the rule to every member of the `ops` group (`%ops`) and restricts passwordless execution to the exact two commands required.
+- `chown root:root /etc/sudoers.d/ops && chmod 0440 /etc/sudoers.d/ops` meets `sudo`'s mandatory ownership and mode requirements for drop-in files.
+- `visudo -cf /etc/sudoers.d/ops` checks syntax before `sudo` loads the file, and `sudo -l -U omar` confirms the effective privileges resolved for `omar`.
+
+## Common Pitfalls
+
+- **Granting `NOPASSWD: ALL` or `/usr/bin/systemctl *`**: Wildcards defeat least privilege and allow restarting, stopping, or editing arbitrary services.
+- **Forgetting the `%` prefix on `%ops`**: Writing `ops` without `%` matches a user named `ops` instead of the `ops` group.
+- **Wrong permissions (`0644`) or missing colon after `NOPASSWD`**: `sudo` ignores drop-in files that are world-readable or group-writable, and omitting the colon (`NOPASSWD` instead of `NOPASSWD:`) causes `visudo -c` to fail.
+- **Granting access to `omar` instead of `%ops`**: Future engineers added to `ops` will not inherit the policy unless the rule targets `%ops`.

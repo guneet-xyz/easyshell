@@ -1,0 +1,28 @@
+## Approach
+
+Customize `/etc/skel` first by adding `README.txt`, creating `projects` with mode `0750`, and setting `alias ll='ls -la'` in `/etc/skel/.bashrc`. Then create `dev1` and `dev2` using `useradd -m -s /bin/bash` so both users automatically inherit all three skeleton items with proper ownership.
+
+## Verified Solution
+
+```bash
+printf 'Welcome to the engineering server.\n' > /etc/skel/README.txt
+chmod 0644 /etc/skel/README.txt
+mkdir -m 0750 /etc/skel/projects
+printf "\nalias ll='ls -la'\n" >> /etc/skel/.bashrc
+
+useradd -m -s /bin/bash dev1
+useradd -m -s /bin/bash dev2
+```
+
+## Step-by-Step Breakdown
+
+- `printf 'Welcome to the engineering server.\n' > /etc/skel/README.txt` creates the welcome note in the skeleton directory.
+- `mkdir -m 0750 /etc/skel/projects` creates the `projects` subdirectory with exact mode `0750`; `useradd -m` preserves this mode when copying files into each new home directory.
+- `printf "\nalias ll='ls -la'\n" >> /etc/skel/.bashrc` appends the required `ll` alias to the end of `/etc/skel/.bashrc`, overriding Ubuntu's default `alias ll='ls -alF'` line earlier in the file.
+- `useradd -m -s /bin/bash dev1` and `useradd -m -s /bin/bash dev2` copy everything under `/etc/skel` into `/home/dev1` and `/home/dev2` and recursively assign ownership to `dev1:dev1` and `dev2:dev2`.
+
+## Common Pitfalls
+
+- **Creating `dev1` and `dev2` before modifying `/etc/skel`**: Changes to `/etc/skel` are not retroactively synced to existing home directories.
+- **Using default `mkdir /etc/skel/projects` without `chmod 0750`**: With a default umask of `0022`, `mkdir` creates `0755`, leaving `projects` world-readable.
+- **Missing the existing `alias ll='ls -alF'` in `/etc/skel/.bashrc`**: Placing your alias near the top of `.bashrc` gets overridden by Ubuntu's later `alias ll='ls -alF'`; always append at the bottom or replace the existing definition.

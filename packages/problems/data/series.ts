@@ -349,10 +349,27 @@ export const SeriesList: Array<{
         ],
       },
       {
-        title: "Users, Permissions & Services",
+        title: "Users & Groups",
         description:
-          "Configure local accounts, SGID shared directories, POSIX ACLs, scoped sudo rules, and troubleshoot real Linux services.",
-        problems: ["lfcs-team-shared-directory", "lfcs-fix-broken-nginx"],
+          "Manage local accounts, password aging, offboarding, /etc/skel templates, special permission bits, scoped sudoers rules, POSIX ACLs, umask, PAM limits, and account security.",
+        problems: [
+          "lfcs-user-lifecycle-and-aging",
+          "lfcs-lock-and-offboard-user",
+          "lfcs-custom-user-skeleton",
+          "lfcs-sticky-bit-dropzone",
+          "lfcs-team-shared-directory",
+          "lfcs-scoped-sudoers-policy",
+          "lfcs-posix-acl-audit-fix",
+          "lfcs-umask-and-default-perms",
+          "lfcs-pam-resource-limits",
+          "lfcs-fix-broken-passwd-permissions",
+        ],
+      },
+      {
+        title: "Operations & Services",
+        description:
+          "Troubleshoot real Linux services, validate daemon configurations, and verify live network endpoints.",
+        problems: ["lfcs-fix-broken-nginx"],
       },
     ],
   },

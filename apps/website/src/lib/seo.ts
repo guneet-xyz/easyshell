@@ -226,6 +226,36 @@ export function buildTrackMetadata(track: TrackMetadataInput | null): Metadata {
   }
 }
 
+export function buildExamsCatalogMetadata(): Metadata {
+  const title = "Timed Mock Exams"
+  const description =
+    "Take free timed LFCS mock exams in live browser Linux containers with server-authoritative countdowns and official 5-domain weighted score reports."
+  const canonicalPath = "/exams"
+  const socialTitle = `${title} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "website",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}
+
 export interface WikiMetadataInput {
   slug: string
   title: string

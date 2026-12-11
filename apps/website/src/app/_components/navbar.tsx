@@ -46,6 +46,13 @@ export function Navbar() {
             Tracks
           </Link>
           <Link
+            href="/exams"
+            className="text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+            prefetch={true}
+          >
+            Exams
+          </Link>
+          <Link
             href="/wiki"
             className="text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
             prefetch={true}
@@ -112,6 +119,7 @@ function NavigationMenu() {
       <div className="flex w-full flex-col gap-2">
         <NavigationMenuItem name="Browse" href="/browse" />
         <NavigationMenuItem name="Tracks" href="/tracks" />
+        <NavigationMenuItem name="Exams" href="/exams" />
         <NavigationMenuItem name="Wiki" href="/wiki" />
       </div>
       <div className="mt-5 mb-3 text-center font-clash-display text-lg font-medium">

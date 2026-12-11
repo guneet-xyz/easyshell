@@ -98,6 +98,8 @@ export function PtyTerminal({
   restarting,
   closing,
   onSessionReplaced,
+  onEvaluated,
+  hideSubmissionLink = false,
   handleCloseTerminal,
 }: {
   problemId: number
@@ -112,6 +114,11 @@ export function PtyTerminal({
   restarting: boolean
   closing: boolean
   onSessionReplaced?: (nextSession: ReplacedTerminalSession) => void
+  onEvaluated?: (payload: {
+    submissionId: number
+    result: LiveVerifyResult
+  }) => void | Promise<void>
+  hideSubmissionLink?: boolean
   handleCloseTerminal: () => void
 }) {
   const router = useRouter()
@@ -282,14 +289,21 @@ export function PtyTerminal({
         submissionId: resp.submissionId,
         result: resp.result,
       })
-      if (resp.result.passed) {
-        toast.success("All environment checks passed!")
+      if (onEvaluated) {
+        await onEvaluated({
+          submissionId: resp.submissionId,
+          result: resp.result,
+        })
       } else {
-        toast.warning(
-          `Passed ${resp.result.score} / ${resp.result.max_score} points`,
-        )
+        if (resp.result.passed) {
+          toast.success("All environment checks passed!")
+        } else {
+          toast.warning(
+            `Passed ${resp.result.score} / ${resp.result.max_score} points`,
+          )
+        }
+        router.refresh()
       }
-      router.refresh()
     } catch {
       toast.error("Evaluation failed", {
         description: "Could not reach the verification service.",
@@ -297,7 +311,7 @@ export function PtyTerminal({
     } finally {
       setEvaluating(false)
     }
-  }, [evaluating, router, sessionId])
+  }, [evaluating, onEvaluated, router, sessionId])
 
   useEffect(() => {
     const container = containerRef.current
@@ -646,8 +660,10 @@ export function PtyTerminal({
           {evaluation ? (
             <LiveVerifyResults
               result={evaluation.result}
-              submissionId={evaluation.submissionId}
-              problemSlug={problemSlug}
+              submissionId={
+                hideSubmissionLink ? undefined : evaluation.submissionId
+              }
+              problemSlug={hideSubmissionLink ? undefined : problemSlug}
             />
           ) : null}
         </div>

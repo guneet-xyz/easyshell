@@ -459,6 +459,51 @@ export const wiki_pages: Array<{
     type: "editorial",
   },
   {
+    slug: "lfcs-user-lifecycle-and-aging",
+    title: "User Lifecycle and Password Aging",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-lock-and-offboard-user",
+    title: "Lock and Offboard a User",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-custom-user-skeleton",
+    title: "Custom User Skeleton (/etc/skel)",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-sticky-bit-dropzone",
+    title: "Sticky Bit Shared Dropzone",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-scoped-sudoers-policy",
+    title: "Scoped Sudoers Policy",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-posix-acl-audit-fix",
+    title: "Audit and Fix Broken POSIX ACLs",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-umask-and-default-perms",
+    title: "System-Wide Umask and Default Permissions",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-pam-resource-limits",
+    title: "PAM Resource Limits (limits.d)",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-fix-broken-passwd-permissions",
+    title: "Repair Broken Account and Orphaned File Permissions",
+    type: "editorial",
+  },
+  {
     slug: "lfcs-hard-and-soft-links",
     title: "Hard and Soft Links",
     type: "editorial",

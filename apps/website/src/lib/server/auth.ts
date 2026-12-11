@@ -9,6 +9,7 @@ import { headers } from "next/headers"
 import {
   accounts,
   bookmarks,
+  examAttempts,
   lower,
   sessions,
   submissions,
@@ -256,6 +257,11 @@ export async function linkAnonymousAccountData(
       .update(submissions)
       .set({ userId: newUserId })
       .where(eq(submissions.userId, anonymousUserId))
+
+    await tx
+      .update(examAttempts)
+      .set({ userId: newUserId })
+      .where(eq(examAttempts.userId, anonymousUserId))
 
     const anonBookmarks = await tx
       .select({ problemId: bookmarks.problemId })

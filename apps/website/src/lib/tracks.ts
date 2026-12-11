@@ -172,9 +172,18 @@ const LFCS_TRACK: CertificationTrack = {
             "Set per-user or per-group soft/hard limits (nofile, nproc, memlock).",
         },
       ],
-      problemSlugs: ["lfcs-team-shared-directory"],
-      growingNote:
-        "More Stage A Ubuntu labs (useradd/chage, sudoers.d, POSIX ACLs, limits.conf) are coming soon.",
+      problemSlugs: [
+        "lfcs-user-lifecycle-and-aging",
+        "lfcs-lock-and-offboard-user",
+        "lfcs-custom-user-skeleton",
+        "lfcs-sticky-bit-dropzone",
+        "lfcs-team-shared-directory",
+        "lfcs-scoped-sudoers-policy",
+        "lfcs-posix-acl-audit-fix",
+        "lfcs-umask-and-default-perms",
+        "lfcs-pam-resource-limits",
+        "lfcs-fix-broken-passwd-permissions",
+      ],
     },
     {
       slug: "operations-and-deployment",

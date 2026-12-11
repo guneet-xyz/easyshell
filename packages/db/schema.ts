@@ -9,6 +9,7 @@ import {
   pgEnum,
   pgTableCreator,
   primaryKey,
+  serial,
   text,
   timestamp,
   uniqueIndex,
@@ -533,5 +534,87 @@ export const terminalSessionRunners = createTable(
       columns: [t.executionJobId],
       foreignColumns: [executionJobs.id],
     }),
+  ],
+)
+
+export type ExamDomainScoreRecord = {
+  domainSlug: string
+  domainTitle: string
+  earnedPoints: number
+  maxPoints: number
+  percentage: number
+  questionsPassed: number
+  questionsTotal: number
+}
+
+export const examAttemptStatus = pgEnum("exam_attempt_status", [
+  "in_progress",
+  "completed",
+  "expired",
+])
+
+export const examAttempts = createTable(
+  "exam_attempt",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 255 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    examSlug: varchar("exam_slug", { length: 100 }).notNull(),
+    trackSlug: varchar("track_slug", { length: 100 }).notNull(),
+    title: varchar("title", { length: 255 }).notNull(),
+    durationSeconds: integer("duration_seconds").notNull(),
+    passingScore: integer("passing_score").notNull().default(67),
+    startedAt: timestamp("started_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+    submittedAt: timestamp("submitted_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    status: examAttemptStatus("status").notNull().default("in_progress"),
+    totalScore: integer("total_score").notNull().default(0),
+    maxScore: integer("max_score").notNull().default(100),
+    domainScores: jsonb("domain_scores").$type<
+      ExamDomainScoreRecord[] | null
+    >(),
+  },
+  (t) => [
+    index("exam_attempt_user_id_started_at_idx").on(t.userId, t.startedAt),
+    index("exam_attempt_user_id_status_idx").on(t.userId, t.status),
+  ],
+)
+
+export const examAttemptQuestions = createTable(
+  "exam_attempt_question",
+  {
+    id: serial("id").primaryKey(),
+    attemptId: integer("attempt_id")
+      .notNull()
+      .references(() => examAttempts.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    problemId: integer("problem_id").notNull(),
+    problemSlug: varchar("problem_slug", { length: 255 }).notNull(),
+    domainSlug: varchar("domain_slug", { length: 100 }).notNull(),
+    domainTitle: varchar("domain_title", { length: 255 }).notNull(),
+    weight: integer("weight").notNull(),
+    flagged: boolean("flagged").notNull().default(false),
+    submissionId: integer("submission_id").references(() => submissions.id, {
+      onDelete: "set null",
+    }),
+    earnedPoints: integer("earned_points").notNull().default(0),
+    maxPoints: integer("max_points").notNull(),
+    passed: boolean("passed").notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex("exam_attempt_question_attempt_position_idx").on(
+      t.attemptId,
+      t.position,
+    ),
+    index("exam_attempt_question_attempt_id_idx").on(t.attemptId),
   ],
 )

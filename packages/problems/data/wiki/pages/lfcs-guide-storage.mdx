@@ -1,0 +1,122 @@
+## Exam Overview
+
+**Storage** accounts for **20%** of the LFCS exam. It tests both day-to-day operational troubleshooting (disk and inode exhaustion, deleted-but-open files, incremental backups, swap and sparse images) and persistent storage provisioning (`/etc/fstab`, partitions, filesystems, and LVM).
+
+Back to the [LFCS Certification Track](/tracks/lfcs).
+
+## Official Exam Objectives
+
+- Diagnose disk capacity and inode exhaustion (`df -h`, `df -i`, `du`, `find`)
+- Identify and reclaim disk space held by deleted open files (`lsof +L1`, `/proc/<pid>/fd`)
+- Author, fix, and validate persistent mounts in `/etc/fstab` (`blkid`, `findmnt --verify`, `mount -a`)
+- Perform full and incremental backups and ordered restores (`tar --listed-incremental`, `rsync`)
+- Create and configure swapfiles, swap partitions, and sparse disk images (`dd`, `fallocate`, `mkswap`, `swapon`, `truncate`)
+- Partition block devices, create and check filesystems (`fdisk`, `parted`, `mkfs.ext4`, `mkfs.xfs`, `fsck`), and manage LVM (`pvcreate`, `vgcreate`, `lvcreate`, `lvextend -r`)
+
+## High-Frequency Command Cheat Sheet
+
+### Disk & Inode Exhaustion Triage
+
+```bash
+# Check byte capacity AND inode usage across mounted filesystems
+df -h && df -i
+
+# Find largest directories by bytes or by inode count
+du -sh /var/* | sort -h
+du --inodes -d 2 /var/spool | sort -n
+
+# Delete thousands of stale files safely without hitting ARG_MAX
+find /var/spool/mailqueue -type f -name '*.tmp' -delete
+```
+
+### Reclaiming Deleted Open Files (`lsof +L1`)
+
+```bash
+# List unlinked files still held open by running processes
+lsof +L1
+
+# Option A: Zero-downtime in-place truncation via /proc
+: > /proc/<pid>/fd/<fd>
+
+# Option B: Cleanly restart the owning service so the kernel frees the inode
+systemctl restart <service>
+```
+
+### Persistent Mounts (`/etc/fstab`) & Validation
+
+```bash
+# Discover block device UUIDs and filesystem types
+blkid
+
+# Six required columns: <source> <target> <fstype> <options> <dump> <pass>
+# Example hardened mount and tmpfs entries:
+# UUID=11111111-... /srv/data      ext4  defaults,noatime                0 2
+# UUID=aaaaaaaa-... /var/uploads   xfs   defaults,nodev,nosuid,noexec    0 2
+# tmpfs             /run/app-cache tmpfs size=128m,mode=0755,noexec,nosuid 0 0
+
+# Ensure mountpoint directories exist and validate /etc/fstab before rebooting!
+mkdir -p /srv/data /var/uploads /run/app-cache
+findmnt --verify --tab-file /etc/fstab
+```
+
+### GNU `tar` Incremental Backups & Ordered Restore
+
+```bash
+# Level-0 (full) backup using a .snar snapshot file
+tar --listed-incremental=/srv/backups/docs.snar -czf /srv/backups/docs-full.tar.gz -C /srv/docs .
+
+# Level-1 (incremental) backup reusing the EXACT SAME .snar file
+tar --listed-incremental=/srv/backups/docs.snar -czf /srv/backups/docs-inc.tar.gz -C /srv/docs .
+
+# Ordered restore: MUST pass --listed-incremental=/dev/null so deleted files are removed!
+tar --listed-incremental=/dev/null -xzf /srv/backups/docs-full.tar.gz -C /srv/restored/docs
+tar --listed-incremental=/dev/null -xzf /srv/backups/docs-inc.tar.gz -C /srv/restored/docs
+```
+
+### Swapfiles & Sparse Disk Images
+
+```bash
+# Non-sparse 64 MiB swapfile (NEVER use truncate — swapfiles cannot have holes!)
+dd if=/dev/zero of=/srv/swap/app.swap bs=1M count=64 status=none
+chmod 0600 /srv/swap/app.swap
+mkswap /srv/swap/app.swap
+echo '/srv/swap/app.swap none swap sw 0 0' >> /etc/fstab
+
+# Thin-provisioned 512 MiB sparse image (apparent=512 MiB, allocated blocks=0)
+truncate -s 512M /srv/images/disk.img
+stat -c 'size=%s blocks=%b' /srv/images/disk.img
+```
+
+### LVM Quick Reference (Stage B / Exam VM)
+
+```bash
+pvcreate /dev/vdb /dev/vdc
+vgcreate vg_data /dev/vdb /dev/vdc
+lvcreate -L 2G -n lv_app vg_data
+mkfs.ext4 /dev/vg_data/lv_app
+
+# Extend LV and resize filesystem online in one command (-r / --resizefs)
+lvextend -r -L +1G /dev/vg_data/lv_app
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Creating a sparse swapfile with `truncate`**: The kernel refuses to activate swap on files containing holes. Always allocate swapfiles with `dd if=/dev/zero` or `fallocate`, and set permissions to `0600`.
+- **Forgetting `--listed-incremental=/dev/null` during incremental tar restore**: Plain `tar -xzf` ignores deletion records, leaving removed files behind in the restored tree.
+- **Not creating mountpoint directories before editing `/etc/fstab`**: Missing target directories cause `mount -a` and boot-time mounts to fail.
+- **Setting `<pass>` to `2` on `tmpfs` or `swap`**: Both `tmpfs` and `swap` entries in `/etc/fstab` must use `0 0`.
+- **Expanding huge globs with `rm`**: On directories with tens of thousands of files, `rm *.tmp` fails with `Argument list too long`. Use `find ... -delete` or `find ... -exec rm -f {} +`.
+- **Forgetting `-r` on `lvextend`**: Extending a logical volume without resizing its filesystem (`-r`, `resize2fs`, or `xfs_growfs`) leaves `df -h` unchanged.
+
+## Practice Labs on EasyShell
+
+- [Inode Exhaustion Triage & Safe Cleanup](/problems/lfcs-inode-exhaustion-triage)
+- [Reclaim Disk Space from Deleted Open Files](/problems/lfcs-lsof-deleted-open-files)
+- [Author and Validate /etc/fstab Entries](/problems/lfcs-fstab-authoring)
+- [Incremental Tar Backups & Ordered Restore](/problems/lfcs-incremental-tar-backup)
+- [Prepare Swapfile & Sparse Disk Image](/problems/lfcs-sparse-and-swap-prep)
+- [Disk Hog](/problems/disk-hog)
+- [The Heavyweight](/problems/the-heavyweight)
+- [Ghost Files](/problems/ghost-files)
+- [Double Trouble](/problems/double-trouble)
+- [Matryoshka](/problems/matryoshka)

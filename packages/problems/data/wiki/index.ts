@@ -1,7 +1,7 @@
 export const wiki_pages: Array<{
   slug: string
   title: string
-  type: "editorial"
+  type: "editorial" | "guide"
 }> = [
   {
     slug: "say-hello",
@@ -542,5 +542,55 @@ export const wiki_pages: Array<{
     slug: "lfcs-shell-script-health-monitor",
     title: "Shell Script Target Health Monitor",
     type: "editorial",
+  },
+  {
+    slug: "lfcs-inode-exhaustion-triage",
+    title: "Inode Exhaustion Triage & Safe Cleanup",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-lsof-deleted-open-files",
+    title: "Reclaim Disk Space from Deleted Open Files",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-fstab-authoring",
+    title: "Author and Validate /etc/fstab Entries",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-incremental-tar-backup",
+    title: "Incremental Tar Backups & Ordered Restore",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-sparse-and-swap-prep",
+    title: "Prepare Swapfile & Sparse Disk Image",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-guide-essential-commands",
+    title: "LFCS Study Guide: Essential Commands (20%)",
+    type: "guide",
+  },
+  {
+    slug: "lfcs-guide-users-and-groups",
+    title: "LFCS Study Guide: Users & Groups (10%)",
+    type: "guide",
+  },
+  {
+    slug: "lfcs-guide-operations-and-deployment",
+    title: "LFCS Study Guide: Operations & Deployment (25%)",
+    type: "guide",
+  },
+  {
+    slug: "lfcs-guide-networking",
+    title: "LFCS Study Guide: Networking (25%)",
+    type: "guide",
+  },
+  {
+    slug: "lfcs-guide-storage",
+    title: "LFCS Study Guide: Storage (20%)",
+    type: "guide",
   },
 ]

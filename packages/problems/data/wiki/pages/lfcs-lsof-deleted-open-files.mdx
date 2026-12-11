@@ -1,0 +1,41 @@
+## Approach
+
+When `df -h` reports a full filesystem but `du -sh` cannot account for the space, a running process is usually holding an open file descriptor to an already-deleted file. Use `lsof +L1` (or `/proc/*/fd`) to identify the PID and FD holding `/var/log/legacy/ghost.log (deleted)`, save that original PID to `/srv/storage/reclaimed.txt`, and reclaim the 12 MiB either by truncating `/proc/<pid>/fd/<fd>` in place or cleanly restarting the service with `/usr/local/bin/restart-log-writer.sh`.
+
+## Verified Solution
+
+### Option A: Zero-Downtime FD Truncation
+
+```bash
+# 1. Identify the process and FD holding the deleted file
+lsof +L1
+
+# 2. Extract the PID and numeric FD, save the original PID, and truncate in place
+pid=$(lsof +L1 | awk '/ghost\.log/ {print $2; exit}')
+fd=$(lsof +L1 | awk '/ghost\.log/ {gsub(/[^0-9]/, "", $4); print $4; exit}')
+printf '%s\n' "$pid" > /srv/storage/reclaimed.txt
+: > "/proc/${pid}/fd/${fd}"
+```
+
+### Option B: Clean Service Restart
+
+```bash
+# 1. Capture the original leaking PID BEFORE restarting
+pid=$(lsof +L1 | awk '/ghost\.log/ {print $2; exit}')
+printf '%s\n' "$pid" > /srv/storage/reclaimed.txt
+
+# 2. Restart the worker cleanly to release the unlinked inode
+/usr/local/bin/restart-log-writer.sh
+```
+
+## Step-by-Step Breakdown
+
+- `lsof +L1` lists open files whose hard-link count is less than `1` (deleted files still held open). The `SIZE/OFF` column shows ~12 MiB (`12582912` bytes) for `/var/log/legacy/ghost.log (deleted)`.
+- `: > /proc/<pid>/fd/<fd>` opens the kernel's inode reference with `O_TRUNC` and frees its allocated data blocks immediately without interrupting the running process.
+- Alternatively, `/usr/local/bin/restart-log-writer.sh` terminates the leaking process (causing the kernel to drop the final open FD reference and reclaim the inode) and launches a clean instance.
+
+## Common Pitfalls
+
+- **Killing the process without restarting it**: `kill -9 <pid>` frees the space, but leaves the service down.
+- **Restarting before recording the PID**: After `/usr/local/bin/restart-log-writer.sh` runs, the worker gets a brand-new PID; `/srv/storage/reclaimed.txt` must record the **original** leaking PID.
+- **Trying to `rm` the path again**: `/var/log/legacy/ghost.log` is already unlinked, so `rm` fails with `No such file or directory`.

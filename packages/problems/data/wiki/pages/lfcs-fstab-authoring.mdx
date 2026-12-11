@@ -1,0 +1,34 @@
+## Approach
+
+Every non-comment line in `/etc/fstab` must follow the 6-column format `<source> <target> <fstype> <options> <dump> <pass>`, and every target mountpoint directory must exist on disk. Fix the malformed `/srv/archive` line, add the three required entries (`/srv/data`, `/var/uploads`, `/run/app-cache`), create all four mountpoint directories, and verify the table with `findmnt --verify --tab-file /etc/fstab`.
+
+## Verified Solution
+
+```bash
+mkdir -p /srv/archive /srv/data /var/uploads /run/app-cache
+
+cat <<'EOF' > /etc/fstab
+# /etc/fstab: static file system information.
+# <file system> <mount point> <type> <options> <dump> <pass>
+UUID=99999999-8888-7777-6666-555555555555 /srv/archive ext4 defaults,noatime 0 2
+UUID=11111111-2222-3333-4444-555555555555 /srv/data ext4 defaults,noatime 0 2
+UUID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee /var/uploads xfs defaults,nodev,nosuid,noexec 0 2
+tmpfs /run/app-cache tmpfs size=128m,mode=0755,noexec,nosuid 0 0
+EOF
+
+findmnt --verify --tab-file /etc/fstab
+```
+
+## Step-by-Step Breakdown
+
+- `mkdir -p /srv/archive /srv/data /var/uploads /run/app-cache` ensures every mountpoint exists so `findmnt --verify` emits `0 warnings` and boot-time mounts will not fail.
+- Fixing `defaults,noatme` to `defaults,noatime 0 2` repairs both the invalid mount option typo and the missing `dump` and `pass` columns.
+- Hardening `/var/uploads` with `nodev,nosuid,noexec` prevents uploaded files from being executed or acting as device/SUID nodes.
+- Configuring `tmpfs` at `/run/app-cache` with `0 0` disables `dump` and `fsck` checks (in-memory filesystems are never fscked on boot).
+- `findmnt --verify --tab-file /etc/fstab` parses the file and checks column syntax, filesystem types, options, and target directory existence without attempting a live mount.
+
+## Common Pitfalls
+
+- **Forgetting to create mountpoint directories**: `mount -a` fails at boot if a target directory does not exist, and `findmnt --verify` flags missing targets with warnings.
+- **Setting `<pass>` to `2` on `tmpfs` or swap**: Only real block filesystems use `1` (root) or `2` (other filesystems); `tmpfs` and `swap` must use `0`.
+- **Leaving the broken `/srv/archive` line untouched**: Even a single malformed line in `/etc/fstab` can drop a Linux server into emergency mode on reboot.

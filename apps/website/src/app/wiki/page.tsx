@@ -45,26 +45,29 @@ function WikiPageCard({
 }: {
   page: Awaited<ReturnType<typeof getWikiPages>>[number]
 }) {
-  if (page.type === "editorial") {
+  if (page.type === "editorial" || page.type === "guide") {
     return (
-      <WikiEditorialCard
+      <WikiEntryCard
         title={page.title}
         slug={page.slug}
         lastEdited={page.lastEdited}
+        label={page.type === "guide" ? "STUDY GUIDE" : "EDITORIAL"}
       />
     )
   }
   return null
 }
 
-async function WikiEditorialCard({
+async function WikiEntryCard({
   title,
   lastEdited,
   slug,
+  label,
 }: {
   title: string
   lastEdited: Date
   slug: string
+  label: string
 }) {
   return (
     <Link href={`/wiki/${slug}`} prefetch={true}>
@@ -73,7 +76,7 @@ async function WikiEditorialCard({
           <div className="font-clash-display text-4xl font-bold">{title}</div>
           <div className="flex justify-between font-clash-display text-neutral-500">
             <div>{moment(lastEdited).format("MMMM Do YYYY")}</div>
-            <div>{"EDITORIAL"}</div>
+            <div>{label}</div>
           </div>
         </div>
       </Card>

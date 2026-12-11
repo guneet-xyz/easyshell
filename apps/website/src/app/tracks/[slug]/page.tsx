@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  BookOpen,
   CheckCircle2,
   Circle,
   Clock,
@@ -332,12 +333,24 @@ export default async function TrackDetailPage({
                     </div>
                   </div>
 
-                  {/* Collapsible Quick Study Notes / Key Commands */}
-                  <div className="mt-5">
-                    <DomainStudyNotes
-                      domainSlug={domain.slug}
-                      concepts={domain.keyConcepts}
-                    />
+                  {/* Collapsible Quick Study Notes / Key Commands + Domain Study Guide link */}
+                  <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-start">
+                    <div className="min-w-0 flex-1">
+                      <DomainStudyNotes
+                        domainSlug={domain.slug}
+                        concepts={domain.keyConcepts}
+                      />
+                    </div>
+                    {domain.studyGuideSlug ? (
+                      <Link
+                        href={`/wiki/${domain.studyGuideSlug}`}
+                        prefetch={true}
+                        className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+                      >
+                        <BookOpen className="size-4" />
+                        <span>Read Study Guide &rarr;</span>
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
 

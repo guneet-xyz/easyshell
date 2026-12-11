@@ -1,0 +1,37 @@
+## Approach
+
+GNU `tar` tracks incremental state in a snapshot file (`--listed-incremental=<file>.snar` or `-g <file>.snar`). Creating the Level-0 backup populates `docs.snar`; reusing that same `docs.snar` after applying changes produces a compact Level-1 archive containing only added/modified files plus directory deletion metadata. Extracting both archives in chronological order with `--listed-incremental=/dev/null` restores the exact final tree, including deleting removed files.
+
+## Verified Solution
+
+```bash
+mkdir -p /srv/backups /srv/restored/docs
+
+# 1. Level-0 (full) backup before changes
+tar --listed-incremental=/srv/backups/docs.snar -czf /srv/backups/docs-full.tar.gz -C /srv/docs .
+
+# 2. Apply staged documentation updates, additions, and deletions
+/usr/local/bin/apply-doc-changes.sh
+
+# 3. Level-1 (incremental) backup reusing the same .snar snapshot
+tar --listed-incremental=/srv/backups/docs.snar -czf /srv/backups/docs-inc.tar.gz -C /srv/docs .
+
+# 4. Ordered restore with --listed-incremental=/dev/null to replay deletions
+tar --listed-incremental=/dev/null -xzf /srv/backups/docs-full.tar.gz -C /srv/restored/docs
+tar --listed-incremental=/dev/null -xzf /srv/backups/docs-inc.tar.gz -C /srv/restored/docs
+
+# 5. Verify exact parity
+diff -ru /srv/docs /srv/restored/docs
+```
+
+## Step-by-Step Breakdown
+
+- `--listed-incremental=/srv/backups/docs.snar` tells GNU `tar` to record directory device/inode numbers and timestamps during Level-0.
+- When invoked again after `/usr/local/bin/apply-doc-changes.sh`, `tar` compares `/srv/docs` against `docs.snar` and archives only `README.md`, `specs/api.yaml`, and `guides/rollback.md` (skipping unchanged `guides/deploy.md`) while recording that `guides/deprecated.md` was deleted.
+- Passing `--listed-incremental=/dev/null` during extraction activates incremental restore mode so `tar` removes `guides/deprecated.md` when applying `docs-inc.tar.gz`.
+
+## Common Pitfalls
+
+- **Extracting with plain `tar -xzf`**: Without `--listed-incremental=/dev/null` (or `-G`), `tar` ignores deletion metadata and leaves stale deleted files (`guides/deprecated.md`) behind in `/srv/restored/docs`.
+- **Deleting or using a different `.snar` file for Level-1**: Turns the Level-1 archive into a second full backup containing unchanged files like `guides/deploy.md`.
+- **Running `apply-doc-changes.sh` before Level-0**: Corrupts the Level-0 baseline so `docs-full.tar.gz` never captures the pre-change state.

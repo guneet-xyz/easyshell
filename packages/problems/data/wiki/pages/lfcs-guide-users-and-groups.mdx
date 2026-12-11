@@ -1,0 +1,115 @@
+## Exam Overview
+
+**Users & Groups** accounts for **10%** of the LFCS exam — and it is one of the fastest, highest-ROI sections to score 100% on when you know the exact flags and validation commands.
+
+Back to the [LFCS Certification Track](/tracks/lfcs).
+
+## Official Exam Objectives
+
+- Create, modify, lock, expire, and delete local user accounts and groups (`useradd`, `usermod`, `userdel`, `groupadd`, `gpasswd`)
+- Configure password aging and account expiration (`chage`, `passwd`, `/etc/login.defs`)
+- Customize new-user defaults via `/etc/skel` and system-wide `umask`
+- Configure standard permissions and special bits: SUID (`4000`), SGID (`2000`), and Sticky Bit (`1000`)
+- Manage fine-grained and default POSIX ACLs (`setfacl`, `getfacl`)
+- Grant least-privilege administrative access with `/etc/sudoers.d/` and validate with `visudo`
+- Configure PAM resource limits via `/etc/security/limits.conf` and `/etc/security/limits.d/`
+
+## High-Frequency Command Cheat Sheet
+
+### User & Group Lifecycle
+
+```bash
+# Create user with home dir, Bash shell, comment, and supplementary groups
+useradd -m -s /bin/bash -c "Alice Ops" -G ops,devs alice
+
+# Append a supplementary group WITHOUT wiping existing group memberships (-aG!)
+usermod -aG sudo alice
+
+# Lock/offboard a user (lock password, disable login shell, expire account)
+usermod -L -s /usr/sbin/nologin -e 1970-01-02 bob
+passwd -S bob
+
+# Password aging: min 7 days, max 90 days, warn 14 days, force change on next login
+chage -m 7 -M 90 -W 14 -d 0 alice
+chage -l alice
+```
+
+### Special Permission Bits & Shared Directories
+
+```bash
+# Team shared directory: SGID (2) forces new files to inherit directory group
+chown root:devs /srv/team
+chmod 2770 /srv/team
+
+# Shared dropzone: Sticky bit (1) prevents users from deleting others' files
+chmod 1777 /srv/dropzone
+
+# Inspect octal mode cleanly
+stat -c '%a %U:%G %n' /srv/team /srv/dropzone
+```
+
+### POSIX ACLs
+
+```bash
+# Grant bob read/execute on existing dir and default rwx for group devs on new files
+setfacl -m u:bob:rx /srv/shared
+setfacl -m d:g:devs:rwx /srv/shared
+
+# Remove a specific ACL entry, or strip all extended ACLs
+setfacl -x u:bob /srv/shared
+setfacl -b /srv/shared
+
+# Inspect active and default ACLs
+getfacl /srv/shared
+```
+
+### Sudoers & PAM Resource Limits
+
+```bash
+# Always write drop-in sudoers files with 0440 permissions and validate with visudo -cf
+cat <<'EOF' > /etc/sudoers.d/ops
+%ops ALL=(root) NOPASSWD: /usr/bin/systemctl restart nginx, /usr/sbin/nginx -t
+EOF
+chmod 0440 /etc/sudoers.d/ops
+visudo -cf /etc/sudoers.d/ops
+
+# Configure per-group soft/hard limits in /etc/security/limits.d/
+cat <<'EOF' > /etc/security/limits.d/20-devs.conf
+@devs soft nofile 4096
+@devs hard nofile 8192
+@devs hard nproc  256
+EOF
+```
+
+### Account & Shadow File Integrity
+
+```bash
+# Standard required permissions for core auth files
+chmod 0644 /etc/passwd /etc/group
+chmod 0640 /etc/shadow /etc/gshadow
+chown root:shadow /etc/shadow /etc/gshadow
+
+# Find orphaned files left after deleting a user/group
+find /srv -nouser -o -nogroup
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Running `usermod -G` without `-a`**: Overwrites all existing supplementary groups instead of appending. Always use `usermod -aG`.
+- **Editing `/etc/sudoers.d/*` without running `visudo -cf`**: A single syntax error or wrong permissions (must be `0440`, owned by `root:root`, and filenames must NOT contain `.` or `~`) breaks `sudo` or causes the file to be ignored.
+- **Forgetting the ACL mask**: Modifying group permissions with `chmod` on a file that has POSIX ACLs changes the ACL `mask::` entry, which can silently cap effective user ACL permissions (`#effective:r--`). Always verify with `getfacl`.
+- **Missing execute (`x`) bit on directories**: Users need `x` on a directory to traverse into it; `r` alone only lists filenames without allowing `stat` or file access.
+- **Locking password with `usermod -L` alone**: SSH key authentication can still succeed unless you also expire the account (`usermod -e 1` or `chage -E 0`) and set `/usr/sbin/nologin`.
+
+## Practice Labs on EasyShell
+
+- [User Lifecycle and Password Aging](/problems/lfcs-user-lifecycle-and-aging)
+- [Lock and Offboard a User](/problems/lfcs-lock-and-offboard-user)
+- [Custom User Skeleton (/etc/skel)](/problems/lfcs-custom-user-skeleton)
+- [Sticky Bit Shared Dropzone](/problems/lfcs-sticky-bit-dropzone)
+- [Team Shared Directory](/problems/lfcs-team-shared-directory)
+- [Scoped Sudoers Policy](/problems/lfcs-scoped-sudoers-policy)
+- [Audit and Fix Broken POSIX ACLs](/problems/lfcs-posix-acl-audit-fix)
+- [System-Wide Umask and Default Permissions](/problems/lfcs-umask-and-default-perms)
+- [PAM Resource Limits (limits.d)](/problems/lfcs-pam-resource-limits)
+- [Repair Broken Account and Orphaned File Permissions](/problems/lfcs-fix-broken-passwd-permissions)

@@ -1,0 +1,101 @@
+## Exam Overview
+
+**Networking** is tied for the largest domain on the LFCS exam at **25%**. It covers interface addressing, routing, socket inspection, DNS and static host resolution, OpenSSH hardening and tunneling, HTTP/reverse-proxy troubleshooting, file transfer, and host firewalls.
+
+Back to the [LFCS Certification Track](/tracks/lfcs).
+
+## Official Exam Objectives
+
+- Inspect and configure network interfaces, IP addresses, and static routes (`ip`, `netplan`, `nmcli`)
+- Diagnose listening ports, active connections, and port conflicts (`ss`, `nc`, `curl`)
+- Configure hostname, `/etc/hosts`, and DNS resolver settings (`hostnamectl`, `/etc/resolv.conf`, `dig`, `getent`)
+- Configure and harden OpenSSH server & client (`sshd_config`, `ssh-keygen`, `authorized_keys`, port forwarding)
+- Configure HTTP reverse proxies and diagnose HTTP headers, status codes, and retries (`nginx`, `curl`)
+- Synchronize files securely across hosts (`rsync`, `scp`, `sftp`)
+- Configure host-based packet filtering (`ufw`, `firewall-cmd`, `nftables`) and time synchronization (`chrony`, `timedatectl`)
+
+## High-Frequency Command Cheat Sheet
+
+### Interfaces, Routes & Sockets
+
+```bash
+# Compact interface/IP overview and routing table
+ip -br addr
+ip route show
+
+# List all listening TCP/UDP sockets with owning process and PID
+ss -tulpn
+
+# Test raw TCP port reachability with a short timeout
+nc -zv -w 2 127.0.0.1 8080
+```
+
+### Name Resolution & DNS Diagnostics
+
+```bash
+# Query NSS resolution order (/etc/hosts + DNS, honors /etc/nsswitch.conf)
+getent hosts app.internal
+
+# Query DNS records directly (A, AAAA, MX, TXT, PTR)
+dig +short example.com A
+dig @1.1.1.1 +noall +answer example.com MX
+```
+
+### HTTP & Reverse Proxy Debugging (`curl` & `nginx`)
+
+```bash
+# Inspect response headers, status code, redirects, and custom Host header
+curl -svI -H 'Host: app.local' http://127.0.0.1/
+
+# Print only the HTTP status code (great for health checks)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/health
+
+# Validate Nginx config before reloading
+nginx -t && nginx -s reload
+```
+
+### OpenSSH Hardening & Keys
+
+```bash
+# Generate an Ed25519 key pair non-interactively
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""
+
+# Strict permissions required by sshd (otherwise key auth is silently rejected!)
+chmod 0700 ~/.ssh && chmod 0600 ~/.ssh/authorized_keys
+
+# Harden sshd via drop-in file and ALWAYS validate with sshd -t before reload
+cat <<'EOF' > /etc/ssh/sshd_config.d/99-hardening.conf
+PermitRootLogin no
+PasswordAuthentication no
+EOF
+sshd -t
+```
+
+### File Sync & Host Firewalls
+
+```bash
+# Archive sync with trailing slash on source (copies contents of /src into /dst)
+rsync -avz --delete /srv/src/ /srv/dst/
+
+# UFW essentials (always allow SSH before enabling!)
+ufw allow 22/tcp
+ufw allow 80,443/tcp
+ufw status numbered
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Trailing slash in `rsync`**: `rsync -a /src/ /dst/` copies the _contents_ of `/src` into `/dst/`; omitting the trailing slash (`rsync -a /src /dst/`) creates `/dst/src/`!
+- **Wrong permissions on `~/.ssh` or `authorized_keys`**: If `~`, `~/.ssh`, or `~/.ssh/authorized_keys` is group/world-writable, OpenSSH silently refuses public-key login. Use `0700` on `~/.ssh` and `0600` on `authorized_keys`.
+- **Testing DNS with `dig` when checking `/etc/hosts`**: `dig` queries DNS servers directly and completely ignores `/etc/hosts`. Use `getent hosts <name>` to test real system resolution!
+- **Locking yourself out with `ufw enable`**: Always add `ufw allow 22/tcp` (or your custom SSH port) _before_ enabling a deny-by-default firewall.
+- **Restarting `sshd` or `nginx` without `-t` syntax check**: Always run `sshd -t` or `nginx -t` first so a typo never kills a live service.
+
+## Practice Labs on EasyShell
+
+- [Fix Broken Nginx Site](/problems/lfcs-fix-broken-nginx)
+- [Get it Curl](/problems/get-it-curl)
+- [Pulse Check](/problems/pulse-check)
+- [Header Whisperer](/problems/header-whisperer)
+- [Status Report](/problems/status-report)
+- [Try, Try Again](/problems/try-try-again)

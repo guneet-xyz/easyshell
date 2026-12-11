@@ -371,6 +371,18 @@ export const SeriesList: Array<{
           "Troubleshoot real Linux services, validate daemon configurations, and verify live network endpoints.",
         problems: ["lfcs-fix-broken-nginx"],
       },
+      {
+        title: "Storage",
+        description:
+          "Triage inode exhaustion, reclaim disk space from deleted open files with lsof +L1, author and validate /etc/fstab, run GNU tar incremental backups, and prepare swapfiles and sparse disk images.",
+        problems: [
+          "lfcs-inode-exhaustion-triage",
+          "lfcs-lsof-deleted-open-files",
+          "lfcs-fstab-authoring",
+          "lfcs-incremental-tar-backup",
+          "lfcs-sparse-and-swap-prep",
+        ],
+      },
     ],
   },
 ]

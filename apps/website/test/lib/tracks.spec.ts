@@ -10,8 +10,11 @@ import {
   type CertificationTrack,
 } from "@/lib/tracks"
 
+import { wiki_pages } from "../../../../packages/problems/data/wiki"
+
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..")
 const PROBLEMS_DIR = path.join(REPO_ROOT, "packages/problems/data/problems")
+const WIKI_PAGES_DIR = path.join(REPO_ROOT, "packages/problems/data/wiki/pages")
 
 /**
  * LFCS Stage A labs authored in parallel (#470). They resolve dynamically once
@@ -92,6 +95,25 @@ describe("certification tracks registry", () => {
 
     expect(invalidSlugs).toEqual([])
     expect(existingCount).toBeGreaterThan(20)
+  })
+
+  it("links every LFCS domain to a registered non-empty wiki study guide", () => {
+    const lfcs = getTrackBySlug("lfcs")
+    expect(lfcs).toBeDefined()
+    if (!lfcs) return
+
+    const registeredGuides = new Set(
+      wiki_pages
+        .filter((page) => page.type === "guide")
+        .map((page) => page.slug),
+    )
+
+    for (const domain of lfcs.domains) {
+      expect(domain.studyGuideSlug).toBeTruthy()
+      expect(registeredGuides.has(domain.studyGuideSlug!)).toBe(true)
+      const mdxPath = path.join(WIKI_PAGES_DIR, `${domain.studyGuideSlug}.mdx`)
+      expect(fs.existsSync(mdxPath)).toBe(true)
+    }
   })
 })
 

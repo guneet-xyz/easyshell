@@ -25,8 +25,8 @@ function getDiskProblemSlugs(): string[] {
 describe("content catalog completeness", () => {
   const problemSlugs = getDiskProblemSlugs()
 
-  it("contains at least 108 problems on disk", () => {
-    expect(problemSlugs.length).toBeGreaterThanOrEqual(108)
+  it("contains at least 113 problems on disk", () => {
+    expect(problemSlugs.length).toBeGreaterThanOrEqual(113)
   })
 
   it("assigns every problem to at least one series and references no unknown slugs", () => {
@@ -85,6 +85,31 @@ describe("content catalog completeness", () => {
       const content = fs.readFileSync(mdxPath, "utf8").trim()
       if (content.length < 100) {
         emptyFiles.push(slug)
+      }
+    }
+
+    expect(missingFiles).toEqual([])
+    expect(emptyFiles).toEqual([])
+  })
+
+  it("registers non-empty MDX files for every non-editorial study guide page with unique slugs", () => {
+    const allSlugs = new Set(wiki_pages.map((p) => p.slug))
+    expect(allSlugs.size).toBe(wiki_pages.length)
+
+    const guides = wiki_pages.filter((page) => page.type === "guide")
+    expect(guides.length).toBeGreaterThanOrEqual(5)
+
+    const missingFiles: string[] = []
+    const emptyFiles: string[] = []
+    for (const guide of guides) {
+      const mdxPath = path.join(WIKI_PAGES_DIR, `${guide.slug}.mdx`)
+      if (!fs.existsSync(mdxPath)) {
+        missingFiles.push(guide.slug)
+        continue
+      }
+      const content = fs.readFileSync(mdxPath, "utf8").trim()
+      if (content.length < 200) {
+        emptyFiles.push(guide.slug)
       }
     }
 

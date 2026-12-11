@@ -200,9 +200,12 @@ export function ReportBugButton({
         type="button"
         variant="outline"
         onClick={handleOpen}
-        className={cn("w-full gap-2", className)}
+        className={cn(
+          "h-10 w-full gap-2 rounded-md border-neutral-200/80 dark:border-neutral-800",
+          className,
+        )}
       >
-        <Bug className="size-4" />
+        <Bug className="size-4" aria-hidden="true" />
         <span>Report a Bug</span>
       </Button>
     ) : (
@@ -211,13 +214,15 @@ export function ReportBugButton({
         data-testid="navbar-report-bug-btn"
         variant="ghost"
         size="sm"
+        aria-label="Report a Bug"
+        title="Report a Bug"
         onClick={handleOpen}
         className={cn(
-          "h-8 gap-1.5 px-2.5 text-xs font-medium text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white",
+          "h-8 w-8 gap-1.5 rounded-md px-0 text-sm font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 lg:w-auto lg:px-2.5 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white",
           className,
         )}
       >
-        <Bug className="size-3.5" />
+        <Bug className="size-4 shrink-0" aria-hidden="true" />
         <span className="hidden lg:inline">Report a Bug</span>
       </Button>
     )

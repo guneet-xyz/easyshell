@@ -1,14 +1,26 @@
 "use client"
 
-import { RotateCcw } from "lucide-react"
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  RotateCcw,
+  XCircle,
+} from "lucide-react"
 import moment from "moment"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useEffect, useState } from "react"
-import { PiCopySimple, PiCopySimpleDuotone } from "react-icons/pi"
+import { useEffect, useRef, useState } from "react"
+import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
 import { Back } from "@/components/back"
 import { Button } from "@/components/ui/button"
+import {
+  celebrateSubmissionIfEligible,
+  isSubmissionInProgress,
+} from "@/lib/client/celebration"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
 import { getTestcaseInfo } from "@/lib/server/actions/get-testcase-info"
@@ -40,10 +52,37 @@ export function Submission({ submissionId }: { submissionId: number }) {
     ReturnType<typeof getSubmissionInfo>
   > | null>(null)
   const [pollingRun, setPollingRun] = useState(0)
+  const [copiedInput, setCopiedInput] = useState(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   function refetchSubmissionInfo() {
     setInfo(null)
     setPollingRun((run) => run + 1)
+  }
+
+  async function handleCopyInput(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedInput(true)
+      toast.success("Copied to clipboard")
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedInput(false)
+      }, 1500)
+    } catch {
+      toast.error("Could not copy to clipboard")
+    }
   }
 
   async function handleRetryTestcase(testcaseId: number) {
@@ -84,36 +123,39 @@ export function Submission({ submissionId }: { submissionId: number }) {
 
   useEffect(() => {
     let cancelled = false
+    let sawInProgress = false
+    let cleanupCelebration: (() => void) | null = null
 
     void (async () => {
       while (!cancelled) {
         const newInfo = await getSubmissionInfo({ submissionId })
         if (cancelled) return
         setInfo(newInfo)
-        let fetchAgain = false
-        for (const testcase of newInfo.testcases) {
-          if (
-            testcase.status !== "finished" &&
-            testcase.status !== "failed" &&
-            testcase.status !== "cancelled"
-          ) {
-            fetchAgain = true
-            break
-          }
+
+        const fetchAgain = isSubmissionInProgress(newInfo.testcases)
+        if (fetchAgain) {
+          sawInProgress = true
+        } else {
+          cleanupCelebration = celebrateSubmissionIfEligible({
+            submissionId,
+            sawInProgress,
+            testcases: newInfo.testcases,
+          })
+          break
         }
-        if (!fetchAgain) break
         await sleep(1000)
       }
     })()
 
     return () => {
       cancelled = true
+      cleanupCelebration?.()
     }
   }, [submissionId, pollingRun])
 
   if (selectedTestcaseId)
     return (
-      <div className="h-full">
+      <div className="flex h-full flex-col gap-3">
         <Back href={`${pathname}?tab=submissions&submission=${submissionId}`} />
         <Testcase
           key={`${submissionId}-${selectedTestcaseId}`}
@@ -125,105 +167,210 @@ export function Submission({ submissionId }: { submissionId: number }) {
 
   if (!info) return <SubmissionSkeleton />
 
+  const totalCount = info.testcases.length
+  const passedCount = info.testcases.filter(
+    (testcase) => testcase.status === "finished" && testcase.passed === true,
+  ).length
+  const inProgressCount = info.testcases.filter(
+    (testcase) =>
+      testcase.status === "pending" || testcase.status === "running",
+  ).length
   const hasFailedTestcase = info.testcases.some(
     (testcase) => testcase.status === "failed",
   )
 
+  const isRunning = inProgressCount > 0
+  const allPassed = !isRunning && totalCount > 0 && passedCount === totalCount
+  const testcaseUnit = totalCount === 1 ? "testcase" : "testcases"
+
+  const verdictMeta = isRunning
+    ? {
+        title: `Running · ${passedCount}/${totalCount} ${testcaseUnit} passed`,
+        containerClass:
+          "border-amber-200/80 bg-amber-50/50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300",
+        icon: <ImSpinner3 className="size-4 shrink-0 animate-spin" />,
+      }
+    : allPassed
+      ? {
+          title: `Passed · ${passedCount}/${totalCount} ${testcaseUnit}`,
+          containerClass:
+            "border-emerald-200/80 bg-emerald-50/50 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/25 dark:text-emerald-300",
+          icon: <CheckCircle2 className="size-4 shrink-0" />,
+        }
+      : hasFailedTestcase
+        ? {
+            title: `Execution Error · ${passedCount}/${totalCount} ${testcaseUnit}`,
+            containerClass:
+              "border-orange-200/80 bg-orange-50/50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/25 dark:text-orange-300",
+            icon: <AlertTriangle className="size-4 shrink-0" />,
+          }
+        : {
+            title: `Failed · ${passedCount}/${totalCount} ${testcaseUnit}`,
+            containerClass:
+              "border-red-200/80 bg-red-50/50 text-red-800 dark:border-red-900/70 dark:bg-red-950/25 dark:text-red-300",
+            icon: <XCircle className="size-4 shrink-0" />,
+          }
+
   return (
-    <div>
-      <Back href={`${pathname}?tab=submissions`} />
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col items-center">
-          <h2 className="text-2xl font-bold">
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Back href={`${pathname}?tab=submissions`} />
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">
             Attempt #{info.submission.attempt}
-          </h2>
-          <div className="text-xs text-neutral-400">
-            {moment(info.submission.submittedAt).fromNow()}
-          </div>
+          </span>
+          <span>·</span>
+          <span>{moment(info.submission.submittedAt).fromNow()}</span>
         </div>
-        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
-          <div className="flex items-end justify-between">
-            <div className="text-xl font-semibold">Input</div>
-            <div
-              className="group relative h-4 w-4 cursor-pointer"
-              onClick={async () => {
-                await navigator.clipboard.writeText(info.submission.input)
-                toast.success("Copied to clipboard")
-              }}
+      </div>
+
+      <div
+        data-testid="submission-verdict-bar"
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-semibold",
+          verdictMeta.containerClass,
+        )}
+      >
+        <div className="flex items-center gap-2">
+          {verdictMeta.icon}
+          <span>{verdictMeta.title}</span>
+        </div>
+        <span className="font-geist-mono text-xs opacity-80">
+          #{info.submission.id}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            Submitted Command
+          </h3>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Copy submitted command"
+            onClick={() => void handleCopyInput(info.submission.input)}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+          >
+            {copiedInput ? (
+              <>
+                <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" />
+                <span>Copy</span>
+              </>
+            )}
+          </Button>
+        </div>
+        <pre className="overflow-x-auto rounded-lg border border-border bg-muted/60 px-3.5 py-2.5 text-left font-geist-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-foreground sm:text-sm">
+          <code>{info.submission.input}</code>
+        </pre>
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">Testcases</h3>
+          {hasFailedTestcase ? (
+            <Button
+              data-testid="retry-all-failed-btn"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 border-orange-300 px-2.5 text-xs text-orange-600 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-400 dark:hover:bg-orange-950/30"
+              onClick={() => void handleRetryAllFailedTestcases()}
             >
-              <PiCopySimple className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-100 transition-opacity group-hover:opacity-0" />
-              <PiCopySimpleDuotone className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100" />
-            </div>
-          </div>
-          <div className="rounded-md border bg-neutral-200 px-2 py-1 text-center font-mono text-sm whitespace-pre-wrap dark:bg-neutral-800">
-            {info.submission.input}
-          </div>
+              <RotateCcw className="h-3.5 w-3.5" />
+              Retry failed testcases
+            </Button>
+          ) : null}
         </div>
-        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow dark:bg-neutral-900">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xl font-semibold">Testcases</div>
-            {hasFailedTestcase ? (
-              <Button
-                data-testid="retry-all-failed-btn"
-                variant="outline"
-                size="sm"
-                className="gap-2 border-orange-300 text-orange-600 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-400 dark:hover:bg-orange-950/30"
-                onClick={() => void handleRetryAllFailedTestcases()}
-              >
-                <RotateCcw className="h-4 w-4" />
-                Retry failed testcases
-              </Button>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap justify-center gap-4 px-8">
-            {info.testcases.map((testcase) => (
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {info.testcases.map((testcase) => {
+            const isTcPassed =
+              testcase.status === "finished" && testcase.passed === true
+            const isTcWrong = testcase.status === "finished" && !testcase.passed
+            const isTcError = testcase.status === "failed"
+            const isTcRunning =
+              testcase.status === "pending" || testcase.status === "running"
+
+            const statusLabel =
+              testcase.status === "pending"
+                ? "Pending"
+                : testcase.status === "running"
+                  ? "Running"
+                  : testcase.status === "failed"
+                    ? "Failed to execute"
+                    : testcase.status === "cancelled"
+                      ? "Cancelled"
+                      : testcase.passed
+                        ? "Passed"
+                        : "Wrong answer"
+
+            return (
               <div
                 key={testcase.id}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    setSelectedTestcaseId(testcase.id)
+                  }
+                }}
                 className={cn(
-                  "cursor-pointer rounded-xl border border-neutral-400 bg-neutral-100 px-6 py-2 transition-colors hover:bg-neutral-200 dark:border-neutral-600 dark:bg-neutral-900 dark:hover:bg-neutral-800",
-                  {
-                    "border-green-300 bg-green-300/30 hover:bg-green-300/50 dark:border-green-700 dark:bg-green-700/30 dark:hover:bg-green-700/50":
-                      testcase.status === "finished" && testcase.passed,
-                    "border-red-300 bg-red-300/30 hover:bg-red-300/50 dark:border-red-700 dark:bg-red-700/30 dark:hover:bg-red-700/50":
-                      testcase.status === "finished" && !testcase.passed,
-                    "border-orange-300 bg-orange-300/30 hover:bg-orange-300/50 dark:border-orange-700 dark:bg-orange-700/30 dark:hover:bg-orange-700/50":
-                      testcase.status === "failed",
-                  },
+                  "group flex cursor-pointer flex-col justify-between gap-2 rounded-lg border p-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
+                  isTcPassed
+                    ? "border-emerald-200/90 bg-emerald-50/40 hover:bg-emerald-50/80 dark:border-emerald-800/70 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35"
+                    : isTcWrong
+                      ? "border-red-200/90 bg-red-50/40 hover:bg-red-50/80 dark:border-red-900/70 dark:bg-red-950/20 dark:hover:bg-red-950/35"
+                      : isTcError
+                        ? "border-orange-200/90 bg-orange-50/40 hover:bg-orange-50/80 dark:border-orange-800/70 dark:bg-orange-950/20 dark:hover:bg-orange-950/35"
+                        : "border-border bg-background/70 hover:bg-accent/50",
                 )}
                 onClick={() => setSelectedTestcaseId(testcase.id)}
               >
-                <p className="text-md font-semibold">Testcase #{testcase.id}</p>
-                <div className="mt-1 flex items-center justify-between gap-3">
-                  <p
-                    className={cn("text-sm opacity-80", {
-                      "text-neutral-400":
-                        testcase.status === "pending" ||
-                        testcase.status === "running",
-                      "text-red-500":
-                        testcase.status === "finished" && !testcase.passed,
-                      "text-green-500":
-                        testcase.status === "finished" && testcase.passed,
-                      "text-orange-500": testcase.status === "failed",
-                    })}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-foreground">
+                    Testcase #{testcase.id}
+                  </span>
+                  <ChevronRight className="size-3.5 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 text-xs font-medium",
+                      isTcPassed
+                        ? "text-emerald-700 dark:text-emerald-300"
+                        : isTcWrong
+                          ? "text-red-700 dark:text-red-300"
+                          : isTcError
+                            ? "text-orange-700 dark:text-orange-300"
+                            : "text-muted-foreground",
+                    )}
                   >
-                    {testcase.status === "pending"
-                      ? "Pending"
-                      : testcase.status === "running"
-                        ? "Running"
-                        : testcase.status === "failed"
-                          ? "Failed to execute"
-                          : testcase.status === "cancelled"
-                            ? "Cancelled"
-                            : testcase.passed
-                              ? "Passed"
-                              : "Wrong answer"}
-                  </p>
-                  {testcase.status === "failed" ? (
+                    {isTcPassed ? (
+                      <CheckCircle2 className="size-3.5" />
+                    ) : isTcWrong ? (
+                      <XCircle className="size-3.5" />
+                    ) : isTcError ? (
+                      <AlertTriangle className="size-3.5" />
+                    ) : isTcRunning ? (
+                      <ImSpinner3 className="size-3.5 animate-spin" />
+                    ) : null}
+                    <span>{statusLabel}</span>
+                  </span>
+
+                  {isTcError ? (
                     <Button
                       data-testid={`retry-testcase-btn-${testcase.id}`}
                       variant="outline"
                       size="sm"
-                      className="h-7 gap-1 border-orange-300 px-2 text-xs text-orange-600 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-400 dark:hover:bg-orange-950/30"
+                      className="h-6 gap-1 border-orange-300 px-2 text-xs text-orange-600 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-400 dark:hover:bg-orange-950/30"
                       onClick={(event) => {
                         event.stopPropagation()
                         void handleRetryTestcase(testcase.id)
@@ -235,8 +382,8 @@ export function Submission({ submissionId }: { submissionId: number }) {
                   ) : null}
                 </div>
               </div>
-            ))}
-          </div>
+            )
+          })}
         </div>
       </div>
     </div>
@@ -279,47 +426,56 @@ function Testcase({
       : info.exitCode !== 0
 
   return (
-    <div className={cn("flex h-full flex-col gap-4")}>
-      <div className="flex flex-col gap-0">
-        <h1 className="text-center text-xl font-bold">
+    <div className="flex h-full flex-col gap-3.5">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card/50 px-4 py-3">
+        <h1 className="text-base font-semibold text-foreground">
           Testcase #{testcaseId}
         </h1>
-        <h2
-          className={cn("text-center font-semibold", {
-            "text-red-500": !info.passed,
-            "text-green-500": info.passed,
-          })}
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+            info.passed
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300"
+              : "border-red-200 bg-red-50 text-red-700 dark:border-red-800/80 dark:bg-red-950/50 dark:text-red-300",
+          )}
         >
-          {info.passed ? "Passed" : "Failed"}
-        </h2>
+          {info.passed ? (
+            <CheckCircle2 className="size-3.5" />
+          ) : (
+            <XCircle className="size-3.5" />
+          )}
+          <span>{info.passed ? "Passed" : "Failed"}</span>
+        </span>
       </div>
+
       {"verificationResult" in info && info.verificationResult ? (
         <LiveVerifyResults result={info.verificationResult} />
       ) : null}
+
       {showExitCode ? (
-        <div className="flex flex-col gap-2 rounded-xl border p-6 shadow">
-          <div className="text-center text-lg font-semibold">Exit Code</div>
-          <div className="flex flex-wrap items-center justify-center gap-6 font-geist-mono text-sm">
+        <div className="flex flex-col gap-2 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+          <div className="text-sm font-semibold text-foreground">Exit Code</div>
+          <div className="flex flex-wrap items-center gap-4 font-geist-mono text-xs sm:text-sm">
             {info.expected_exit_code !== undefined ? (
               <div className="flex items-center gap-2">
-                <span className="font-sans font-medium text-neutral-500 dark:text-neutral-400">
+                <span className="font-sans text-xs font-medium text-muted-foreground">
                   Expected:
                 </span>
-                <span className="rounded-md bg-neutral-200 px-2 py-0.5 dark:bg-neutral-800">
+                <span className="rounded-md border border-border bg-muted px-2 py-0.5">
                   {info.expected_exit_code}
                 </span>
               </div>
             ) : null}
             <div className="flex items-center gap-2">
-              <span className="font-sans font-medium text-neutral-500 dark:text-neutral-400">
+              <span className="font-sans text-xs font-medium text-muted-foreground">
                 Actual:
               </span>
               <span
                 className={cn(
-                  "rounded-md px-2 py-0.5",
+                  "rounded-md border px-2 py-0.5",
                   exitCodeMismatch
-                    ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-400"
-                    : "bg-neutral-200 dark:bg-neutral-800",
+                    ? "border-red-200 bg-red-100 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-400"
+                    : "border-border bg-muted",
                 )}
               >
                 {info.exitCode}
@@ -328,28 +484,32 @@ function Testcase({
           </div>
         </div>
       ) : null}
+
       {info.expected_stderr === undefined && info.stderr.length > 0 ? (
-        <div className="flex flex-col gap-2 rounded-xl border border-red-300 p-8 shadow dark:border-red-900">
-          <div className="text-center text-lg font-semibold text-red-600 dark:text-red-400">
+        <div className="flex flex-col gap-2 rounded-xl border border-red-300/80 bg-card/50 p-4 shadow-xs dark:border-red-900/70">
+          <div className="text-sm font-semibold text-red-600 dark:text-red-400">
             Stderr
           </div>
-          <div className="overflow-x-auto rounded-md bg-red-50 p-3 font-geist-mono text-sm whitespace-pre text-red-700 dark:bg-red-950/40 dark:text-red-300">
+          <pre className="overflow-x-auto rounded-lg bg-red-50 p-3 font-geist-mono text-xs whitespace-pre text-red-700 sm:text-sm dark:bg-red-950/40 dark:text-red-300">
             {info.stderr}
-          </div>
+          </pre>
         </div>
       ) : null}
+
       {info.expected_stdout !== undefined ? (
-        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
-          <div className="text-center text-lg font-semibold">Stdout</div>
+        <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+          <div className="text-sm font-semibold text-foreground">Stdout</div>
           <Diff expected={info.expected_stdout} actual={info.stdout} />
         </div>
       ) : null}
+
       {info.expected_stderr !== undefined ? (
-        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
-          <div className="text-center text-lg font-semibold">Stderr</div>
+        <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+          <div className="text-sm font-semibold text-foreground">Stderr</div>
           <Diff expected={info.expected_stderr} actual={info.stderr} />
         </div>
       ) : null}
+
       {info.expected_fs !== undefined ? (
         <FsDiff expected={info.expected_fs} actual={info.fs ?? {}} />
       ) : null}
@@ -359,18 +519,20 @@ function Testcase({
 
 function Diff({ expected, actual }: { expected: string; actual: string }) {
   return (
-    <div className="flex gap-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-medium">Expected</div>
-        <div className="mt-2 overflow-x-auto rounded-md bg-neutral-100 p-2 font-geist-mono text-sm whitespace-pre dark:bg-neutral-800">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-muted-foreground">
+          Expected
+        </div>
+        <pre className="mt-1.5 overflow-x-auto rounded-lg border border-border bg-muted/60 p-2.5 font-geist-mono text-xs whitespace-pre sm:text-sm">
           {expected}
-        </div>
+        </pre>
       </div>
-      <div className="min-w-0 flex-1">
-        <div className="font-medium">Actual</div>
-        <div className="mt-2 overflow-x-auto rounded-md bg-neutral-100 p-2 font-geist-mono text-sm whitespace-pre dark:bg-neutral-800">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-muted-foreground">Actual</div>
+        <pre className="mt-1.5 overflow-x-auto rounded-lg border border-border bg-muted/60 p-2.5 font-geist-mono text-xs whitespace-pre sm:text-sm">
           {actual}
-        </div>
+        </pre>
       </div>
     </div>
   )
@@ -379,26 +541,23 @@ function Diff({ expected, actual }: { expected: string; actual: string }) {
 function SubmissionSkeleton() {
   const pathname = usePathname()
   return (
-    <div>
-      <Back href={`${pathname}?tab=submissions`} />
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col items-center">
-          <h2 className="text-2xl font-bold">Loading</h2>
-          <div className="h-4 w-20 animate-pulse rounded-full text-xs text-neutral-400" />
+    <div className="flex flex-col gap-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <Back href={`${pathname}?tab=submissions`} />
+        <div className="h-4 w-28 animate-pulse rounded bg-muted" />
+      </div>
+      <div className="h-11 animate-pulse rounded-xl border border-border bg-muted/50" />
+      <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+        <div className="text-sm font-semibold text-foreground">
+          Submitted Command
         </div>
-        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
-          <div className="flex items-end justify-between">
-            <div className="text-xl font-semibold">Input</div>
-            <div className="group relative h-4 w-4 cursor-pointer">
-              <PiCopySimple className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-100 transition-opacity group-hover:opacity-0" />
-              <PiCopySimpleDuotone className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100" />
-            </div>
-          </div>
-          <div className="h-8 animate-pulse rounded-md border bg-neutral-200 dark:bg-neutral-800" />
-        </div>
-        <div className="flex flex-col gap-2 rounded-xl border p-8 shadow dark:bg-neutral-900">
-          <div className="text-xl font-semibold">Testcases</div>
-          <div className="flex h-20 animate-pulse bg-neutral-200 dark:bg-neutral-800" />
+        <div className="h-10 animate-pulse rounded-lg bg-muted" />
+      </div>
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+        <div className="text-sm font-semibold text-foreground">Testcases</div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="h-16 animate-pulse rounded-lg bg-muted" />
+          <div className="h-16 animate-pulse rounded-lg bg-muted" />
         </div>
       </div>
     </div>
@@ -407,10 +566,10 @@ function SubmissionSkeleton() {
 
 function TestcaseSkeleton() {
   return (
-    <div className={cn("flex h-full flex-col gap-4")}>
-      <div className="flex flex-col items-center gap-0">
-        <h1 className="text-center text-xl font-bold">Loading Testcase</h1>
-        <h2 className="mt-2 h-6 w-20 animate-pulse rounded-full bg-neutral-200 dark:bg-neutral-800" />
+    <div className="flex h-full flex-col gap-3.5">
+      <div className="flex items-center justify-between rounded-xl border border-border bg-card/50 px-4 py-3">
+        <h1 className="text-base font-semibold">Loading Testcase...</h1>
+        <div className="h-5 w-16 animate-pulse rounded-full bg-muted" />
       </div>
     </div>
   )

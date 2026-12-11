@@ -1,0 +1,34 @@
+## Approach
+
+Set the executable bit on `/usr/local/bin/run-backup.sh`, create the system cron drop-in `/etc/cron.d/nightly-backup` (owned `root:root`, mode `0644`, with the `backupops` username field and a trailing newline), and install the 15-minute `/usr/local/bin/health-ping.sh` entry in `backupops`'s per-user crontab via `crontab -u backupops`.
+
+## Verified Solution
+
+```bash
+chmod 0755 /usr/local/bin/run-backup.sh
+
+cat <<'EOF' > /etc/cron.d/nightly-backup
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+30 2 * * * backupops /usr/local/bin/run-backup.sh
+EOF
+
+chown root:root /etc/cron.d/nightly-backup
+chmod 0644 /etc/cron.d/nightly-backup
+
+printf '*/15 * * * * /usr/local/bin/health-ping.sh\n' | crontab -u backupops -
+```
+
+## Step-by-Step Breakdown
+
+- `chmod 0755 /usr/local/bin/run-backup.sh` grants execute permissions so `backupops` can invoke the script directly when `cron` triggers it.
+- `/etc/cron.d/nightly-backup` uses the **system crontab** format (`min hour dom month dow user command`). Setting `30 2 * * * backupops /usr/local/bin/run-backup.sh` runs the job daily at `02:30` as `backupops`.
+- `chown root:root` and `chmod 0644` satisfy `cron`'s strict security checks—`cron` silently ignores `/etc/cron.d/` files that are not owned by `root` or are group/world writable.
+- `crontab -u backupops -` installs a **user crontab** under `/var/spool/cron/crontabs/backupops`. User crontabs omit the username column, so `*/15 * * * * /usr/local/bin/health-ping.sh` runs every 15 minutes as `backupops`.
+
+## Common Pitfalls
+
+- **Omitting the username in `/etc/cron.d/`**: Unlike user crontabs, `/etc/cron.d/` entries require the target user between the 5 schedule fields and the command.
+- **Including a username in `crontab -u backupops`**: Putting `backupops` inside a user crontab causes `cron` to try executing a command literally named `backupops`.
+- **Editing `root`'s crontab instead of `backupops`'s**: Running `crontab -e` without `-u backupops` writes the entry to `root`'s spool file.
+- **Missing trailing newline**: Vixie/Debian `cron` ignores the last line of `/etc/cron.d/` files that do not end with `\n`.

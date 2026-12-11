@@ -1,0 +1,34 @@
+## Approach
+
+Linux's Name Service Switch (`/etc/nsswitch.conf`) controls the order in which glibc queries name sources (`files`, `dns`, etc.). When `dns` is listed before `files`, every lookup waits on DNS before checking `/etc/hosts`. Fix the `hosts:` line to put `files` first, clean out the stale `198.51.100.99` entry for `api.internal` from `/etc/hosts`, add the required internal mappings with their short aliases, and validate with `getent hosts`.
+
+## Verified Solution
+
+```bash
+grep -v 'api\.internal' /etc/hosts > /tmp/hosts.clean
+cat <<'EOF' >> /tmp/hosts.clean
+10.20.30.10 db.internal db
+10.20.30.20 cache.internal cache
+127.0.0.1 api.internal
+EOF
+cat /tmp/hosts.clean > /etc/hosts
+rm -f /tmp/hosts.clean
+
+sed -i 's/^hosts:.*/hosts:          files dns/' /etc/nsswitch.conf
+
+getent hosts db.internal db cache.internal cache api.internal
+```
+
+## Step-by-Step Breakdown
+
+- `grep -v 'api\.internal' /etc/hosts > /tmp/hosts.clean` preserves `127.0.0.1 localhost` and any default entries while removing the obsolete `198.51.100.99 api.internal api` line.
+- Appending `10.20.30.10 db.internal db`, `10.20.30.20 cache.internal cache`, and `127.0.0.1 api.internal` registers both FQDNs and short host aliases in `/etc/hosts`.
+- `cat /tmp/hosts.clean > /etc/hosts` truncates and writes `/etc/hosts` in place without attempting an atomic rename across the container bind mount.
+- `sed -i 's/^hosts:.*/hosts:          files dns/' /etc/nsswitch.conf` ensures local `/etc/hosts` lookups take precedence over external DNS queries.
+- `getent hosts ...` exercises the exact glibc NSS lookup path used by real applications.
+
+## Common Pitfalls
+
+- **Leaving the stale `api.internal` entry above the new one**: NSS returns the first matching entry in `/etc/hosts`, so appending `127.0.0.1 api.internal` without removing `198.51.100.99` still resolves to the wrong IP.
+- **Using `sed -i` directly on `/etc/hosts` inside a container**: Because Docker bind-mounts `/etc/hosts`, rename-based in-place edits fail with `Device or resource busy`. Write to a temp file and overwrite with `cat /tmp/file > /etc/hosts` or `cp`.
+- **Forgetting short aliases**: Mapping only `db.internal` and `cache.internal` without `db` and `cache` breaks short-name resolution.

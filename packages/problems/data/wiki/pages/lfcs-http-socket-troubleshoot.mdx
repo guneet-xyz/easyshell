@@ -1,0 +1,39 @@
+## Approach
+
+Troubleshoot systematically from the socket layer upward: use `ss -tlnp` to discover the actual listening port (`127.0.0.1:18090`), probe with `nc` and `curl` to confirm the live endpoint (`/healthz`), fix the misconfigured `metrics.local` mapping in `/etc/hosts` (editing in place so Docker's bind mount stays happy), update `/etc/healthcheck/targets.conf`, and save the passing output of `/usr/local/bin/verify-targets.sh` to `/var/log/healthcheck/result.txt`.
+
+## Verified Solution
+
+```bash
+ss -tlnp
+nc -zv 127.0.0.1 18090
+curl -i http://127.0.0.1:18090/healthz
+
+grep -v 'metrics\.local' /etc/hosts > /tmp/hosts.fix
+printf '127.0.0.1 metrics.local\n' >> /tmp/hosts.fix
+cat /tmp/hosts.fix > /etc/hosts
+rm -f /tmp/hosts.fix
+
+cat <<'EOF' > /etc/healthcheck/targets.conf
+TARGET_HOST=metrics.local
+TARGET_PORT=18090
+TARGET_PATH=/healthz
+EOF
+
+/usr/local/bin/verify-targets.sh > /var/log/healthcheck/result.txt
+cat /var/log/healthcheck/result.txt
+```
+
+## Step-by-Step Breakdown
+
+- `ss -tlnp` immediately reveals that `metrics-app` is bound to `127.0.0.1:18090`, not `18080`.
+- `nc -zv 127.0.0.1 18090` confirms TCP reachability, and `curl -i` shows `/health` returns `404` while `/healthz` returns `200 OK` with `{"component":"metrics-app","status":"healthy"}`.
+- Replacing `198.51.100.77 metrics.local` with `127.0.0.1 metrics.local` via a temporary file and `cat > /etc/hosts` restores local name resolution.
+- Updating `TARGET_PORT=18090` and `TARGET_PATH=/healthz` while keeping `TARGET_HOST=metrics.local` aligns `/etc/healthcheck/targets.conf` with the running service.
+- Running `/usr/local/bin/verify-targets.sh > /var/log/healthcheck/result.txt` verifies the entire stack end-to-end and records the result.
+
+## Common Pitfalls
+
+- **Hardcoding `TARGET_HOST=127.0.0.1` instead of fixing `/etc/hosts`**: That masks the broken `metrics.local` alias rather than resolving it.
+- **Using `sed -i` directly on `/etc/hosts`**: Inside a container, `/etc/hosts` is bind-mounted and rejects rename-based in-place edits; overwrite with `cat /tmp/file > /etc/hosts` or `cp`.
+- **Running `verify-targets.sh` without saving to `/var/log/healthcheck/result.txt`**: Make sure the passing stdout line is persisted to the log file.

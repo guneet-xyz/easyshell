@@ -1,0 +1,35 @@
+## Approach
+
+On Ubuntu 24.04, `/etc/ssh/sshd_config` includes `/etc/ssh/sshd_config.d/*.conf` at the very top of the file. OpenSSH applies **first-match-wins** evaluation for single-value directives, so placing a drop-in file at `/etc/ssh/sshd_config.d/99-hardening.conf` cleanly overrides the permissive settings later in `/etc/ssh/sshd_config` without touching the main package-managed file. Validate with `sshd -t` and confirm every effective option with `sshd -T`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/ssh/sshd_config.d/99-hardening.conf
+Port 2222
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+AllowUsers deployops
+MaxAuthTries 3
+EOF
+
+sshd -t
+sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication|allowusers|maxauthtries) '
+```
+
+## Step-by-Step Breakdown
+
+- `Port 2222` moves SSH off the default port `22` (since `#Port 22` is commented out in `/etc/ssh/sshd_config`, `sshd` binds only `2222`).
+- `PermitRootLogin no` disables direct root logins over SSH completely.
+- `PasswordAuthentication no` and `PubkeyAuthentication yes` enforce SSH key-based authentication only.
+- `AllowUsers deployops` restricts SSH logins exclusively to the `deployops` account.
+- `MaxAuthTries 3` limits authentication attempts per connection before disconnecting.
+- `sshd -t` checks the entire configuration tree for syntax errors before restarting or reloading `sshd`.
+- `sshd -T` dumps the final effective settings after resolving all `Include` files and defaults.
+
+## Common Pitfalls
+
+- **Assuming last-match-wins**: Unlike some daemons, OpenSSH uses first-match-wins. Appending overrides to the bottom of `/etc/ssh/sshd_config` is silently ignored if the same directive already appeared earlier. Always verify with `sshd -T`.
+- **Leaving an uncommented `Port 22` alongside `Port 2222`**: `Port` is cumulative in OpenSSH, so two active `Port` lines cause `sshd` to listen on both ports.
+- **Using `PermitRootLogin prohibit-password`**: While safer than `yes`, policy requires `PermitRootLogin no` to block root SSH completely.

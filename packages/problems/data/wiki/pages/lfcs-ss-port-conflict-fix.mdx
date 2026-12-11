@@ -1,0 +1,25 @@
+## Approach
+
+When a daemon fails with "address already in use", use `ss -tulpn` (or `lsof -i :8085`) to identify the exact PID bound to the conflicting port. Terminate that rogue process, confirm the port is released, run `/usr/local/bin/start-api.sh` to start the real billing API, and validate `/status` with `curl`.
+
+## Verified Solution
+
+```bash
+ss -tulpn | grep 8085
+lsof -ti tcp:8085 | xargs -r kill
+sleep 0.5
+/usr/local/bin/start-api.sh
+curl -fsS http://127.0.0.1:8085/status
+```
+
+## Step-by-Step Breakdown
+
+- `ss -tulpn | grep 8085` lists TCP (`-t`), UDP (`-u`), listening (`-l`), process info (`-p`), and numeric ports (`-n`), revealing the PID of `/opt/rogue/placeholder-listener.py` on `127.0.0.1:8085`.
+- `lsof -ti tcp:8085 | xargs -r kill` (or `kill <pid>`) sends `SIGTERM` to release the bound socket cleanly.
+- `/usr/local/bin/start-api.sh` starts `/opt/billing-api/server.py` on `127.0.0.1:8085` once the port is free.
+- `curl -fsS http://127.0.0.1:8085/status` verifies that the live endpoint returns HTTP `200` and `{"service":"billing-api","ok":true}`.
+
+## Common Pitfalls
+
+- **Running `/usr/local/bin/start-api.sh` without freeing port `8085` first**: Only one listener can bind `127.0.0.1:8085` at a time, so the startup script immediately exits with an error.
+- **Stopping the rogue process and forgetting to start the real service**: Always confirm the replacement service is listening with `ss -tlnp` and responding to `curl`.

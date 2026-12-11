@@ -1,0 +1,41 @@
+## Approach
+
+Create `/etc/logrotate.d/payments-api` (mode `0644`, owned `root:root`) targeting `/var/log/payments-api/*.log` with `daily`, `rotate 14`, `compress`, `delaycompress`, `missingok`, `notifempty`, and `create 0640 payments adm`. Validate the configuration with `logrotate -d`, then run a forced rotation with `logrotate -f` and verify the rotated `.log.1` files and newly created empty `.log` files.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/logrotate.d/payments-api
+/var/log/payments-api/*.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 payments adm
+}
+EOF
+
+chown root:root /etc/logrotate.d/payments-api
+chmod 0644 /etc/logrotate.d/payments-api
+
+logrotate -d /etc/logrotate.d/payments-api
+logrotate -f /etc/logrotate.d/payments-api
+ls -la /var/log/payments-api/
+```
+
+## Step-by-Step Breakdown
+
+- `/var/log/payments-api/*.log { ... }` matches both `api.log` and `worker.log` without matching already-rotated `.log.1` or `.gz` files.
+- `daily` and `rotate 14` rotate logs once per day and retain 14 historical generations before deleting the oldest.
+- `compress` together with `delaycompress` leaves the most recent rotated file (`.log.1`) uncompressed so active readers or daemons finishing writes are not disrupted, then compresses it to `.log.2.gz` on the following cycle.
+- `missingok` prevents errors if no log file exists yet, and `notifempty` skips rotating zero-byte logs.
+- `create 0640 payments adm` immediately creates replacement empty `.log` files with mode `0640`, owner `payments`, and group `adm`.
+- `logrotate -d` performs a dry-run syntax check without modifying files, while `logrotate -f` forces an immediate rotation regardless of timestamps.
+
+## Common Pitfalls
+
+- **Stopping after `logrotate -d`**: Debug mode (`-d`) never actually rotates files; you must run `logrotate -f` to trigger the forced rotation.
+- **Forgetting `delaycompress`**: Without `delaycompress`, `logrotate -f` immediately compresses `api.log.1` to `api.log.1.gz`.
+- **Wrong permissions on `/etc/logrotate.d/payments-api`**: `logrotate` ignores drop-in files that are world-writable or not owned by `root`.

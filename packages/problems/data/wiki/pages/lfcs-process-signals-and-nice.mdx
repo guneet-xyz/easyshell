@@ -1,0 +1,35 @@
+## Approach
+
+Inspect the active processes with `ps` or `pgrep`, send `SIGTERM` (`kill -15`) to `/usr/local/bin/runaway-worker` so its graceful shutdown trap executes, leave `/usr/local/bin/batch-worker` running while raising its nice value to `10` with `renice -n 10 -p <pid>`, and record both `PID=<pid>` and `NICE=10` in `/srv/ops/process-report.txt`.
+
+## Verified Solution
+
+```bash
+# 1. Inspect running workers
+ps -eo pid,ni,args | grep -E 'runaway-worker|batch-worker'
+
+# 2. Gracefully terminate runaway-worker with SIGTERM
+runaway_pid=$(pgrep -f '/usr/local/bin/runaway-worker')
+kill -TERM "$runaway_pid"
+
+# 3. Renice batch-worker to priority 10
+batch_pid=$(pgrep -f '/usr/local/bin/batch-worker')
+renice -n 10 -p "$batch_pid"
+
+# 4. Record PID and updated nice value
+ni=$(ps -o ni= -p "$batch_pid" | tr -d ' ')
+printf 'PID=%s\nNICE=%s\n' "$batch_pid" "$ni" > /srv/ops/process-report.txt
+```
+
+## Step-by-Step Breakdown
+
+- `ps -eo pid,ni,args` prints each process ID, current nice value (`NI`), and full command line so you can identify both `/usr/local/bin/runaway-worker` and `/usr/local/bin/batch-worker`.
+- `kill -TERM "$runaway_pid"` (equivalent to `kill -15` or plain `kill`) delivers `SIGTERM`, allowing `runaway-worker` to execute its cleanup trap before exiting.
+- `renice -n 10 -p "$batch_pid"` adjusts the scheduling priority of the live process in place without restarting it. Higher nice values (`+1` to `+19`) mean lower CPU scheduling priority.
+- `ps -o ni= -p "$batch_pid"` confirms the live nice value is `10`, and `printf` writes the exact `PID=` and `NICE=` lines into `/srv/ops/process-report.txt`.
+
+## Common Pitfalls
+
+- **Using `kill -9` (`SIGKILL`) on `runaway-worker`**: `SIGKILL` terminates a process immediately at the kernel level and bypasses its `SIGTERM` shutdown handler. Always prefer `SIGTERM` first.
+- **Confusing nice sign direction**: Lowering CPU priority means a _positive_ nice value (`10`), not `-10`.
+- **Restarting `batch-worker` with `nice -n 10`**: Killing and relaunching changes the PID or can leave duplicate instances. Use `renice` to modify an already running process.

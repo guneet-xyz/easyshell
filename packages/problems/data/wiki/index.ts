@@ -544,6 +544,106 @@ export const wiki_pages: Array<{
     type: "editorial",
   },
   {
+    slug: "lfcs-process-signals-and-nice",
+    title: "Process Signals, Renice, and Reporting",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-cron-backup-schedule",
+    title: "Configure System and User Cron Schedules",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-systemd-service-unit",
+    title: "Author and Verify a Systemd Service Unit",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-systemd-timer-unit",
+    title: "Author a Systemd Oneshot Service and Calendar Timer",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-logrotate-policy",
+    title: "Configure and Test a Logrotate Policy",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-dpkg-package-audit",
+    title: "Install a Local .deb Package and Audit with dpkg",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-env-and-profile-setup",
+    title: "Configure System-Wide Environment and Login Profile",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-fix-broken-cron-job",
+    title: "Troubleshoot and Repair a Broken Cron Job",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-syslog-incident-triage",
+    title: "Syslog Incident Triage and JSON Summary",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-service-daemon-recovery",
+    title: "Recover a Broken Local Service Daemon",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-etc-hosts-and-nsswitch",
+    title: "Configure /etc/hosts and /etc/nsswitch.conf",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-sshd-hardening",
+    title: "Harden OpenSSH Server Configuration",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-ssh-keys-and-client-config",
+    title: "Generate SSH Keys and Client Config",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-ss-port-conflict-fix",
+    title: "Resolve TCP Port Conflict with ss",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-nginx-reverse-proxy",
+    title: "Configure Nginx Reverse Proxy",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-nginx-tls-self-signed",
+    title: "Configure Nginx HTTPS with Self-Signed TLS",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-netplan-static-config",
+    title: "Author Static Netplan v2 Configuration",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-rsync-mirror-and-exclude",
+    title: "Mirror Directory with rsync and Exclusions",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-http-socket-troubleshoot",
+    title: "Troubleshoot Local HTTP Service and Health Checker",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-pcap-traffic-forensics",
+    title: "Analyze Packet Capture with tcpdump",
+    type: "editorial",
+  },
+  {
     slug: "lfcs-inode-exhaustion-triage",
     title: "Inode Exhaustion Triage & Safe Cleanup",
     type: "editorial",

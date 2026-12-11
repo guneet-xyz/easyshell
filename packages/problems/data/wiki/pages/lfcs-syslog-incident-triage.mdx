@@ -1,0 +1,47 @@
+## Approach
+
+Parse `/var/log/incidents/app.log` to count `ERROR` entries per service (stripping `[PID]:`) and locate the kernel OOM-killer PID, parse `/var/log/incidents/auth.log` to collect every unique sorted username from `Failed password` lines (handling both existing users and `invalid user <name>`), and emit strongly typed JSON to `/srv/triage/summary.json` using `jq -n`.
+
+## Verified Solution
+
+```bash
+top_line=$(awk '$6 == "ERROR" { svc=$5; sub(/\[[0-9]+\]:$/, "", svc); count[svc]++ } END { for (s in count) print count[s], s }' /var/log/incidents/app.log | sort -rn | head -n 1)
+error_count=$(printf '%s\n' "$top_line" | awk '{print $1}')
+top_service=$(printf '%s\n' "$top_line" | awk '{print $2}')
+
+oom_pid=$(grep -oE 'Killed process [0-9]+' /var/log/incidents/app.log | awk '{print $3}' | head -n 1)
+
+users_json=$(grep 'Failed password for' /var/log/incidents/auth.log \
+  | sed -E 's/.*Failed password for (invalid user )?([^ ]+) from.*/\2/' \
+  | LC_ALL=C sort -u \
+  | jq -R . \
+  | jq -s .)
+
+mkdir -p /srv/triage
+jq -n \
+  --arg svc "$top_service" \
+  --argjson cnt "$error_count" \
+  --argjson users "$users_json" \
+  --argjson pid "$oom_pid" \
+  '{
+    top_error_service: $svc,
+    error_count: $cnt,
+    failed_ssh_users: $users,
+    oom_pid: $pid
+  }' > /srv/triage/summary.json
+
+jq . /srv/triage/summary.json
+```
+
+## Step-by-Step Breakdown
+
+- `awk '$6 == "ERROR" ...'` filters only `ERROR` lines in `/var/log/incidents/app.log`, strips the `[PID]:` suffix from `$5`, aggregates counts per service, and `sort -rn | head -n 1` picks the top offender (`payments-worker` with `7` errors).
+- `grep -oE 'Killed process [0-9]+'` isolates the OOM killer entry and extracts PID `6482`.
+- `sed -E 's/.*Failed password for (invalid user )?([^ ]+) from.*/\2/'` extracts usernames from both `Failed password for root from ...` and `Failed password for invalid user deploy from ...` lines without capturing the literal word `invalid`, and `LC_ALL=C sort -u` deduplicates and sorts them into `["admin", "backup", "deploy", "root"]`.
+- `jq -n` with `--arg` (strings) and `--argjson` (numbers/arrays) guarantees valid JSON with proper integer types for `error_count` and `oom_pid`.
+
+## Common Pitfalls
+
+- **Capturing `"invalid"` as a username**: OpenSSH formats nonexistent users as `Failed password for invalid user <name> from ...`. Naive column indexing (`$9`) returns `"invalid"` instead of `"admin"` and `"deploy"`.
+- **Quoting integer fields**: Passing `--arg` instead of `--argjson` in `jq` encodes `error_count` and `oom_pid` as strings (`"7"`, `"6482"`) instead of JSON integers.
+- **Including successful SSH logins**: Filter specifically on `Failed password`, not all `sshd` lines (which include `Accepted publickey` for `alice` and `opsuser`).

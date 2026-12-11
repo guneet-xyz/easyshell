@@ -1,0 +1,57 @@
+## Approach
+
+Generate a non-encrypted (`-nodes`) self-signed X.509 certificate and private key for `CN=portal.local` using `openssl req -x509`, lock down the private key to `0600`, write an Nginx configuration with a `301` HTTP-to-HTTPS redirect server on `127.0.0.1:8080` and a TLS server on `127.0.0.1:8443` serving `/var/www/portal`, validate with `nginx -t`, start `nginx`, and test both endpoints with `curl`.
+
+## Verified Solution
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout /etc/ssl/private/portal.key \
+  -out /etc/ssl/certs/portal.crt \
+  -subj "/CN=portal.local"
+chmod 0600 /etc/ssl/private/portal.key
+chmod 0644 /etc/ssl/certs/portal.crt
+
+cat <<'EOF' > /etc/nginx/sites-available/portal
+server {
+    listen 127.0.0.1:8080;
+    server_name portal.local;
+    return 301 https://portal.local:8443$request_uri;
+}
+
+server {
+    listen 127.0.0.1:8443 ssl;
+    server_name portal.local;
+
+    ssl_certificate /etc/ssl/certs/portal.crt;
+    ssl_certificate_key /etc/ssl/private/portal.key;
+
+    root /var/www/portal;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+EOF
+
+ln -sf /etc/nginx/sites-available/portal /etc/nginx/sites-enabled/portal
+nginx -t
+nginx
+curl -sI http://127.0.0.1:8080/dashboard
+curl -kfsS https://127.0.0.1:8443/
+```
+
+## Step-by-Step Breakdown
+
+- `openssl req -x509 -newkey rsa:2048 -nodes -days 365 ... -subj "/CN=portal.local"` creates a self-signed certificate and matching private key in one step without interactive prompts or a passphrase.
+- `chmod 0600 /etc/ssl/private/portal.key` restricts private key access to `root` only.
+- `return 301 https://portal.local:8443$request_uri;` permanently redirects plain HTTP requests while preserving the exact path and query string (`$request_uri`).
+- `listen 127.0.0.1:8443 ssl;` with `ssl_certificate` and `ssl_certificate_key` enables TLS termination on port `8443` serving `/var/www/portal/index.html`.
+- `curl -kfsS https://127.0.0.1:8443/` verifies TLS handshake and content (`-k` skips CA trust verification for self-signed certs).
+
+## Common Pitfalls
+
+- **Leaving `/etc/ssl/private/portal.key` readable (`0644`)**: Private TLS keys must be `0600`.
+- **Using `302` or omitting `$request_uri` on the redirect**: Dropping `$request_uri` loses deep links and query parameters, and `302` is temporary instead of permanent `301`.
+- **Omitting `-nodes` during `openssl req`**: An encrypted private key causes Nginx to prompt for a passphrase or fail to start non-interactively.

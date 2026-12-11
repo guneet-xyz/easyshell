@@ -22,10 +22,23 @@ import type { GradingMode, LiveVerifyResult } from "@easyshell/problems/schema"
 import { ReportBugButton } from "@/components/report-bug-button"
 import { Button } from "@/components/ui/button"
 import { EasyTooltip } from "@/components/ui/tooltip"
+import { celebrateSubmissionIfEligible } from "@/lib/client/celebration"
 import {
   recordDiagnosticError,
   setDiagnosticContext,
 } from "@/lib/client/diagnostics"
+import {
+  clampPtyFontSize,
+  DEFAULT_PTY_FONT_SIZE,
+  MAX_PTY_FONT_SIZE,
+  MIN_PTY_FONT_SIZE,
+  readStoredPtyFontSize,
+  resetStoredPtyFontSize,
+  resolvePtyFontFamily,
+  subscribePtyFontSize,
+  waitForFontsReady,
+  writeStoredPtyFontSize,
+} from "@/lib/client/pty-font"
 import { trackEvent } from "@/lib/client/telemetry"
 import { resolveBrowserPtyWsUrl } from "@/lib/pty-ws-url"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
@@ -49,38 +62,7 @@ type ReplacedTerminalSession = Extract<
   { id: number }
 >
 
-const PTY_FONT_SIZE_STORAGE_KEY = "easyshell:pty-font-size"
-const DEFAULT_PTY_FONT_SIZE = 14
-const MIN_PTY_FONT_SIZE = 11
-const MAX_PTY_FONT_SIZE = 22
-
-function clampFontSize(size: number): number {
-  return Math.min(
-    MAX_PTY_FONT_SIZE,
-    Math.max(MIN_PTY_FONT_SIZE, Math.round(size)),
-  )
-}
-
-function readStoredFontSize(): number {
-  if (typeof window === "undefined") return DEFAULT_PTY_FONT_SIZE
-  try {
-    const raw = window.localStorage.getItem(PTY_FONT_SIZE_STORAGE_KEY)
-    if (!raw) return DEFAULT_PTY_FONT_SIZE
-    const parsed = Number.parseInt(raw, 10)
-    if (!Number.isFinite(parsed)) return DEFAULT_PTY_FONT_SIZE
-    return clampFontSize(parsed)
-  } catch {
-    return DEFAULT_PTY_FONT_SIZE
-  }
-}
-
-function writeStoredFontSize(size: number): void {
-  try {
-    window.localStorage.setItem(PTY_FONT_SIZE_STORAGE_KEY, String(size))
-  } catch {
-    // Ignore storage failures in restricted browsing modes.
-  }
-}
+const RESIZE_DEBOUNCE_MS = 100
 
 function subscribeNoop(): () => void {
   return () => {}
@@ -106,6 +88,7 @@ export function PtyTerminal({
   onSessionReplaced,
   onEvaluated,
   hideSubmissionLink = false,
+  disableCelebration = false,
   handleCloseTerminal,
 }: {
   problemId: number
@@ -125,6 +108,7 @@ export function PtyTerminal({
     result: LiveVerifyResult
   }) => void | Promise<void>
   hideSubmissionLink?: boolean
+  disableCelebration?: boolean
   handleCloseTerminal: () => void
 }) {
   const router = useRouter()
@@ -132,6 +116,11 @@ export function PtyTerminal({
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  const fitRaf1Ref = useRef<number | null>(null)
+  const fitRaf2Ref = useRef<number | null>(null)
+  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null)
+  const celebrationCleanupRef = useRef<(() => void) | null>(null)
 
   const [localSession, setLocalSession] = useState<{
     id: number
@@ -146,8 +135,10 @@ export function PtyTerminal({
   const [reconnectSeq, setReconnectSeq] = useState(0)
   const [resetting, setResetting] = useState(false)
 
-  const [fontSize, setFontSize] = useState<number>(readStoredFontSize)
-  const fontSizeRef = useRef<number>(fontSize)
+  // Always start with DEFAULT_PTY_FONT_SIZE for SSR parity, then lazily hydrate
+  // persisted font size in useEffect so there are zero hydration warnings.
+  const [fontSize, setFontSize] = useState<number>(DEFAULT_PTY_FONT_SIZE)
+  const fontSizeRef = useRef<number>(DEFAULT_PTY_FONT_SIZE)
 
   const isMac = useSyncExternalStore(
     subscribeNoop,
@@ -169,50 +160,155 @@ export function PtyTerminal({
     })
   }, [problemSlug, sessionId])
 
+  useEffect(() => {
+    return () => {
+      celebrationCleanupRef.current?.()
+      celebrationCleanupRef.current = null
+    }
+  }, [])
+
+  // Hydrate stored font size lazily on client and sync across tabs / instances.
+  useEffect(() => {
+    const stored = readStoredPtyFontSize()
+    fontSizeRef.current = stored
+    setFontSize(stored)
+
+    return subscribePtyFontSize((nextSize) => {
+      fontSizeRef.current = nextSize
+      setFontSize(nextSize)
+    })
+  }, [])
+
+  const cancelPendingFit = useCallback(() => {
+    if (fitRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(fitRaf1Ref.current)
+      fitRaf1Ref.current = null
+    }
+    if (fitRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(fitRaf2Ref.current)
+      fitRaf2Ref.current = null
+    }
+  }, [])
+
+  const cancelPendingSocketResize = useCallback(() => {
+    if (resizeTimerRef.current !== null) {
+      clearTimeout(resizeTimerRef.current)
+      resizeTimerRef.current = null
+    }
+  }, [])
+
   const sendResizeOverSocket = useCallback(
-    (term: Terminal | null, socket: WebSocket | null) => {
-      if (term && socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(
-          JSON.stringify({
-            type: "resize",
-            cols: term.cols,
-            rows: term.rows,
-          }),
-        )
+    (term: Terminal | null, socket: WebSocket | null, force = false) => {
+      if (!term || !socket || socket.readyState !== WebSocket.OPEN) return
+      const last = lastSentSizeRef.current
+      if (
+        !force &&
+        last &&
+        last.cols === term.cols &&
+        last.rows === term.rows
+      ) {
+        return
       }
+      lastSentSizeRef.current = { cols: term.cols, rows: term.rows }
+      socket.send(
+        JSON.stringify({
+          type: "resize",
+          cols: term.cols,
+          rows: term.rows,
+        }),
+      )
     },
     [],
   )
 
-  const handleDecreaseFontSize = useCallback(() => {
-    setFontSize((prev) => {
-      const next = clampFontSize(prev - 1)
-      writeStoredFontSize(next)
-      return next
+  const scheduleDebouncedSocketResize = useCallback(
+    (term: Terminal | null, socket: WebSocket | null) => {
+      cancelPendingSocketResize()
+      resizeTimerRef.current = setTimeout(() => {
+        resizeTimerRef.current = null
+        sendResizeOverSocket(term, socket)
+      }, RESIZE_DEBOUNCE_MS)
+    },
+    [cancelPendingSocketResize, sendResizeOverSocket],
+  )
+
+  const scheduleFitAndRefresh = useCallback(
+    (options?: { immediateSocket?: boolean; forceSocket?: boolean }) => {
+      cancelPendingFit()
+      fitRaf1Ref.current = window.requestAnimationFrame(() => {
+        fitRaf1Ref.current = null
+        fitRaf2Ref.current = window.requestAnimationFrame(() => {
+          fitRaf2Ref.current = null
+          const container = containerRef.current
+          const term = termRef.current
+          const fitAddon = fitAddonRef.current
+          if (!container || !term || !fitAddon) return
+          if (container.clientWidth === 0 || container.clientHeight === 0) {
+            return
+          }
+          try {
+            fitAddon.fit()
+            if (term.rows > 0) {
+              term.refresh(0, Math.max(0, term.rows - 1))
+            }
+            if (options?.immediateSocket) {
+              cancelPendingSocketResize()
+              sendResizeOverSocket(term, wsRef.current, options.forceSocket)
+            } else {
+              scheduleDebouncedSocketResize(term, wsRef.current)
+            }
+          } catch {
+            // Container may be hidden during tab transitions.
+          }
+        })
+      })
+    },
+    [
+      cancelPendingFit,
+      cancelPendingSocketResize,
+      scheduleDebouncedSocketResize,
+      sendResizeOverSocket,
+    ],
+  )
+
+  const restoreTerminalFocus = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      termRef.current?.focus()
     })
   }, [])
 
+  const handleDecreaseFontSize = useCallback(() => {
+    const next = clampPtyFontSize(fontSizeRef.current - 1)
+    fontSizeRef.current = next
+    setFontSize(next)
+    writeStoredPtyFontSize(next)
+    restoreTerminalFocus()
+  }, [restoreTerminalFocus])
+
   const handleIncreaseFontSize = useCallback(() => {
-    setFontSize((prev) => {
-      const next = clampFontSize(prev + 1)
-      writeStoredFontSize(next)
-      return next
-    })
-  }, [])
+    const next = clampPtyFontSize(fontSizeRef.current + 1)
+    fontSizeRef.current = next
+    setFontSize(next)
+    writeStoredPtyFontSize(next)
+    restoreTerminalFocus()
+  }, [restoreTerminalFocus])
+
+  const handleResetFontSize = useCallback(() => {
+    fontSizeRef.current = DEFAULT_PTY_FONT_SIZE
+    setFontSize(DEFAULT_PTY_FONT_SIZE)
+    resetStoredPtyFontSize()
+    restoreTerminalFocus()
+  }, [restoreTerminalFocus])
 
   useEffect(() => {
     fontSizeRef.current = fontSize
     const term = termRef.current
-    const fitAddon = fitAddonRef.current
-    if (!term || !fitAddon) return
-    term.options.fontSize = fontSize
-    try {
-      fitAddon.fit()
-      sendResizeOverSocket(term, wsRef.current)
-    } catch {
-      // Container may be hidden during tab transitions.
+    if (!term) return
+    if (term.options.fontSize !== fontSize) {
+      term.options.fontSize = fontSize
     }
-  }, [fontSize, sendResizeOverSocket])
+    scheduleFitAndRefresh()
+  }, [fontSize, scheduleFitAndRefresh])
 
   const handleReconnect = useCallback(() => {
     setErrorMessage(null)
@@ -346,6 +442,19 @@ export function PtyTerminal({
           maxScore: resp.result.max_score,
         },
       })
+
+      if (resp.result.passed) {
+        const cleanup = celebrateSubmissionIfEligible({
+          submissionId: resp.submissionId,
+          passed: resp.result.passed,
+          disableCelebration: disableCelebration || hideSubmissionLink,
+        })
+        if (cleanup) {
+          celebrationCleanupRef.current?.()
+          celebrationCleanupRef.current = cleanup
+        }
+      }
+
       if (onEvaluated) {
         await onEvaluated({
           submissionId: resp.submissionId,
@@ -376,7 +485,15 @@ export function PtyTerminal({
     } finally {
       setEvaluating(false)
     }
-  }, [evaluating, onEvaluated, problemSlug, router, sessionId])
+  }, [
+    disableCelebration,
+    evaluating,
+    hideSubmissionLink,
+    onEvaluated,
+    problemSlug,
+    router,
+    sessionId,
+  ])
 
   useEffect(() => {
     const container = containerRef.current
@@ -387,6 +504,8 @@ export function PtyTerminal({
     let resizeObserver: ResizeObserver | null = null
     let disposeTerminal: (() => void) | null = null
 
+    lastSentSizeRef.current = null
+
     void (async () => {
       try {
         const [{ Terminal }, { FitAddon }] = await Promise.all([
@@ -395,11 +514,17 @@ export function PtyTerminal({
         ])
         if (disposed) return
 
+        // Wait for web fonts before measuring xterm canvas glyph cells so the
+        // initial fit computes exact cols/rows without CSS var(--...) drift.
+        await waitForFontsReady(document)
+        if (disposed) return
+
+        const resolvedFontFamily = resolvePtyFontFamily()
+
         const term = new Terminal({
           cursorBlink: true,
           convertEol: false,
-          fontFamily:
-            'var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+          fontFamily: resolvedFontFamily,
           fontSize: fontSizeRef.current,
           lineHeight: 1.2,
           scrollback: 5000,
@@ -413,8 +538,6 @@ export function PtyTerminal({
         const fitAddon = new FitAddon()
         term.loadAddon(fitAddon)
         term.open(container)
-        fitAddon.fit()
-        term.focus()
 
         term.attachCustomKeyEventHandler((event) => {
           if (event.type !== "keydown") return true
@@ -442,14 +565,17 @@ export function PtyTerminal({
         termRef.current = term
         fitAddonRef.current = fitAddon
 
+        // Ensure any font size change that arrived during async init is applied.
+        if (term.options.fontSize !== fontSizeRef.current) {
+          term.options.fontSize = fontSizeRef.current
+        }
+        scheduleFitAndRefresh()
+        term.focus()
+
         disposeTerminal = () => {
           if (termRef.current === term) termRef.current = null
           if (fitAddonRef.current === fitAddon) fitAddonRef.current = null
           term.dispose()
-        }
-
-        const sendResize = () => {
-          sendResizeOverSocket(term, ws)
         }
 
         const dataSub = term.onData((data) => {
@@ -459,12 +585,7 @@ export function PtyTerminal({
         })
 
         resizeObserver = new ResizeObserver(() => {
-          try {
-            fitAddon.fit()
-            sendResize()
-          } catch {
-            // Container may be hidden during tab transitions.
-          }
+          scheduleFitAndRefresh()
         })
         resizeObserver.observe(container)
 
@@ -501,10 +622,10 @@ export function PtyTerminal({
 
         socket.addEventListener("open", () => {
           if (disposed) return
+          lastSentSizeRef.current = null
           setStatus("connected")
           setErrorMessage(null)
-          fitAddon.fit()
-          sendResize()
+          scheduleFitAndRefresh({ immediateSocket: true, forceSocket: true })
           term.focus()
           if (trackedLaunchSessionRef.current !== sessionId) {
             trackedLaunchSessionRef.current = sessionId
@@ -581,6 +702,9 @@ export function PtyTerminal({
 
     return () => {
       disposed = true
+      cancelPendingFit()
+      cancelPendingSocketResize()
+      lastSentSizeRef.current = null
       resizeObserver?.disconnect()
       if (wsRef.current === ws) wsRef.current = null
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -590,7 +714,14 @@ export function PtyTerminal({
       }
       disposeTerminal?.()
     }
-  }, [problemSlug, sessionId, reconnectSeq, sendResizeOverSocket])
+  }, [
+    cancelPendingFit,
+    cancelPendingSocketResize,
+    problemSlug,
+    reconnectSeq,
+    scheduleFitAndRefresh,
+    sessionId,
+  ])
 
   const statusMeta = {
     connecting: {
@@ -629,21 +760,22 @@ export function PtyTerminal({
   const canReconnect =
     !resetting &&
     (status === "disconnected" || status === "exited" || status === "error")
+  const rawSessionIdentifier = `${problemSlug}-${testcase}-session-${activeSession.id}`
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3">
-      <div className="relative flex min-h-80 min-w-0 flex-1 flex-col overflow-hidden rounded-md border-4 border-neutral-400 bg-black dark:border-neutral-800">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950 px-3 py-1.5 text-xs text-neutral-400">
-          <span className="truncate select-none">
-            Copy / Paste:{" "}
-            <kbd className="rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-300">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+      <div className="relative flex min-h-80 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black shadow-xs">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-neutral-800/90 bg-neutral-950 px-2.5 py-1.5 text-xs text-neutral-400">
+          <span className="hidden items-center gap-1.5 truncate select-none sm:inline-flex">
+            <span className="hidden xl:inline">Copy / Paste</span>
+            <kbd className="rounded border border-neutral-700/80 bg-neutral-900 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-300">
               {isMac ? "⌘C / ⌘V" : "Ctrl+Shift+C / V"}
             </kbd>
           </span>
 
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <div
-              className="flex items-center overflow-hidden rounded border border-neutral-800 bg-neutral-900"
+              className="flex items-center overflow-hidden rounded-md border border-neutral-800 bg-neutral-900"
               role="group"
               aria-label="Terminal font size"
             >
@@ -652,19 +784,34 @@ export function PtyTerminal({
                 data-testid="pty-font-decrease"
                 aria-label="Decrease terminal font size"
                 disabled={fontSize <= MIN_PTY_FONT_SIZE}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={handleDecreaseFontSize}
                 className="cursor-pointer px-2 py-0.5 font-geist-mono text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 A-
               </button>
-              <span className="border-x border-neutral-800 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-400 select-none">
+              <button
+                type="button"
+                data-testid="pty-font-reset"
+                aria-label={`Reset font size to ${DEFAULT_PTY_FONT_SIZE}px`}
+                title={`Reset font size to ${DEFAULT_PTY_FONT_SIZE}px`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleResetFontSize}
+                className={cn(
+                  "cursor-pointer border-x border-neutral-800 px-1.5 py-0.5 font-geist-mono text-[11px] transition-colors select-none hover:bg-neutral-800 hover:text-white",
+                  fontSize === DEFAULT_PTY_FONT_SIZE
+                    ? "text-neutral-400"
+                    : "text-emerald-400",
+                )}
+              >
                 {fontSize}px
-              </span>
+              </button>
               <button
                 type="button"
                 data-testid="pty-font-increase"
                 aria-label="Increase terminal font size"
                 disabled={fontSize >= MAX_PTY_FONT_SIZE}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={handleIncreaseFontSize}
                 className="cursor-pointer px-2 py-0.5 font-geist-mono text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -679,7 +826,7 @@ export function PtyTerminal({
               variant="secondary"
               disabled={busy}
               onClick={() => void handleResetSandbox()}
-              className="h-7 gap-1.5 border border-neutral-700 bg-neutral-900 px-2.5 text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+              className="h-7 gap-1.5 border border-neutral-700/80 bg-neutral-900 px-2.5 text-xs whitespace-nowrap text-neutral-200 hover:bg-neutral-800 hover:text-white"
             >
               {resetting ? (
                 <>
@@ -737,7 +884,7 @@ export function PtyTerminal({
 
       {gradingMode === "live_verify" ? (
         <div className="flex shrink-0 flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
             <p className="text-xs text-neutral-600 dark:text-neutral-300">
               Complete the task in this live container, then run environment
               checks.
@@ -775,18 +922,21 @@ export function PtyTerminal({
       ) : null}
 
       <div className="flex shrink-0 items-center gap-2">
-        <div className="flex h-10 min-w-0 grow items-center justify-between rounded-md border bg-neutral-100 px-4 text-xs dark:bg-neutral-800">
-          <div className="flex min-w-0 flex-col">
-            <p className="truncate font-semibold">
-              {problemSlug}-{testcase}-session-{activeSession.id}
-            </p>
-            <p className="text-neutral-400">
-              PTY · created {moment(activeSession.createdAt).fromNow()}
-            </p>
+        <div className="flex h-9 min-w-0 grow items-center justify-between gap-2 rounded-lg border border-border bg-card/60 px-3 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              title={rawSessionIdentifier}
+              className="truncate font-geist-mono font-medium text-foreground"
+            >
+              Session #{activeSession.id}
+            </span>
+            <span className="hidden truncate text-muted-foreground sm:inline">
+              · PTY · {moment(activeSession.createdAt).fromNow()}
+            </span>
           </div>
           <div
             className={cn(
-              "flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+              "flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
               statusMeta.pillClass,
             )}
           >
@@ -803,7 +953,7 @@ export function PtyTerminal({
             aria-label="Close terminal"
             disabled={busy}
             onClick={handleCloseTerminal}
-            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border bg-neutral-100 text-neutral-500 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-800 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card/60 text-muted-foreground transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"
           >
             {closing ? (
               <ImSpinner3 className="h-4 w-4 animate-spin" />

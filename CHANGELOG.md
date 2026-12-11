@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.0](https://github.com/guneet-xyz/easyshell/compare/v0.7.0...v0.8.0) (2026-12-11)
+
+
+### Features
+
+* **problems,website:** add 5 LFCS Storage labs ([#129](https://github.com/guneet-xyz/easyshell/issues/129)–[#133](https://github.com/guneet-xyz/easyshell/issues/133)) and 5 LFCS domain study guides ([#506](https://github.com/guneet-xyz/easyshell/issues/506)) ([cdeb892](https://github.com/guneet-xyz/easyshell/commit/cdeb892ba6c94793a39369e6e6a77b1ccb9610df))
+* **problems:** add 10 LFCS Networking linux-container labs ([#119](https://github.com/guneet-xyz/easyshell/issues/119)–[#128](https://github.com/guneet-xyz/easyshell/issues/128)) ([#505](https://github.com/guneet-xyz/easyshell/issues/505)) ([3059e0d](https://github.com/guneet-xyz/easyshell/commit/3059e0d12e6e7c7855460d14752e6ff91d7aa7ff))
+* **problems:** add 10 LFCS Operations & Deployment linux-container labs ([#109](https://github.com/guneet-xyz/easyshell/issues/109)–[#118](https://github.com/guneet-xyz/easyshell/issues/118)) ([#504](https://github.com/guneet-xyz/easyshell/issues/504)) ([2df2780](https://github.com/guneet-xyz/easyshell/commit/2df278003a355b68308d4b27025512f5d0a88e3e))
+* **website:** polish problem workspace UI, fix PTY font/resize glitches, and add solve celebration ([#502](https://github.com/guneet-xyz/easyshell/issues/502)) ([a3302c0](https://github.com/guneet-xyz/easyshell/commit/a3302c09ff397662869bec8de0581f3b5dc01f41))
+
 ## [0.7.0](https://github.com/guneet-xyz/easyshell/compare/v0.6.2...v0.7.0) (2026-12-11)
 
 

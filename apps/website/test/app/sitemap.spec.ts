@@ -54,7 +54,9 @@ describe("sitemap()", () => {
     expect(urls).toEqual([
       "https://easyshell.sh/",
       "https://easyshell.sh/browse",
+      "https://easyshell.sh/tracks",
       "https://easyshell.sh/wiki",
+      "https://easyshell.sh/tracks/lfcs",
       "https://easyshell.sh/series/shell-basics",
       "https://easyshell.sh/series/log-detective",
       "https://easyshell.sh/problems/dear-diary",
@@ -79,7 +81,9 @@ describe("sitemap()", () => {
     expect(entries.map((entry) => entry.url)).toEqual([
       "https://custom.easyshell.sh/",
       "https://custom.easyshell.sh/browse",
+      "https://custom.easyshell.sh/tracks",
       "https://custom.easyshell.sh/wiki",
+      "https://custom.easyshell.sh/tracks/lfcs",
       "https://custom.easyshell.sh/series/shell-basics",
       "https://custom.easyshell.sh/problems/dear-diary",
     ])

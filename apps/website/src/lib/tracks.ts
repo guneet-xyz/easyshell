@@ -1,0 +1,398 @@
+export interface TrackConcept {
+  command: string
+  summary: string
+}
+
+export interface TrackDomain {
+  slug: string
+  name: string
+  /** Official exam weight percentage (domains within a track sum to 100). */
+  weight: number
+  description: string
+  /** Concise quick study notes / key commands for this domain. */
+  keyConcepts: ReadonlyArray<TrackConcept>
+  /** Ordered problem slugs mapped to this domain (resolved gracefully against available problems). */
+  problemSlugs: ReadonlyArray<string>
+  /** Honest note on Stage A container coverage vs. upcoming Stage B VM labs. */
+  stageNote?: string
+  /** Subtle indicator when additional Stage A labs are still being added to the domain. */
+  growingNote?: string
+}
+
+export interface TrackExamMeta {
+  duration: string
+  format: string
+  passingScore: number
+  passingScoreLabel: string
+  domainCountLabel: string
+}
+
+export interface CertificationTrack {
+  slug: string
+  code: string
+  title: string
+  shortTitle: string
+  provider: string
+  description: string
+  exam: TrackExamMeta
+  domains: ReadonlyArray<TrackDomain>
+}
+
+export type TrackRegistry = Readonly<Record<string, CertificationTrack>>
+
+export interface DomainProgress {
+  domainSlug: string
+  weight: number
+  availableSlugs: Array<string>
+  missingSlugs: Array<string>
+  solvedSlugs: Array<string>
+  solved: number
+  total: number
+  percentage: number
+}
+
+export interface TrackProgress {
+  solved: number
+  total: number
+  overallPercentage: number
+  weightedReadiness: number
+  domains: Array<DomainProgress>
+  nextProblem: string | null
+}
+
+const LFCS_TRACK: CertificationTrack = {
+  slug: "lfcs",
+  code: "LFCS",
+  title: "Linux Foundation Certified System Administrator",
+  shortTitle: "LFCS Certification Track",
+  provider: "Linux Foundation",
+  description:
+    "Hands-on preparation mapped directly to the five official LFCS exam domains and weights. Build practical muscle memory in real Linux sandboxes with live verification.",
+  exam: {
+    duration: "2 hours",
+    format: "Performance-based (~17–20 tasks)",
+    passingScore: 67,
+    passingScoreLabel: "67% passing score",
+    domainCountLabel: "5 official domains",
+  },
+  domains: [
+    {
+      slug: "essential-commands",
+      name: "Essential Commands",
+      weight: 20,
+      description:
+        "Navigate the filesystem, manipulate text streams, manage archives, redirect I/O, and compose reliable Unix pipelines under time pressure.",
+      keyConcepts: [
+        {
+          command: "find /path -type f -name '*.log' -mtime -7",
+          summary: "Locate files by type, name, permissions, owner, or mtime.",
+        },
+        {
+          command: "grep -rnE 'pattern' dir/",
+          summary: "Search recursively with extended regular expressions.",
+        },
+        {
+          command: "sed -i 's/old/new/g' file",
+          summary: "Perform non-interactive stream edits and substitutions.",
+        },
+        {
+          command: "awk -F: '{print $1, $3}' /etc/passwd",
+          summary:
+            "Extract columns, filter rows, and aggregate structured text.",
+        },
+        {
+          command: "cmd >out.log 2>err.log && echo $?",
+          summary: "Split stdout/stderr, chain commands, and check exit codes.",
+        },
+        {
+          command: "tar -czf backup.tar.gz dir/ && tar -xzf backup.tar.gz",
+          summary: "Create, inspect, and extract compressed tar archives.",
+        },
+      ],
+      problemSlugs: [
+        "say-hello",
+        "cat-out-loud",
+        "shhh-errors",
+        "exit-stage-left",
+        "find-that-file",
+        "show-hidden-files",
+        "grep-version",
+        "grep-version-2",
+        "backup-before-you-wreck",
+        "sort-by-extension",
+        "unwrap-the-present",
+        "redact-the-ex",
+        "top-of-the-pops",
+        "penny-pincher",
+      ],
+    },
+    {
+      slug: "users-and-groups",
+      name: "Users & Groups",
+      weight: 10,
+      description:
+        "Manage local accounts, password aging, privilege delegation, special permission bits (SGID/sticky), POSIX ACLs, and resource limits.",
+      keyConcepts: [
+        {
+          command: "useradd -m -s /bin/bash -G devs alice",
+          summary:
+            "Create accounts with home dirs, shells, and supplementary groups.",
+        },
+        {
+          command: "usermod -aG sudo alice && chage -M 90 alice",
+          summary:
+            "Append group memberships safely and enforce password aging policies.",
+        },
+        {
+          command: "chmod 2770 /srv/shared && chmod +t /srv/drop",
+          summary:
+            "Apply SGID for inherited group ownership and sticky bit for delete protection.",
+        },
+        {
+          command: "visudo -cf /etc/sudoers.d/ops",
+          summary:
+            "Grant least-privilege sudo rules in drop-in files and validate syntax.",
+        },
+        {
+          command: "setfacl -m u:bob:rx,d:g:devs:rwx /srv/shared",
+          summary:
+            "Configure fine-grained and default POSIX ACLs; inspect with getfacl.",
+        },
+        {
+          command: "/etc/security/limits.conf",
+          summary:
+            "Set per-user or per-group soft/hard limits (nofile, nproc, memlock).",
+        },
+      ],
+      problemSlugs: ["lfcs-team-shared-directory"],
+      growingNote:
+        "More Stage A Ubuntu labs (useradd/chage, sudoers.d, POSIX ACLs, limits.conf) are coming soon.",
+    },
+    {
+      slug: "operations-and-deployment",
+      name: "Operations & Deployment",
+      weight: 25,
+      description:
+        "Inspect processes and signals, schedule jobs, recover broken daemons, analyze system and application logs, and manage services and kernels.",
+      keyConcepts: [
+        {
+          command: "ps aux --sort=-%mem && kill -15 <pid>",
+          summary:
+            "Inspect running processes, send signals, and tune priority with nice/renice.",
+        },
+        {
+          command: "crontab -e && /etc/cron.d/",
+          summary:
+            "Schedule recurring user and system cron jobs with clean paths.",
+        },
+        {
+          command: "nginx -t && ss -tulpn",
+          summary:
+            "Validate service configurations before reload and verify listening sockets.",
+        },
+        {
+          command: "systemctl status/restart <unit> && journalctl -u <unit>",
+          summary:
+            "Diagnose failed systemd units, timers, and structured service logs.",
+        },
+        {
+          command: "sysctl -p /etc/sysctl.d/99-custom.conf",
+          summary: "Inspect and persist kernel runtime parameters.",
+        },
+        {
+          command: "zgrep / awk / sort on rotated logs",
+          summary:
+            "Triage 5xx spikes, latency anomalies, and compressed logrotate archives.",
+        },
+      ],
+      problemSlugs: [
+        "lfcs-fix-broken-nginx",
+        "filter-logs",
+        "five-hundred-reasons",
+        "rush-hour",
+        "rotated-and-zipped",
+      ],
+      stageNote:
+        "Stage A labs run in full Ubuntu containers (processes, cron, nginx/sshd recovery, log triage). Labs requiring live PID 1 systemd, journalctl, persistent sysctl, and libvirt/VMs arrive in Stage B on dedicated VM runners.",
+      growingNote:
+        "Additional Stage A daemon recovery, cron, and process management labs are on the way.",
+    },
+    {
+      slug: "networking",
+      name: "Networking",
+      weight: 25,
+      description:
+        "Troubleshoot interfaces, listening sockets, name resolution, SSH access, HTTP/reverse proxies, file sync, and host firewall rules.",
+      keyConcepts: [
+        {
+          command: "ip -br addr && ip route",
+          summary: "Inspect network interfaces, addresses, and routing tables.",
+        },
+        {
+          command: "ss -tulpn",
+          summary:
+            "List listening TCP/UDP sockets and identify port conflicts by PID.",
+        },
+        {
+          command: "/etc/hosts && dig +short example.com",
+          summary:
+            "Verify static host mappings, resolver config, and DNS records.",
+        },
+        {
+          command: "sshd -t && ssh-keygen -t ed25519",
+          summary:
+            "Harden OpenSSH daemon config, manage authorized keys, and forward ports.",
+        },
+        {
+          command: "curl -svI -H 'Host: app.local' http://127.0.0.1/",
+          summary:
+            "Debug HTTP status codes, headers, retries, and nginx reverse proxies.",
+        },
+        {
+          command: "rsync -avz /src/ user@host:/dst/ && ufw status",
+          summary:
+            "Sync files reliably over SSH and enforce host firewall rules (ufw/nftables).",
+        },
+      ],
+      problemSlugs: [
+        "lfcs-fix-broken-nginx",
+        "get-it-curl",
+        "pulse-check",
+        "header-whisperer",
+        "status-report",
+        "try-try-again",
+      ],
+      stageNote:
+        "Stage A covers HTTP diagnostics, reverse proxies, local sockets, DNS/hosts, and OpenSSH configuration in isolated containers. Live ufw/nftables firewalls and NAT/routing labs arrive in Stage B VM runners.",
+    },
+    {
+      slug: "storage",
+      name: "Storage",
+      weight: 20,
+      description:
+        "Diagnose disk and inode exhaustion, track deleted-but-open files, manage archives and backups, and configure partitions, filesystems, mounts, and LVM.",
+      keyConcepts: [
+        {
+          command: "df -h && df -i",
+          summary:
+            "Check mounted filesystem capacity alongside inode consumption.",
+        },
+        {
+          command: "du -sh * | sort -h",
+          summary:
+            "Identify the largest directories and files consuming disk space.",
+        },
+        {
+          command: "lsof +L1",
+          summary:
+            "Find unlinked files still held open by running processes reclaiming disk.",
+        },
+        {
+          command: "blkid && /etc/fstab (mount -a)",
+          summary:
+            "Configure persistent UUID-based mounts and verify fstab syntax safely.",
+        },
+        {
+          command: "tar / gzip / checksum deduplication",
+          summary:
+            "Unpack nested archives, clean stale files, and verify integrity.",
+        },
+        {
+          command: "pvcreate / vgcreate / lvcreate / lvextend -r",
+          summary:
+            "Provision and resize LVM logical volumes and swap spaces online.",
+        },
+      ],
+      problemSlugs: [
+        "disk-hog",
+        "the-heavyweight",
+        "ghost-files",
+        "double-trouble",
+        "matryoshka",
+      ],
+      stageNote:
+        "Stage A covers disk usage triage, duplicate cleanup, and nested archive operations inside containers. Block partitioning (fdisk/parted), mkfs, persistent mounts, swap, and LVM labs arrive in Stage B VM runners.",
+    },
+  ],
+}
+
+export const TRACK_REGISTRY: TrackRegistry = {
+  lfcs: LFCS_TRACK,
+}
+
+export function getAllTracks(): Array<CertificationTrack> {
+  return Object.values(TRACK_REGISTRY)
+}
+
+export function getTrackBySlug(slug: string): CertificationTrack | undefined {
+  return TRACK_REGISTRY[slug]
+}
+
+export function computeTrackProgress(
+  track: CertificationTrack,
+  availableProblems: Iterable<string>,
+  solvedSlugs: Iterable<string>,
+): TrackProgress {
+  const availableSet = new Set(availableProblems)
+  const solvedSet = new Set(solvedSlugs)
+
+  const uniqueAvailable = new Set<string>()
+  const uniqueSolved = new Set<string>()
+  let nextProblem: string | null = null
+  let weightedSum = 0
+
+  const domains: Array<DomainProgress> = track.domains.map((domain) => {
+    const dedupedDomainSlugs = Array.from(new Set(domain.problemSlugs))
+    const availableSlugs = dedupedDomainSlugs.filter((slug) =>
+      availableSet.has(slug),
+    )
+    const missingSlugs = dedupedDomainSlugs.filter(
+      (slug) => !availableSet.has(slug),
+    )
+    const domainSolvedSlugs = availableSlugs.filter((slug) =>
+      solvedSet.has(slug),
+    )
+
+    const solved = domainSolvedSlugs.length
+    const total = availableSlugs.length
+    const percentage = total === 0 ? 0 : Math.round((solved / total) * 100)
+
+    if (total > 0) {
+      weightedSum += domain.weight * (solved / total)
+    }
+
+    for (const slug of availableSlugs) {
+      uniqueAvailable.add(slug)
+      if (solvedSet.has(slug)) {
+        uniqueSolved.add(slug)
+      } else if (nextProblem === null) {
+        nextProblem = slug
+      }
+    }
+
+    return {
+      domainSlug: domain.slug,
+      weight: domain.weight,
+      availableSlugs,
+      missingSlugs,
+      solvedSlugs: domainSolvedSlugs,
+      solved,
+      total,
+      percentage,
+    }
+  })
+
+  const total = uniqueAvailable.size
+  const solved = uniqueSolved.size
+  const overallPercentage = total === 0 ? 0 : Math.round((solved / total) * 100)
+  const weightedReadiness = Math.round(weightedSum)
+
+  return {
+    solved,
+    total,
+    overallPercentage,
+    weightedReadiness,
+    domains,
+    nextProblem,
+  }
+}

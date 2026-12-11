@@ -143,6 +143,89 @@ export function buildSeriesMetadata(
   }
 }
 
+export interface TrackMetadataInput {
+  slug: string
+  code: string
+  title: string
+  shortTitle: string
+  description: string
+  exam: {
+    duration: string
+    passingScoreLabel: string
+    domainCountLabel: string
+  }
+}
+
+export function buildTracksCatalogMetadata(): Metadata {
+  const title = "Certification Tracks"
+  const description =
+    "Hands-on Linux certification preparation tracks mapped to official exam domains and weights, starting with LFCS in live browser sandboxes."
+  const canonicalPath = "/tracks"
+  const socialTitle = `${title} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "website",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}
+
+export function buildTrackMetadata(track: TrackMetadataInput | null): Metadata {
+  if (!track) {
+    return {
+      title: "Certification Track Not Found",
+      description:
+        "The requested certification track could not be found on easyshell.",
+      robots: { index: false, follow: false },
+    }
+  }
+
+  const cleanDescription = stripInlineMarkdown(track.description)
+  const description =
+    `${cleanDescription} (${track.exam.duration}, ${track.exam.passingScoreLabel}, ${track.exam.domainCountLabel}.)`.trim()
+  const title = `${track.code} — ${track.title}`
+  const canonicalPath = `/tracks/${track.slug}`
+  const socialTitle = `${track.shortTitle} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "website",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}
+
 export interface WikiMetadataInput {
   slug: string
   title: string

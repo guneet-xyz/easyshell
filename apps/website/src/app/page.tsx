@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Award,
   BookOpen,
   Box,
   ChevronRight,
@@ -13,6 +14,7 @@ import { Footer } from "@/components/footer"
 import { GITHUB_REPO_URL, stripInlineMarkdown } from "@/lib/seo"
 import { getProblems } from "@/lib/server/problems"
 import { getAllSeries } from "@/lib/server/series"
+import { computeTrackProgress, getTrackBySlug } from "@/lib/tracks"
 
 import { TerminalPreview } from "./_components/landing/terminal-preview"
 
@@ -47,6 +49,10 @@ export default async function HomePage() {
   const [series, problems] = await Promise.all([getAllSeries(), getProblems()])
   const problemCount = problems.length
   const trackCount = series.length
+  const lfcsTrack = getTrackBySlug("lfcs")
+  const lfcsProgress = lfcsTrack
+    ? computeTrackProgress(lfcsTrack, problems, [])
+    : null
 
   return (
     <div className="flex min-h-full w-full flex-col">
@@ -87,7 +93,7 @@ export default async function HomePage() {
                 <ArrowRight className="size-4" />
               </Link>
               <Link
-                href="/series/shell-basics"
+                href="/tracks"
                 prefetch={true}
                 className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-5 py-3 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
@@ -175,6 +181,55 @@ export default async function HomePage() {
         className="w-full border-y border-neutral-200/80 bg-neutral-50/60 py-16 lg:py-20 dark:border-neutral-800/80 dark:bg-neutral-950/40"
       >
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          {lfcsTrack ? (
+            <div className="mb-12 overflow-hidden rounded-2xl border border-emerald-500/30 bg-white p-6 shadow-sm sm:p-8 dark:border-emerald-500/25 dark:bg-neutral-900/70">
+              <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+                <div className="max-w-2xl">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Award className="size-3.5" />
+                    {lfcsTrack.shortTitle}
+                  </div>
+                  <h2 className="mt-3 font-clash-display text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl dark:text-white">
+                    {lfcsTrack.title}
+                  </h2>
+                  <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+                    Prepare across all 5 official LFCS exam domains with
+                    weighted readiness tracking, quick command references, and
+                    live container verification.
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {lfcsTrack.domains.map((domain) => (
+                      <span
+                        key={domain.slug}
+                        className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300"
+                      >
+                        <span>{domain.name}</span>
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          {domain.weight}%
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-col gap-2.5 sm:flex-row lg:flex-col lg:items-end">
+                  <div className="font-geist-mono text-xs text-neutral-500 dark:text-neutral-400">
+                    {lfcsTrack.exam.duration} · {lfcsTrack.exam.passingScore}%
+                    to pass · {lfcsProgress?.total ?? 0} live labs
+                  </div>
+                  <Link
+                    href="/tracks/lfcs"
+                    prefetch={true}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+                  >
+                    Start LFCS Track
+                    <ArrowRight className="size-4" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div className="max-w-2xl">
               <div className="font-geist-mono text-xs font-medium tracking-wider text-emerald-600 uppercase dark:text-emerald-400">

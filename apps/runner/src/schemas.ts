@@ -109,9 +109,19 @@ export const IsRunningOutputSchema = z.object({ is_running: z.boolean() })
 export const KillSessionInputSchema = z.object({ container_name: z.string() })
 export const KillSessionOutputSchema = z.object({ ok: z.literal(true) })
 
+export const MAX_VERIFY_SCRIPT_BYTES = 65_536
+
 export const VerifySessionInputSchema = z.object({
   container_name: z.string(),
   verify_command: z.string().min(1).optional(),
+  verifyScript: z
+    .string()
+    .min(1)
+    .max(MAX_VERIFY_SCRIPT_BYTES)
+    .refine((s) => Buffer.byteLength(s, "utf8") <= MAX_VERIFY_SCRIPT_BYTES, {
+      message: `verifyScript must not exceed ${MAX_VERIFY_SCRIPT_BYTES} bytes`,
+    })
+    .optional(),
   timeout_ms: z.number().int().positive().optional(),
 })
 export const VerifySessionOutputSchema = z.discriminatedUnion("status", [

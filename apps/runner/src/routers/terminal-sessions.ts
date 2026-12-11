@@ -620,8 +620,9 @@ export const terminalSessionsRouter = router({
           })
         }
 
+        const useStdinScript = input.verifyScript !== undefined
         const verifyCommand = input.verify_command ?? DEFAULT_VERIFY_COMMAND
-        if (!isSafeVerifyCommand(verifyCommand)) {
+        if (!useStdinScript && !isSafeVerifyCommand(verifyCommand)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "invalid verify command",
@@ -654,11 +655,18 @@ export const terminalSessionsRouter = router({
 
         const timeoutMs = clampExecTimeoutMs(input.timeout_ms ?? 15_000)
         const startedAt = new Date()
-        const execResult = await dockerExec({
-          containerName: input.container_name,
-          command: [verifyCommand],
-          timeoutMs,
-        })
+        const execResult = useStdinScript
+          ? await dockerExec({
+              containerName: input.container_name,
+              command: ["sh", "-s"],
+              stdin: input.verifyScript,
+              timeoutMs,
+            })
+          : await dockerExec({
+              containerName: input.container_name,
+              command: [verifyCommand],
+              timeoutMs,
+            })
         const finishedAt = new Date()
 
         db.prepare(
@@ -690,7 +698,8 @@ export const terminalSessionsRouter = router({
         log.info(
           {
             container_name: input.container_name,
-            verify_command: verifyCommand,
+            delivery: useStdinScript ? "stdin" : "command",
+            ...(useStdinScript ? {} : { verify_command: verifyCommand }),
             passed: parsed.passed,
             score: parsed.score,
             max_score: parsed.max_score,

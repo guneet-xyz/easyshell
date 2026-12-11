@@ -40,6 +40,7 @@ import {
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob } from "../services/jobs"
 import {
+  findProblemEntryById,
   findProblemInfoById,
   findProblemInfoByImage,
 } from "../services/problems"
@@ -566,7 +567,9 @@ export const terminalSessionsRouter = router({
         }
       }
 
-      const problemInfo = await findProblemInfoById(session.problemId)
+      const problemEntry = await findProblemEntryById(session.problemId)
+      const problemInfo = problemEntry?.info ?? null
+      const verifyScript = problemEntry?.verify_script
       const verifyCommand =
         problemInfo?.verify_command ?? DEFAULT_VERIFY_COMMAND
       const timeoutMs = problemInfo?.resource_limits?.timeout_ms
@@ -576,7 +579,9 @@ export const terminalSessionsRouter = router({
         const runnerClient = await createRunnerClientFromDb(route.runnerId)
         verifyResp = await runnerClient.terminalSessions.verify.mutate({
           container_name: route.containerName,
-          verify_command: verifyCommand,
+          ...(verifyScript
+            ? { verifyScript }
+            : { verify_command: verifyCommand }),
           ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
         })
       } catch (err) {

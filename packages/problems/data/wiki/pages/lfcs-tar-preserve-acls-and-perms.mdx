@@ -1,0 +1,23 @@
+## Approach
+
+Use GNU `tar` with `--acls --xattrs` and `-p` both when creating `/srv/backups/project.tar.gz` and when extracting it into `/srv/restored`, so ownership (`builder:devs`), SGID directory modes (`2750`), file modes (`0640`), and POSIX ACLs (`user:auditor:r--`) survive the backup and restore round-trip.
+
+## Verified Solution
+
+```bash
+mkdir -p /srv/backups /srv/restored
+tar --acls --xattrs -cpzf /srv/backups/project.tar.gz -C /srv project
+tar --acls --xattrs -xpzf /srv/backups/project.tar.gz -C /srv/restored
+```
+
+## Step-by-Step Breakdown
+
+- `tar --acls --xattrs -cpzf /srv/backups/project.tar.gz -C /srv project` changes into `/srv` and archives `project` into a gzip-compressed PAX archive that records POSIX ACLs (`--acls`), extended attributes (`--xattrs`), and permissions (`-p`).
+- `tar --acls --xattrs -xpzf /srv/backups/project.tar.gz -C /srv/restored` extracts the archive into `/srv/restored/project` while restoring ownership, SGID bits, file modes, and ACL entries.
+- Running `getfacl /srv/restored/project/reports/audit.txt` confirms `user:auditor:r--` survived extraction, and `stat -c '%U:%G %a'` confirms `builder:devs` and `2750`/`640` modes.
+
+## Common Pitfalls
+
+- **Omitting `--acls` when creating the archive**: Standard `tar -cpzf` writes a GNU format archive without POSIX ACL extended headers, silently dropping `user:auditor:r--`.
+- **Omitting `--acls` when extracting**: Even when ACLs are stored inside the tarball, `tar -xpzf` ignores them during extraction unless `--acls` is also passed.
+- **Extracting without `-C /srv/restored` or creating with absolute paths**: Archiving `/srv/project` without `-C` puts `srv/project/...` inside the archive, resulting in `/srv/restored/srv/project` instead of `/srv/restored/project`.

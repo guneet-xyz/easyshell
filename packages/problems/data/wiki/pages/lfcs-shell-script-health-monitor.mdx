@@ -1,0 +1,68 @@
+## Approach
+
+Write an executable Bash script at `/usr/local/bin/check-targets.sh` that defaults its config path to `/etc/health/targets.conf` when `$1` is omitted, reads lines safely while skipping blank and `#` comment lines, splits each entry on `:`, verifies file existence (`-f`) and byte size (`stat -c '%s'` `>= min_bytes`), prints `OK` or `FAIL`, appends a summary line to `/var/log/target-health.log`, and exits `0` only if zero targets failed.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /usr/local/bin/check-targets.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG="${1:-/etc/health/targets.conf}"
+LOG_FILE="/var/log/target-health.log"
+
+if [[ ! -r "$CONFIG" ]]; then
+  echo "Config file not found: $CONFIG" >&2
+  exit 1
+fi
+
+passed=0
+failed=0
+
+while IFS= read -r line || [[ -n "$line" ]]; do
+  if [[ "$line" =~ ^[[:space:]]*$ ]] || [[ "$line" =~ ^[[:space:]]*# ]]; then
+    continue
+  fi
+
+  IFS=: read -r name filepath min_bytes <<< "$line"
+  if [[ -f "$filepath" ]]; then
+    size=$(stat -c '%s' "$filepath")
+    if (( size >= min_bytes )); then
+      echo "OK $name"
+      passed=$((passed + 1))
+      continue
+    fi
+  fi
+
+  echo "FAIL $name"
+  failed=$((failed + 1))
+done < "$CONFIG"
+
+printf '%s config=%s passed=%d failed=%d\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$CONFIG" "$passed" "$failed" >> "$LOG_FILE"
+
+if (( failed > 0 )); then
+  exit 1
+fi
+exit 0
+EOF
+
+chmod 0755 /usr/local/bin/check-targets.sh
+```
+
+## Step-by-Step Breakdown
+
+- `CONFIG="${1:-/etc/health/targets.conf}"` allows callers to pass any custom config file as `$1` while defaulting cleanly to `/etc/health/targets.conf`.
+- `while IFS= read -r line || [[ -n "$line" ]]` reads every line—even if the final line lacks a trailing newline—without stripping backslashes or splitting on whitespace prematurely.
+- Skipping `^[[:space:]]*$` and `^[[:space:]]*#` ensures empty lines and commented-out targets are ignored.
+- `IFS=: read -r name filepath min_bytes <<< "$line"` splits the three colon-delimited fields, `stat -c '%s'` gets the exact size in bytes, and `(( size >= min_bytes ))` handles the exact minimum-size boundary cleanly.
+- `printf ... >> "$LOG_FILE"` appends a single summary line with `passed=<N>` and `failed=<M>` on every run without erasing prior entries.
+- Checking `(( failed > 0 ))` returns exit status `1` on any failure and `0` when all targets pass.
+
+## Common Pitfalls
+
+- **Overwriting `/var/log/target-health.log` with `>` instead of `>>`**: Each run must append a new summary line so historical runs remain in the log.
+- **Using `>` instead of `>=` for size comparison**: A file whose size equals `min_bytes` exactly must pass (`OK`).
+- **Hardcoding `/etc/health/targets.conf`**: Ignoring `$1` breaks invocations against alternate configuration files.
+- **Using `((passed++))` under `set -e`**: When `passed` is `0`, `((passed++))` evaluates to `0` (false) and causes `set -e` to abort the script immediately; use `passed=$((passed + 1))` instead.

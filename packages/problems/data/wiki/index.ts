@@ -503,4 +503,44 @@ export const wiki_pages: Array<{
     title: "Repair Broken Account and Orphaned File Permissions",
     type: "editorial",
   },
+  {
+    slug: "lfcs-hard-and-soft-links",
+    title: "Hard and Soft Links",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-find-exec-triage",
+    title: "Find & Exec Filesystem Triage",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-vim-config-surgery",
+    title: "Config File Surgery",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-git-branch-and-merge-fix",
+    title: "Git Branch Merge Conflict & Release Tag",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-git-stash-and-cherry-pick",
+    title: "Git Cherry-Pick & Secret Untracking",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-tar-preserve-acls-and-perms",
+    title: "Archive & Restore with ACLs and Permissions",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-inode-and-stat-forensics",
+    title: "Inode & File Metadata Forensics",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-shell-script-health-monitor",
+    title: "Shell Script Target Health Monitor",
+    type: "editorial",
+  },
 ]

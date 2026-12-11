@@ -1,0 +1,42 @@
+## Approach
+
+Inspect the conflicted files (`config.env` and `app.sh`) in `/srv/repo`, edit both to remove all Git conflict markers while retaining both `main`'s cache feature and `feature/metrics`'s metrics feature, stage and commit the merge on `main`, and create an annotated tag `v1.0.0` on the resulting merge commit.
+
+## Verified Solution
+
+```bash
+cd /srv/repo
+
+cat <<'EOF' > config.env
+APP_NAME=inventory
+LOG_LEVEL=info
+CACHE_TTL=300
+METRICS_ENABLED=true
+EOF
+
+cat <<'EOF' > app.sh
+#!/usr/bin/env bash
+set -euo pipefail
+echo "Starting inventory service"
+echo "Cache layer initialized"
+echo "Metrics exporter enabled"
+EOF
+
+bash -n app.sh
+git add config.env app.sh
+git commit --no-edit
+git tag -a v1.0.0 -m "Release v1.0.0"
+```
+
+## Step-by-Step Breakdown
+
+- Editing `config.env` and `app.sh` removes the `<<<<<<<`, `=======`, and `>>>>>>>` markers while keeping both `CACHE_TTL=300` and `METRICS_ENABLED=true` (and both startup log lines in `app.sh`).
+- `bash -n app.sh` confirms the resolved shell script has valid syntax before committing.
+- `git add config.env app.sh && git commit --no-edit` marks the conflicts resolved and finishes the 2-parent merge commit on `main`.
+- `git tag -a v1.0.0 -m "Release v1.0.0"` creates an **annotated** tag object (`git cat-file -t refs/tags/v1.0.0` outputs `tag`) pointing to the merge commit.
+
+## Common Pitfalls
+
+- **Creating a lightweight tag (`git tag v1.0.0`)**: Without `-a`, Git creates a lightweight ref pointing directly to the commit (`git cat-file -t` outputs `commit` instead of `tag`).
+- **Using `git checkout --ours` or `--theirs`**: Choosing only one branch discards either `CACHE_TTL=300` or `METRICS_ENABLED=true` instead of merging both features.
+- **Staging files with conflict markers still present**: `git add` does not stop you from committing unresolved `<<<<<<<` markers, which breaks both `config.env` and `app.sh`.

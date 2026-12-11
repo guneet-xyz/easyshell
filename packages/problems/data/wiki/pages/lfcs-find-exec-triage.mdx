@@ -1,0 +1,26 @@
+## Approach
+
+Run targeted `find` queries over `/srv/audit` with `-type f` and the appropriate metadata predicates (`-perm -4000`, `-size +2M`, `-user legacy`), sorting each output stream into `/srv/reports/`. Finally, prune only `.log` files older than 30 days under `/srv/audit/logs/` using `-name '*.log' -mtime +30 -exec rm -f {} +`.
+
+## Verified Solution
+
+```bash
+mkdir -p /srv/reports
+find /srv/audit -type f -perm -4000 | sort > /srv/reports/suid.txt
+find /srv/audit -type f -size +2M | sort > /srv/reports/large.txt
+find /srv/audit -type f -user legacy | sort > /srv/reports/legacy.txt
+find /srv/audit/logs -type f -name '*.log' -mtime +30 -exec rm -f {} +
+```
+
+## Step-by-Step Breakdown
+
+- `find /srv/audit -type f -perm -4000 | sort > /srv/reports/suid.txt` locates every regular file with the SUID bit (`4000`) set—regardless of its other permission bits—and writes the sorted list.
+- `find /srv/audit -type f -size +2M | sort > /srv/reports/large.txt` matches regular files strictly larger than 2 MiB (`+2M`).
+- `find /srv/audit -type f -user legacy | sort > /srv/reports/legacy.txt` matches regular files owned by the `legacy` account.
+- `find /srv/audit/logs -type f -name '*.log' -mtime +30 -exec rm -f {} +` deletes only `.log` files modified more than 30 days ago, leaving recent logs and non-log files such as `README.txt` untouched.
+
+## Common Pitfalls
+
+- **Using `-perm 4000` instead of `-perm -4000`**: Without the leading `-`, `find` looks for files whose entire mode equals `4000` (`---S------`), missing realistic SUID executables like `4755` or `4750`.
+- **Omitting `-name '*.log'` during log cleanup**: Running `-mtime +30 -delete` on `/srv/audit/logs` without the filename filter deletes `README.txt` as well.
+- **Omitting the `+` prefix in `-size +2M` or `-mtime +30`**: Without `+`, `find` tests for an exact match rather than greater-than.

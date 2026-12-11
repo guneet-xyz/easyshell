@@ -13,6 +13,8 @@ export interface TrackDomain {
   keyConcepts: ReadonlyArray<TrackConcept>
   /** Ordered problem slugs mapped to this domain (resolved gracefully against available problems). */
   problemSlugs: ReadonlyArray<string>
+  /** Optional wiki study guide slug (rendered at `/wiki/<studyGuideSlug>`). */
+  studyGuideSlug?: string
   /** Honest note on Stage A container coverage vs. upcoming Stage B VM labs. */
   stageNote?: string
   /** Subtle indicator when additional Stage A labs are still being added to the domain. */
@@ -133,6 +135,7 @@ const LFCS_TRACK: CertificationTrack = {
         "lfcs-inode-and-stat-forensics",
         "lfcs-shell-script-health-monitor",
       ],
+      studyGuideSlug: "lfcs-guide-essential-commands",
     },
     {
       slug: "users-and-groups",
@@ -184,6 +187,7 @@ const LFCS_TRACK: CertificationTrack = {
         "lfcs-pam-resource-limits",
         "lfcs-fix-broken-passwd-permissions",
       ],
+      studyGuideSlug: "lfcs-guide-users-and-groups",
     },
     {
       slug: "operations-and-deployment",
@@ -239,6 +243,7 @@ const LFCS_TRACK: CertificationTrack = {
         "rush-hour",
         "rotated-and-zipped",
       ],
+      studyGuideSlug: "lfcs-guide-operations-and-deployment",
       stageNote:
         "Stage A labs run in full Ubuntu containers (processes, cron, systemd unit/timer authoring & verify, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage). Labs requiring live PID 1 systemd, journalctl, persistent sysctl, and libvirt/VMs arrive in Stage B on dedicated VM runners.",
     },
@@ -297,6 +302,7 @@ const LFCS_TRACK: CertificationTrack = {
         "status-report",
         "try-try-again",
       ],
+      studyGuideSlug: "lfcs-guide-networking",
       stageNote:
         "Stage A covers HTTP diagnostics, reverse proxies, local sockets, DNS/hosts, and OpenSSH configuration in isolated containers. Live ufw/nftables firewalls and NAT/routing labs arrive in Stage B VM runners.",
     },
@@ -344,9 +350,15 @@ const LFCS_TRACK: CertificationTrack = {
         "ghost-files",
         "double-trouble",
         "matryoshka",
+        "lfcs-inode-exhaustion-triage",
+        "lfcs-lsof-deleted-open-files",
+        "lfcs-fstab-authoring",
+        "lfcs-incremental-tar-backup",
+        "lfcs-sparse-and-swap-prep",
       ],
+      studyGuideSlug: "lfcs-guide-storage",
       stageNote:
-        "Stage A covers disk usage triage, duplicate cleanup, and nested archive operations inside containers. Block partitioning (fdisk/parted), mkfs, persistent mounts, swap, and LVM labs arrive in Stage B VM runners.",
+        "Stage A covers inode exhaustion triage, lsof +L1 deleted open file recovery, /etc/fstab authoring and validation, GNU tar incremental backups, swapfile and sparse disk image preparation, and archive triage inside Ubuntu containers. Block partitioning (fdisk/parted), mkfs, live mount/swapon, and LVM labs arrive in Stage B VM runners.",
     },
   ],
 }

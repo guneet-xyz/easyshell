@@ -8,6 +8,14 @@ import { customComponents } from "@/mdx-components"
 
 const wikiComponents: typeof customComponents = {
   ...customComponents,
+  a: ({ children, href }) => (
+    <a
+      href={href}
+      className="font-medium text-emerald-600 underline decoration-emerald-500/40 underline-offset-4 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+    >
+      {children}
+    </a>
+  ),
   h2: ({ children }) => <h2 className="mt-6 text-3xl font-bold">{children}</h2>,
   h3: ({ children }) => <h3 className="mt-6 text-xl font-bold">{children}</h3>,
   ul: ({ children }) => (

@@ -121,6 +121,21 @@ describe("buildWikiMetadata", () => {
     expect(meta.openGraph?.title).toBe("Grep Version Editorial | easyshell")
   })
 
+  it("builds guide title, description, and canonical URL without Editorial suffix", () => {
+    const meta = buildWikiMetadata({
+      slug: "lfcs-guide-storage",
+      title: "LFCS Study Guide: Storage (20%)",
+      type: "guide",
+    })
+
+    expect(meta.title).toBe("LFCS Study Guide: Storage (20%)")
+    expect(meta.description).toContain("reference guide")
+    expect(meta.alternates?.canonical).toBe("/wiki/lfcs-guide-storage")
+    expect(meta.openGraph?.title).toBe(
+      "LFCS Study Guide: Storage (20%) | easyshell",
+    )
+  })
+
   it("returns noindex metadata for missing wiki pages", () => {
     const meta = buildWikiMetadata(null)
     expect(meta.title).toBe("Wiki Page Not Found")

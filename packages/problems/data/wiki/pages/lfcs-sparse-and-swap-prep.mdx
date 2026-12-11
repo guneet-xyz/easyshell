@@ -1,0 +1,38 @@
+## Approach
+
+Swapfiles must be fully allocated (no holes) and locked down to mode `0600` before formatting with `mkswap` and adding a `swap` entry to `/etc/fstab`. Conversely, thin-provisioned disk images use `truncate -s` (or `dd ... count=0 seek=...`) to declare a large apparent size while consuming zero physical blocks until data is written.
+
+## Verified Solution
+
+```bash
+# 1. Allocate a non-sparse 64 MiB swapfile
+dd if=/dev/zero of=/srv/swap/app.swap bs=1M count=64 status=none
+
+# 2. Restrict permissions to root only and initialize the swap header
+chmod 0600 /srv/swap/app.swap
+mkswap /srv/swap/app.swap
+
+# 3. Persist the swapfile in /etc/fstab
+echo '/srv/swap/app.swap none swap sw 0 0' >> /etc/fstab
+
+# 4. Create a 512 MiB sparse disk image (0 allocated blocks)
+truncate -s 512M /srv/images/disk.img
+
+# 5. Verify both files
+blkid /srv/swap/app.swap
+stat -c '%n size=%s blocks=%b mode=%a' /srv/swap/app.swap /srv/images/disk.img
+```
+
+## Step-by-Step Breakdown
+
+- `dd if=/dev/zero of=/srv/swap/app.swap bs=1M count=64` (or `fallocate -l 64M /srv/swap/app.swap`) allocates 67,108,864 bytes of real storage blocks (`>= 131072` 512-byte blocks).
+- `chmod 0600 /srv/swap/app.swap` prevents non-root users from reading paged-out process memory from swap (and silences `mkswap`/`swapon` insecure-permission warnings).
+- `mkswap /srv/swap/app.swap` writes the Linux swap v1 header (`TYPE="swap"` in `blkid`).
+- Appending `/srv/swap/app.swap none swap sw 0 0` ensures systemd/boot scripts activate the swapfile automatically on boot.
+- `truncate -s 512M /srv/images/disk.img` creates a sparse file whose apparent size is 512 MiB (`536870912` bytes) while `stat -c '%b'` reports `0` allocated blocks.
+
+## Common Pitfalls
+
+- **Using `truncate -s 64M` for the swapfile**: Creates a sparse file with holes; the Linux kernel refuses to enable swap on files containing holes.
+- **Leaving default `0644` permissions on `/srv/swap/app.swap`**: World-readable swapfiles are a serious security flaw and an instant LFCS exam deduction.
+- **Using `dd count=512` for `/srv/images/disk.img`**: Writes 512 MiB of real zeros instead of creating a sparse image (`stat -c '%b'` becomes non-zero).

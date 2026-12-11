@@ -45,7 +45,13 @@ export default async function Page({
           </div>
           <div className="flex justify-between font-clash-display text-neutral-500">
             <div>{moment(metadata.lastEdited).format("MMMM Do YYYY")}</div>
-            <div>{metadata.type === "editorial" ? "EDITORIAL" : null}</div>
+            <div>
+              {metadata.type === "editorial"
+                ? "EDITORIAL"
+                : metadata.type === "guide"
+                  ? "STUDY GUIDE"
+                  : null}
+            </div>
           </div>
         </div>
         {metadata.type === "editorial" ? <SpoilerWarning slug={slug} /> : null}

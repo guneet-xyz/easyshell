@@ -1,0 +1,99 @@
+## Exam Overview
+
+**Operations & Deployment** is tied for the largest domain on the LFCS exam at **25%**. It evaluates your ability to diagnose and recover services, manage processes and scheduling, inspect logs, tune kernel parameters, manage software packages, and work with containers and virtual machines.
+
+Back to the [LFCS Certification Track](/tracks/lfcs).
+
+## Official Exam Objectives
+
+- Configure and troubleshoot systemd services, targets, and timers (`systemctl`, `journalctl`)
+- Monitor processes, send signals, and adjust scheduling priority (`ps`, `top`, `pgrep`, `kill`, `nice`, `renice`)
+- Schedule recurring and one-off jobs (`crontab`, `/etc/cron.d/`, `at`, systemd timers)
+- Analyze system and application logs, including rotated/compressed logs (`journalctl`, `zgrep`, `logrotate`)
+- Install, update, query, and verify packages (`apt`, `dpkg`, `dnf`/`rpm`)
+- Inspect and persist kernel runtime parameters (`sysctl`, `/etc/sysctl.d/`) and load kernel modules (`modprobe`, `lsmod`)
+- Troubleshoot boot targets, GRUB configuration, and container/VM basics
+
+## High-Frequency Command Cheat Sheet
+
+### Processes, Signals & Priority
+
+```bash
+# Top memory and CPU consumers
+ps aux --sort=-%mem | head -n 15
+ps aux --sort=-%cpu | head -n 15
+
+# Find processes by exact pattern and inspect process tree
+pgrep -af nginx
+pstree -p
+
+# Graceful terminate (SIGTERM=15), reload (SIGHUP=1), force kill (SIGKILL=9)
+kill -15 <pid>
+kill -HUP <pid>
+
+# Launch with lower priority (nice +10) or adjust a running PID
+nice -n 10 /usr/local/bin/backup.sh
+renice -n 5 -p <pid>
+```
+
+### Systemd Services & Logs
+
+```bash
+# Inspect unit status, enable at boot, restart, and reload daemon unit files
+systemctl status nginx --no-pager
+systemctl daemon-reload
+systemctl enable --now nginx
+
+# Filter structured journal logs by unit, priority, and time window
+journalctl -u nginx -p err --since "30 minutes ago" --no-pager
+```
+
+### Daemon Validation & Log Triage
+
+```bash
+# Always test daemon config before restarting/reloading
+nginx -t && nginx -s reload
+sshd -t
+
+# Verify listening ports and owning processes
+ss -tulpn
+
+# Search across rotated and gzipped application logs
+zgrep -h ' 500 ' /var/log/nginx/access.log* | awk '{print $7}' | sort | uniq -c | sort -rn
+```
+
+### Cron & Systemd Timers
+
+```bash
+# Format: minute hour day-of-month month day-of-week [user in /etc/cron.d/] command
+# System cron drop-in in /etc/cron.d/ MUST include the username column!
+cat <<'EOF' > /etc/cron.d/app-cleanup
+15 2 * * * root /usr/local/bin/cleanup.sh >/var/log/cleanup.log 2>&1
+EOF
+chmod 0644 /etc/cron.d/app-cleanup
+```
+
+### Kernel Runtime Tuning (`sysctl`)
+
+```bash
+# Inspect live value, write persistent drop-in, and apply immediately
+sysctl net.ipv4.ip_forward
+printf 'net.ipv4.ip_forward = 1\n' > /etc/sysctl.d/99-forwarding.conf
+sysctl --system
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Forgetting `systemctl enable --now`**: Starting a service without enabling it fails persistence checks after reboot; enabling without `--now` leaves it stopped right now.
+- **Omitting the user column in `/etc/cron.d/*`**: User crontabs (`crontab -e`) have 5 schedule fields + command, whereas `/etc/cron.d/` files require 5 schedule fields + **username** + command (and must be owned by `root:root`, mode `0644`, with no dots in the filename).
+- **Forgetting `systemctl daemon-reload`**: Editing a `.service` unit file without reloading systemd leaves the old unit definition cached in memory.
+- **Not checking listening sockets after fixing a daemon**: `nginx -t` passing does not prove Nginx is actually running and responding — always verify with `ss -tulpn` and `curl -I http://127.0.0.1/`.
+- **Using bare `sysctl -w` without `/etc/sysctl.d/`**: Runtime-only changes vanish on reboot.
+
+## Practice Labs on EasyShell
+
+- [Fix Broken Nginx Site](/problems/lfcs-fix-broken-nginx)
+- [Filter JSON Logs](/problems/filter-logs)
+- [Five Hundred Reasons](/problems/five-hundred-reasons)
+- [Rush Hour](/problems/rush-hour)
+- [Rotated and Zipped](/problems/rotated-and-zipped)

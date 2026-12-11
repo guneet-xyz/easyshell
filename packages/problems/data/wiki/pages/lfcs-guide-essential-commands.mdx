@@ -1,0 +1,105 @@
+## Exam Overview
+
+**Essential Commands** accounts for **20%** of the LFCS exam. It tests speed and accuracy with core Unix tooling: navigating filesystems, searching and editing text non-interactively, managing links and archives, controlling I/O redirection, using Git, and writing small reliable shell scripts under time pressure.
+
+Back to the [LFCS Certification Track](/tracks/lfcs).
+
+## Official Exam Objectives
+
+- Log into local & remote graphical and text mode consoles, and use built-in documentation (`man`, `apropos`, `--help`)
+- Search for files and inspect metadata (`find`, `locate`, `stat`, `file`, `ls`)
+- Compare, manipulate, and transform text streams (`grep`, `sed`, `awk`, `cut`, `sort`, `uniq`, `tr`, `wc`, `diff`)
+- Use I/O redirection (`>`, `>>`, `2>&1`, pipes, `tee`) and command chaining (`&&`, `||`)
+- Create, inspect, and extract compressed archives (`tar`, `gzip`, `bzip2`, `xz`, `zip`) while preserving permissions and ACLs
+- Create and manage hard and symbolic links (`ln`, `ln -s`, `readlink`)
+- Manage Git branches, merges, stashes, cherry-picks, and tags
+- Write simple Bash scripts using conditionals, loops, exit codes, and exit traps
+
+## High-Frequency Command Cheat Sheet
+
+### Finding Files & Metadata
+
+```bash
+# Find regular files by name, size, mtime, or permissions and run a batched command
+find /var/log -type f -name '*.log' -size +10M -mtime +7 -exec rm -f {} +
+
+# Find SUID/SGID files or files owned by a specific user
+find / -perm /6000 -type f 2>/dev/null
+find /srv -user alice -type f -exec ls -lh {} +
+
+# Inspect exact inode, link count, octal mode, owner, and timestamps
+stat -c '%i %h %a %U:%G %s %n' /path/to/file
+```
+
+### Hard & Symbolic Links
+
+```bash
+# Hard link (same inode; cannot cross filesystems or link directories)
+ln /srv/data/report.txt /srv/links/report.hard
+
+# Symbolic link (separate inode pointing to target path; survives across filesystems)
+ln -s /srv/data/report.txt /srv/links/report.sym
+readlink -f /srv/links/report.sym
+```
+
+### Text Processing & Pipelines
+
+```bash
+# Extended regex search with line numbers and recursion
+grep -rnE 'ERROR|CRITICAL' /var/log/app/
+
+# In-place sed substitution using an alternate delimiter (clean for file paths)
+sed -i 's|/old/path|/new/path|g' /etc/app.conf
+
+# Delete comment and blank lines
+sed -i '/^[[:space:]]*#/d; /^[[:space:]]*$/d' /etc/app.conf
+
+# Extract fields, filter, and aggregate with awk
+awk -F: '$3 >= 1000 {print $1, $3, $7}' /etc/passwd
+
+# Count top 10 unique occurrences
+sort access.log | uniq -c | sort -rn | head -n 10
+```
+
+### Archives & Compression
+
+```bash
+# Create & extract gzip/xz tarballs preserving permissions, xattrs, and POSIX ACLs
+tar --acls --xattrs -cpzf /srv/backups/app.tar.gz -C /srv app
+tar --acls --xattrs -xpzf /srv/backups/app.tar.gz -C /srv/restored
+
+# List archive contents without extracting
+tar -tzf /srv/backups/app.tar.gz
+```
+
+### Git Essentials
+
+```bash
+# Resolve merge conflicts, commit, and tag a release
+git status && git diff --name-only --diff-filter=U
+git add resolved.conf && git commit
+git tag -a v1.2.0 -m "Release v1.2.0"
+
+# Stash work, cherry-pick a commit, and untrack an accidentally committed secret
+git stash push -m "wip" && git cherry-pick <commit-sha>
+git rm --cached .env && echo '.env' >> .gitignore
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Unquoted globs in `find`**: Writing `find /srv -name *.log` lets Bash expand `*.log` before `find` runs. Always quote patterns (`'*.log'`).
+- **Forgetting `--acls` on both archive creation AND extraction**: `tar -cpzf` silently drops POSIX ACLs; you need `--acls --xattrs` on both `-c` and `-x`.
+- **Creating relative symlinks from the wrong working directory**: Relative symlink targets are resolved relative to the _symlink's parent directory_, not your current working directory. Prefer absolute targets unless explicitly asked for relative links.
+- **Forgetting `2>&1` ordering**: `cmd >out.log 2>&1` sends both stdout and stderr to `out.log`; reversing them (`2>&1 >out.log`) sends stderr to the terminal instead.
+- **Not making scripts executable or missing shebang**: Always start scripts with `#!/usr/bin/env bash` (or `#!/bin/sh`), run `chmod +x`, and test non-zero exit codes.
+
+## Practice Labs on EasyShell
+
+- [Hard and Soft Links](/problems/lfcs-hard-and-soft-links)
+- [Find & Exec Filesystem Triage](/problems/lfcs-find-exec-triage)
+- [Config File Surgery](/problems/lfcs-vim-config-surgery)
+- [Git Branch Merge Conflict & Release Tag](/problems/lfcs-git-branch-and-merge-fix)
+- [Git Cherry-Pick & Secret Untracking](/problems/lfcs-git-stash-and-cherry-pick)
+- [Archive & Restore with ACLs and Permissions](/problems/lfcs-tar-preserve-acls-and-perms)
+- [Inode & File Metadata Forensics](/problems/lfcs-inode-and-stat-forensics)
+- [Shell Script Target Health Monitor](/problems/lfcs-shell-script-health-monitor)

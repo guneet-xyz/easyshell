@@ -7,7 +7,7 @@ const DataSchema = z.record(
   z.object({
     title: z.string(),
     body: z.string(),
-    type: z.enum(["editorial"]),
+    type: z.enum(["editorial", "guide"]),
     lastEdited: z.string().transform((date) => new Date(date)),
   }),
 )
@@ -15,7 +15,12 @@ const DataSchema = z.record(
 const parsedData = DataSchema.parse(data)
 
 export async function getWikiPages(): Promise<
-  Array<{ slug: string; title: string; type: "editorial"; lastEdited: Date }>
+  Array<{
+    slug: string
+    title: string
+    type: "editorial" | "guide"
+    lastEdited: Date
+  }>
 > {
   const pages = Object.keys(parsedData).map((slug) => ({
     slug,

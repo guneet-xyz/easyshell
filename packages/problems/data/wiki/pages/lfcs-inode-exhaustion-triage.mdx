@@ -1,0 +1,33 @@
+## Approach
+
+Inode exhaustion happens when millions of tiny files consume every available inode (`df -i`) even though byte capacity (`df -h`) looks healthy. Use `du --inodes` to pinpoint the directory responsible, then use `find ... -delete` (or `-exec rm -f {} +`) to safely purge only matching `*.tmp` files without overflowing shell argument limits (`ARG_MAX`) and without touching critical `*.msg` files.
+
+## Verified Solution
+
+```bash
+# 1. Identify the inode-heavy directory
+du --inodes -d 2 /var/spool | sort -n
+
+# 2. Delete only stale *.tmp regular files recursively
+find /var/spool/mailqueue -type f -name '*.tmp' -delete
+
+# 3. Record the cleaned directory and remaining file count
+remaining=$(find /var/spool/mailqueue -type f | wc -l)
+cat <<EOF > /srv/storage/inode-report.txt
+DIRECTORY=/var/spool/mailqueue
+REMAINING_FILES=${remaining}
+EOF
+```
+
+## Step-by-Step Breakdown
+
+- `du --inodes -d 2 /var/spool | sort -n` counts inodes per directory rather than bytes, immediately surfacing `/var/spool/mailqueue` (and its `incoming/` and `retry/` subdirectories).
+- `find /var/spool/mailqueue -type f -name '*.tmp' -delete` traverses all subdirectories and calls `unlink()` directly without expanding a giant shell glob into `rm`, avoiding `Argument list too long` (`ARG_MAX`) failures.
+- `find /var/spool/mailqueue -type f | wc -l` verifies that exactly the 12 critical `*.msg` files remain across the queue and its subdirectories.
+- Writing `DIRECTORY=/var/spool/mailqueue` and `REMAINING_FILES=12` into `/srv/storage/inode-report.txt` documents the incident cleanup.
+
+## Common Pitfalls
+
+- **Only deleting top-level files (`rm -f /var/spool/mailqueue/*.tmp`)**: Leaves 1,300 stale files stranded in `incoming/` and `retry/`.
+- **Using `rm -rf /var/spool/mailqueue/*`**: Wipes out all 12 critical `*.msg` files and the queue subdirectories.
+- **Unquoted glob (`-name *.tmp`)**: If any `*.tmp` file exists in the current working directory, the shell expands `*.tmp` before `find` sees it. Always quote `'-name' '*.tmp'`.

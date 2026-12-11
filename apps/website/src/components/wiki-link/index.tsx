@@ -25,14 +25,22 @@ export function WikiLinkBase({
             </div>
             <div className="flex justify-between font-clash-display text-xs text-neutral-500">
               <div>{moment(metadata.lastEdited).format("MMMM Do YYYY")}</div>
-              <div>{metadata.type === "editorial" ? "EDITORIAL" : null}</div>
+              <div>
+                {metadata.type === "editorial"
+                  ? "EDITORIAL"
+                  : metadata.type === "guide"
+                    ? "STUDY GUIDE"
+                    : null}
+              </div>
             </div>
           </div>
         ) : null
       }
     >
       <Link
-        href={`/problems/${slug}`}
+        href={
+          metadata?.type === "guide" ? `/wiki/${slug}` : `/problems/${slug}`
+        }
         className={cn(
           "ml-1 inline w-fit space-x-1 rounded-md border bg-neutral-100 px-2 py-1 whitespace-nowrap shadow-xs dark:bg-neutral-800",
           className,

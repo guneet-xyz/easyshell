@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/guneet-xyz/easyshell/compare/v0.3.0...v0.4.0) (2026-12-11)
+
+
+### Features
+
+* **problems,coordinator,website:** add linux-container runtime, Ubuntu 24.04 builder, and live_verify tests ([#466](https://github.com/guneet-xyz/easyshell/issues/466)) ([13210c2](https://github.com/guneet-xyz/easyshell/commit/13210c272d7bf03e166e2893801214509ac3704e))
+* **problems:** add first 2 LFCS linux-container PTY live_verify labs ([#90](https://github.com/guneet-xyz/easyshell/issues/90), [#91](https://github.com/guneet-xyz/easyshell/issues/91)) ([#472](https://github.com/guneet-xyz/easyshell/issues/472)) ([05d2316](https://github.com/guneet-xyz/easyshell/commit/05d2316836ceeaf3c2449040bb6c6cf977ce006f))
+* **runner,coordinator,problems:** pipe live_verify scripts over stdin to prevent container leaks ([#465](https://github.com/guneet-xyz/easyshell/issues/465)) ([c421549](https://github.com/guneet-xyz/easyshell/commit/c4215492c3fdc09d1df1193ec1fc48594ad0d15a))
+* **website:** add /tracks and /tracks/lfcs 5-domain certification syllabus UI ([#471](https://github.com/guneet-xyz/easyshell/issues/471)) ([404fe67](https://github.com/guneet-xyz/easyshell/commit/404fe6746a2cd7f0753f4871c88ebcc5cbb809cd))
+* **website:** proxy /ws/terminal through standalone server and add Reset Sandbox button ([#468](https://github.com/guneet-xyz/easyshell/issues/468)) ([8de1616](https://github.com/guneet-xyz/easyshell/commit/8de16165032cf2eb9e645d2b3d28ede9b6d5a3c7))
+
 ## [0.3.0](https://github.com/guneet-xyz/easyshell/compare/v0.2.3...v0.3.0) (2026-12-10)
 
 

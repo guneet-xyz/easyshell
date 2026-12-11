@@ -58,11 +58,11 @@ beforeEach(() => {
 })
 
 describe("getTerminalPtyTicket", () => {
-  it("issues a ticket and builds ws:// URL from COORDINATOR_URL by default", async () => {
+  it("issues a ticket and returns a same-origin relative /ws/terminal URL by default", async () => {
     const res = await getTerminalPtyTicket({ sessionId: 42 })
 
     expect(res).toEqual({
-      wsUrl: "ws://coordinator:4100/ws/terminal?ticket=signed.ticket",
+      wsUrl: "/ws/terminal?ticket=signed.ticket",
       expiresAt: "2026-12-10T10:01:00.000Z",
     })
     expect(issuePtyTicketMock).toHaveBeenCalledWith({
@@ -95,7 +95,13 @@ describe("getTerminalPtyTicket", () => {
 })
 
 describe("buildCoordinatorPtyWsUrl", () => {
-  it("encodes ticket safely", () => {
+  it("returns a relative same-origin URL when baseUrl is unset", () => {
+    expect(buildCoordinatorPtyWsUrl(undefined, "a+b/c=d")).toBe(
+      "/ws/terminal?ticket=a%2Bb%2Fc%3Dd",
+    )
+  })
+
+  it("encodes ticket safely when an explicit baseUrl is provided", () => {
     expect(buildCoordinatorPtyWsUrl("http://localhost:4100", "a+b/c=d")).toBe(
       "ws://localhost:4100/ws/terminal?ticket=a%2Bb%2Fc%3Dd",
     )

@@ -268,14 +268,15 @@ export function TestcaseTerminal({
   if (terminalMode === "pty") {
     return (
       <PtyTerminal
-        key={state.session.id}
+        key={`${problemId}:${testcase}`}
+        problemId={problemId}
         problemSlug={problemSlug}
         testcase={testcase}
         session={state.session}
         gradingMode={gradingMode}
         restarting={restarting}
         closing={closing}
-        handleRestartTerminal={handleRestartTerminal}
+        onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
         handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
       />
     )

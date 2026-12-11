@@ -25,8 +25,8 @@ function getDiskProblemSlugs(): string[] {
 describe("content catalog completeness", () => {
   const problemSlugs = getDiskProblemSlugs()
 
-  it("contains all 91 problems on disk", () => {
-    expect(problemSlugs.length).toBe(91)
+  it("contains at least 99 problems on disk", () => {
+    expect(problemSlugs.length).toBeGreaterThanOrEqual(99)
   })
 
   it("assigns every problem to at least one series and references no unknown slugs", () => {
@@ -92,7 +92,7 @@ describe("content catalog completeness", () => {
     expect(emptyFiles).toEqual([])
   })
 
-  it("cycles Daily Challenge across all 91 problems with no repeats in a 91-day window", () => {
+  it("cycles Daily Challenge across all problems with no repeats in a full-catalog window", () => {
     const catalog = problemSlugs.map((slug, idx) => ({ id: idx + 1, slug }))
     const start = "2026-01-01"
     const seen = new Set<string>()

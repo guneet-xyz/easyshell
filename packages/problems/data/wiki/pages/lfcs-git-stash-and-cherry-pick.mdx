@@ -1,0 +1,28 @@
+## Approach
+
+Inspect the commits on `hotfix/auth` relative to `release/v2`, cherry-pick only the security fix commit onto `release/v2`, untrack `.env` using `git rm --cached .env` so the local file remains on disk, append `.env` to `.gitignore`, and commit the change cleanly.
+
+## Verified Solution
+
+```bash
+cd /srv/service-repo
+git log --oneline release/v2..hotfix/auth
+git cherry-pick hotfix/auth~1
+git rm --cached .env
+printf '.env\n' >> .gitignore
+git add .gitignore
+git commit -m "chore: untrack and ignore .env"
+```
+
+## Step-by-Step Breakdown
+
+- `git log --oneline release/v2..hotfix/auth` shows the two commits on `hotfix/auth`: the security fix (`hotfix/auth~1`) and the experimental commit (`hotfix/auth`).
+- `git cherry-pick hotfix/auth~1` replays only the `security: enforce strict token validation` commit onto `release/v2` without bringing in `experimental.flag` or changes to `feature.txt`.
+- `git rm --cached .env` removes `.env` from the Git index (staging area) while keeping the physical `/srv/service-repo/.env` file untouched on disk.
+- `printf '.env\n' >> .gitignore` appends `.env` without clobbering the existing `*.log` rule, and `git add .gitignore && git commit` finalizes the clean state.
+
+## Common Pitfalls
+
+- **Merging `hotfix/auth` instead of cherry-picking**: `git merge hotfix/auth` pulls in the unrelated experimental commit (`experimental.flag` and `feature.txt` changes).
+- **Running `git rm .env` without `--cached`**: Plain `git rm` deletes `.env` from both the index and the working directory, destroying the local secrets file.
+- **Overwriting `.gitignore` with `>` instead of `>>`**: Truncating `.gitignore` erases existing ignore patterns such as `*.log`.

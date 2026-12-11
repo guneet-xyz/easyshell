@@ -1,0 +1,32 @@
+## Approach
+
+Back up the unmodified `/etc/app/service.conf` to `/etc/app/service.conf.bak` first, then strip all `#` comments, blank lines, and the `[legacy]` block, update `port`, `log_level`, and `tls_enabled`, and deduplicate the remaining keys so only the clean `[service]` block remains.
+
+## Verified Solution
+
+```bash
+cp /etc/app/service.conf /etc/app/service.conf.bak
+
+sed -i '/^#/d; /^[[:space:]]*$/d; /^\[legacy\]/,$d' /etc/app/service.conf
+sed -i \
+  -e 's/^port = 3000$/port = 8443/' \
+  -e 's/^log_level = debug$/log_level = warn/' \
+  -e 's/^tls_enabled = false$/tls_enabled = true/' \
+  /etc/app/service.conf
+awk '!seen[$0]++' /etc/app/service.conf > /tmp/service.conf.clean
+mv /tmp/service.conf.clean /etc/app/service.conf
+```
+
+## Step-by-Step Breakdown
+
+- `cp /etc/app/service.conf /etc/app/service.conf.bak` preserves the exact original file before any modifications.
+- `sed -i '/^#/d; /^[[:space:]]*$/d; /^\[legacy\]/,$d' /etc/app/service.conf` removes comment lines, empty lines, and every line from `[legacy]` through the end of the file.
+- The second `sed -i` updates `port` to `8443`, `log_level` to `warn`, and `tls_enabled` to `true`.
+- `awk '!seen[$0]++'` drops duplicate lines (`port = 8443` and `log_level = warn`) while keeping the first occurrence of each key in order.
+- You can perform the exact same cleanup interactively in `vim` (`:g/^#/d`, `:g/^$/d`, `dG` at `[legacy]`, and `dd` on duplicate lines) or `nano`.
+
+## Common Pitfalls
+
+- **Creating `.bak` after editing**: Copying `/etc/app/service.conf` after making changes overwrites the backup with the edited version instead of the original.
+- **Leaving duplicate keys behind**: Replacing `port = 3000` globally updates both occurrences; you must still remove the duplicate line.
+- **Forgetting to remove `[legacy]` keys**: Deleting only the `[legacy]` header leaves `compat_mode` and `fallback_port` inside `[service]`.

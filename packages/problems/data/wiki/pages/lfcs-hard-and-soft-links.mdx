@@ -1,0 +1,25 @@
+## Approach
+
+Use `ln` (without `-s`) to create the hard link so both filenames reference the same underlying inode, `ln -s` to create the symbolic link to the `v2` release directory, GNU `find -xtype l -delete` to prune only broken symlinks under `/srv/links/broken/`, and `stat -c '%i'` to record the shared inode number.
+
+## Verified Solution
+
+```bash
+ln /srv/links/app.bin /srv/links/release.hard
+ln -s /srv/links/releases/v2 /srv/links/current
+find /srv/links/broken -xtype l -delete
+stat -c '%i' /srv/links/app.bin > /srv/links/inode.txt
+```
+
+## Step-by-Step Breakdown
+
+- `ln /srv/links/app.bin /srv/links/release.hard` creates a hard link pointing directly to the same inode as `/srv/links/app.bin`, incrementing its link count to `2`.
+- `ln -s /srv/links/releases/v2 /srv/links/current` creates a symbolic link pointing to the `v2` release directory.
+- `find /srv/links/broken -xtype l -delete` matches only symbolic links whose targets do not exist (dangling symlinks) and removes them without touching `valid-v1.lnk` or `keep.txt`.
+- `stat -c '%i' /srv/links/app.bin > /srv/links/inode.txt` writes the numeric inode shared by `app.bin` and `release.hard` into `/srv/links/inode.txt`.
+
+## Common Pitfalls
+
+- **Using `ln -s` or `cp` for `release.hard`**: A symlink creates a new inode of type symbolic link, and `cp` allocates a completely separate inode with independent data blocks.
+- **Running `rm -rf /srv/links/broken/*`**: Blindly clearing the directory removes the valid symlink `valid-v1.lnk` and the regular file `keep.txt` alongside the broken links.
+- **Writing extra fields into `/srv/links/inode.txt`**: Commands like `ls -i` print both the inode and filename; use `stat -c '%i'` or extract only the first column.

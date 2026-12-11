@@ -1,0 +1,27 @@
+## Approach
+
+Inspect the modification times of the existing files in `/srv/forensics` **before** writing any report files, identify the disguised `.txt` script using `file`, query the inode of `/srv/forensics/anchor.dat` with `stat -c '%i'`, and use `find -inum` to collect every hardlink alias in sorted order.
+
+## Verified Solution
+
+```bash
+newest=$(find /srv/forensics -type f -printf '%T@ %f\n' | sort -n | tail -n 1 | awk '{print $2}')
+disguised=$(find /srv/forensics -type f -name '*.txt' -exec file {} + | awk -F: '/shell script/ {print $1; exit}')
+ino=$(stat -c '%i' /srv/forensics/anchor.dat)
+
+find /srv/forensics -inum "$ino" | sort > /srv/forensics/aliases.txt
+printf '%s\n' "$disguised" > /srv/forensics/disguised.txt
+printf '%s\n' "$newest" > /srv/forensics/newest.txt
+```
+
+## Step-by-Step Breakdown
+
+- `find /srv/forensics -type f -printf '%T@ %f\n' | sort -n | tail -n 1 | awk '{print $2}'` prints each file's epoch modification timestamp and basename (`%f`), sorts numerically, and captures `latest-capture.dat` before any new report files are created.
+- `file` inspects file magic/headers rather than filename extensions, exposing `/srv/forensics/docs/notes.txt` as a `Bourne-Again shell script` even though its permissions are `0644`.
+- `stat -c '%i' /srv/forensics/anchor.dat` reads the inode number, and `find /srv/forensics -inum "$ino" | sort` lists all three hard links (`anchor.dat`, `archive/mirror-b.dat`, and `cache/mirror-a.dat`) while ignoring `incoming/copy-not-hardlink.dat` (which has identical bytes but a different inode).
+
+## Common Pitfalls
+
+- **Checking for the newest file after writing `disguised.txt` or `aliases.txt`**: Newly created report files have the current timestamp and will outrank `latest-capture.dat` unless checked beforehand or explicitly excluded.
+- **Using `md5sum` or `sha256sum` to find hard links**: Matching by content falsely includes `incoming/copy-not-hardlink.dat`, which is an independent copy on a different inode.
+- **Writing a full path into `/srv/forensics/newest.txt`**: The requirement asks specifically for the filename (basename) `latest-capture.dat`, not `/srv/forensics/incoming/latest-capture.dat`.

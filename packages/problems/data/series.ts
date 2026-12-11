@@ -334,6 +334,21 @@ export const SeriesList: Array<{
     image: "",
     sections: [
       {
+        title: "Essential Commands",
+        description:
+          "Master hard and symbolic links, find/exec triage, config file surgery, Git conflict resolution and cherry-picking, ACL-preserving tar backups, inode forensics, and Bash health-monitoring scripts.",
+        problems: [
+          "lfcs-hard-and-soft-links",
+          "lfcs-find-exec-triage",
+          "lfcs-vim-config-surgery",
+          "lfcs-git-branch-and-merge-fix",
+          "lfcs-git-stash-and-cherry-pick",
+          "lfcs-tar-preserve-acls-and-perms",
+          "lfcs-inode-and-stat-forensics",
+          "lfcs-shell-script-health-monitor",
+        ],
+      },
+      {
         title: "Users, Permissions & Services",
         description:
           "Configure local accounts, SGID shared directories, POSIX ACLs, scoped sudo rules, and troubleshoot real Linux services.",

@@ -1,0 +1,29 @@
+## Approach
+
+Create the local `developers` group first, provision `carol` with `useradd` specifying her exact UID (`2100`), GECOS comment (`Carol Engineer`), login shell (`/bin/bash`), home directory (`/home/carol`), and supplementary group (`developers`), and then enforce password aging (`-m 7 -M 90 -W 14`) and account expiration (`-E 2030-12-31`) with `chage`.
+
+## Verified Solution
+
+```bash
+groupadd developers
+useradd -m -d /home/carol -u 2100 -c "Carol Engineer" -s /bin/bash -G developers carol
+chage -m 7 -M 90 -W 14 -E 2030-12-31 carol
+```
+
+## Step-by-Step Breakdown
+
+- `groupadd developers` creates the local `developers` group in `/etc/group`.
+- `useradd -m -d /home/carol -u 2100 -c "Carol Engineer" -s /bin/bash -G developers carol`:
+  - `-m` creates `/home/carol` populated from `/etc/skel` and owned by `carol:carol`.
+  - `-u 2100` assigns the fixed UID `2100`.
+  - `-c "Carol Engineer"` sets the GECOS full-name comment in `/etc/passwd`.
+  - `-s /bin/bash` sets the interactive login shell.
+  - `-G developers` adds `developers` as a **supplementary** group while keeping `carol` as her primary group.
+- `chage -m 7 -M 90 -W 14 -E 2030-12-31 carol` updates `/etc/shadow` so `carol` must wait at least `7` days between password changes, must change her password every `90` days, receives warnings `14` days beforehand, and has her account automatically expire on `2030-12-31`.
+- Verify all attributes with `id carol`, `getent passwd carol`, and `chage -l carol`.
+
+## Common Pitfalls
+
+- **Using `-g developers` instead of `-G developers`**: Lowercase `-g` changes the user's primary group instead of adding a supplementary group.
+- **Forgetting `-m` with `useradd`**: On Debian/Ubuntu, `useradd` does not create the home directory by default unless `-m` is supplied (or `CREATE_HOME yes` is configured).
+- **Confusing password expiration (`-M`) with account expiration (`-E`)**: `-M 90` controls how often the password must be rotated, while `-E 2030-12-31` locks the entire account after that calendar date.

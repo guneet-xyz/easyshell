@@ -1,0 +1,26 @@
+## Approach
+
+Disable `former` safely without deleting the account by locking its password hash, switching its login shell to `/usr/sbin/nologin`, and removing it from the `sudo` group. Then transfer all contents of `/home/former/work` (including subdirectories and hidden dotfiles) into `/srv/archive/former` and recursively change ownership to `archive:archive`.
+
+## Verified Solution
+
+```bash
+usermod -L -s /usr/sbin/nologin former
+gpasswd -d former sudo
+mkdir -p /srv/archive/former
+cp -a /home/former/work/. /srv/archive/former/
+chown -R archive:archive /srv/archive/former
+```
+
+## Step-by-Step Breakdown
+
+- `usermod -L -s /usr/sbin/nologin former` prepends `!` to `former`'s password hash in `/etc/shadow` (preventing password authentication) and sets the login shell to `/usr/sbin/nologin` (preventing interactive logins even if an SSH key existed). `passwd -l former` and `chsh -s /usr/sbin/nologin former` achieve the same result.
+- `gpasswd -d former sudo` (or `deluser former sudo`) cleanly removes `former` from the `sudo` group without risking accidental modification of other group memberships.
+- `cp -a /home/former/work/. /srv/archive/former/` copies every file, subdirectory, and hidden dotfile (`.env.bak`) directly into `/srv/archive/former` without creating an extra `work/` subdirectory. Moving with `mkdir -p /srv/archive && mv /home/former/work /srv/archive/former` also works.
+- `chown -R archive:archive /srv/archive/former` recursively transfers ownership of the archive directory and every nested file to the `archive` service account.
+
+## Common Pitfalls
+
+- **Deleting the user with `userdel`**: Offboarding policies often require keeping the account locked for audit and UID ownership continuity.
+- **Using `cp -r /home/former/work/* /srv/archive/former/`**: Shell globs (`*`) skip hidden dotfiles such as `.env.bak`. Always use `cp -a src/. dst/` or `mv`.
+- **Forgetting `-R` on `chown`**: Changing ownership only on `/srv/archive/former` leaves archived files inside owned by `former:former`.

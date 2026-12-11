@@ -1,0 +1,28 @@
+## Approach
+
+Ensure the `staff` group exists, create `sara` and `tom` as members of `staff`, and create `/srv/dropzone` owned by `root:staff` with permissions `1770`. The leading `1` enables the sticky bit so group members can create files freely without being able to delete files owned by other members.
+
+## Verified Solution
+
+```bash
+groupadd -f staff
+useradd -m -s /bin/bash -G staff sara
+useradd -m -s /bin/bash -G staff tom
+
+mkdir -p /srv/dropzone
+chown root:staff /srv/dropzone
+chmod 1770 /srv/dropzone
+```
+
+## Step-by-Step Breakdown
+
+- `groupadd -f staff` ensures the `staff` group exists without failing on Debian/Ubuntu systems where `staff` (GID 50) is pre-created.
+- `useradd -m -s /bin/bash -G staff sara` and `useradd -m -s /bin/bash -G staff tom` create both user accounts with home directories, `/bin/bash`, and `staff` group membership.
+- `mkdir -p /srv/dropzone && chown root:staff /srv/dropzone` creates the directory owned by `root` and group `staff`.
+- `chmod 1770 /srv/dropzone` sets `rwx` for owner and group, strips all permissions for `other` (`0`), and sets the **sticky bit** (`1`, equivalent to `chmod +t`). On a directory, the sticky bit restricts file deletion and renaming to the file's owner, the directory's owner, or `root`.
+
+## Common Pitfalls
+
+- **Omitting the sticky bit (`0770` instead of `1770`)**: In a group-writable directory without the sticky bit, any `staff` member can delete another member's files regardless of individual file permissions.
+- **Confusing SGID (`2770`) with sticky bit (`1770`)**: SGID (`2`) controls group inheritance on newly created files, while the sticky bit (`1`) protects against deleting other users' files.
+- **Using `1777` (like `/tmp`)**: Granting `other` `rwx` violates the requirement that non-`staff` users have zero access to `/srv/dropzone`.

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/guneet-xyz/easyshell/compare/v0.6.2...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **website:** add in-app Report a Bug form with category selector that pre-fills GitHub Issue ([#496](https://github.com/guneet-xyz/easyshell/issues/496)) ([bfe2f70](https://github.com/guneet-xyz/easyshell/commit/bfe2f70cfb583a8b299cd6bbe592633ed4ec6712))
+
 ## [0.6.2](https://github.com/guneet-xyz/easyshell/compare/v0.6.1...v0.6.2) (2026-12-11)
 
 

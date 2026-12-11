@@ -1,0 +1,40 @@
+## Approach
+
+Use `tcpdump -nn -r /srv/captures/incident.pcap` to inspect the captured frames numerically, aggregate source IPv4 addresses with `awk | sort | uniq -c | sort -nr` to identify the top sender (`192.0.2.44`), apply a BPF filter (`src host 192.0.2.44`) to find its targeted destination port (`8443`) and exact packet count (`37`), and write the three `KEY=VALUE` lines to `/srv/captures/report.txt`.
+
+## Verified Solution
+
+```bash
+top_ip=$(tcpdump -nn -r /srv/captures/incident.pcap 2>/dev/null \
+  | awk '$2 == "IP" { sub(/\.[0-9]+$/, "", $3); print $3 }' \
+  | sort | uniq -c | sort -nr | awk 'NR==1 { print $2 }')
+
+top_port=$(tcpdump -nn -r /srv/captures/incident.pcap "src host $top_ip" 2>/dev/null \
+  | awk '$2 == "IP" { sub(/:$/, "", $5); n=split($5, a, "."); print a[n] }' \
+  | sort | uniq -c | sort -nr | awk 'NR==1 { print $2 }')
+
+pkt_count=$(tcpdump -nn -r /srv/captures/incident.pcap "src host $top_ip and dst port $top_port" 2>/dev/null \
+  | wc -l | tr -d '[:space:]')
+
+cat <<EOF > /srv/captures/report.txt
+TOP_SRC_IP=$top_ip
+TARGET_PORT=$top_port
+PACKET_COUNT=$pkt_count
+EOF
+
+cat /srv/captures/report.txt
+```
+
+## Step-by-Step Breakdown
+
+- `tcpdump -nn -r /srv/captures/incident.pcap` reads packets from the pcap file without DNS or `/etc/services` lookups (`-nn`).
+- In `tcpdump`'s default IPv4 output (`<ts> IP <src_ip>.<src_port> > <dst_ip>.<dst_port>: ...`), stripping the trailing `.<port>` from column `$3` isolates each packet's source IPv4 address.
+- `sort | uniq -c | sort -nr` ranks the top source IP (`192.0.2.44`).
+- Passing a BPF filter (`"src host $top_ip and dst port $top_port"`) directly to `tcpdump` lets libpcap filter packets cleanly and count the exact matching burst (`37` packets to port `8443`).
+- Writing `TOP_SRC_IP=192.0.2.44`, `TARGET_PORT=8443`, and `PACKET_COUNT=37` to `/srv/captures/report.txt` records the forensic summary.
+
+## Common Pitfalls
+
+- **Recording the total capture count (`55`) instead of the offending flow's count (`37`)**: Background HTTPS, SSH, and DNS packets are also present in `incident.pcap`.
+- **Confusing source and destination IP**: `10.40.0.15` is the target host receiving traffic (`>` destination); `192.0.2.44` is the top source IP sending it.
+- **Adding spaces around `=`**: Write `KEY=VALUE` with no surrounding spaces.

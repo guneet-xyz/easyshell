@@ -383,6 +383,23 @@ export const SeriesList: Array<{
           "lfcs-service-daemon-recovery",
         ],
       },
+      {
+        title: "Networking",
+        description:
+          "Configure name resolution, harden OpenSSH, resolve TCP port conflicts, deploy Nginx reverse proxies and self-signed TLS, author Netplan v2 configs, mirror trees with rsync, troubleshoot HTTP sockets, and analyze pcaps with tcpdump.",
+        problems: [
+          "lfcs-etc-hosts-and-nsswitch",
+          "lfcs-sshd-hardening",
+          "lfcs-ssh-keys-and-client-config",
+          "lfcs-ss-port-conflict-fix",
+          "lfcs-nginx-reverse-proxy",
+          "lfcs-nginx-tls-self-signed",
+          "lfcs-netplan-static-config",
+          "lfcs-rsync-mirror-and-exclude",
+          "lfcs-http-socket-troubleshoot",
+          "lfcs-pcap-traffic-forensics",
+        ],
+      },
     ],
   },
 ]

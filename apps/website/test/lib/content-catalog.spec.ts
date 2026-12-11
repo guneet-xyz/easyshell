@@ -25,8 +25,8 @@ function getDiskProblemSlugs(): string[] {
 describe("content catalog completeness", () => {
   const problemSlugs = getDiskProblemSlugs()
 
-  it("contains at least 118 problems on disk", () => {
-    expect(problemSlugs.length).toBeGreaterThanOrEqual(118)
+  it("contains at least 128 problems on disk", () => {
+    expect(problemSlugs.length).toBeGreaterThanOrEqual(128)
   })
 
   it("assigns every problem to at least one series and references no unknown slugs", () => {

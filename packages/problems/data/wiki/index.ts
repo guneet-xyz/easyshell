@@ -593,4 +593,54 @@ export const wiki_pages: Array<{
     title: "Recover a Broken Local Service Daemon",
     type: "editorial",
   },
+  {
+    slug: "lfcs-etc-hosts-and-nsswitch",
+    title: "Configure /etc/hosts and /etc/nsswitch.conf",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-sshd-hardening",
+    title: "Harden OpenSSH Server Configuration",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-ssh-keys-and-client-config",
+    title: "Generate SSH Keys and Client Config",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-ss-port-conflict-fix",
+    title: "Resolve TCP Port Conflict with ss",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-nginx-reverse-proxy",
+    title: "Configure Nginx Reverse Proxy",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-nginx-tls-self-signed",
+    title: "Configure Nginx HTTPS with Self-Signed TLS",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-netplan-static-config",
+    title: "Author Static Netplan v2 Configuration",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-rsync-mirror-and-exclude",
+    title: "Mirror Directory with rsync and Exclusions",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-http-socket-troubleshoot",
+    title: "Troubleshoot Local HTTP Service and Health Checker",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-pcap-traffic-forensics",
+    title: "Analyze Packet Capture with tcpdump",
+    type: "editorial",
+  },
 ]

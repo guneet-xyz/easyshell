@@ -1,0 +1,46 @@
+## Approach
+
+Author `/etc/netplan/60-static-lan.yaml` using Netplan v2 YAML syntax with `dhcp4: false`, CIDR address `192.168.50.25/24`, a modern `routes:` default gateway entry (`to: default`, `via: 192.168.50.1`), and `nameservers` (`addresses` + `search`). Lock down permissions to `0600` (`root:root`) and validate the YAML structure with `python3 -c 'import yaml...'`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/netplan/60-static-lan.yaml
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    eth0:
+      dhcp4: false
+      addresses:
+        - 192.168.50.25/24
+      routes:
+        - to: default
+          via: 192.168.50.1
+      nameservers:
+        search:
+          - corp.internal
+        addresses:
+          - 1.1.1.1
+          - 9.9.9.9
+EOF
+
+chown root:root /etc/netplan/60-static-lan.yaml
+chmod 0600 /etc/netplan/60-static-lan.yaml
+python3 -c 'import yaml, pprint; pprint.pprint(yaml.safe_load(open("/etc/netplan/60-static-lan.yaml")))'
+```
+
+## Step-by-Step Breakdown
+
+- `version: 2` selects Netplan's standard v2 schema.
+- `dhcp4: false` disables IPv4 DHCP so only the static address is applied.
+- `addresses: [192.168.50.25/24]` specifies the IPv4 address **with** its `/24` prefix length.
+- `routes:` with `to: default` (or `0.0.0.0/0`) and `via: 192.168.50.1` replaces the deprecated `gateway4` directive on Ubuntu 22.04/24.04.
+- `nameservers.addresses` and `nameservers.search` configure DNS resolvers and default search suffixes.
+- `chmod 0600` satisfies Netplan's strict permission requirement (Netplan warns when `/etc/netplan/*.yaml` files are readable by non-root users).
+
+## Common Pitfalls
+
+- **Leaving mode `0644`**: Netplan configs must be `0600` (`root:root`).
+- **Using deprecated `gateway4`**: Modern Netplan requires `routes: [{to: default, via: ...}]`.
+- **Omitting `/24` or using tabs in YAML**: Netplan requires CIDR notation (`192.168.50.25/24`) and spaces-only YAML indentation.

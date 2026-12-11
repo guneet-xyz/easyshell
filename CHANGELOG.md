@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/guneet-xyz/easyshell/compare/v0.6.0...v0.6.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **entrypoint,problems:** run optional boot.sh at container startup for POSIX ACLs ([#485](https://github.com/guneet-xyz/easyshell/issues/485)) ([7bda0a4](https://github.com/guneet-xyz/easyshell/commit/7bda0a4fcb9d095ecc0409afb19b80a73898b084))
+
 ## [0.6.0](https://github.com/guneet-xyz/easyshell/compare/v0.5.0...v0.6.0) (2026-12-11)
 
 

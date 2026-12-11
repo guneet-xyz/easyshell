@@ -1,0 +1,47 @@
+## Approach
+
+Create the matching oneshot service unit `/etc/systemd/system/db-cleanup.service` and calendar timer unit `/etc/systemd/system/db-cleanup.timer`, enable the timer so `/etc/systemd/system/timers.target.wants/db-cleanup.timer` symlinks to the timer file, and validate both files together with `systemd-analyze verify`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/db-cleanup.service
+[Unit]
+Description=Nightly Database Cleanup
+
+[Service]
+Type=oneshot
+User=dbops
+ExecStart=/usr/local/bin/db-cleanup.sh
+EOF
+
+cat <<'EOF' > /etc/systemd/system/db-cleanup.timer
+[Unit]
+Description=Run Nightly Database Cleanup at 03:15
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+Persistent=true
+RandomizedDelaySec=5m
+
+[Install]
+WantedBy=timers.target
+EOF
+
+systemctl enable db-cleanup.timer
+systemd-analyze verify /etc/systemd/system/db-cleanup.service /etc/systemd/system/db-cleanup.timer
+```
+
+## Step-by-Step Breakdown
+
+- `db-cleanup.service` uses `Type=oneshot` because `/usr/local/bin/db-cleanup.sh` runs to completion and exits rather than staying resident as a daemon. Because it is triggered by the timer, it does not need an `[Install]` section.
+- `db-cleanup.timer` shares the same base name (`db-cleanup`), so systemd automatically activates `db-cleanup.service` when the timer fires.
+- `OnCalendar=*-*-* 03:15:00` schedules the job every day at `03:15:00`, `Persistent=true` ensures missed runs execute promptly after a reboot, and `RandomizedDelaySec=5m` adds up to 5 minutes of jitter.
+- `WantedBy=timers.target` plus `systemctl enable db-cleanup.timer` creates `/etc/systemd/system/timers.target.wants/db-cleanup.timer -> /etc/systemd/system/db-cleanup.timer`.
+- `systemd-analyze verify` validates both unit files and confirms the calendar expression and executable path are valid.
+
+## Common Pitfalls
+
+- **Enabling the `.service` instead of the `.timer`**: Timer-driven jobs should be enabled via the `.timer` unit under `timers.target.wants`, not the `.service` unit under `multi-user.target.wants`.
+- **Using cron syntax in `OnCalendar=`**: Systemd calendar expressions use `*-*-* 03:15:00`, not `15 3 * * *`. You can check expressions with `systemd-analyze calendar`.
+- **Forgetting `Type=oneshot` or `Persistent=true`**: Without `Persistent=true`, missed runs while a machine is powered off are skipped.

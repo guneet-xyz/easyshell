@@ -1,0 +1,42 @@
+## Approach
+
+Attempt starting `/usr/local/bin/inventory-daemon` as `invsvc` and inspect its configuration, lockfile, log directory, and helper script to uncover all four defects: invalid `PORT=99999` in `/etc/inventory/daemon.conf`, non-executable `/usr/local/lib/inventory/preflight-check.sh`, stale lockfile `/run/inventory/daemon.lock`, and `root:root` ownership on `/var/log/inventory`. Fix all four defects, start the daemon as `invsvc`, and verify `http://127.0.0.1:18080/health`.
+
+## Verified Solution
+
+```bash
+# 1. Fix invalid port in /etc/inventory/daemon.conf
+sed -i 's/^PORT=.*/PORT=18080/' /etc/inventory/daemon.conf
+
+# 2. Restore executable bit on the preflight helper
+chmod 0755 /usr/local/lib/inventory/preflight-check.sh
+
+# 3. Remove the stale lockfile (dead PID 99991)
+rm -f /run/inventory/daemon.lock
+
+# 4. Fix ownership on the log directory and log file
+chown -R invsvc:invsvc /var/log/inventory
+
+# 5. Start the daemon cleanly as user invsvc
+sudo -u invsvc /usr/local/bin/inventory-daemon --daemon
+
+# 6. Verify process, socket, log, and HTTP health endpoint
+ps -eo pid,user,args | grep inventory-daemon
+ss -tlnp | grep 18080
+curl -fsS -i http://127.0.0.1:18080/health
+```
+
+## Step-by-Step Breakdown
+
+- Running `sudo -u invsvc /usr/local/bin/inventory-daemon` surfaces each startup error in sequence, guiding systematic triage instead of guesswork.
+- Changing `PORT=99999` to `PORT=18080` brings the port into the valid TCP range (`1`–`65535`) expected by the health check.
+- `chmod 0755 /usr/local/lib/inventory/preflight-check.sh` allows `invsvc` to execute the preflight script during daemon initialization.
+- `rm -f /run/inventory/daemon.lock` clears the orphaned lockfile left by dead PID `99991` so the daemon can create a fresh lockfile holding its own live PID.
+- `chown -R invsvc:invsvc /var/log/inventory` grants the service account permission to append startup and HTTP access entries to `/var/log/inventory/daemon.log`.
+- `sudo -u invsvc /usr/local/bin/inventory-daemon --daemon` launches the service under its dedicated least-privilege account and detaches cleanly in the background.
+
+## Common Pitfalls
+
+- **Starting the daemon as `root`**: Running `/usr/local/bin/inventory-daemon` directly as `root` bypasses the `/var/log/inventory` ownership bug and violates the requirement to run as `invsvc`.
+- **Fixing `/var/log/inventory` without `-R`**: If only the directory is chowned to `invsvc` while `/var/log/inventory/daemon.log` remains owned by `root:root` (`0640`), `invsvc` still gets `Permission denied` when appending to the log file.
+- **Forgetting to verify the live HTTP endpoint**: Always confirm both process ownership (`ps`) and HTTP response (`curl -fsS http://127.0.0.1:18080/health`).

@@ -1,0 +1,42 @@
+## Approach
+
+Inspect `/etc/cron.d/report-sync`, `/usr/local/bin/report-sync.sh`, and `/var/spool/reports` to identify all five defects: missing `reportbot` username in `/etc/cron.d/report-sync`, `CRLF` line endings and mode `0644` on `/usr/local/bin/report-sync.sh`, missing `/opt/reporting/bin` in `PATH` for `fmt-report`, and `root:root` ownership on `/var/spool/reports`. Fix each defect and run the script as `reportbot`.
+
+## Verified Solution
+
+```bash
+# 1. Strip CRLF line endings, set PATH inside the script, and make it executable
+sed -i 's/\r$//' /usr/local/bin/report-sync.sh
+sed -i '2a export PATH="/opt/reporting/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' /usr/local/bin/report-sync.sh
+chmod 0755 /usr/local/bin/report-sync.sh
+
+# 2. Repair /etc/cron.d/report-sync with explicit PATH and reportbot username
+cat <<'EOF' > /etc/cron.d/report-sync
+SHELL=/bin/bash
+PATH=/opt/reporting/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/10 * * * * reportbot /usr/local/bin/report-sync.sh
+EOF
+chown root:root /etc/cron.d/report-sync
+chmod 0644 /etc/cron.d/report-sync
+
+# 3. Fix output directory ownership
+chown -R reportbot:reportbot /var/spool/reports
+
+# 4. Run the job as reportbot and verify output
+su -s /bin/bash reportbot -c '/usr/local/bin/report-sync.sh'
+cat /var/spool/reports/latest.txt
+```
+
+## Step-by-Step Breakdown
+
+- `sed -i 's/\r$//' /usr/local/bin/report-sync.sh` removes Windows `\r` bytes from the shebang (`#!/usr/bin/env bash\r`) and body; otherwise the kernel fails with `bad interpreter: No such file or directory`.
+- `chmod 0755 /usr/local/bin/report-sync.sh` restores execute permissions so `cron` can launch the script as `reportbot`.
+- Adding `/opt/reporting/bin` to `PATH` (in the script and/or `/etc/cron.d/report-sync`) ensures `fmt-report` is found even under cron's default minimal `PATH=/usr/bin:/bin`.
+- Updating `/etc/cron.d/report-sync` to `*/10 * * * * reportbot /usr/local/bin/report-sync.sh` restores the required 6th username column for `/etc/cron.d/` files.
+- `chown -R reportbot:reportbot /var/spool/reports` grants `reportbot` write access so `/var/spool/reports/latest.txt` can be created and updated.
+
+## Common Pitfalls
+
+- **Testing as `root` instead of `reportbot`**: Running the script as `root` masks the `/var/spool/reports` ownership bug and leaves `latest.txt` owned by `root`.
+- **Testing with your interactive shell's `PATH`**: Always simulate cron's stripped environment (`env -i PATH=/usr/bin:/bin`) when debugging cron jobs.
+- **Missing hidden `\r` characters**: Standard `cat` hides carriage returns; use `cat -A` or `file` to spot `CRLF` files immediately.

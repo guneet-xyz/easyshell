@@ -5,6 +5,7 @@ export type FsType = z.infer<typeof FsSchema>
 
 export const PROBLEM_RUNTIMES = [
   "alpine-shell",
+  "linux-container",
   "linux-systemd",
   "docker-dind",
   "k8s-cluster",

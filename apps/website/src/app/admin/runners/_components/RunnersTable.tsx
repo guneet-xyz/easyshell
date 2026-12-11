@@ -69,6 +69,8 @@ function parseRunnerRuntimes(labels: Record<string, string>): {
 
 function runtimeBadgeClass(runtime: string): string {
   switch (runtime) {
+    case "linux-container":
+      return "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
     case "linux-systemd":
       return "bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200"
     case "docker-dind":

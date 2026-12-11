@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ProblemRuntime } from "@easyshell/problems/schema"
+
 // ── Mocks MUST be registered before importing the SUT ───────────────────────
 vi.mock("../../src/env", () => ({
   env: {
@@ -32,7 +34,7 @@ vi.mock("@easyshell/utils", () => ({
 const getProblemSlugFromIdSpy = vi.fn<(id: number) => Promise<string>>()
 const getProblemInfoSpy = vi.fn<
   (slug: string) => Promise<{
-    runtime: "alpine-shell" | "linux-systemd" | "docker-dind" | "k8s-cluster"
+    runtime: ProblemRuntime
     resource_limits?: {
       memory_mb?: number
       cpus?: number

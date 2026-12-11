@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest"
 
 import {
   DEFAULT_GRADING_MODE,
+  DEFAULT_PROBLEM_RUNTIME,
   DEFAULT_TERMINAL_MODE,
   DEFAULT_VERIFY_COMMAND,
   LiveVerifyResultSchema,
+  PROBLEM_RUNTIMES,
   ProblemConfigSchema,
   ProblemInfoSchema,
+  ProblemRuntimeSchema,
   resolveVerifyCommand,
 } from "@easyshell/problems/schema"
 
@@ -22,6 +25,8 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
 
   it("applies backward-compatible defaults for existing problem configs", () => {
     const parsedConfig = ProblemConfigSchema.parse(baseProblem)
+    expect(parsedConfig.runtime).toBe(DEFAULT_PROBLEM_RUNTIME)
+    expect(parsedConfig.runtime).toBe("alpine-shell")
     expect(parsedConfig.terminal_mode).toBe(DEFAULT_TERMINAL_MODE)
     expect(parsedConfig.terminal_mode).toBe("line")
     expect(parsedConfig.grading_mode).toBe(DEFAULT_GRADING_MODE)
@@ -32,9 +37,42 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
     )
 
     const parsedInfo = ProblemInfoSchema.parse(baseProblem)
+    expect(parsedInfo.runtime).toBe("alpine-shell")
     expect(parsedInfo.terminal_mode).toBe("line")
     expect(parsedInfo.grading_mode).toBe("script")
     expect(parsedInfo.verify_command).toBeUndefined()
+  })
+
+  it("includes linux-container in PROBLEM_RUNTIMES and parses linux-container configs", () => {
+    expect(PROBLEM_RUNTIMES).toEqual([
+      "alpine-shell",
+      "linux-container",
+      "linux-systemd",
+      "docker-dind",
+      "k8s-cluster",
+    ])
+    expect(ProblemRuntimeSchema.parse("linux-container")).toBe(
+      "linux-container",
+    )
+
+    const parsed = ProblemConfigSchema.parse({
+      ...baseProblem,
+      runtime: "linux-container",
+      terminal_mode: "pty",
+      grading_mode: "live_verify",
+      resource_limits: {
+        memory_mb: 256,
+        cpus: 0.5,
+        network_mode: "none",
+      },
+    })
+
+    expect(parsed.runtime).toBe("linux-container")
+    expect(parsed.terminal_mode).toBe("pty")
+    expect(parsed.grading_mode).toBe("live_verify")
+
+    const parsedInfo = ProblemInfoSchema.parse(parsed)
+    expect(parsedInfo.runtime).toBe("linux-container")
   })
 
   it("accepts explicit pty + live_verify configuration", () => {

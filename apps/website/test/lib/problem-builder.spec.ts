@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  ALPINE_BASE_STAGE,
+  ENTRYPOINT_BUILD_STAGE,
+  generateProblemDockerfile,
+  LFCS_APT_PACKAGES,
+  UBUNTU_BASE_STAGE,
+} from "../../../../packages/problems/scripts/build"
+import { parseLiveVerifyOutput } from "../../../../packages/problems/scripts/test"
+
+describe("problem image Dockerfile generation (build.ts)", () => {
+  it("compiles /entrypoint statically with CGO_ENABLED=0", () => {
+    expect(ENTRYPOINT_BUILD_STAGE).toContain(
+      "FROM alpine:3.21 AS entrypoint-build",
+    )
+    expect(ENTRYPOINT_BUILD_STAGE).toContain(
+      "RUN CGO_ENABLED=0 go build -C /src/entrypoint -o /bin/entrypoint",
+    )
+  })
+
+  it("keeps the alpine:3.21 base stage unchanged for default / alpine-shell problems", () => {
+    const defaultDf = generateProblemDockerfile()
+    const explicitDf = generateProblemDockerfile({ runtime: "alpine-shell" })
+
+    expect(defaultDf).toBe(explicitDf)
+    expect(defaultDf).toContain("FROM alpine:3.21 AS entrypoint-build")
+    expect(defaultDf).toContain("CGO_ENABLED=0 go build")
+    expect(defaultDf).toContain("FROM alpine:3.21 AS easyshell-base")
+    expect(defaultDf).toContain("RUN apk add --no-cache zip jq curl grep")
+    expect(defaultDf).toContain(
+      "COPY --from=entrypoint-build /bin/entrypoint /entrypoint",
+    )
+    expect(defaultDf).toContain("COPY home /home")
+    expect(defaultDf).toContain('ENTRYPOINT ["/entrypoint"]')
+
+    expect(defaultDf).not.toContain("ubuntu:24.04")
+    expect(defaultDf).not.toContain("COPY root/* .")
+    expect(defaultDf).not.toContain("daemon-build")
+    expect(defaultDf).not.toContain("verify.sh")
+  })
+
+  it("supports copyRoot and daemonBuildSteps for alpine-shell problems", () => {
+    const df = generateProblemDockerfile({
+      runtime: "alpine-shell",
+      copyRoot: true,
+      daemonBuildSteps: "RUN go build -o /daemon",
+    })
+
+    expect(df).toContain("FROM alpine:3.21 AS daemon-build")
+    expect(df).toContain("RUN go build -o /daemon")
+    expect(df).toContain("COPY root/* .")
+    expect(df).toContain("COPY --from=daemon-build /daemon /daemon")
+    expect(df).not.toContain("verify.sh")
+  })
+
+  it("generates an Ubuntu 24.04 base stage with all LFCS userland packages for linux-container", () => {
+    const df = generateProblemDockerfile({ runtime: "linux-container" })
+
+    expect(df).toContain("FROM alpine:3.21 AS entrypoint-build")
+    expect(df).toContain(
+      "RUN CGO_ENABLED=0 go build -C /src/entrypoint -o /bin/entrypoint",
+    )
+    expect(df).toContain("FROM ubuntu:24.04 AS easyshell-base")
+    expect(df).toContain("DEBIAN_FRONTEND=noninteractive apt-get update")
+    expect(df).toContain("DEBIAN_FRONTEND=noninteractive apt-get install")
+    expect(df).toContain("rm -rf /var/lib/apt/lists/*")
+    expect(df).toContain(
+      "COPY --from=entrypoint-build /bin/entrypoint /entrypoint",
+    )
+    expect(df).toContain("COPY home /home")
+    expect(df).toContain('ENTRYPOINT ["/entrypoint"]')
+
+    for (const pkg of [
+      "bash",
+      "vim",
+      "nano",
+      "sudo",
+      "acl",
+      "iproute2",
+      "procps",
+      "cron",
+      "openssh-client",
+      "git",
+      "rsync",
+      "curl",
+      "jq",
+      "man-db",
+      "lsof",
+      "dnsutils",
+      "netcat-openbsd",
+      "ca-certificates",
+      "tar",
+      "gzip",
+      "bzip2",
+      "xz-utils",
+      "zip",
+      "unzip",
+      "passwd",
+      "login",
+    ]) {
+      expect(LFCS_APT_PACKAGES).toContain(pkg)
+      expect(UBUNTU_BASE_STAGE).toContain(pkg)
+      expect(df).toContain(pkg)
+    }
+
+    expect(df).not.toContain(ALPINE_BASE_STAGE.trim())
+    expect(df).not.toContain("verify.sh")
+  })
+
+  it("appends Dockerfile.extra after base stage and runs + removes setup.sh scripts", () => {
+    const df = generateProblemDockerfile({
+      runtime: "linux-container",
+      dockerfileExtra:
+        "RUN DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y nginx && rm -rf /var/lib/apt/lists/*",
+      hasProblemSetup: true,
+      hasTestcaseSetup: true,
+    })
+
+    const baseIdx = df.indexOf("FROM easyshell-base")
+    const extraIdx = df.indexOf("apt-get install -y nginx")
+    const copyHomeIdx = df.indexOf("COPY home /home")
+    const problemSetupIdx = df.indexOf("COPY setup.sh /tmp/easyshell-setup.sh")
+    const testcaseSetupIdx = df.indexOf(
+      "COPY testcase-setup.sh /tmp/easyshell-testcase-setup.sh",
+    )
+    const entrypointIdx = df.indexOf('ENTRYPOINT ["/entrypoint"]')
+
+    expect(baseIdx).toBeGreaterThan(-1)
+    expect(extraIdx).toBeGreaterThan(baseIdx)
+    expect(copyHomeIdx).toBeGreaterThan(extraIdx)
+    expect(problemSetupIdx).toBeGreaterThan(copyHomeIdx)
+    expect(testcaseSetupIdx).toBeGreaterThan(problemSetupIdx)
+    expect(entrypointIdx).toBeGreaterThan(testcaseSetupIdx)
+
+    expect(df).toContain(
+      "RUN bash /tmp/easyshell-setup.sh && rm -f /tmp/easyshell-setup.sh",
+    )
+    expect(df).toContain(
+      "RUN bash /tmp/easyshell-testcase-setup.sh && rm -f /tmp/easyshell-testcase-setup.sh",
+    )
+    expect(df).not.toContain("verify.sh")
+  })
+
+  it("runs setup.sh with sh (not bash) on alpine-shell images and cleans it up", () => {
+    const df = generateProblemDockerfile({
+      runtime: "alpine-shell",
+      hasProblemSetup: true,
+    })
+
+    expect(df).toContain("COPY setup.sh /tmp/easyshell-setup.sh")
+    expect(df).toContain(
+      "RUN sh /tmp/easyshell-setup.sh && rm -f /tmp/easyshell-setup.sh",
+    )
+    expect(df).not.toContain("bash /tmp/easyshell-setup.sh")
+  })
+})
+
+describe("parseLiveVerifyOutput (test.ts)", () => {
+  it("parses valid LiveVerifyResult JSON directly from stdout", () => {
+    const res = parseLiveVerifyOutput({
+      stdout: JSON.stringify({
+        passed: true,
+        score: 100,
+        max_score: 100,
+        checks: [{ name: "ACL set", passed: true, weight: 100 }],
+      }),
+      stderr: "",
+      exitCode: 0,
+    })
+
+    expect(res.passed).toBe(true)
+    expect(res.score).toBe(100)
+    expect(res.checks).toHaveLength(1)
+  })
+
+  it("extracts trailing JSON line when diagnostic lines precede it", () => {
+    const payload = JSON.stringify({
+      passed: false,
+      score: 50,
+      max_score: 100,
+      checks: [
+        { name: "user exists", passed: true, weight: 50 },
+        {
+          name: "group membership",
+          passed: false,
+          message: "missing wheel",
+          weight: 50,
+        },
+      ],
+    })
+
+    const res = parseLiveVerifyOutput({
+      stdout: `checking user...\n${payload}\n`,
+      stderr: "",
+      exitCode: 1,
+    })
+
+    expect(res.passed).toBe(false)
+    expect(res.score).toBe(50)
+    expect(res.checks[1]?.message).toBe("missing wheel")
+  })
+
+  it("falls back to exit code when stdout is not valid LiveVerifyResult JSON", () => {
+    const passedRes = parseLiveVerifyOutput({
+      stdout: "all checks ok",
+      stderr: "",
+      exitCode: 0,
+    })
+    expect(passedRes.passed).toBe(true)
+    expect(passedRes.score).toBe(1)
+    expect(passedRes.max_score).toBe(1)
+
+    const failedRes = parseLiveVerifyOutput({
+      stdout: "not json",
+      stderr: "nginx config test failed",
+      exitCode: 2,
+    })
+    expect(failedRes.passed).toBe(false)
+    expect(failedRes.score).toBe(0)
+    expect(failedRes.checks[0]?.message).toBe("nginx config test failed")
+  })
+})

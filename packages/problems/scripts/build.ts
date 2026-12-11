@@ -1,8 +1,14 @@
-import { cp, mkdir, rm, stat, writeFile } from "fs/promises"
+import { cp, mkdir, readFile, rm, stat, writeFile } from "fs/promises"
+import { resolve } from "path"
+import { pathToFileURL } from "url"
 import { $ } from "execa"
 
 import { getProblemInfo, getProblems } from "@easyshell/problems"
 import { problemImageName } from "@easyshell/problems/image"
+import {
+  DEFAULT_PROBLEM_RUNTIME,
+  type ProblemRuntime,
+} from "@easyshell/problems/schema"
 import { PROBLEMS_DIR, PROJECT_ROOT } from "@easyshell/utils/build"
 
 import { env } from "../env"
@@ -21,26 +27,146 @@ export type ImageContext = {
   context: string
 }
 
-// Every problem image starts from the same base: alpine with the shell tools
-// problems rely on, plus the entrypoint. The base stages are part of each
-// image's Dockerfile so that any builder (including a multi-platform buildx
-// builder without access to local images) can build an image on its own;
-// BuildKit caches the identical stages across images.
-const BASE_STAGES = `
+/** Core LFCS userland packages installed in the Ubuntu 24.04 base stage. */
+export const LFCS_APT_PACKAGES = [
+  "bash",
+  "vim",
+  "nano",
+  "sudo",
+  "acl",
+  "iproute2",
+  "procps",
+  "cron",
+  "openssh-client",
+  "git",
+  "rsync",
+  "curl",
+  "jq",
+  "man-db",
+  "lsof",
+  "dnsutils",
+  "netcat-openbsd",
+  "ca-certificates",
+  "tar",
+  "gzip",
+  "bzip2",
+  "xz-utils",
+  "zip",
+  "unzip",
+  "passwd",
+  "login",
+] as const
+
+// Shared static entrypoint builder stage. Compiling with CGO_ENABLED=0 produces
+// a single statically linked binary that runs identically on both Alpine (musl)
+// and Ubuntu 24.04 (glibc) for amd64 and arm64.
+export const ENTRYPOINT_BUILD_STAGE = `
 FROM alpine:3.21 AS entrypoint-build
 
 RUN apk add --no-cache go
 
 COPY entrypoint /src/entrypoint
 
-RUN go build -C /src/entrypoint -o /bin/entrypoint
+RUN CGO_ENABLED=0 go build -C /src/entrypoint -o /bin/entrypoint
+`
 
+// Every alpine-shell problem image starts from alpine:3.21 with the shell tools
+// problems rely on, plus the static entrypoint. BuildKit caches the identical
+// stages across images.
+export const ALPINE_BASE_STAGE = `
 FROM alpine:3.21 AS easyshell-base
 
 RUN apk add --no-cache zip jq curl grep
 
 COPY --from=entrypoint-build /bin/entrypoint /entrypoint
 `
+
+// Every linux-container problem image starts from Ubuntu 24.04 with standard
+// LFCS userland tools and the identical static entrypoint.
+export const UBUNTU_BASE_STAGE = `
+FROM ubuntu:24.04 AS easyshell-base
+
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \\
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
+    ${LFCS_APT_PACKAGES.join(" ")} && \\
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=entrypoint-build /bin/entrypoint /entrypoint
+`
+
+export type GenerateProblemDockerfileOptions = {
+  runtime?: ProblemRuntime
+  copyRoot?: boolean
+  daemonBuildSteps?: string
+  /** Optional raw Dockerfile instructions appended after the base stage. */
+  dockerfileExtra?: string
+  /** Whether problem-level `setup.sh` is present in the build context. */
+  hasProblemSetup?: boolean
+  /** Whether testcase-level `testcase-setup.sh` is present in the build context. */
+  hasTestcaseSetup?: boolean
+}
+
+/**
+ * Generates a self-contained multi-stage Dockerfile for a single problem
+ * testcase image. Pure function so unit tests can verify generated Dockerfiles
+ * without invoking Docker.
+ *
+ * NOTE: `verify.sh` is intentionally never copied into problem images;
+ * verifiers are delivered via stdin at evaluation time.
+ */
+export function generateProblemDockerfile(
+  options: GenerateProblemDockerfileOptions = {},
+): string {
+  const runtime = options.runtime ?? DEFAULT_PROBLEM_RUNTIME
+  const baseStage =
+    runtime === "linux-container" ? UBUNTU_BASE_STAGE : ALPINE_BASE_STAGE
+  const setupShell = runtime === "linux-container" ? "bash" : "sh"
+  const extra = options.dockerfileExtra?.trim()
+
+  const sections: string[] = [ENTRYPOINT_BUILD_STAGE.trim(), baseStage.trim()]
+
+  if (options.daemonBuildSteps) {
+    sections.push(
+      `FROM alpine:3.21 AS daemon-build\n${options.daemonBuildSteps}`,
+    )
+  }
+
+  const finalLines: string[] = ["FROM easyshell-base"]
+
+  if (extra) {
+    finalLines.push("", extra)
+  }
+
+  finalLines.push("", "COPY home /home")
+
+  if (options.copyRoot) {
+    finalLines.push("COPY root/* .")
+  }
+
+  if (options.daemonBuildSteps) {
+    finalLines.push("COPY --from=daemon-build /daemon /daemon")
+  }
+
+  if (options.hasProblemSetup) {
+    finalLines.push(
+      "COPY setup.sh /tmp/easyshell-setup.sh",
+      `RUN ${setupShell} /tmp/easyshell-setup.sh && rm -f /tmp/easyshell-setup.sh`,
+    )
+  }
+
+  if (options.hasTestcaseSetup) {
+    finalLines.push(
+      "COPY testcase-setup.sh /tmp/easyshell-testcase-setup.sh",
+      `RUN ${setupShell} /tmp/easyshell-testcase-setup.sh && rm -f /tmp/easyshell-testcase-setup.sh`,
+    )
+  }
+
+  finalLines.push("", 'ENTRYPOINT ["/entrypoint"]')
+
+  sections.push(finalLines.join("\n"))
+
+  return `${sections.join("\n\n")}\n`
+}
 
 async function _existsAndIsDir(path: string) {
   try {
@@ -50,11 +176,40 @@ async function _existsAndIsDir(path: string) {
   }
 }
 
+async function _existsAndIsFile(path: string) {
+  try {
+    return (await stat(path)).isFile()
+  } catch {
+    return false
+  }
+}
+
+async function _readOptionalFile(path: string): Promise<string | undefined> {
+  if (!(await _existsAndIsFile(path))) return undefined
+  return await readFile(path, "utf8")
+}
+
+/**
+ * Top-level files inside a testcase directory that control build/verification
+ * and must never be copied into `/home` inside the container image.
+ */
+const RESERVED_TESTCASE_FILES = new Set([
+  "setup.sh",
+  "Dockerfile.extra",
+  "verify.sh",
+])
+
 async function prepareProblemContexts(
   problem: string,
 ): Promise<Array<ImageContext>> {
   const contexts: Array<ImageContext> = []
   const info = await getProblemInfo(problem)
+  const PROBLEM_DIR = `${PROBLEMS_DIR}/${problem}`
+  const problemDockerfileExtra = await _readOptionalFile(
+    `${PROBLEM_DIR}/Dockerfile.extra`,
+  )
+  const hasProblemSetup = await _existsAndIsFile(`${PROBLEM_DIR}/setup.sh`)
+
   for (const testcase of info.testcases) {
     const image = problemImageName(problem, testcase.id)
 
@@ -67,7 +222,7 @@ async function prepareProblemContexts(
       recursive: true,
     })
 
-    const TESTCASE_DIR = `${PROBLEMS_DIR}/${problem}/testcases/${testcase.id}`
+    const TESTCASE_DIR = `${PROBLEM_DIR}/testcases/${testcase.id}`
     await mkdir(TESTCASE_DIR, {
       recursive: true,
     })
@@ -92,7 +247,19 @@ async function prepareProblemContexts(
           })
         }
       } else {
-        await cp(TESTCASE_DIR, `${IMAGE_DIR}/home`, { recursive: true })
+        await cp(TESTCASE_DIR, `${IMAGE_DIR}/home`, {
+          recursive: true,
+          filter: (src) => {
+            if (!src.startsWith(`${TESTCASE_DIR}/`)) return true
+            const rel = src.slice(TESTCASE_DIR.length + 1)
+            // Only skip top-level reserved control files; nested files (e.g.
+            // `scripts/setup.sh`) remain part of the problem fixture.
+            if (!rel.includes("/") && RESERVED_TESTCASE_FILES.has(rel)) {
+              return false
+            }
+            return true
+          },
+        })
       }
     }
     if (!(await _existsAndIsDir(`${IMAGE_DIR}/home`))) {
@@ -101,35 +268,43 @@ async function prepareProblemContexts(
       })
     }
 
+    if (hasProblemSetup) {
+      await cp(`${PROBLEM_DIR}/setup.sh`, `${IMAGE_DIR}/setup.sh`)
+    }
+
+    const hasTestcaseSetup = await _existsAndIsFile(`${TESTCASE_DIR}/setup.sh`)
+    if (hasTestcaseSetup) {
+      await cp(`${TESTCASE_DIR}/setup.sh`, `${IMAGE_DIR}/testcase-setup.sh`)
+    }
+
+    const testcaseDockerfileExtra = await _readOptionalFile(
+      `${TESTCASE_DIR}/Dockerfile.extra`,
+    )
+    const dockerfileExtra = [problemDockerfileExtra, testcaseDockerfileExtra]
+      .map((part) => part?.trim())
+      .filter((part): part is string => Boolean(part && part.length > 0))
+      .join("\n\n")
+
     let daemon_build_steps: string | undefined
 
     if (testcase.daemonSetup !== undefined) {
       daemon_build_steps = await testcase.daemonSetup({
         image_dir: IMAGE_DIR,
         testcase_dir: TESTCASE_DIR,
-        problem_dir: `${PROBLEMS_DIR}/${problem}`,
+        problem_dir: PROBLEM_DIR,
       })
     }
 
     await writeFile(
       `${IMAGE_DIR}/Dockerfile`,
-      `${BASE_STAGES}
-${
-  daemon_build_steps
-    ? `
-FROM alpine:3.21 AS daemon-build
-${daemon_build_steps}
-`
-    : ""
-}
-
-FROM easyshell-base
-COPY home /home
-${copyRoot ? "COPY root/* ." : ""}
-${daemon_build_steps ? "COPY --from=daemon-build /daemon /daemon" : ""}
-
-ENTRYPOINT ["/entrypoint"]
-`,
+      generateProblemDockerfile({
+        runtime: info.runtime,
+        copyRoot,
+        daemonBuildSteps: daemon_build_steps,
+        dockerfileExtra: dockerfileExtra || undefined,
+        hasProblemSetup,
+        hasTestcaseSetup,
+      }),
     )
 
     contexts.push({
@@ -206,4 +381,15 @@ async function main() {
   console.log("All Done!")
 }
 
-await main()
+function isDirectExecution(): boolean {
+  const entry = process.argv[1]
+  if (!entry) return false
+  return import.meta.url === pathToFileURL(resolve(entry)).href
+}
+
+if (isDirectExecution()) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

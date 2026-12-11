@@ -1,10 +1,26 @@
 import { randomBytes } from "crypto"
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "fs/promises"
+import { resolve } from "path"
+import { pathToFileURL } from "url"
 import { $ } from "execa"
 
 import { getProblemInfo, getProblems } from "@easyshell/problems"
 import { problemImageName } from "@easyshell/problems/image"
-import { neverThrow } from "@easyshell/utils"
+import {
+  LiveVerifyResultSchema,
+  resolveProblemResourceLimits,
+  type LiveVerifyResult,
+  type ParsedProblemConfig,
+} from "@easyshell/problems/schema"
+import { neverThrow, sleep } from "@easyshell/utils"
 import { PROBLEMS_DIR, WIKI_DIR } from "@easyshell/utils/build"
 
 // The grading rule the coordinator applies to every submission.
@@ -320,6 +336,18 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
           if (!process.env.SKIP_SUBMISSION_TESTS) {
             const problemInfo = await getProblemInfo(slug)
 
+            if (problemInfo.grading_mode === "live_verify") {
+              tests.push({
+                name: `(${slug}) assert verify.sh exists`,
+                callable: async () => {
+                  const { error } = await neverThrow(
+                    assertFileExists(`${PROBLEM_DIR}/verify.sh`),
+                  )
+                  if (error) return error.message
+                },
+              })
+            }
+
             // Every problem must also reject an empty submission.
             const submissionTests = [
               ...(problemInfo.tests ?? []),
@@ -340,7 +368,15 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
                 tests.push({
                   name: `(${slug}) test-${index}-testcase-${testcaseId}`,
                   callable: () =>
-                    _runSubmissionTest(slug, testcaseId, input, pass),
+                    problemInfo.grading_mode === "live_verify"
+                      ? _runLiveVerifyTest(
+                          slug,
+                          problemInfo,
+                          testcaseId,
+                          input,
+                          pass,
+                        )
+                      : _runSubmissionTest(slug, testcaseId, input, pass),
                 })
               }
             }
@@ -429,4 +465,221 @@ async function _runSubmission(
   }
 }
 
-await main()
+const MAX_FALLBACK_MESSAGE_CHARS = 2_000
+const LIVE_VERIFY_READY_TIMEOUT_MS = 10_000
+const LIVE_VERIFY_POLL_INTERVAL_MS = 100
+
+function tryParseLiveVerifyJson(raw: string): LiveVerifyResult | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const validated = LiveVerifyResultSchema.safeParse(parsed)
+    return validated.success ? validated.data : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Parses structured `LiveVerifyResult` JSON from a verifier's stdout.
+ *
+ * First tries parsing the entire trimmed stdout as JSON, then falls back to
+ * scanning trailing lines for a JSON object, and finally derives a single
+ * check from the process exit code and stderr/stdout.
+ */
+export function parseLiveVerifyOutput(opts: {
+  stdout: string
+  stderr: string
+  exitCode: number
+}): LiveVerifyResult {
+  const trimmedStdout = opts.stdout.trim()
+
+  if (trimmedStdout.length > 0) {
+    const direct = tryParseLiveVerifyJson(trimmedStdout)
+    if (direct) return direct
+
+    const lines = trimmedStdout.split(/\r?\n/)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]?.trim() ?? ""
+      if (!line.startsWith("{")) continue
+      const parsedLine = tryParseLiveVerifyJson(line)
+      if (parsedLine) return parsedLine
+    }
+  }
+
+  const passed = opts.exitCode === 0
+  const rawDetail = (opts.stderr.trim() || trimmedStdout).slice(
+    0,
+    MAX_FALLBACK_MESSAGE_CHARS,
+  )
+
+  return {
+    passed,
+    score: passed ? 1 : 0,
+    max_score: 1,
+    checks: [
+      {
+        name: "Verification",
+        passed,
+        ...(rawDetail
+          ? { message: rawDetail }
+          : passed
+            ? {}
+            : { message: `Verifier exited with code ${opts.exitCode}` }),
+      },
+    ],
+  }
+}
+
+async function _fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function _waitForSessionReady(
+  containerName: string,
+  socketDir: string,
+): Promise<void> {
+  const deadline = Date.now() + LIVE_VERIFY_READY_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if (
+      (await _fileExists(`${socketDir}/main.sock`)) ||
+      (await _fileExists(`${socketDir}/pty.sock`))
+    ) {
+      return
+    }
+    const inspect = await $({
+      reject: false,
+    })`docker inspect -f {{.State.Running}} ${containerName}`
+    if (inspect.exitCode === 0 && inspect.stdout.trim() !== "true") {
+      const logs = await $({ reject: false })`docker logs ${containerName}`
+      throw new Error(
+        `session container ${containerName} exited before becoming ready: ${
+          (logs.stderr || logs.stdout).trim() || "no output"
+        }`,
+      )
+    }
+    await sleep(LIVE_VERIFY_POLL_INTERVAL_MS)
+  }
+  throw new Error(
+    `session container ${containerName} did not become ready within ${LIVE_VERIFY_READY_TIMEOUT_MS}ms`,
+  )
+}
+
+/**
+ * Runs a `grading_mode: "live_verify"` test end-to-end:
+ *   1. Starts the testcase container in session mode,
+ *   2. Executes `input` inside the container via `docker exec -i`,
+ *   3. Pipes `packages/problems/data/problems/<slug>/verify.sh` into
+ *      `docker exec -i <container> sh -s`,
+ *   4. Parses stdout as `LiveVerifyResultSchema` (with exit-code fallback) and
+ *      asserts `result.passed === pass`.
+ */
+async function _runLiveVerifyTest(
+  slug: string,
+  problemInfo: ParsedProblemConfig,
+  testcaseId: number,
+  input: string,
+  pass: boolean,
+): Promise<string | undefined> {
+  const testcase = problemInfo.testcases.find((t) => t.id === testcaseId)
+  if (!testcase) return `testcase ${testcaseId} not found`
+
+  const verifyScriptPath = `${PROBLEMS_DIR}/${slug}/verify.sh`
+  const { error: readErr, data: verifyScript } = await neverThrow(
+    readFile(verifyScriptPath, "utf8"),
+  )
+  if (readErr || verifyScript === undefined) {
+    return `failed to read verify.sh for ${slug}: ${readErr?.message ?? "missing"}`
+  }
+
+  const image = problemImageName(slug, testcaseId)
+  const resolvedLimits = resolveProblemResourceLimits(
+    problemInfo.resource_limits,
+    "session",
+  )
+  const memoryMb = Math.max(
+    resolvedLimits.memory_mb,
+    problemInfo.runtime === "linux-container" ? 256 : 64,
+  )
+  const cpus = Math.max(
+    resolvedLimits.cpus,
+    problemInfo.runtime === "linux-container" ? 0.5 : 0.1,
+  )
+  const timeoutMs = Math.max(resolvedLimits.timeout_ms, SUBMISSION_TIMEOUT_MS)
+  const solutionShell =
+    problemInfo.runtime === "linux-container" ? "bash" : "sh"
+
+  await mkdir(env.WORKING_DIR, { recursive: true })
+  const socketDir = await mkdtemp(`${env.WORKING_DIR}/live-verify-`)
+  const containerName = `easyshell-test-${randomBytes(8).toString("hex")}`
+
+  try {
+    await chmod(socketDir, 0o777)
+
+    await $({
+      timeout: timeoutMs,
+    })`docker run -d --pull=never --name ${containerName} --network ${resolvedLimits.network_mode} --pids-limit 256 --ulimit core=0 -m ${`${memoryMb}m`} --cpus ${String(cpus)} -v ${socketDir}:/tmp/easyshell ${image} -mode session`
+
+    await _waitForSessionReady(containerName, socketDir)
+
+    if (input.length > 0) {
+      const execRes = await $({
+        input,
+        timeout: timeoutMs,
+        reject: false,
+      })`docker exec -i -w /home ${containerName} ${solutionShell} -s`
+      if (execRes.timedOut) {
+        return `solution timed out after ${timeoutMs}ms`
+      }
+    }
+
+    const verifyRes = await $({
+      input: verifyScript,
+      timeout: timeoutMs,
+      reject: false,
+    })`docker exec -i ${containerName} sh -s`
+    if (verifyRes.timedOut) {
+      return `verifier timed out after ${timeoutMs}ms`
+    }
+
+    const result = parseLiveVerifyOutput({
+      stdout: verifyRes.stdout,
+      stderr: verifyRes.stderr,
+      exitCode: verifyRes.exitCode ?? 1,
+    })
+
+    if (result.passed !== pass) {
+      if (process.env.DEBUG_STDOUT) {
+        console.debug(
+          `live_verify (${slug}-${testcaseId} stdout): ${verifyRes.stdout}`,
+        )
+        console.debug(
+          `live_verify (${slug}-${testcaseId} stderr): ${verifyRes.stderr}`,
+        )
+      }
+      return `expected to ${pass ? "pass" : "fail"} (got passed=${result.passed}, score=${result.score}/${result.max_score}) with input: ${input}`
+    }
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  } finally {
+    await $({ reject: false })`docker rm --force ${containerName}`
+    await rm(socketDir, { recursive: true, force: true })
+  }
+}
+
+function isDirectExecution(): boolean {
+  const entry = process.argv[1]
+  if (!entry) return false
+  return import.meta.url === pathToFileURL(resolve(entry)).href
+}
+
+if (isDirectExecution()) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

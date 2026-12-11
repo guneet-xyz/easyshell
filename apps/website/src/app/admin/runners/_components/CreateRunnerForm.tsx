@@ -19,7 +19,10 @@ type CreatedRunner = { runner_id: string; runner_token: string }
 
 const RUNTIME_DESCRIPTIONS: Record<ProblemRuntime, string> = {
   "alpine-shell": "Default lightweight Alpine shell sandbox",
-  "linux-systemd": "Full-OS Linux (LFCS / SRE) containers",
+  "linux-container":
+    "Unprivileged Ubuntu 24.04 container labs (Stage A LFCS / SRE)",
+  "linux-systemd":
+    "Full-OS VM / systemd labs on dedicated KVM hosts (Stage B LFCS / SRE)",
   "docker-dind": "Docker-in-Docker container labs",
   "k8s-cluster": "Kubernetes (CKAD / CKA) cluster bastion",
 }

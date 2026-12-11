@@ -69,6 +69,9 @@ const createRunnerClientFromCredsSpy = vi.fn().mockReturnValue(mockRunnerClient)
 const decryptSecretSpy = vi.fn().mockReturnValue("plaintext-secret")
 const generateContainerNameSpy = vi.fn().mockReturnValue("easyshell-test-uuid")
 const insertExecutionJobSpy = vi.fn().mockResolvedValue(undefined)
+const findProblemInfoByIdSpy = vi.fn().mockResolvedValue(null)
+const findProblemInfoByImageSpy = vi.fn().mockResolvedValue(null)
+const findProblemEntryByIdSpy = vi.fn().mockResolvedValue(null)
 
 vi.mock("../../src/services/runner-picker", () => ({
   pickRunner: pickRunnerSpy,
@@ -85,6 +88,11 @@ vi.mock("../../src/services/job-name", () => ({
 }))
 vi.mock("../../src/services/jobs", () => ({
   insertExecutionJob: insertExecutionJobSpy,
+}))
+vi.mock("../../src/services/problems", () => ({
+  findProblemInfoById: findProblemInfoByIdSpy,
+  findProblemInfoByImage: findProblemInfoByImageSpy,
+  findProblemEntryById: findProblemEntryByIdSpy,
 }))
 
 // ── Drizzle chain mock ──────────────────────────────────────────────────────
@@ -211,6 +219,9 @@ beforeEach(() => {
   })
   createRunnerClientFromDbSpy.mockReset().mockResolvedValue(mockRunnerClient)
   insertExecutionJobSpy.mockReset().mockResolvedValue(undefined)
+  findProblemInfoByIdSpy.mockReset().mockResolvedValue(null)
+  findProblemInfoByImageSpy.mockReset().mockResolvedValue(null)
+  findProblemEntryByIdSpy.mockReset().mockResolvedValue(null)
 
   runnerClientCreateMutate.mockReset().mockResolvedValue({ status: "accepted" })
   runnerClientExecMutate
@@ -774,5 +785,143 @@ describe("terminalSessions.evaluate", () => {
       message: "verification timed out",
     })
     expect(insertTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("passes verifyScript to runner when problem has a bundled verify.sh", async () => {
+    const verifyScript = "#!/bin/sh\necho '{\"passed\":true}'\n"
+    const verifyResult = {
+      passed: true,
+      score: 1,
+      max_score: 1,
+      checks: [{ name: "stdin check", passed: true }],
+    }
+
+    findProblemEntryByIdSpy.mockResolvedValueOnce({
+      info: {
+        id: 42,
+        slug: "lfcs-users",
+        title: "LFCS Users",
+        description: "",
+        tags: [],
+        testcases: [],
+        resource_limits: { timeout_ms: 20_000 },
+      },
+      verify_script: verifyScript,
+    })
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 200,
+          userId: "u-1",
+          problemId: 42,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 200,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-2",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: verifyResult,
+      stdout: JSON.stringify(verifyResult),
+      stderr: "",
+      exit_code: 0,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([{ id: 601 }])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 200,
+      user_id: "u-1",
+    })
+
+    expect(res).toEqual({
+      status: "success",
+      submission_id: 601,
+      testcase_id: 1,
+      result: verifyResult,
+    })
+    expect(runnerClientVerifyMutate).toHaveBeenCalledWith({
+      container_name: "easyshell-test-uuid",
+      verifyScript,
+      timeout_ms: 20_000,
+    })
+  })
+
+  it("falls back to problem verify_command when verify_script is absent", async () => {
+    const verifyResult = {
+      passed: true,
+      score: 1,
+      max_score: 1,
+      checks: [{ name: "command check", passed: true }],
+    }
+
+    findProblemEntryByIdSpy.mockResolvedValueOnce({
+      info: {
+        id: 43,
+        slug: "legacy-live",
+        title: "Legacy Live",
+        description: "",
+        tags: [],
+        testcases: [],
+        verify_command: "/usr/local/bin/custom-verify.sh",
+      },
+    })
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 201,
+          userId: "u-1",
+          problemId: 43,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 201,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-3",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: verifyResult,
+      stdout: JSON.stringify(verifyResult),
+      stderr: "",
+      exit_code: 0,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([{ id: 602 }])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 201,
+      user_id: "u-1",
+    })
+
+    expect(res.status).toBe("success")
+    expect(runnerClientVerifyMutate).toHaveBeenCalledWith({
+      container_name: "easyshell-test-uuid",
+      verify_command: "/usr/local/bin/custom-verify.sh",
+    })
   })
 })

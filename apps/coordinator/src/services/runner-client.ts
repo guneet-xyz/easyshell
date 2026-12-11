@@ -105,6 +105,7 @@ export type KillSessionOutput = { ok: true }
 export type VerifySessionInput = {
   container_name: string
   verify_command?: string
+  verifyScript?: string
   timeout_ms?: number
 }
 export type VerifySessionOutput =

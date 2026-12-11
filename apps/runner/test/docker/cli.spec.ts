@@ -34,6 +34,7 @@ vi.mock("@easyshell/logger", () => ({
 }))
 
 const {
+  dockerExec,
   dockerInspect,
   dockerKill,
   dockerPull,
@@ -553,6 +554,210 @@ describe("docker CLI adapter", () => {
         "-f",
         "easyshell-x",
       ])
+    })
+  })
+
+  describe("dockerExec", () => {
+    it("runs docker exec without -i when stdin is omitted", async () => {
+      execFileMock.mockResolvedValue({ stdout: "ok\n", stderr: "" })
+
+      const result = await dockerExec({
+        containerName: "easyshell-sess-1",
+        command: ["/verify.sh"],
+        timeoutMs: 10_000,
+      })
+
+      expect(result).toEqual({ stdout: "ok\n", stderr: "", exitCode: 0 })
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        ["exec", "easyshell-sess-1", "/verify.sh"],
+        {
+          timeout: 10_000,
+          maxBuffer: 1024 * 1024,
+          killSignal: "SIGKILL",
+        },
+      )
+    })
+
+    it("passes -i and pipes stdin to child.stdin then ends it (argv-only)", async () => {
+      const stdinOn = vi.fn()
+      const stdinWrite = vi.fn()
+      const stdinEnd = vi.fn()
+
+      execFileMock.mockImplementation(
+        (
+          _bin: string,
+          _argv: string[],
+          _opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          queueMicrotask(() => cb(null, '{"passed":true}\n', ""))
+          return {
+            stdin: { on: stdinOn, write: stdinWrite, end: stdinEnd },
+          }
+        },
+      )
+
+      const script = "#!/bin/sh\necho '{\"passed\":true}'\n"
+      const result = await dockerExec({
+        containerName: "easyshell-sess-stdin",
+        command: ["sh", "-s"],
+        stdin: script,
+        timeoutMs: 12_000,
+        maxOutputBytes: 512 * 1024,
+      })
+
+      expect(result).toEqual({
+        stdout: '{"passed":true}\n',
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(execFileMock).toHaveBeenCalledTimes(1)
+      const [bin, argv, opts] = execFileMock.mock.calls[0] as [
+        string,
+        string[],
+        { timeout: number; maxBuffer: number; killSignal: string },
+      ]
+      expect(bin).toBe("docker")
+      expect(argv).toEqual(["exec", "-i", "easyshell-sess-stdin", "sh", "-s"])
+      expect(opts).toEqual({
+        timeout: 12_000,
+        maxBuffer: 512 * 1024,
+        killSignal: "SIGKILL",
+      })
+      expect(stdinOn).toHaveBeenCalledWith("error", expect.any(Function))
+      expect(stdinWrite).toHaveBeenCalledWith(script)
+      expect(stdinEnd).toHaveBeenCalledTimes(1)
+    })
+
+    it("returns timedOut:true without removing the container when stdin exec times out", async () => {
+      const stdinEnd = vi.fn()
+      execFileMock.mockImplementation(
+        (
+          _bin: string,
+          _argv: string[],
+          _opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          queueMicrotask(() =>
+            cb(
+              Object.assign(new Error("killed"), {
+                killed: true,
+                signal: "SIGKILL",
+              }),
+              "partial",
+              "",
+            ),
+          )
+          return {
+            stdin: { on: vi.fn(), write: vi.fn(), end: stdinEnd },
+          }
+        },
+      )
+
+      const result = await dockerExec({
+        containerName: "easyshell-sess-timeout",
+        command: ["sh", "-s"],
+        stdin: "sleep 60\n",
+        timeoutMs: 2_000,
+      })
+
+      expect(result).toEqual({
+        stdout: "partial",
+        stderr: "timed out",
+        exitCode: 124,
+        timedOut: true,
+      })
+      // Never calls docker rm on an exec timeout.
+      expect(execFileMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("returns outputTooLarge:true when stdin exec exceeds maxOutputBytes", async () => {
+      execFileMock.mockImplementation(
+        (
+          _bin: string,
+          _argv: string[],
+          _opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          queueMicrotask(() =>
+            cb(
+              Object.assign(new Error("maxBuffer"), {
+                code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+              }),
+              "",
+              "",
+            ),
+          )
+          return {
+            stdin: { on: vi.fn(), write: vi.fn(), end: vi.fn() },
+          }
+        },
+      )
+
+      const result = await dockerExec({
+        containerName: "easyshell-sess-big",
+        command: ["sh", "-s"],
+        stdin: "yes\n",
+      })
+
+      expect(result).toEqual({
+        stdout: "",
+        stderr: "output too large",
+        exitCode: 1,
+        outputTooLarge: true,
+      })
+    })
+
+    it("preserves non-zero exit code, stdout, and stderr for stdin exec", async () => {
+      execFileMock.mockImplementation(
+        (
+          _bin: string,
+          _argv: string[],
+          _opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          queueMicrotask(() =>
+            cb(
+              Object.assign(new Error("exit 2"), { code: 2 }),
+              '{"passed":false}\n',
+              "check failed\n",
+            ),
+          )
+          return {
+            stdin: { on: vi.fn(), write: vi.fn(), end: vi.fn() },
+          }
+        },
+      )
+
+      const result = await dockerExec({
+        containerName: "easyshell-sess-fail",
+        command: ["sh", "-s"],
+        stdin: "exit 2\n",
+      })
+
+      expect(result).toEqual({
+        stdout: '{"passed":false}\n',
+        stderr: "check failed\n",
+        exitCode: 2,
+      })
+    })
+
+    it("refuses unsafe container name or empty command without invoking docker", async () => {
+      const badName = await dockerExec({
+        containerName: "bad;name",
+        command: ["sh", "-s"],
+        stdin: "echo hi\n",
+      })
+      const emptyCmd = await dockerExec({
+        containerName: "easyshell-ok",
+        command: [],
+        stdin: "echo hi\n",
+      })
+
+      expect(badName.exitCode).toBe(1)
+      expect(emptyCmd.exitCode).toBe(1)
+      expect(execFileMock).not.toHaveBeenCalled()
     })
   })
 })

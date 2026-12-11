@@ -1082,5 +1082,146 @@ describe("routers/terminal-sessions", () => {
         }),
       ).rejects.toMatchObject({ code: "BAD_REQUEST" })
     })
+
+    it("pipes verifyScript over stdin via `sh -s`, parses JSON, and bumps last_exec_at", async () => {
+      seedVerifySession("easyshell-verify-stdin")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      const verifyPayload = {
+        passed: true,
+        score: 100,
+        max_score: 100,
+        checks: [{ name: "file permissions", passed: true }],
+      }
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: JSON.stringify(verifyPayload) + "\n",
+        stderr: "",
+        exitCode: 0,
+      })
+
+      const script = "#!/bin/sh\necho '{\"passed\":true}'\n"
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-stdin",
+        verifyScript: script,
+      })
+
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.result).toEqual(verifyPayload)
+        expect(res.exit_code).toBe(0)
+      }
+      expect(dockerState.exec).toHaveBeenCalledWith({
+        containerName: "easyshell-verify-stdin",
+        command: ["sh", "-s"],
+        stdin: script,
+        timeoutMs: 15_000,
+      })
+
+      const ts = dbHolder
+        .db!.prepare(
+          "SELECT last_exec_at FROM terminal_session WHERE container_name=?",
+        )
+        .get("easyshell-verify-stdin") as { last_exec_at: number | null }
+      expect(ts.last_exec_at).toBeGreaterThan(0)
+    })
+
+    it("prefers verifyScript over verify_command when both are provided", async () => {
+      seedVerifySession("easyshell-verify-prefer")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      const verifyPayload = {
+        passed: true,
+        score: 1,
+        max_score: 1,
+        checks: [{ name: "stdin check", passed: true }],
+      }
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: JSON.stringify(verifyPayload),
+        stderr: "",
+        exitCode: 0,
+      })
+
+      const script = "#!/bin/sh\necho ok\n"
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-prefer",
+        verifyScript: script,
+        verify_command: "/verify.sh",
+        timeout_ms: 8_000,
+      })
+
+      expect(res.status).toBe("success")
+      expect(dockerState.exec).toHaveBeenCalledWith({
+        containerName: "easyshell-verify-prefer",
+        command: ["sh", "-s"],
+        stdin: script,
+        timeoutMs: 8_000,
+      })
+    })
+
+    it("rejects verifyScript exceeding the 64 KiB cap and empty scripts", async () => {
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      await expect(
+        caller.verify({
+          container_name: "easyshell-verify-too-big",
+          verifyScript: "a".repeat(65_537),
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+
+      // Multi-byte UTF-8: 22,000 3-byte chars = 66,000 bytes > 65,536 bytes.
+      await expect(
+        caller.verify({
+          container_name: "easyshell-verify-utf8-big",
+          verifyScript: "€".repeat(22_000),
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+
+      await expect(
+        caller.verify({
+          container_name: "easyshell-verify-empty",
+          verifyScript: "",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" })
+
+      expect(dockerState.exec).not.toHaveBeenCalled()
+    })
+
+    it("returns took_too_long when verifyScript execution times out", async () => {
+      seedVerifySession("easyshell-verify-stdin-timeout")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: "",
+        stderr: "timed out",
+        exitCode: 124,
+        timedOut: true,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-stdin-timeout",
+        verifyScript: "sleep 999\n",
+        timeout_ms: 3_000,
+      })
+
+      expect(res).toEqual({
+        status: "error",
+        type: "took_too_long",
+        message: "verification timed out",
+      })
+      expect(dockerState.exec).toHaveBeenCalledWith({
+        containerName: "easyshell-verify-stdin-timeout",
+        command: ["sh", "-s"],
+        stdin: "sleep 999\n",
+        timeoutMs: 3_000,
+      })
+    })
   })
 })

@@ -319,16 +319,66 @@ export interface DockerKillResult {
   error?: string
 }
 
+function execFileWithStdin(
+  file: string,
+  argv: string[],
+  options: {
+    timeout: number
+    maxBuffer: number
+    killSignal: NodeJS.Signals
+    stdin: string
+  },
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      file,
+      argv,
+      {
+        timeout: options.timeout,
+        maxBuffer: options.maxBuffer,
+        killSignal: options.killSignal,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const enriched = err as Error & { stdout?: string; stderr?: string }
+          if (enriched.stdout === undefined) enriched.stdout = stdout
+          if (enriched.stderr === undefined) enriched.stderr = stderr
+          reject(enriched)
+          return
+        }
+        resolve({ stdout, stderr })
+      },
+    )
+    if (child?.stdin) {
+      // Ignore EPIPE / broken pipe if `docker exec` exits before reading all of stdin.
+      child.stdin.on("error", () => {})
+      child.stdin.write(options.stdin)
+      child.stdin.end()
+    }
+  })
+}
+
 /**
  * Runs a command inside a running container via `docker exec` (argv-only, no
  * shell interpolation). Never kills or removes the container on error/timeout.
+ *
+ * When `stdin` is provided, passes `-i` to `docker exec`, writes `stdin` to
+ * the child process's stdin stream, and closes stdin cleanly.
  */
 export async function dockerExec(args: {
   containerName: string
   command: string[]
+  stdin?: string
   timeoutMs?: number
+  maxOutputBytes?: number
 }): Promise<DockerRunResult> {
-  const { containerName, command, timeoutMs = 15_000 } = args
+  const {
+    containerName,
+    command,
+    stdin,
+    timeoutMs = 15_000,
+    maxOutputBytes = MAX_CLI_OUTPUT_BYTES,
+  } = args
   if (!isSafeContainerName(containerName) || command.length === 0) {
     log.warn({ container_name: containerName }, "docker.exec.refused")
     return {
@@ -338,15 +388,29 @@ export async function dockerExec(args: {
     }
   }
 
-  const argv = ["exec", containerName, ...command]
-  log.debug({ container_name: containerName, argv }, "docker.exec")
+  const argv =
+    stdin !== undefined
+      ? ["exec", "-i", containerName, ...command]
+      : ["exec", containerName, ...command]
+  log.debug(
+    { container_name: containerName, argv, has_stdin: stdin !== undefined },
+    "docker.exec",
+  )
 
   try {
-    const { stdout, stderr } = await execFileAsync("docker", argv, {
-      timeout: timeoutMs,
-      maxBuffer: MAX_CLI_OUTPUT_BYTES,
-      killSignal: "SIGKILL",
-    })
+    const { stdout, stderr } =
+      stdin !== undefined
+        ? await execFileWithStdin("docker", argv, {
+            timeout: timeoutMs,
+            maxBuffer: maxOutputBytes,
+            killSignal: "SIGKILL",
+            stdin,
+          })
+        : await execFileAsync("docker", argv, {
+            timeout: timeoutMs,
+            maxBuffer: maxOutputBytes,
+            killSignal: "SIGKILL",
+          })
     return { stdout, stderr, exitCode: 0 }
   } catch (err: unknown) {
     const e = err as {

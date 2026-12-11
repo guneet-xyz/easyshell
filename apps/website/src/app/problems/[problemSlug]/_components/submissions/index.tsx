@@ -47,17 +47,20 @@ export function Submissions({
   if (submission === null)
     return (
       <Suspense fallback={<div>Loading</div>}>
-        <div className="flex h-full flex-col gap-4">
+        <div className="flex h-full flex-col gap-4 px-1 pt-1 pb-4">
           {gradingMode === "live_verify" ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/20">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold">
                   Live-Environment Verification
                 </p>
-                <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                <p className="mt-0.5 text-xs text-muted-foreground">
                   This lab is graded by inspecting your running terminal
                   container. Make your changes in the Testcases tab and click{" "}
-                  <span className="font-medium">Evaluate Environment</span>.
+                  <span className="font-medium text-foreground">
+                    Evaluate Environment
+                  </span>
+                  .
                 </p>
               </div>
               <Button asChild size="sm" variant="outline" className="gap-1.5">
@@ -80,6 +83,7 @@ export function Submissions({
           <PastSubmissions
             problemSlug={problemSlug}
             pastSubmissions={pastSubmissions}
+            gradingMode={gradingMode}
           />
         </div>
       </Suspense>
@@ -87,7 +91,9 @@ export function Submissions({
 
   return (
     <Suspense fallback={<div>Loading</div>}>
-      <Submission submissionId={submission} />
+      <div className="px-1 pt-1 pb-4">
+        <Submission submissionId={submission} />
+      </div>
     </Suspense>
   )
 }

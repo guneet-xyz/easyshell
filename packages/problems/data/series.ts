@@ -366,10 +366,22 @@ export const SeriesList: Array<{
         ],
       },
       {
-        title: "Operations & Services",
+        title: "Operations & Deployment",
         description:
-          "Troubleshoot real Linux services, validate daemon configurations, and verify live network endpoints.",
-        problems: ["lfcs-fix-broken-nginx"],
+          "Manage process signals and priorities, schedule and repair cron jobs, author and verify systemd service and timer units, configure logrotate policies, audit local dpkg packages, configure system-wide profiles, triage incident logs, and recover broken daemons.",
+        problems: [
+          "lfcs-fix-broken-nginx",
+          "lfcs-process-signals-and-nice",
+          "lfcs-cron-backup-schedule",
+          "lfcs-systemd-service-unit",
+          "lfcs-systemd-timer-unit",
+          "lfcs-logrotate-policy",
+          "lfcs-dpkg-package-audit",
+          "lfcs-env-and-profile-setup",
+          "lfcs-fix-broken-cron-job",
+          "lfcs-syslog-incident-triage",
+          "lfcs-service-daemon-recovery",
+        ],
       },
       {
         title: "Networking",

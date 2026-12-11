@@ -5,7 +5,7 @@ import { Suspense, useEffect } from "react"
 
 import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
 
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { cn } from "@/lib/utils"
 
 import { TestcaseTerminal } from "./terminal"
 
@@ -32,35 +32,56 @@ export function TestcaseTabs({
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const _testcase = searchParams.get("testcase")
-  const testcase = _testcase ? parseInt(_testcase) : 1
+  const defaultTestcase = testcases[0] ?? 1
+  const rawTestcase = searchParams.get("testcase")
+  const parsedTestcase = rawTestcase ? Number.parseInt(rawTestcase, 10) : NaN
+  const testcase =
+    Number.isInteger(parsedTestcase) && testcases.includes(parsedTestcase)
+      ? parsedTestcase
+      : defaultTestcase
 
   useEffect(() => {
+    if (testcases.length <= 1) return
     for (const tc of testcases) {
       router.prefetch(`${pathname}?tab=testcases&testcase=${tc}`)
     }
   }, [testcases, pathname, router])
 
-  function setTestcase(tc: string) {
+  function setTestcase(tc: number) {
     router.push(`${pathname}?tab=testcases&testcase=${tc}`)
   }
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <Tabs
-        value={testcase.toString()}
-        onValueChange={setTestcase}
-        className="shrink-0"
-      >
-        <TabsList className="w-full">
-          {testcases.map((tc) => (
-            <TabsTrigger key={tc} value={tc.toString()} className="grow">
-              Test Case {tc}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      <div className="flex min-h-0 flex-1 flex-col p-2">
+      {testcases.length > 1 ? (
+        <div
+          role="tablist"
+          aria-label="Test cases"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 px-1 pt-1 pb-2"
+        >
+          {testcases.map((tc) => {
+            const active = tc === testcase
+            return (
+              <button
+                key={tc}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTestcase(tc)}
+                className={cn(
+                  "inline-flex h-7 cursor-pointer items-center rounded-full border px-3 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
+                  active
+                    ? "border-primary/30 bg-primary text-primary-foreground shadow-2xs"
+                    : "border-border bg-card/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                Test Case {tc}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col px-1 pt-1 pb-1">
         <Suspense fallback={<div>Loading</div>}>
           <TestcaseTerminal
             problemId={problemId}

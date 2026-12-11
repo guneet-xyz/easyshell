@@ -1,0 +1,33 @@
+## Approach
+
+Install `/srv/packages/ops-diag_1.2.0_all.deb` with `dpkg -i`, run `/usr/local/bin/ops-diag` to confirm it works, and use `dpkg -S`, `dpkg-query -W`, and `dpkg -L` to populate `/srv/ops/pkg-audit.txt` with the owning package of `/usr/bin/jq`, the installed version of `ops-diag`, and its installed file paths.
+
+## Verified Solution
+
+```bash
+dpkg -i /srv/packages/ops-diag_1.2.0_all.deb
+/usr/local/bin/ops-diag
+
+jq_pkg=$(dpkg -S /usr/bin/jq | cut -d: -f1)
+ops_ver=$(dpkg-query -W -f='${Version}\n' ops-diag)
+
+{
+  printf 'JQ_PKG=%s\n' "$jq_pkg"
+  printf 'OPS_DIAG_VERSION=%s\n' "$ops_ver"
+  dpkg -L ops-diag | while IFS= read -r p; do [ -f "$p" ] && printf '%s\n' "$p"; done | sort
+} > /srv/ops/pkg-audit.txt
+```
+
+## Step-by-Step Breakdown
+
+- `dpkg -i /srv/packages/ops-diag_1.2.0_all.deb` unpacks the package files into the filesystem and registers `ops-diag` (`install ok installed`) in `/var/lib/dpkg/status`.
+- `/usr/local/bin/ops-diag` verifies the installed executable runs and reports `ops-diag 1.2.0 ok`.
+- `dpkg -S /usr/bin/jq` searches the package database for the owner of `/usr/bin/jq` (`jq: /usr/bin/jq`); `cut -d: -f1` extracts the package name `jq`.
+- `dpkg-query -W -f='${Version}\n' ops-diag` prints the exact version string (`1.2.0`) cleanly for scripts.
+- `dpkg -L ops-diag` lists every path managed by the package, including `/etc/ops-diag.conf` and `/usr/local/bin/ops-diag`.
+
+## Common Pitfalls
+
+- **Extracting with `dpkg-deb -x` instead of installing with `dpkg -i`**: Extracting files manually skips registering the package in `/var/lib/dpkg/status`, so `dpkg -s` and `dpkg -L` fail.
+- **Leaving `: /usr/bin/jq` in `JQ_PKG=`**: `dpkg -S` prints `<package>: <path>`, so strip everything from `:` onward when writing `JQ_PKG=jq`.
+- **Forgetting to list the package files**: Make sure both `/etc/ops-diag.conf` and `/usr/local/bin/ops-diag` appear as lines in `/srv/ops/pkg-audit.txt`.

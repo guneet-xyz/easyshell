@@ -544,6 +544,56 @@ export const wiki_pages: Array<{
     type: "editorial",
   },
   {
+    slug: "lfcs-process-signals-and-nice",
+    title: "Process Signals, Renice, and Reporting",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-cron-backup-schedule",
+    title: "Configure System and User Cron Schedules",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-systemd-service-unit",
+    title: "Author and Verify a Systemd Service Unit",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-systemd-timer-unit",
+    title: "Author a Systemd Oneshot Service and Calendar Timer",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-logrotate-policy",
+    title: "Configure and Test a Logrotate Policy",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-dpkg-package-audit",
+    title: "Install a Local .deb Package and Audit with dpkg",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-env-and-profile-setup",
+    title: "Configure System-Wide Environment and Login Profile",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-fix-broken-cron-job",
+    title: "Troubleshoot and Repair a Broken Cron Job",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-syslog-incident-triage",
+    title: "Syslog Incident Triage and JSON Summary",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-service-daemon-recovery",
+    title: "Recover a Broken Local Service Daemon",
+    type: "editorial",
+  },
+  {
     slug: "lfcs-etc-hosts-and-nsswitch",
     title: "Configure /etc/hosts and /etc/nsswitch.conf",
     type: "editorial",

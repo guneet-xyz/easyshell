@@ -448,4 +448,14 @@ export const wiki_pages: Array<{
     title: "Layer Cake",
     type: "editorial",
   },
+  {
+    slug: "lfcs-team-shared-directory",
+    title: "Team Shared Directory",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-fix-broken-nginx",
+    title: "Fix Broken Nginx Site",
+    type: "editorial",
+  },
 ]

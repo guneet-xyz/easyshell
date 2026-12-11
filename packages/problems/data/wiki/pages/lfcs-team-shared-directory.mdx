@@ -1,0 +1,36 @@
+## Approach
+
+Provision the local `devops` group first, then create both user accounts (`alice` and `bob`) with `/bin/bash`, home directories, and `devops` as a supplementary group. Create `/srv/devops`, assign ownership to `root:devops` with mode `2770` (enabling the SGID bit so new files inherit the `devops` group), apply a default POSIX ACL granting `rwx` to `devops`, and add a tightly scoped sudoers drop-in file at `/etc/sudoers.d/alice` with `0440` permissions verified by `visudo -cf`.
+
+## Verified Solution
+
+```bash
+groupadd devops
+useradd -m -s /bin/bash -G devops alice
+useradd -m -s /bin/bash -G devops bob
+
+mkdir -p /srv/devops
+chown root:devops /srv/devops
+chmod 2770 /srv/devops
+setfacl -d -m g:devops:rwx /srv/devops
+
+printf 'alice ALL=(root) NOPASSWD: /usr/bin/systemctl\n' > /etc/sudoers.d/alice
+chown root:root /etc/sudoers.d/alice
+chmod 0440 /etc/sudoers.d/alice
+visudo -cf /etc/sudoers.d/alice
+```
+
+## Step-by-Step Breakdown
+
+- `groupadd devops` creates the local `devops` group in `/etc/group`.
+- `useradd -m -s /bin/bash -G devops alice` (and the same for `bob`) creates each user's home directory (`-m`), sets `/bin/bash` as their login shell (`-s`), and adds `devops` as a supplementary group (`-G`).
+- `chown root:devops /srv/devops` and `chmod 2770 /srv/devops` restrict access to `root` and `devops` members while setting the SGID bit (`2`) so new files and directories created inside `/srv/devops` automatically inherit the `devops` group.
+- `setfacl -d -m g:devops:rwx /srv/devops` adds a **default** (`-d`) POSIX ACL so newly created files and subdirectories automatically inherit `rwx` permissions for the `devops` group regardless of a user's default `umask`.
+- `/etc/sudoers.d/alice` grants `alice` passwordless `sudo` strictly for `/usr/bin/systemctl`. Setting ownership to `root:root` and mode `0440` satisfies `sudo`'s security checks, and `visudo -cf /etc/sudoers.d/alice` validates the file syntax.
+
+## Common Pitfalls
+
+- **Omitting the SGID bit (`chmod 0770` instead of `2770`)**: Without SGID, files created by `alice` belong to `alice:alice` rather than `alice:devops`.
+- **Setting an access ACL instead of a default ACL (`setfacl -m` without `-d`)**: An access ACL only affects `/srv/devops` itself and is not inherited by newly created files or directories.
+- **Wrong sudoers permissions or syntax**: Files under `/etc/sudoers.d/` with mode `0644` are ignored by `sudo`, and syntax errors (such as omitting the colon after `NOPASSWD:`) fail `visudo -c`. Always validate with `visudo -cf` and verify with `sudo -l -U alice`.
+- **Granting overly broad `NOPASSWD: ALL`**: Always follow least privilege and scope the sudoers rule specifically to `/usr/bin/systemctl`.

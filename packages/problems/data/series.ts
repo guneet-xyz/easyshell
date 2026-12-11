@@ -326,4 +326,19 @@ export const SeriesList: Array<{
       },
     ],
   },
+  {
+    slug: "lfcs-labs",
+    name: "LFCS Hands-On Labs",
+    description:
+      "Exam-style Linux Foundation Certified System Administrator labs running in real Ubuntu 24.04 containers with interactive PTY terminals and live environment grading.",
+    image: "",
+    sections: [
+      {
+        title: "Users, Permissions & Services",
+        description:
+          "Configure local accounts, SGID shared directories, POSIX ACLs, scoped sudo rules, and troubleshoot real Linux services.",
+        problems: ["lfcs-team-shared-directory", "lfcs-fix-broken-nginx"],
+      },
+    ],
+  },
 ]

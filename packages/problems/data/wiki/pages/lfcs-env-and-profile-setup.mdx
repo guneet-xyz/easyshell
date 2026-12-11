@@ -1,0 +1,36 @@
+## Approach
+
+Create `/etc/profile.d/ops-env.sh` (owned `root:root`, mode `0644`) to prepend `/opt/ops-tools/bin` to `$PATH` and export `OPS_ENV=production` and `EDITOR=/usr/bin/vim` for every login shell. Then append `APP_REGION=us-east-1` to `/etc/environment` in plain PAM `KEY=VALUE` format while preserving existing entries.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/profile.d/ops-env.sh
+export PATH="/opt/ops-tools/bin:$PATH"
+export OPS_ENV=production
+export EDITOR=/usr/bin/vim
+EOF
+
+chown root:root /etc/profile.d/ops-env.sh
+chmod 0644 /etc/profile.d/ops-env.sh
+
+echo 'APP_REGION=us-east-1' >> /etc/environment
+
+# Verify in a fresh login session
+su - opsuser -c 'command -v ops-check && ops-check && env | grep -E "^(OPS_ENV|EDITOR|APP_REGION)="'
+```
+
+## Step-by-Step Breakdown
+
+- `/etc/profile` automatically sources every readable `*.sh` file under `/etc/profile.d/` whenever a user starts a login shell (`bash -lc`, SSH login, or `su -`).
+- `export PATH="/opt/ops-tools/bin:$PATH"` extends `$PATH` so `ops-check` resolves directly while keeping `/usr/bin` and `/bin` intact.
+- `export OPS_ENV=production` and `export EDITOR=/usr/bin/vim` make both variables visible to child processes (not just the current shell).
+- `chmod 0644 /etc/profile.d/ops-env.sh` ensures non-root users such as `opsuser` can read and source the file at login.
+- `/etc/environment` is read by `pam_env` rather than a shell, so appending `APP_REGION=us-east-1` (without `export` and without overwriting `PATH=`) makes `APP_REGION` available across PAM sessions.
+
+## Common Pitfalls
+
+- **Overwriting `PATH` instead of extending it**: Writing `export PATH="/opt/ops-tools/bin"` removes `/usr/bin` and `/bin`, breaking standard commands.
+- **Putting `export` in `/etc/environment`**: `/etc/environment` is not a shell script; `pam_env` expects plain `KEY=VALUE` assignments.
+- **Forgetting `export` in `/etc/profile.d/ops-env.sh`**: Unexported shell variables are invisible to child processes such as `ops-check` or `printenv`.
+- **Restrictive permissions on `/etc/profile.d/ops-env.sh`**: Mode `0600` prevents non-root users from sourcing the profile script.

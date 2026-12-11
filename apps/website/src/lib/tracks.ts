@@ -224,15 +224,23 @@ const LFCS_TRACK: CertificationTrack = {
       ],
       problemSlugs: [
         "lfcs-fix-broken-nginx",
+        "lfcs-process-signals-and-nice",
+        "lfcs-cron-backup-schedule",
+        "lfcs-systemd-service-unit",
+        "lfcs-systemd-timer-unit",
+        "lfcs-logrotate-policy",
+        "lfcs-dpkg-package-audit",
+        "lfcs-env-and-profile-setup",
+        "lfcs-fix-broken-cron-job",
+        "lfcs-syslog-incident-triage",
+        "lfcs-service-daemon-recovery",
         "filter-logs",
         "five-hundred-reasons",
         "rush-hour",
         "rotated-and-zipped",
       ],
       stageNote:
-        "Stage A labs run in full Ubuntu containers (processes, cron, nginx/sshd recovery, log triage). Labs requiring live PID 1 systemd, journalctl, persistent sysctl, and libvirt/VMs arrive in Stage B on dedicated VM runners.",
-      growingNote:
-        "Additional Stage A daemon recovery, cron, and process management labs are on the way.",
+        "Stage A labs run in full Ubuntu containers (processes, cron, systemd unit/timer authoring & verify, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage). Labs requiring live PID 1 systemd, journalctl, persistent sysctl, and libvirt/VMs arrive in Stage B on dedicated VM runners.",
     },
     {
       slug: "networking",

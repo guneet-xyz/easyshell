@@ -1,0 +1,40 @@
+## Approach
+
+Author `/etc/systemd/system/metrics-agent.service` with the `[Unit]`, `[Service]`, and `[Install]` sections matching the specification, enable the unit so `/etc/systemd/system/multi-user.target.wants/metrics-agent.service` symlinks to the unit file, and verify there are no syntax or path issues with `systemd-analyze verify`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/metrics-agent.service
+[Unit]
+Description=Internal Metrics Agent
+After=network-online.target
+
+[Service]
+User=metrics
+WorkingDirectory=/var/lib/metrics-agent
+ExecStart=/usr/local/bin/metrics-agent --port 9105
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl enable metrics-agent.service
+systemd-analyze verify /etc/systemd/system/metrics-agent.service
+```
+
+## Step-by-Step Breakdown
+
+- `[Unit]` defines human-readable `Description=` metadata and orders startup after `network-online.target` with `After=network-online.target`.
+- `[Service]` runs `/usr/local/bin/metrics-agent --port 9105` as the unprivileged `metrics` user inside `/var/lib/metrics-agent`, and automatically restarts the daemon after `5` seconds on non-zero exit or crash via `Restart=on-failure` and `RestartSec=5`.
+- `[Install]` declares `WantedBy=multi-user.target` so enabling the unit links it into `/etc/systemd/system/multi-user.target.wants/`.
+- `systemctl enable metrics-agent.service` (or `ln -sf /etc/systemd/system/metrics-agent.service /etc/systemd/system/multi-user.target.wants/metrics-agent.service`) creates the enablement symlink even in offline/container environments.
+- `systemd-analyze verify` parses the unit file, checks directive names and sections, and confirms the executable referenced in `ExecStart=` exists.
+
+## Common Pitfalls
+
+- **Copying instead of symlinking into `multi-user.target.wants/`**: Systemd expects enablement entries under `.wants/` directories to be symbolic links back to `/etc/systemd/system/<unit>`.
+- **Using `Restart=always` instead of `Restart=on-failure`**: `Restart=always` restarts even after clean exits, which does not match the requirement.
+- **Misplacing directives in the wrong section**: Putting `WantedBy=` inside `[Service]` or `After=` inside `[Service]` causes `systemd-analyze verify` warnings and breaks unit behavior.

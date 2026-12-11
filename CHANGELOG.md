@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.0](https://github.com/guneet-xyz/easyshell/compare/v0.5.0...v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **db,website:** add free Timed Mock Exam mode (/exams) with domain score reports ([#482](https://github.com/guneet-xyz/easyshell/issues/482)) ([53a61e2](https://github.com/guneet-xyz/easyshell/commit/53a61e2c81877e79e23812164dd194b1c36e94b3))
+* **db,website:** add Report a Bug with rrweb replay, telemetry, admin views, and Prometheus /metrics ([#484](https://github.com/guneet-xyz/easyshell/issues/484)) ([75fd132](https://github.com/guneet-xyz/easyshell/commit/75fd1327d9aa588f4391b776dec7bb032e00b9f9))
+* **problems:** add 8 LFCS Essential Commands linux-container labs ([#101](https://github.com/guneet-xyz/easyshell/issues/101)–[#108](https://github.com/guneet-xyz/easyshell/issues/108)) ([#481](https://github.com/guneet-xyz/easyshell/issues/481)) ([774fc19](https://github.com/guneet-xyz/easyshell/commit/774fc19f737473ee53141bb22074b9a890d7b62c))
+* **problems:** add 9 LFCS Users & Groups linux-container labs ([#92](https://github.com/guneet-xyz/easyshell/issues/92)–[#100](https://github.com/guneet-xyz/easyshell/issues/100)) ([#480](https://github.com/guneet-xyz/easyshell/issues/480)) ([e9cc95d](https://github.com/guneet-xyz/easyshell/commit/e9cc95d604415c0f7ec709543d8383e73924cb2d))
+
 ## [0.5.0](https://github.com/guneet-xyz/easyshell/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 

@@ -22,10 +22,14 @@ vi.mock("@/db", () => ({
 const { SlidingWindowRateLimiter } = await import("@/lib/server/rate-limit")
 
 describe("buildGitHubBugReportUrl", () => {
-  it("builds a pre-filled GitHub issue URL with labels, title, Correlation ID, session and submission IDs", () => {
+  it("builds a pre-filled GitHub issue URL with category, user form inputs, Correlation ID, session and submission IDs", () => {
     const urlStr = buildGitHubBugReportUrl({
       correlationId: "ES-7K9M2P",
       pageUrl: "/problems/lfcs-grep-basics?tab=submissions&submission=105",
+      category: "grading",
+      title: "Live verify misses matching ACL entry",
+      description: "Ran setfacl as instructed, clicked Evaluate, got 50/100.",
+      expectedBehavior: "Expected 100/100 pass.",
       problemSlug: "lfcs-grep-basics",
       terminalSessionId: 42,
       lastSubmissionId: 105,
@@ -39,12 +43,19 @@ describe("buildGitHubBugReportUrl", () => {
 
     const parsed = new URL(urlStr)
     expect(parsed.searchParams.get("labels")).toBe(GITHUB_BUG_REPORT_LABELS)
-    expect(parsed.searchParams.get("title")).toBe("Bug on lfcs-grep-basics: ")
+    expect(parsed.searchParams.get("title")).toBe(
+      "[Grading / Verification] lfcs-grep-basics: Live verify misses matching ACL entry",
+    )
 
     const body = parsed.searchParams.get("body") ?? ""
     expect(body).toContain("### What happened?")
+    expect(body).toContain(
+      "Ran setfacl as instructed, clicked Evaluate, got 50/100.",
+    )
     expect(body).toContain("### Expected behavior")
+    expect(body).toContain("Expected 100/100 pass.")
     expect(body).toContain("### Diagnostic Context (auto-filled)")
+    expect(body).toContain("- **Category:** Grading / Verification")
     expect(body).toContain("- **Correlation ID:** `ES-7K9M2P`")
     expect(body).toContain(
       "- **Page:** `/problems/lfcs-grep-basics?tab=submissions&submission=105`",
@@ -56,30 +67,40 @@ describe("buildGitHubBugReportUrl", () => {
     expect(body).toContain("- **Browser:** `Chrome 131 on Linux`")
   })
 
-  it("omits optional problem/session/submission lines when absent and redacts sensitive URL params", () => {
+  it("omits optional fields when absent and redacts sensitive tokens in URL and description", () => {
     const urlStr = buildGitHubBugReportUrl({
       correlationId: "ES-ABCDEF",
       pageUrl: "/browse?token=super-secret-value&tag=linux",
+      category: "ui",
+      description: "Got error with Bearer my-secret-token-123 in console",
       userAgent:
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Gecko/20100101 Firefox/133.0",
     })
 
     const parsed = new URL(urlStr)
-    expect(parsed.searchParams.get("title")).toBe("Bug: ")
+    expect(parsed.searchParams.get("title")).toBe("[UI / Layout] Bug: ")
     const body = parsed.searchParams.get("body") ?? ""
+    expect(body).toContain("Bearer [REDACTED]")
+    expect(body).not.toContain("my-secret-token-123")
+    expect(body).toContain("- **Category:** UI / Layout")
     expect(body).toContain("- **Correlation ID:** `ES-ABCDEF`")
     expect(body).toContain("- **Page:** `/browse?token=[REDACTED]&tag=linux`")
     expect(body).not.toContain("super-secret-value")
     expect(body).not.toContain("**Problem:**")
     expect(body).not.toContain("**Terminal Session ID:**")
     expect(body).not.toContain("**Last Submission ID:**")
+    expect(body).not.toContain("### Expected behavior")
     expect(body).toContain("- **Browser:** `Firefox 133 on macOS`")
   })
 
-  it("clamps total URL length safely <= 3500 chars even with huge inputs", () => {
+  it("clamps total URL length safely while preserving Correlation ID even with huge descriptions", () => {
     const urlStr = buildGitHubBugReportUrl({
       correlationId: "ES-999999",
       pageUrl: `/problems/${"very-long-segment-".repeat(300)}?q=${"é".repeat(500)}`,
+      category: "terminal",
+      title: "Long title ".repeat(40),
+      description: "Detailed step ".repeat(400),
+      expectedBehavior: "Expected output ".repeat(200),
       problemSlug: "slug-".repeat(200),
       terminalSessionId: 99999,
       lastSubmissionId: 88888,
@@ -88,7 +109,8 @@ describe("buildGitHubBugReportUrl", () => {
     })
 
     expect(urlStr.length).toBeLessThanOrEqual(MAX_GITHUB_BUG_REPORT_URL_LENGTH)
-    expect(() => new URL(urlStr)).not.toThrow()
+    const parsed = new URL(urlStr)
+    expect(parsed.searchParams.get("body")).toContain("ES-999999")
   })
 
   it("summarizes common user agents concisely", () => {

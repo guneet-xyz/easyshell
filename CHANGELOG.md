@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/guneet-xyz/easyshell/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **problems,website,runner:** default all problems to interactive xterm.js PTY terminal, fix vi FitAddon sizing, and accept linux-container runtime in runner ([#474](https://github.com/guneet-xyz/easyshell/issues/474)) ([2fb27a8](https://github.com/guneet-xyz/easyshell/commit/2fb27a826eecdabd02d19086df3b4919509a2595))
+
 ## [0.4.0](https://github.com/guneet-xyz/easyshell/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 

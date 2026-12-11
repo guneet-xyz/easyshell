@@ -4,7 +4,6 @@ import { cn } from "@/lib/utils"
 
 const ADMIN_TABS = [
   { id: "runners", label: "Runners", href: "/admin/runners" },
-  { id: "bug-reports", label: "Bug Reports", href: "/admin/bug-reports" },
   { id: "telemetry", label: "Telemetry", href: "/admin/telemetry" },
 ] as const
 

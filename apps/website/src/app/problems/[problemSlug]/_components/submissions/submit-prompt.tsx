@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
 import { clientOS } from "@/lib/client"
+import { setDiagnosticContext } from "@/lib/client/diagnostics"
 import { trackEvent } from "@/lib/client/telemetry"
 import { newSubmission } from "@/lib/server/actions/new-submission"
 import { cn } from "@/lib/utils"
@@ -93,6 +94,10 @@ export function SubmitPrompt({
         })
         return
       }
+      setDiagnosticContext({
+        problemSlug,
+        lastSubmissionId: resp.submissionId,
+      })
       router.replace(
         `${pathname}?tab=submissions&submission=${resp.submissionId}`,
       )

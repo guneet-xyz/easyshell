@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
 
 import {
-  createBugReportSchema,
-  MAX_BUG_BREADCRUMBS,
-  MAX_BUG_REPLAY_BYTES,
-} from "@/lib/bug-reports"
+  buildGitHubBugReportUrl,
+  GITHUB_BUG_REPORT_LABELS,
+  GITHUB_NEW_ISSUE_URL,
+  MAX_GITHUB_BUG_REPORT_URL_LENGTH,
+  summarizeBrowser,
+} from "@/lib/github-bug-report"
 import {
   MAX_TELEMETRY_BATCH_SIZE,
   MAX_TELEMETRY_PROPERTIES_BYTES,
@@ -19,98 +21,99 @@ vi.mock("@/db", () => ({
 
 const { SlidingWindowRateLimiter } = await import("@/lib/server/rate-limit")
 
-describe("createBugReportSchema", () => {
-  const validBase = {
-    category: "terminal" as const,
-    description: "Terminal disconnected right after pressing Reset Sandbox.",
-    pageUrl: "/problems/lfcs-grep-basics",
-    problemSlug: "lfcs-grep-basics",
-    terminalSessionId: 42,
-  }
-
-  it("accepts a valid bug report payload with breadcrumbs and replay", () => {
-    const parsed = createBugReportSchema.safeParse({
-      ...validBase,
-      breadcrumbs: [
-        {
-          timestamp: "2026-12-11T12:00:00.000Z",
-          category: "terminal",
-          message: "PTY WebSocket closed (code 1006)",
-        },
-      ],
-      replayEvents: JSON.stringify([
-        { type: 4, timestamp: 1 },
-        { type: 2, timestamp: 2 },
-      ]),
+describe("buildGitHubBugReportUrl", () => {
+  it("builds a pre-filled GitHub issue URL with labels, title, Correlation ID, session and submission IDs", () => {
+    const urlStr = buildGitHubBugReportUrl({
+      correlationId: "ES-7K9M2P",
+      pageUrl: "/problems/lfcs-grep-basics?tab=submissions&submission=105",
+      problemSlug: "lfcs-grep-basics",
+      terminalSessionId: 42,
+      lastSubmissionId: 105,
+      viewport: { width: 1440, height: 900 },
+      userAgent:
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     })
 
-    expect(parsed.success).toBe(true)
-  })
+    expect(urlStr.startsWith(`${GITHUB_NEW_ISSUE_URL}?`)).toBe(true)
+    expect(urlStr.length).toBeLessThanOrEqual(MAX_GITHUB_BUG_REPORT_URL_LENGTH)
 
-  it("rejects descriptions shorter than 10 characters or longer than 4000 characters", () => {
-    expect(
-      createBugReportSchema.safeParse({ ...validBase, description: "short" })
-        .success,
-    ).toBe(false)
-    expect(
-      createBugReportSchema.safeParse({
-        ...validBase,
-        description: "a".repeat(4001),
-      }).success,
-    ).toBe(false)
-  })
+    const parsed = new URL(urlStr)
+    expect(parsed.searchParams.get("labels")).toBe(GITHUB_BUG_REPORT_LABELS)
+    expect(parsed.searchParams.get("title")).toBe("Bug on lfcs-grep-basics: ")
 
-  it("rejects more than 50 breadcrumbs", () => {
-    const breadcrumbs = Array.from({ length: MAX_BUG_BREADCRUMBS + 1 }).map(
-      (_, idx) => ({
-        timestamp: "2026-12-11T12:00:00.000Z",
-        category: "console" as const,
-        message: `crumb ${idx}`,
-      }),
+    const body = parsed.searchParams.get("body") ?? ""
+    expect(body).toContain("### What happened?")
+    expect(body).toContain("### Expected behavior")
+    expect(body).toContain("### Diagnostic Context (auto-filled)")
+    expect(body).toContain("- **Correlation ID:** `ES-7K9M2P`")
+    expect(body).toContain(
+      "- **Page:** `/problems/lfcs-grep-basics?tab=submissions&submission=105`",
     )
-
-    const result = createBugReportSchema.safeParse({
-      ...validBase,
-      breadcrumbs,
-    })
-    expect(result.success).toBe(false)
+    expect(body).toContain("- **Problem:** `lfcs-grep-basics`")
+    expect(body).toContain("- **Terminal Session ID:** `#42`")
+    expect(body).toContain("- **Last Submission ID:** `#105`")
+    expect(body).toContain("- **Viewport:** `1440x900`")
+    expect(body).toContain("- **Browser:** `Chrome 131 on Linux`")
   })
 
-  it("rejects oversized replay payloads (> 512 KiB) and invalid replay JSON", () => {
-    const oversizedReplay = JSON.stringify([
-      { type: 2, data: "x".repeat(MAX_BUG_REPLAY_BYTES + 100) },
-    ])
-    expect(
-      createBugReportSchema.safeParse({
-        ...validBase,
-        replayEvents: oversizedReplay,
-      }).success,
-    ).toBe(false)
+  it("omits optional problem/session/submission lines when absent and redacts sensitive URL params", () => {
+    const urlStr = buildGitHubBugReportUrl({
+      correlationId: "ES-ABCDEF",
+      pageUrl: "/browse?token=super-secret-value&tag=linux",
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Gecko/20100101 Firefox/133.0",
+    })
 
-    // Non-array valid JSON must also fail
-    expect(
-      createBugReportSchema.safeParse({
-        ...validBase,
-        replayEvents: JSON.stringify({ not: "an-array" }),
-      }).success,
-    ).toBe(false)
+    const parsed = new URL(urlStr)
+    expect(parsed.searchParams.get("title")).toBe("Bug: ")
+    const body = parsed.searchParams.get("body") ?? ""
+    expect(body).toContain("- **Correlation ID:** `ES-ABCDEF`")
+    expect(body).toContain("- **Page:** `/browse?token=[REDACTED]&tag=linux`")
+    expect(body).not.toContain("super-secret-value")
+    expect(body).not.toContain("**Problem:**")
+    expect(body).not.toContain("**Terminal Session ID:**")
+    expect(body).not.toContain("**Last Submission ID:**")
+    expect(body).toContain("- **Browser:** `Firefox 133 on macOS`")
+  })
 
-    // Malformed JSON must fail
+  it("clamps total URL length safely <= 3500 chars even with huge inputs", () => {
+    const urlStr = buildGitHubBugReportUrl({
+      correlationId: "ES-999999",
+      pageUrl: `/problems/${"very-long-segment-".repeat(300)}?q=${"é".repeat(500)}`,
+      problemSlug: "slug-".repeat(200),
+      terminalSessionId: 99999,
+      lastSubmissionId: 88888,
+      viewport: "1920x1080",
+      userAgent: "CustomAgent/".repeat(200),
+    })
+
+    expect(urlStr.length).toBeLessThanOrEqual(MAX_GITHUB_BUG_REPORT_URL_LENGTH)
+    expect(() => new URL(urlStr)).not.toThrow()
+  })
+
+  it("summarizes common user agents concisely", () => {
     expect(
-      createBugReportSchema.safeParse({
-        ...validBase,
-        replayEvents: "[{broken",
-      }).success,
-    ).toBe(false)
+      summarizeBrowser(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+      ),
+    ).toBe("Edge 131 on Windows")
+    expect(
+      summarizeBrowser(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15",
+      ),
+    ).toBe("Safari 18 on macOS")
+    expect(summarizeBrowser("")).toBeNull()
   })
 })
 
 describe("telemetry validation & allowlist", () => {
-  it("accepts every allowlisted telemetry event name", () => {
+  it("accepts every allowlisted telemetry event name including bug_report.open", () => {
+    expect(TELEMETRY_EVENT_NAMES).toContain("bug_report.open")
     for (const eventName of TELEMETRY_EVENT_NAMES) {
       const parsed = telemetryPayloadSchema.safeParse({
         eventName,
         route: "/problems/sample",
+        properties: { correlationId: "ES-7K9M2P" },
       })
       expect(parsed.success).toBe(true)
     }
@@ -151,6 +154,7 @@ describe("telemetry validation & allowlist", () => {
     const dirty: Record<string, unknown> = {
       ok: true,
       count: 3,
+      correlationId: "ES-7K9M2P",
       nested: { secret: "should-be-dropped" },
       arr: [1, 2, 3],
       inf: Number.POSITIVE_INFINITY,
@@ -163,6 +167,7 @@ describe("telemetry validation & allowlist", () => {
     expect(clean).not.toBeNull()
     expect(clean?.ok).toBe(true)
     expect(clean?.count).toBe(3)
+    expect(clean?.correlationId).toBe("ES-7K9M2P")
     expect("nested" in clean!).toBe(false)
     expect("arr" in clean!).toBe(false)
     expect("inf" in clean!).toBe(false)

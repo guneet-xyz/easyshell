@@ -3,7 +3,6 @@
 import { and, count, desc, gte, inArray, isNotNull, or, sql } from "drizzle-orm"
 
 import {
-  bugReports,
   telemetryEvents,
   type TelemetryPropertiesRecord,
 } from "@easyshell/db/schema"
@@ -20,7 +19,7 @@ export interface TelemetryProblemFrictionRow {
   problemSlug: string
   terminalErrors: number
   terminalResets: number
-  bugReports: number
+  bugReportOpens: number
   totalFriction: number
 }
 
@@ -36,7 +35,7 @@ export interface TelemetryRecentErrorEvent {
 export interface AdminTelemetryOverview {
   days: 7 | 30
   totalEvents: number
-  bugReportsCount: number
+  bugReportOpensCount: number
   featureCounts: TelemetryFeatureCount[]
   topFrictionProblems: TelemetryProblemFrictionRow[]
   recentErrorEvents: TelemetryRecentErrorEvent[]
@@ -49,13 +48,7 @@ export async function getAdminTelemetryOverview(
 
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
 
-  const [
-    featureRows,
-    problemSignalRows,
-    problemBugRows,
-    totalBugRows,
-    recentErrorRows,
-  ] = await Promise.all([
+  const [featureRows, problemSignalRows, recentErrorRows] = await Promise.all([
     db
       .select({
         eventName: telemetryEvents.eventName,
@@ -79,27 +72,11 @@ export async function getAdminTelemetryOverview(
           inArray(telemetryEvents.eventName, [
             "terminal.error",
             "terminal.reset",
+            "bug_report.open",
           ]),
         ),
       )
       .groupBy(telemetryEvents.problemSlug, telemetryEvents.eventName),
-    db
-      .select({
-        problemSlug: bugReports.problemSlug,
-        total: count(),
-      })
-      .from(bugReports)
-      .where(
-        and(
-          gte(bugReports.createdAt, since),
-          isNotNull(bugReports.problemSlug),
-        ),
-      )
-      .groupBy(bugReports.problemSlug),
-    db
-      .select({ total: count() })
-      .from(bugReports)
-      .where(gte(bugReports.createdAt, since)),
     db
       .select({
         id: telemetryEvents.id,
@@ -116,7 +93,7 @@ export async function getAdminTelemetryOverview(
           or(
             inArray(telemetryEvents.eventName, [
               "terminal.error",
-              "bug_report.submit",
+              "bug_report.open",
             ]),
             and(
               sql`${telemetryEvents.eventName} = 'submission.evaluate'`,
@@ -135,10 +112,12 @@ export async function getAdminTelemetryOverview(
   }))
 
   const totalEvents = featureCounts.reduce((acc, row) => acc + row.count, 0)
+  const bugReportOpensCount =
+    featureCounts.find((row) => row.eventName === "bug_report.open")?.count ?? 0
 
   const frictionByProblem = new Map<
     string,
-    { terminalErrors: number; terminalResets: number; bugReports: number }
+    { terminalErrors: number; terminalResets: number; bugReportOpens: number }
   >()
 
   for (const row of problemSignalRows) {
@@ -146,22 +125,12 @@ export async function getAdminTelemetryOverview(
     const entry = frictionByProblem.get(row.problemSlug) ?? {
       terminalErrors: 0,
       terminalResets: 0,
-      bugReports: 0,
+      bugReportOpens: 0,
     }
     const n = Number(row.total ?? 0)
     if (row.eventName === "terminal.error") entry.terminalErrors += n
     if (row.eventName === "terminal.reset") entry.terminalResets += n
-    frictionByProblem.set(row.problemSlug, entry)
-  }
-
-  for (const row of problemBugRows) {
-    if (!row.problemSlug) continue
-    const entry = frictionByProblem.get(row.problemSlug) ?? {
-      terminalErrors: 0,
-      terminalResets: 0,
-      bugReports: 0,
-    }
-    entry.bugReports += Number(row.total ?? 0)
+    if (row.eventName === "bug_report.open") entry.bugReportOpens += n
     frictionByProblem.set(row.problemSlug, entry)
   }
 
@@ -172,9 +141,9 @@ export async function getAdminTelemetryOverview(
       problemSlug,
       terminalErrors: counts.terminalErrors,
       terminalResets: counts.terminalResets,
-      bugReports: counts.bugReports,
+      bugReportOpens: counts.bugReportOpens,
       totalFriction:
-        counts.terminalErrors + counts.terminalResets + counts.bugReports,
+        counts.terminalErrors + counts.terminalResets + counts.bugReportOpens,
     }))
     .sort((a, b) => {
       if (b.totalFriction !== a.totalFriction) {
@@ -187,7 +156,7 @@ export async function getAdminTelemetryOverview(
   return {
     days,
     totalEvents,
-    bugReportsCount: Number(totalBugRows[0]?.total ?? 0),
+    bugReportOpensCount,
     featureCounts,
     topFrictionProblems,
     recentErrorEvents: recentErrorRows.map((row) => ({

@@ -1,41 +1,158 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import {
-  MAX_BUG_BREADCRUMB_MESSAGE_LENGTH,
-  utf8ByteLength,
-} from "@/lib/bug-reports"
-import {
-  BreadcrumbCollector,
-  clampReplayEvents,
-  DEFAULT_MAX_BREADCRUMBS,
+  clearDiagnosticContext,
+  CORRELATION_ID_PATTERN,
+  CORRELATION_ID_STORAGE_KEY,
+  DEFAULT_MAX_RECENT_ERRORS,
+  ErrorRingBuffer,
+  generateCorrelationId,
+  getDiagnosticContext,
+  getOrCreateCorrelationId,
+  inferProblemSlugFromPath,
+  MAX_DIAGNOSTIC_ERROR_LENGTH,
+  parseSubmissionIdFromSearch,
   redactSensitiveText,
-  ReplayRingBuffer,
+  resetCorrelationIdForTest,
+  setDiagnosticContext,
 } from "@/lib/client/diagnostics"
 
-describe("BreadcrumbCollector", () => {
-  it("keeps at most 40 entries by default and evicts oldest entries first", () => {
-    const collector = new BreadcrumbCollector()
-    expect(DEFAULT_MAX_BREADCRUMBS).toBe(40)
+class MemoryStorage implements Pick<Storage, "getItem" | "setItem"> {
+  private readonly store = new Map<string, string>()
+  getItem(key: string): string | null {
+    return this.store.get(key) ?? null
+  }
+  setItem(key: string, value: string): void {
+    this.store.set(key, value)
+  }
+}
 
-    for (let i = 1; i <= 55; i += 1) {
-      collector.push({
-        category: "navigation",
-        message: `Event ${i}`,
-        timestamp: `2026-12-11T00:00:${String(i % 60).padStart(2, "0")}.000Z`,
+describe("Correlation ID (ES-XXXXXX)", () => {
+  beforeEach(() => {
+    resetCorrelationIdForTest()
+  })
+
+  it("generates Crockford Base32 IDs matching ES-XXXXXX without ambiguous chars", () => {
+    for (let i = 0; i < 50; i += 1) {
+      const id = generateCorrelationId()
+      expect(id).toMatch(CORRELATION_ID_PATTERN)
+      expect(id.slice(3)).not.toMatch(/[ILOU]/)
+    }
+  })
+
+  it("persists a single Correlation ID per tab in sessionStorage", () => {
+    const storage = new MemoryStorage()
+    const first = getOrCreateCorrelationId(storage)
+    expect(first).toMatch(CORRELATION_ID_PATTERN)
+    expect(storage.getItem(CORRELATION_ID_STORAGE_KEY)).toBe(first)
+
+    // Subsequent calls return the exact same ID even after in-memory cache reset
+    resetCorrelationIdForTest()
+    const second = getOrCreateCorrelationId(storage)
+    expect(second).toBe(first)
+  })
+
+  it("regenerates if sessionStorage contains a malformed ID and falls back if storage throws", () => {
+    const storage = new MemoryStorage()
+    storage.setItem(CORRELATION_ID_STORAGE_KEY, "invalid-id")
+    const regenerated = getOrCreateCorrelationId(storage)
+    expect(regenerated).toMatch(CORRELATION_ID_PATTERN)
+    expect(storage.getItem(CORRELATION_ID_STORAGE_KEY)).toBe(regenerated)
+
+    resetCorrelationIdForTest()
+    const throwingStorage: Pick<Storage, "getItem" | "setItem"> = {
+      getItem() {
+        throw new Error("storage blocked")
+      },
+      setItem() {
+        throw new Error("storage blocked")
+      },
+    }
+    const fallbackA = getOrCreateCorrelationId(throwingStorage)
+    const fallbackB = getOrCreateCorrelationId(throwingStorage)
+    expect(fallbackA).toMatch(CORRELATION_ID_PATTERN)
+    expect(fallbackB).toBe(fallbackA)
+  })
+})
+
+describe("DiagnosticContext", () => {
+  beforeEach(() => {
+    clearDiagnosticContext()
+  })
+
+  it("preserves terminalSessionId and lastSubmissionId when staying on the same problemSlug", () => {
+    setDiagnosticContext({
+      problemSlug: "lfcs-grep-basics",
+      terminalSessionId: 42,
+    })
+    setDiagnosticContext({
+      lastSubmissionId: 99,
+    })
+
+    // Switching to Submissions tab keeps the same problemSlug
+    setDiagnosticContext({ problemSlug: "lfcs-grep-basics" })
+
+    expect(getDiagnosticContext()).toEqual({
+      problemSlug: "lfcs-grep-basics",
+      terminalSessionId: 42,
+      lastSubmissionId: 99,
+    })
+  })
+
+  it("clears terminalSessionId and lastSubmissionId when navigating to a different problem", () => {
+    setDiagnosticContext({
+      problemSlug: "lfcs-grep-basics",
+      terminalSessionId: 42,
+      lastSubmissionId: 99,
+    })
+
+    setDiagnosticContext({ problemSlug: "lfcs-users-groups" })
+    expect(getDiagnosticContext()).toEqual({
+      problemSlug: "lfcs-users-groups",
+    })
+
+    // Setting explicit submission on problem switch retains the new submission ID
+    setDiagnosticContext({
+      problemSlug: "lfcs-systemd-units",
+      lastSubmissionId: 205,
+    })
+    expect(getDiagnosticContext()).toEqual({
+      problemSlug: "lfcs-systemd-units",
+      lastSubmissionId: 205,
+    })
+
+    // Leaving problem pages clears problem context
+    setDiagnosticContext({ problemSlug: null })
+    expect(getDiagnosticContext()).toEqual({
+      problemSlug: null,
+    })
+  })
+})
+
+describe("ErrorRingBuffer and redactSensitiveText", () => {
+  it("caps stored errors at 10 entries by default and evicts oldest first", () => {
+    expect(DEFAULT_MAX_RECENT_ERRORS).toBe(10)
+    const buffer = new ErrorRingBuffer()
+
+    for (let i = 1; i <= 15; i += 1) {
+      buffer.push({
+        source: "console",
+        message: `Error ${i}`,
+        timestamp: `2026-12-11T00:00:${String(i).padStart(2, "0")}.000Z`,
       })
     }
 
-    const entries = collector.getAll()
-    expect(entries).toHaveLength(40)
-    expect(entries[0]?.message).toBe("Event 16")
-    expect(entries[entries.length - 1]?.message).toBe("Event 55")
+    const entries = buffer.getAll()
+    expect(entries).toHaveLength(10)
+    expect(entries[0]?.message).toBe("Error 6")
+    expect(buffer.getLatest()?.message).toBe("Error 15")
   })
 
-  it("redacts sensitive tokens, JWTs, credentials, and truncates long messages", () => {
+  it("redacts bearer tokens, JWTs, URL credentials, query secrets, and truncates long messages", () => {
     const jwt =
       "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
     const raw = `Auth failed: Bearer super-secret-token-123 jwt=${jwt} url=wss://user:pass@example.com/ws?ticket=abc123&ok=1`
-    const redacted = redactSensitiveText(raw)
+    const redacted = redactSensitiveText(raw, 500)
 
     expect(redacted).toContain("Bearer [REDACTED]")
     expect(redacted).not.toContain("super-secret-token-123")
@@ -47,100 +164,31 @@ describe("BreadcrumbCollector", () => {
     expect(redacted).not.toContain("pass@")
     expect(redacted).not.toContain("abc123")
 
-    const longInput = "a".repeat(MAX_BUG_BREADCRUMB_MESSAGE_LENGTH + 200)
+    const longInput = "a".repeat(MAX_DIAGNOSTIC_ERROR_LENGTH + 100)
     const truncated = redactSensitiveText(longInput)
-    expect(truncated.length).toBe(MAX_BUG_BREADCRUMB_MESSAGE_LENGTH)
+    expect(truncated.length).toBe(MAX_DIAGNOSTIC_ERROR_LENGTH)
     expect(truncated.endsWith("…")).toBe(true)
   })
 })
 
-describe("ReplayRingBuffer and clampReplayEvents", () => {
-  it("retains only the last 2 checkout windows and keeps Meta+FullSnapshot paired", () => {
-    const buffer = new ReplayRingBuffer(2)
-
-    // Window 1
-    buffer.push({ type: 4, timestamp: 1, data: { href: "/1" } }, true)
-    buffer.push({ type: 2, timestamp: 2, data: { node: "snap-1" } }, true)
-    buffer.push({ type: 3, timestamp: 3, data: { delta: "w1-a" } }, false)
-
-    // Window 2
-    buffer.push({ type: 4, timestamp: 30_001, data: { href: "/2" } }, true)
-    buffer.push({ type: 2, timestamp: 30_002, data: { node: "snap-2" } }, true)
-    buffer.push({ type: 3, timestamp: 30_003, data: { delta: "w2-a" } }, false)
-
-    // Window 3 -> evicts Window 1
-    buffer.push({ type: 4, timestamp: 60_001, data: { href: "/3" } }, true)
-    buffer.push({ type: 2, timestamp: 60_002, data: { node: "snap-3" } }, true)
-    buffer.push({ type: 3, timestamp: 60_003, data: { delta: "w3-a" } }, false)
-
-    const events = buffer.getEvents() as Array<{ timestamp: number }>
-    expect(events.map((e) => e.timestamp)).toEqual([
-      30_001, 30_002, 30_003, 60_001, 60_002, 60_003,
-    ])
+describe("Route diagnostic parsers", () => {
+  it("extracts problemSlug from /problems/[slug] paths", () => {
+    expect(inferProblemSlugFromPath("/problems/lfcs-grep-basics")).toBe(
+      "lfcs-grep-basics",
+    )
+    expect(inferProblemSlugFromPath("/problems/my%20problem/extra")).toBe(
+      "my problem",
+    )
+    expect(inferProblemSlugFromPath("/browse")).toBeNull()
   })
 
-  it("drops older windows first and preserves the latest FullSnapshot within maxBytes", () => {
-    const events = [
-      { type: 4, timestamp: 1, data: { href: "/old" } },
-      { type: 2, timestamp: 2, data: { payload: "x".repeat(200) } },
-      { type: 3, timestamp: 3, data: { payload: "y".repeat(200) } },
-      { type: 4, timestamp: 4, data: { href: "/new" } },
-      { type: 2, timestamp: 5, data: { payload: "latest-snap" } },
-      { type: 3, timestamp: 6, data: { payload: "latest-delta" } },
-    ]
-
-    const latestWindowBytes = utf8ByteLength(JSON.stringify(events.slice(3)))
-    const clamped = clampReplayEvents(events, latestWindowBytes + 10)
-    expect(clamped).not.toBeNull()
-    expect(utf8ByteLength(clamped!)).toBeLessThanOrEqual(latestWindowBytes + 10)
-
-    const parsed = JSON.parse(clamped!) as Array<{
-      type: number
-      timestamp: number
-    }>
-    expect(parsed.map((e) => e.timestamp)).toEqual([4, 5, 6])
-    expect(parsed.some((e) => e.type === 2)).toBe(true)
-  })
-
-  it("trims oldest post-snapshot incremental events while keeping the latest FullSnapshot under 512 KiB", () => {
-    const maxBytes = 512 * 1024
-    const events: Array<{
-      type: number
-      timestamp: number
-      data: { chunk: string }
-    }> = [
-      { type: 4, timestamp: 1000, data: { chunk: "meta" } },
-      { type: 2, timestamp: 1001, data: { chunk: "S".repeat(100_000) } },
-    ]
-    // Add 100 incremental events of ~8 KiB each (~800 KiB total > 512 KiB)
-    for (let i = 0; i < 100; i += 1) {
-      events.push({
-        type: 3,
-        timestamp: 2000 + i,
-        data: { chunk: `${i}:${"d".repeat(8000)}` },
-      })
-    }
-
-    const clamped = clampReplayEvents(events, maxBytes)
-    expect(clamped).not.toBeNull()
-    expect(utf8ByteLength(clamped!)).toBeLessThanOrEqual(maxBytes)
-
-    const parsed = JSON.parse(clamped!) as Array<{
-      type: number
-      timestamp: number
-    }>
-    // Must preserve Meta (4) + FullSnapshot (2) at the start
-    expect(parsed[0]?.type).toBe(4)
-    expect(parsed[1]?.type).toBe(2)
-    expect(parsed[1]?.timestamp).toBe(1001)
-    // Must retain the most recent incremental events at the tail
-    expect(parsed[parsed.length - 1]?.timestamp).toBe(2099)
-    expect(parsed.length).toBeGreaterThan(2)
-    expect(parsed.length).toBeLessThan(events.length)
-  })
-
-  it("returns null when even the latest FullSnapshot alone exceeds maxBytes", () => {
-    const events = [{ type: 2, timestamp: 1, data: { huge: "z".repeat(4000) } }]
-    expect(clampReplayEvents(events, 500)).toBeNull()
+  it("parses positive integer submission IDs from query strings", () => {
+    expect(parseSubmissionIdFromSearch("?tab=submissions&submission=123")).toBe(
+      123,
+    )
+    expect(parseSubmissionIdFromSearch("submission=45")).toBe(45)
+    expect(parseSubmissionIdFromSearch("?submission=abc")).toBeNull()
+    expect(parseSubmissionIdFromSearch("?submission=0")).toBeNull()
+    expect(parseSubmissionIdFromSearch("")).toBeNull()
   })
 })

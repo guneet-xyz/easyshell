@@ -1,5 +1,6 @@
 "use client"
 
+import { getOrCreateCorrelationId } from "@/lib/client/diagnostics"
 import type { TelemetryEventName, TelemetryProperties } from "@/lib/telemetry"
 
 export function trackEvent(
@@ -14,11 +15,22 @@ export function trackEvent(
 
   try {
     const route = options?.route ?? window.location.pathname ?? "/"
+    const correlationId =
+      typeof options?.properties?.correlationId === "string" &&
+      options.properties.correlationId.length > 0
+        ? options.properties.correlationId
+        : getOrCreateCorrelationId()
+
+    const properties: TelemetryProperties = {
+      ...options?.properties,
+      correlationId,
+    }
+
     const payload = JSON.stringify({
       eventName,
       route: route.slice(0, 255),
       ...(options?.problemSlug ? { problemSlug: options.problemSlug } : {}),
-      ...(options?.properties ? { properties: options.properties } : {}),
+      properties,
     })
 
     if (

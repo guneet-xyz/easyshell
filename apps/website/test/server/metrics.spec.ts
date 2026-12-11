@@ -17,15 +17,11 @@ function makeSampleSnapshot(): MetricsSnapshot {
     telemetryEvents: [
       { event: "terminal.launch", count: 120 },
       { event: "terminal.error", count: 5 },
-      { event: "bug_report.submit", count: 3 },
+      { event: "bug_report.open", count: 3 },
     ],
     problemTelemetryEvents: [
       { problem: "lfcs-users-1", event: "terminal.error", count: 4 },
       { problem: "lfcs-grep-1", event: "terminal.reset", count: 9 },
-    ],
-    bugReports: [
-      { category: "terminal", status: "open", count: 2 },
-      { category: "grading", status: "resolved", count: 1 },
     ],
     users: {
       registered: 45,
@@ -66,6 +62,9 @@ describe("Prometheus metrics exposition formatter", () => {
     expect(output).toContain(
       'easyshell_telemetry_events_total{event="terminal.error"} 5',
     )
+    expect(output).toContain(
+      'easyshell_telemetry_events_total{event="bug_report.open"} 3',
+    )
 
     expect(output).toContain(
       "# TYPE easyshell_problem_telemetry_events_total counter",
@@ -77,13 +76,7 @@ describe("Prometheus metrics exposition formatter", () => {
       'easyshell_problem_telemetry_events_total{problem="odd\\"slug\\\\test\\nline",event="terminal.error"} 1',
     )
 
-    expect(output).toContain("# TYPE easyshell_bug_reports_total gauge")
-    expect(output).toContain(
-      'easyshell_bug_reports_total{category="terminal",status="open"} 2',
-    )
-    expect(output).toContain(
-      'easyshell_bug_reports_total{category="grading",status="resolved"} 1',
-    )
+    expect(output).not.toContain("easyshell_bug_reports_total")
 
     expect(output).toContain("# TYPE easyshell_users_total gauge")
     expect(output).toContain('easyshell_users_total{type="registered"} 45')

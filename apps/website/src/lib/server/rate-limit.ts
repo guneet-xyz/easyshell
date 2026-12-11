@@ -90,12 +90,6 @@ export const TERMINAL_COMMAND_RATE_LIMIT: RateLimitConfig = {
   windowMs: 60 * 1000,
 }
 
-/** Max bug reports a single user or IP may submit within a rolling 1-hour window. */
-export const BUG_REPORT_RATE_LIMIT: RateLimitConfig = {
-  max: 10,
-  windowMs: 60 * 60 * 1000,
-}
-
 /** Max telemetry ingestion requests a single user or IP may send within a rolling 1-minute window. */
 export const TELEMETRY_RATE_LIMIT: RateLimitConfig = {
   max: 120,
@@ -142,12 +136,10 @@ export const MAGIC_LINK_RATE_LIMIT_IDENTIFIER = "magic-link-rl:send"
  */
 export const ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER = "anon-session-rl:ip"
 export const ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER = "anon-signin-rl:ip"
-export const BUG_REPORT_RATE_LIMIT_IDENTIFIER = "bug-report-rl:actor"
 
 const MAGIC_LINK_LOCK_KEY = "magic-link-rate-limit"
 const ANONYMOUS_SESSION_IP_LOCK_KEY = "anon-session-ip-rate-limit"
 const ANONYMOUS_SIGN_IN_IP_LOCK_KEY = "anon-signin-ip-rate-limit"
-const BUG_REPORT_LOCK_KEY = "bug-report-rate-limit"
 
 /** Forwarded IP headers checked in order by Better Auth and magic-link limits. */
 export const AUTH_IP_ADDRESS_HEADERS = ["x-forwarded-for", "x-real-ip"] as const
@@ -872,43 +864,6 @@ export async function checkAndRecordAnonymousSignInIpRateLimit(
     executor: options?.executor,
     messageBuilder: (retryAfterSeconds) =>
       `Too many guest sessions started from your network. Please wait about ${formatWaitTime(retryAfterSeconds)} or sign in to continue.`,
-  })
-}
-
-/**
- * Limits bug report submissions per user or client IP (max 10/hour by default)
- * using PostgreSQL-backed sliding-window audit rows so both authenticated
- * accounts and signed-out visitors are protected across restarts.
- */
-export async function checkAndRecordBugReportRateLimit(
-  {
-    userId,
-    ip,
-  }: {
-    userId: string | null
-    ip: string | null
-  },
-  options?: {
-    config?: RateLimitConfig
-    now?: Date
-    executor?: typeof db
-  },
-): Promise<RateLimitResult> {
-  const cfg = options?.config ?? BUG_REPORT_RATE_LIMIT
-  const actorKey = userId
-    ? `user:${userId}`
-    : ip && ip.trim().length > 0
-      ? `ip:${ip.trim()}`
-      : null
-
-  return checkAndRecordIpAuditRateLimit(actorKey, {
-    identifier: BUG_REPORT_RATE_LIMIT_IDENTIFIER,
-    lockKey: BUG_REPORT_LOCK_KEY,
-    config: cfg,
-    now: options?.now,
-    executor: options?.executor,
-    messageBuilder: (retryAfterSeconds) =>
-      `You have submitted too many bug reports recently (limit ${cfg.max} per hour). Please wait about ${formatWaitTime(retryAfterSeconds)} and try again.`,
   })
 }
 

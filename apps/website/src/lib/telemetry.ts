@@ -11,7 +11,7 @@ export const TELEMETRY_EVENT_NAMES = [
   "exam.start",
   "exam.complete",
   "track.view",
-  "bug_report.submit",
+  "bug_report.open",
 ] as const
 
 export type TelemetryEventName = (typeof TELEMETRY_EVENT_NAMES)[number]
@@ -28,7 +28,7 @@ export type TelemetryProperties = Record<string, TelemetryPropertyValue>
 
 const textEncoder = new TextEncoder()
 
-function utf8ByteLength(value: string): number {
+export function utf8ByteLength(value: string): number {
   return textEncoder.encode(value).byteLength
 }
 

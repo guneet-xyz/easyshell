@@ -1,0 +1,42 @@
+## Approach
+
+Inspect `/etc/nginx/sites-available/app.conf` and `/etc/nginx/sites-enabled/`. Fix all three faults in `app.conf` (missing semicolon on `server_name`, wrong `listen` port `8081` instead of `8080`, and wrong `root` `/var/www/wrong` instead of `/var/www/app`), symlink the site into `/etc/nginx/sites-enabled/app.conf`, validate with `nginx -t`, start `nginx`, and confirm `http://127.0.0.1:8080/health` returns `200` with body `ok`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/nginx/sites-available/app.conf
+server {
+    listen 8080;
+    server_name localhost;
+
+    root /var/www/app;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+EOF
+
+ln -sf /etc/nginx/sites-available/app.conf /etc/nginx/sites-enabled/app.conf
+nginx -t
+nginx
+curl -fsS -i http://127.0.0.1:8080/health
+```
+
+## Step-by-Step Breakdown
+
+- Repairing `/etc/nginx/sites-available/app.conf` resolves three issues:
+  1. Adds the missing semicolon (`;`) after `server_name localhost`.
+  2. Changes `listen 8081;` to `listen 8080;`.
+  3. Points `root` to `/var/www/app;` so `/health` maps to `/var/www/app/health`.
+- `ln -sf /etc/nginx/sites-available/app.conf /etc/nginx/sites-enabled/app.conf` enables the virtual host using Debian/Ubuntu's standard `sites-available` to `sites-enabled` symlink layout.
+- `nginx -t` parses the entire Nginx configuration tree and verifies there are no syntax or include errors before launching the daemon.
+- `nginx` starts the Nginx master and worker processes in the background. (If Nginx was already running, use `nginx -s reload` to pick up configuration edits.)
+- `curl -fsS -i http://127.0.0.1:8080/health` confirms both the HTTP `200 OK` status code and the `ok` response body.
+
+## Common Pitfalls
+
+- **Fixing `sites-available/app.conf` without symlinking it into `sites-enabled/`**: Nginx includes `/etc/nginx/sites-enabled/*`, so `nginx -t` will pass without even reading `app.conf` until the symlink exists.
+- **Copying instead of symlinking**: Copying `app.conf` into `sites-enabled/` causes configuration drift and fails the symlink check. Always use `ln -s`.
+- **Forgetting to start (or reload) Nginx**: Passing `nginx -t` only validates config files—it does not start the web server or bind port `8080`. Confirm with `ss -tlnp | grep 8080`.

@@ -25,6 +25,7 @@ export async function getUserSubmissions({
       await db
         .select({
           id: submissions.id,
+          input: submissions.input,
           submittedAt: submissions.submittedAt,
         })
         .from(submissions)
@@ -41,6 +42,7 @@ export async function getUserSubmissions({
           id: submissionTestcaseQueue.testcaseId,
           status: submissionTestcaseQueue.status,
           passed: submissionTestcases.passed,
+          verificationResult: submissionTestcases.verificationResult,
         })
         .from(submissionTestcaseQueue)
         .leftJoin(
@@ -58,8 +60,25 @@ export async function getUserSubmissions({
         )
         .where(eq(submissionTestcaseQueue.submissionId, submission.id))
 
-      const running = testcases.some((testcase) => testcase.passed === null)
-      const passed = !running && testcases.every((testcase) => testcase.passed)
+      const running = testcases.some(
+        (testcase) =>
+          testcase.status === "pending" || testcase.status === "running",
+      )
+      const totalCount = testcases.length
+      const passedCount = testcases.filter(
+        (testcase) =>
+          testcase.status === "finished" && testcase.passed === true,
+      ).length
+      const passed = !running && totalCount > 0 && passedCount === totalCount
+
+      let score: number | null = null
+      let maxScore: number | null = null
+      for (const testcase of testcases) {
+        if (testcase.verificationResult) {
+          score = (score ?? 0) + testcase.verificationResult.score
+          maxScore = (maxScore ?? 0) + testcase.verificationResult.max_score
+        }
+      }
 
       const resp = {
         ...submission,
@@ -68,6 +87,10 @@ export async function getUserSubmissions({
           : passed
             ? ("passed" as const)
             : ("failed" as const),
+        passedCount,
+        totalCount,
+        score,
+        maxScore,
       }
 
       return resp

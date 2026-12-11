@@ -182,9 +182,9 @@ function Container({
   selectedFile: string | null
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-xl border p-8 shadow">
-      <div className="text-center text-lg font-semibold">File System</div>
-      <div className="p-1">
+    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+      <div className="text-sm font-semibold text-foreground">File System</div>
+      <div>
         <div className="mb-2 flex items-center gap-2">
           <Button
             variant="outline"

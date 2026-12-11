@@ -1,6 +1,7 @@
 package main
 
 import (
+	"entrypoint/boot"
 	"entrypoint/daemon"
 	"entrypoint/ptyserver"
 	"entrypoint/session"
@@ -20,13 +21,16 @@ func main() {
 	case "unset":
 		panic("-mode: option is required")
 	case "session":
+		boot.Run()
 		fmt.Println("running in session mode")
 		session.Main()
 	case "pty":
+		boot.Run()
 		fmt.Println("running in pty mode")
 		go daemon.Run()
 		ptyserver.Main()
 	case "submission":
+		boot.Run()
 		fmt.Println("running in submission mode")
 		submission.Main()
 	default:

@@ -12,8 +12,5 @@ printf 'quarter,revenue\nQ1,125000\n' > /srv/reports/2026/q1.csv
 
 chown -R root:root /srv/reports
 chmod -R 0777 /srv/reports
-
-# Plant overly permissive ACLs and staleuser access/default entries
-setfacl -R -m u:staleuser:rwx,o::rwx /srv/reports
-setfacl -d -m u:staleuser:rwx,o::rwx /srv/reports
-setfacl -d -m u:staleuser:rwx,o::rwx /srv/reports/2026
+# Stale POSIX ACLs are applied at container startup in boot.sh because OCI
+# image layers do not preserve system.posix_acl_* xattrs across registry pull.

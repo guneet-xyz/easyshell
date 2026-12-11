@@ -22,7 +22,7 @@ export const env = createEnv({
 
     COORDINATOR_URL: z.url(),
     // Optional public URL for browser WebSocket connections to the coordinator
-    // PTY gateway (defaults to COORDINATOR_URL when unset).
+    // PTY gateway (defaults to same-origin /ws/terminal proxy when unset).
     COORDINATOR_PUBLIC_URL: z.url().optional(),
     WEBSITE_TOKEN: z.string(),
 

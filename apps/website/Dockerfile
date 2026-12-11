@@ -36,4 +36,4 @@ RUN adduser --system --uid 1001 nextjs
 USER nextjs
 
 ENV HOSTNAME="0.0.0.0"
-ENTRYPOINT ["node", "server.js"]
+ENTRYPOINT ["node", "server.mjs"]

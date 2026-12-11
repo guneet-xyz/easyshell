@@ -46,10 +46,7 @@ export async function getTerminalPtyTicket({
     userId: user.id,
   })
 
-  const wsUrl = buildCoordinatorPtyWsUrl(
-    env.COORDINATOR_PUBLIC_URL ?? env.COORDINATOR_URL,
-    ticket,
-  )
+  const wsUrl = buildCoordinatorPtyWsUrl(env.COORDINATOR_PUBLIC_URL, ticket)
 
   return { wsUrl, expiresAt }
 }

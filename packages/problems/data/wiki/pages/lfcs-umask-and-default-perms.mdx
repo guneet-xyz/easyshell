@@ -1,0 +1,25 @@
+## Approach
+
+Update the system-wide `UMASK` directive in `/etc/login.defs` from `022` to `027`, and add a world-readable profile drop-in `/etc/profile.d/umask.sh` running `umask 0027` so every interactive login shell enforces `0027` (producing `640` files and `750` directories) even when `USERGROUPS_ENAB yes` is enabled on Ubuntu.
+
+## Verified Solution
+
+```bash
+sed -i -E 's/^UMASK[[:space:]]+.*/UMASK\t\t027/' /etc/login.defs
+printf 'umask 0027\n' > /etc/profile.d/umask.sh
+chown root:root /etc/profile.d/umask.sh
+chmod 0644 /etc/profile.d/umask.sh
+```
+
+## Step-by-Step Breakdown
+
+- `sed -i -E 's/^UMASK[[:space:]]+.*/UMASK\t\t027/' /etc/login.defs` replaces the default `UMASK 022` directive with `027` so `pam_umask` and shadow tools use `027` as the system baseline without leaving a duplicate conflicting entry.
+- `/etc/profile.d/umask.sh` executes `umask 0027` whenever `/etc/profile` runs at the start of a POSIX/Bash login shell (`su -l`, SSH login, console login).
+- `chmod 0644 /etc/profile.d/umask.sh` ensures non-root users can read the script, because `/etc/profile` skips unreadable drop-ins (`if [ -r $i ]`).
+- With umask `0027`, newly created regular files receive `0666 & ~0027 = 0640` (`-rw-r-----`), and newly created directories receive `0777 & ~0027 = 0750` (`drwxr-x---`).
+
+## Common Pitfalls
+
+- **Only editing `/etc/login.defs` on Ubuntu**: Because Ubuntu sets `USERGROUPS_ENAB yes` in `/etc/login.defs`, `pam_umask` adjusts `027` to `007` for users whose username matches their primary group name unless `/etc/profile.d/umask.sh` explicitly enforces `umask 0027`.
+- **Setting restrictive permissions (`0600`) on `/etc/profile.d/umask.sh`**: Non-root login shells cannot read a `0600` root-owned file, so `/etc/profile` silently skips it.
+- **Testing only with `su tester` instead of `su -l tester`**: A non-login shell does not source `/etc/profile` or `/etc/profile.d/*.sh`; always verify with a full login shell (`su -l`).

@@ -1,0 +1,27 @@
+## Approach
+
+Audit the broken account files and `/home/dana` with `stat`, restore canonical Linux ownership and permissions on `/etc/passwd`, `/etc/shadow`, `/etc/gshadow`, and `/home/dana`, and then use `find /srv/data -nouser` to selectively reassign only orphaned UID-9999 files to `dana:dana` without touching legitimate `root:root` files.
+
+## Verified Solution
+
+```bash
+chown root:root /etc/passwd && chmod 0644 /etc/passwd
+chown root:shadow /etc/shadow && chmod 0640 /etc/shadow
+chown root:shadow /etc/gshadow && chmod 0640 /etc/gshadow
+chown dana:dana /home/dana && chmod 0750 /home/dana
+
+find /srv/data \( -nouser -o -nogroup \) -exec chown dana:dana {} +
+```
+
+## Step-by-Step Breakdown
+
+- `chown root:root /etc/passwd && chmod 0644 /etc/passwd` removes world-write access (`0666` would let any local user escalate to root by editing `/etc/passwd`) while keeping it world-readable for UID/username lookups.
+- `chown root:shadow /etc/shadow && chmod 0640 /etc/shadow` and `chown root:shadow /etc/gshadow && chmod 0640 /etc/gshadow` revoke world-read access to password hashes (`0644`) and restore the `shadow` group so authorized PAM helpers (`unix_chkpwd`) can still verify passwords.
+- `chown dana:dana /home/dana && chmod 0750 /home/dana` returns ownership to `dana` and closes the world-writable `0777` exposure.
+- `find /srv/data \( -nouser -o -nogroup \) -exec chown dana:dana {} +` locates every file under `/srv/data` whose numeric UID or GID has no matching account in `/etc/passwd` or `/etc/group` (UID/GID `9999`) and transfers ownership cleanly to `dana:dana` while preserving `/srv/data/README.md` as `root:root`.
+
+## Common Pitfalls
+
+- **Running `chown -R dana:dana /srv/data`**: A recursive `chown` over the entire tree clobbers legitimate `root:root` files like `/srv/data/README.md`. Always filter with `find -nouser` (and `-nogroup`).
+- **Forgetting `root:shadow` group ownership on `/etc/shadow` and `/etc/gshadow`**: Changing only the mode to `0640` leaves the files owned by `root:root`, breaking services that rely on `shadow` group read access.
+- **Overlooking `/etc/gshadow`**: Security audits check both `/etc/shadow` and `/etc/gshadow` because group password hashes live in `/etc/gshadow`.

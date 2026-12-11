@@ -1,0 +1,35 @@
+## Approach
+
+Provision the `appworkers` group and `appuser` account, then add a clean drop-in configuration file at `/etc/security/limits.d/app-limits.conf` specifying group-level `nofile`/`nproc` limits with the `@appworkers` prefix and user-level `core` dump restriction for `appuser`. Verify PAM enforcement in a fresh login shell using `su -l appuser`.
+
+## Verified Solution
+
+```bash
+groupadd appworkers
+useradd -m -s /bin/bash -G appworkers appuser
+
+cat <<'EOF' > /etc/security/limits.d/app-limits.conf
+@appworkers soft nofile 4096
+@appworkers hard nofile 8192
+@appworkers hard nproc 256
+appuser hard core 0
+EOF
+
+chown root:root /etc/security/limits.d/app-limits.conf
+chmod 0644 /etc/security/limits.d/app-limits.conf
+```
+
+## Step-by-Step Breakdown
+
+- `groupadd appworkers` and `useradd -m -s /bin/bash -G appworkers appuser` create the group and add `appuser` to it so group-scoped PAM limits apply to `appuser`'s login sessions.
+- `/etc/security/limits.d/app-limits.conf` is loaded by `pam_limits.so` (enabled in `/etc/pam.d/su`, `/etc/pam.d/login`, and SSH sessions):
+  - `@appworkers soft nofile 4096` and `@appworkers hard nofile 8192` raise the soft and hard open file descriptor limits for every member of `appworkers`.
+  - `@appworkers hard nproc 256` caps the maximum number of processes for `appworkers` members.
+  - `appuser hard core 0` disables core dump creation for `appuser`.
+- Running `su -l appuser -c 'ulimit -Sn; ulimit -Hn; ulimit -Hu; ulimit -Hc'` opens a new PAM session and confirms `4096`, `8192`, `256`, and `0` are active.
+
+## Common Pitfalls
+
+- **Omitting the `@` prefix on `@appworkers`**: Without `@`, `pam_limits.so` interprets `appworkers` as a username rather than a group, so `appuser` never receives the group limits.
+- **Setting soft higher than hard**: If `soft nofile` exceeds `hard nofile`, PAM fails to apply the limit cleanly.
+- **Leaving duplicate conflicting lines**: Multiple entries for the same `(domain, type, item)` tuple make configuration error-prone and ambiguous. Keep a single authoritative line per limit in `/etc/security/limits.d/app-limits.conf`.

@@ -1,0 +1,26 @@
+## Approach
+
+Audit `/srv/reports` with `getfacl -R /srv/reports`, wipe the broken extended and default ACLs with `setfacl -R -b`, strip all `other` permissions recursively, apply the required access ACLs (`u:auditor:r-x`, `g:finance:rwx`, `o::---`) recursively, and apply the matching default ACLs (`-d`) to every directory under `/srv/reports`.
+
+## Verified Solution
+
+```bash
+setfacl -R -b /srv/reports
+chmod -R o-rwx /srv/reports
+setfacl -R -m u:auditor:r-x,g:finance:rwx,o::--- /srv/reports
+find /srv/reports -type d -exec setfacl -d -m u:auditor:r-x,g:finance:rwx,o::--- {} +
+```
+
+## Step-by-Step Breakdown
+
+- `getfacl -R /srv/reports` reveals the insecure `other::rwx`, `user:staleuser:rwx`, and `default:user:staleuser:rwx` / `default:other::rwx` entries across `/srv/reports`, `/srv/reports/2026`, `/srv/reports/summary.txt`, and `/srv/reports/2026/q1.csv`.
+- `setfacl -R -b /srv/reports` cleanly removes all extended access and default ACL entries (including `staleuser`) in one pass.
+- `chmod -R o-rwx /srv/reports` strips world permissions across all files and directories.
+- `setfacl -R -m u:auditor:r-x,g:finance:rwx,o::--- /srv/reports` applies the required access ACLs recursively to existing directories and files and automatically recalculates the ACL mask so effective permissions match `r-x` and `rwx`.
+- `find /srv/reports -type d -exec setfacl -d -m u:auditor:r-x,g:finance:rwx,o::--- {} +` applies default ACLs exclusively to directories so newly created files and subdirectories inherit the same policy.
+
+## Common Pitfalls
+
+- **Running `setfacl -R -d` directly on `/srv/reports`**: Regular files cannot hold default ACLs, so `setfacl -R -d` errors out on files. Target directories only using `find /srv/reports -type d -exec ...`.
+- **Updating only `/srv/reports` without `-R`**: Existing subdirectories (`/srv/reports/2026`) and files (`summary.txt`, `q1.csv`) keep their broken `other::rwx` and `staleuser` entries unless modified recursively.
+- **Masking effective permissions**: Running `chmod g-w` after `setfacl` lowers the ACL `mask::` entry and silently restricts effective permissions (shown as `#effective:` in `getfacl`). Always run `chmod` before `setfacl` and verify with `getfacl -R /srv/reports`.

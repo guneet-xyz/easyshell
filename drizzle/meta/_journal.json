@@ -71,6 +71,13 @@
       "when": 1796973215097,
       "tag": "0009_timed_mock_exams",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796974750345,
+      "tag": "0010_bug_reports_and_telemetry",
+      "breakpoints": true
     }
   ]
 }

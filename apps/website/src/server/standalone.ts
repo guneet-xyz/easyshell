@@ -4,6 +4,11 @@ import net from "node:net"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
+import {
+  createMetricsCollector,
+  createMetricsRequestHandler,
+  type MetricsCollector,
+} from "./metrics"
 import { attachTerminalWsProxy, createHttpProxyHandler } from "./ws-proxy"
 
 const currentDir = fileURLToPath(new URL(".", import.meta.url))
@@ -174,6 +179,34 @@ async function main(): Promise<void> {
     },
   })
 
+  const rawMetricsPort = parsePositiveInt(process.env.METRICS_PORT)
+  const metricsPort =
+    rawMetricsPort !== undefined && rawMetricsPort <= 65535
+      ? rawMetricsPort
+      : undefined
+  let metricsServer: http.Server | null = null
+  let metricsCollector: MetricsCollector | null = null
+
+  if (metricsPort !== undefined) {
+    metricsCollector = createMetricsCollector({
+      databaseUrl: process.env.DATABASE_URL,
+    })
+    metricsServer = http.createServer(
+      createMetricsRequestHandler({
+        getMetricsText: metricsCollector.getMetricsText,
+        logError: (message, err) => {
+          console.error(
+            `[website-metrics] ${message}:`,
+            err instanceof Error ? err.message : err,
+          )
+        },
+      }),
+    )
+    metricsServer.on("error", (err) => {
+      console.error("[website-metrics] HTTP server error:", err)
+    })
+  }
+
   let shuttingDown = false
 
   const shutdown = (signal: NodeJS.Signals | null, exitCode: number) => {
@@ -184,6 +217,23 @@ async function main(): Promise<void> {
       await wsProxy.close().catch((err: unknown) => {
         console.error("[website-proxy] Failed to close WS proxy:", err)
       })
+
+      if (metricsServer) {
+        const srv = metricsServer
+        await new Promise<void>((resolve) => {
+          srv.close(() => resolve())
+          srv.closeIdleConnections()
+        })
+      }
+
+      if (metricsCollector) {
+        await metricsCollector.close().catch((err: unknown) => {
+          console.error(
+            "[website-metrics] Failed to close metrics DB pool:",
+            err,
+          )
+        })
+      }
 
       await new Promise<void>((resolve) => {
         server.close(() => resolve())
@@ -237,6 +287,18 @@ async function main(): Promise<void> {
       resolve()
     })
   })
+
+  if (metricsServer && metricsPort !== undefined) {
+    const srv = metricsServer
+    await new Promise<void>((resolve) => {
+      srv.listen(metricsPort, "0.0.0.0", () => {
+        console.log(
+          `[website-metrics] Listening on http://0.0.0.0:${metricsPort}/metrics`,
+        )
+        resolve()
+      })
+    })
+  }
 }
 
 main().catch((err: unknown) => {

@@ -53,6 +53,7 @@ export async function ProblemHints({ slug }: { slug: string }) {
     <Wrapper>
       <HintsAccordion
         problemId={problemInfo.id}
+        problemSlug={slug}
         hints={hints}
         initialRevealedHints={initialRevealedHints}
         isAuthenticated={Boolean(session?.user)}

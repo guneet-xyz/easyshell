@@ -28,6 +28,7 @@ import {
 } from "@/lib/exams"
 import { auth } from "@/lib/server/auth"
 import { getProblemInfo, getProblems } from "@/lib/server/problems"
+import { recordServerTelemetryEvent } from "@/lib/server/telemetry"
 import { getWikiMetadata } from "@/lib/server/wiki"
 import { getTrackBySlug } from "@/lib/tracks"
 
@@ -208,6 +209,18 @@ async function finalizeAttemptInDb(
   )[0]
 
   if (updated) {
+    await recordServerTelemetryEvent({
+      userId: attempt.userId,
+      eventName: "exam.complete",
+      route: `/exams/${attempt.id}`,
+      properties: {
+        examSlug: attempt.examSlug,
+        trackSlug: attempt.trackSlug,
+        status: finalStatus,
+        percentage: score.percentage,
+        passed: score.passed,
+      },
+    })
     return {
       attempt: updated as ExamAttemptRecord,
       score,
@@ -347,6 +360,17 @@ export async function startExamAttempt({
     )
 
     return inserted.id
+  })
+
+  await recordServerTelemetryEvent({
+    userId: user.id,
+    eventName: "exam.start",
+    route: `/exams/${createdAttemptId}`,
+    properties: {
+      examSlug: template.slug,
+      trackSlug: template.trackSlug,
+      questionCount: assembled.length,
+    },
   })
 
   return {

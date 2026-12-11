@@ -5,6 +5,7 @@ import { useState } from "react"
 import { PiArrowRight, PiBookOpenDuotone, PiEyeDuotone } from "react-icons/pi"
 
 import { Button } from "@/components/ui/button"
+import { trackEvent } from "@/lib/client/telemetry"
 
 export function EditorialBanner({
   slug,
@@ -33,7 +34,13 @@ export function EditorialBanner({
             variant="outline"
             size="sm"
             className="h-7 gap-1.5 text-xs"
-            onClick={() => setRevealed(true)}
+            onClick={() => {
+              setRevealed(true)
+              trackEvent("editorial.view", {
+                problemSlug: slug,
+                properties: { stage: "reveal" },
+              })
+            }}
           >
             <PiEyeDuotone className="size-3.5" />
             Reveal Editorial Link
@@ -42,6 +49,12 @@ export function EditorialBanner({
           <Link
             href={`/wiki/${slug}`}
             prefetch={true}
+            onClick={() =>
+              trackEvent("editorial.view", {
+                problemSlug: slug,
+                properties: { stage: "open" },
+              })
+            }
             className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600"
           >
             <span>Read {title} Editorial</span>

@@ -618,3 +618,97 @@ export const examAttemptQuestions = createTable(
     index("exam_attempt_question_attempt_id_idx").on(t.attemptId),
   ],
 )
+
+export type BugReportMetadataRecord = {
+  userAgent?: string
+  viewport?: { width: number; height: number }
+  terminalStatus?: string
+  lastEvaluation?: {
+    passed: boolean
+    score: number
+    maxScore: number
+    submissionId?: number
+  }
+  [key: string]: unknown
+}
+
+export type BugReportBreadcrumbCategory =
+  "console" | "error" | "navigation" | "terminal" | "evaluation" | "network"
+
+export type BugReportBreadcrumbRecord = {
+  timestamp: string
+  category: BugReportBreadcrumbCategory
+  message: string
+  data?: Record<string, string | number | boolean | null>
+}
+
+export type TelemetryPropertiesRecord = Record<
+  string,
+  string | number | boolean | null
+>
+
+export const bugReportCategory = pgEnum("bug_report_category", [
+  "terminal",
+  "grading",
+  "problem",
+  "exam",
+  "ui",
+  "other",
+])
+
+export const bugReportStatus = pgEnum("bug_report_status", [
+  "open",
+  "triaged",
+  "resolved",
+])
+
+export const bugReports = createTable(
+  "bug_report",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 255 }).references(() => users.id, {
+      onDelete: "set null",
+    }),
+    category: bugReportCategory("category").notNull(),
+    description: text("description").notNull(),
+    pageUrl: varchar("page_url", { length: 512 }).notNull(),
+    problemSlug: varchar("problem_slug", { length: 255 }),
+    terminalSessionId: integer("terminal_session_id"),
+    status: bugReportStatus("status").notNull().default("open"),
+    metadata: jsonb("metadata").$type<BugReportMetadataRecord | null>(),
+    breadcrumbs: jsonb("breadcrumbs").$type<
+      BugReportBreadcrumbRecord[] | null
+    >(),
+    replayEvents: text("replay_events"),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [index("bug_report_status_created_at_idx").on(t.status, t.createdAt)],
+)
+
+export const telemetryEvents = createTable(
+  "telemetry_event",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 255 }).references(() => users.id, {
+      onDelete: "set null",
+    }),
+    eventName: varchar("event_name", { length: 100 }).notNull(),
+    route: varchar("route", { length: 255 }).notNull(),
+    problemSlug: varchar("problem_slug", { length: 255 }),
+    properties: jsonb("properties").$type<TelemetryPropertiesRecord | null>(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("telemetry_event_name_created_at_idx").on(t.eventName, t.createdAt),
+    index("telemetry_event_problem_name_idx").on(t.problemSlug, t.eventName),
+    index("telemetry_event_created_at_idx").on(t.createdAt),
+  ],
+)

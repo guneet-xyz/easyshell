@@ -19,8 +19,15 @@ import { toast } from "sonner"
 
 import type { GradingMode, LiveVerifyResult } from "@easyshell/problems/schema"
 
+import { ReportBugDialog } from "@/components/report-bug-dialog"
 import { Button } from "@/components/ui/button"
 import { EasyTooltip } from "@/components/ui/tooltip"
+import {
+  clearDiagnosticContext,
+  pushDiagnosticBreadcrumb,
+  setDiagnosticContext,
+} from "@/lib/client/diagnostics"
+import { trackEvent } from "@/lib/client/telemetry"
 import { resolveBrowserPtyWsUrl } from "@/lib/pty-ws-url"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import { getTerminalPtyTicket } from "@/lib/server/actions/get-terminal-pty-ticket"
@@ -154,6 +161,26 @@ export function PtyTerminal({
     submissionId: number
     result: LiveVerifyResult
   } | null>(null)
+  const trackedLaunchSessionRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setDiagnosticContext({
+      problemSlug,
+      terminalSessionId: sessionId,
+      terminalStatus: status,
+    })
+  }, [problemSlug, sessionId, status])
+
+  useEffect(() => {
+    return () => {
+      clearDiagnosticContext([
+        "problemSlug",
+        "terminalSessionId",
+        "terminalStatus",
+        "lastEvaluation",
+      ])
+    }
+  }, [])
 
   const sendResizeOverSocket = useCallback(
     (term: Terminal | null, socket: WebSocket | null) => {
@@ -213,6 +240,16 @@ export function PtyTerminal({
     setEvaluation(null)
     setStatus("connecting")
 
+    pushDiagnosticBreadcrumb({
+      category: "terminal",
+      message: `Reset sandbox requested for session #${sessionId}`,
+      data: { problemSlug, sessionId, testcase },
+    })
+    trackEvent("terminal.reset", {
+      problemSlug,
+      properties: { sessionId, testcase },
+    })
+
     const currentSocket = wsRef.current
     if (
       currentSocket &&
@@ -235,6 +272,15 @@ export function PtyTerminal({
         const message = "Could not start a new sandbox session."
         setStatus("error")
         setErrorMessage(message)
+        pushDiagnosticBreadcrumb({
+          category: "terminal",
+          message: `Reset sandbox failed: ${message}`,
+          data: { problemSlug, sessionId },
+        })
+        trackEvent("terminal.error", {
+          problemSlug,
+          properties: { sessionId, reason: "reset_no_session" },
+        })
         toast.error("Reset failed", { description: message })
         return
       }
@@ -242,6 +288,11 @@ export function PtyTerminal({
       if ("error" in nextSession) {
         setStatus("error")
         setErrorMessage(nextSession.message)
+        pushDiagnosticBreadcrumb({
+          category: "terminal",
+          message: `Reset sandbox rate limited: ${nextSession.message}`,
+          data: { problemSlug, sessionId },
+        })
         toast.error("Rate limit reached", {
           description: nextSession.message,
         })
@@ -262,6 +313,15 @@ export function PtyTerminal({
       const message = "Could not reset the sandbox. Please try again."
       setStatus("error")
       setErrorMessage(message)
+      pushDiagnosticBreadcrumb({
+        category: "terminal",
+        message: `Reset sandbox threw error: ${message}`,
+        data: { problemSlug, sessionId },
+      })
+      trackEvent("terminal.error", {
+        problemSlug,
+        properties: { sessionId, reason: "reset_exception" },
+      })
       toast.error("Reset failed", { description: message })
     } finally {
       setResetting(false)
@@ -270,6 +330,7 @@ export function PtyTerminal({
     closing,
     onSessionReplaced,
     problemId,
+    problemSlug,
     restarting,
     resetting,
     sessionId,
@@ -282,12 +343,49 @@ export function PtyTerminal({
     try {
       const resp = await evaluateLiveSession({ sessionId })
       if (resp.status === "error") {
+        pushDiagnosticBreadcrumb({
+          category: "evaluation",
+          message: `Live evaluation failed: ${resp.message}`,
+          data: { problemSlug, sessionId, errorType: resp.type },
+        })
+        trackEvent("submission.evaluate", {
+          problemSlug,
+          properties: { sessionId, ok: false, errorType: resp.type },
+        })
         toast.error("Evaluation failed", { description: resp.message })
         return
       }
       setEvaluation({
         submissionId: resp.submissionId,
         result: resp.result,
+      })
+      setDiagnosticContext({
+        lastEvaluation: {
+          passed: resp.result.passed,
+          score: resp.result.score,
+          maxScore: resp.result.max_score,
+          submissionId: resp.submissionId,
+        },
+      })
+      pushDiagnosticBreadcrumb({
+        category: "evaluation",
+        message: `Live evaluation ${resp.result.passed ? "passed" : "failed"} (${resp.result.score}/${resp.result.max_score})`,
+        data: {
+          problemSlug,
+          sessionId,
+          submissionId: resp.submissionId,
+          passed: resp.result.passed,
+        },
+      })
+      trackEvent("submission.evaluate", {
+        problemSlug,
+        properties: {
+          sessionId,
+          ok: true,
+          passed: resp.result.passed,
+          score: resp.result.score,
+          maxScore: resp.result.max_score,
+        },
       })
       if (onEvaluated) {
         await onEvaluated({
@@ -305,13 +403,22 @@ export function PtyTerminal({
         router.refresh()
       }
     } catch {
+      pushDiagnosticBreadcrumb({
+        category: "evaluation",
+        message: "Live evaluation request threw an exception",
+        data: { problemSlug, sessionId },
+      })
+      trackEvent("submission.evaluate", {
+        problemSlug,
+        properties: { sessionId, ok: false, errorType: "network_error" },
+      })
       toast.error("Evaluation failed", {
         description: "Could not reach the verification service.",
       })
     } finally {
       setEvaluating(false)
     }
-  }, [evaluating, onEvaluated, router, sessionId])
+  }, [evaluating, onEvaluated, problemSlug, router, sessionId])
 
   useEffect(() => {
     const container = containerRef.current
@@ -414,6 +521,15 @@ export function PtyTerminal({
         if (!ticketResp) {
           setStatus("error")
           setErrorMessage("Could not obtain a PTY terminal ticket.")
+          pushDiagnosticBreadcrumb({
+            category: "terminal",
+            message: `PTY ticket fetch failed for session #${sessionId}`,
+            data: { problemSlug, sessionId },
+          })
+          trackEvent("terminal.error", {
+            problemSlug,
+            properties: { sessionId, reason: "ticket_failed" },
+          })
           term.writeln(
             "\r\n\x1b[31m[Unable to authenticate terminal session]\x1b[0m",
           )
@@ -433,6 +549,18 @@ export function PtyTerminal({
           fitAddon.fit()
           sendResize()
           term.focus()
+          pushDiagnosticBreadcrumb({
+            category: "terminal",
+            message: `PTY WebSocket connected (session #${sessionId})`,
+            data: { problemSlug, sessionId },
+          })
+          if (trackedLaunchSessionRef.current !== sessionId) {
+            trackedLaunchSessionRef.current = sessionId
+            trackEvent("terminal.launch", {
+              problemSlug,
+              properties: { sessionId, mode: "pty" },
+            })
+          }
         })
 
         socket.addEventListener("message", (event) => {
@@ -449,11 +577,25 @@ export function PtyTerminal({
               term.writeln(
                 `\r\n\x1b[33m[Shell exited${exitCode !== undefined ? ` with code ${exitCode}` : ""}]\x1b[0m`,
               )
+              pushDiagnosticBreadcrumb({
+                category: "terminal",
+                message: `PTY shell exited${exitCode !== undefined ? ` (code ${exitCode})` : ""}`,
+                data: { problemSlug, sessionId, exitCode: exitCode ?? null },
+              })
               setStatus("exited")
             } else if (msg.type === "error") {
               const detail = msg.message ?? "Terminal error"
               term.writeln(`\r\n\x1b[31m[${detail}]\x1b[0m`)
               setErrorMessage(detail)
+              pushDiagnosticBreadcrumb({
+                category: "terminal",
+                message: `PTY server error: ${detail}`,
+                data: { problemSlug, sessionId },
+              })
+              trackEvent("terminal.error", {
+                problemSlug,
+                properties: { sessionId, reason: "server_error" },
+              })
             }
           } catch {
             term.write(raw)
@@ -464,20 +606,48 @@ export function PtyTerminal({
           if (disposed) return
           setStatus("error")
           setErrorMessage("WebSocket connection error.")
+          pushDiagnosticBreadcrumb({
+            category: "terminal",
+            message: `PTY WebSocket error (session #${sessionId})`,
+            data: { problemSlug, sessionId },
+          })
+          trackEvent("terminal.error", {
+            problemSlug,
+            properties: { sessionId, reason: "ws_error" },
+          })
         })
 
-        socket.addEventListener("close", () => {
+        socket.addEventListener("close", (closeEvent) => {
           if (disposed) return
+          pushDiagnosticBreadcrumb({
+            category: "terminal",
+            message: `PTY WebSocket closed (code ${closeEvent.code}${closeEvent.reason ? `: ${closeEvent.reason}` : ""})`,
+            data: {
+              problemSlug,
+              sessionId,
+              code: closeEvent.code,
+              wasClean: closeEvent.wasClean,
+            },
+          })
           setStatus((prev) =>
             prev === "exited" || prev === "error" ? prev : "disconnected",
           )
         })
       } catch (err: unknown) {
         if (disposed) return
+        const msg =
+          err instanceof Error ? err.message : "Failed to initialize terminal"
         setStatus("error")
-        setErrorMessage(
-          err instanceof Error ? err.message : "Failed to initialize terminal",
-        )
+        setErrorMessage(msg)
+        pushDiagnosticBreadcrumb({
+          category: "terminal",
+          message: `PTY initialization failed: ${msg}`,
+          data: { problemSlug, sessionId },
+        })
+        trackEvent("terminal.error", {
+          problemSlug,
+          properties: { sessionId, reason: "init_failed" },
+        })
       }
     })()
 
@@ -492,7 +662,7 @@ export function PtyTerminal({
       }
       disposeTerminal?.()
     }
-  }, [sessionId, reconnectSeq, sendResizeOverSocket])
+  }, [problemSlug, sessionId, reconnectSeq, sendResizeOverSocket])
 
   const statusMeta = {
     connecting: {
@@ -595,6 +765,13 @@ export function PtyTerminal({
                 </>
               )}
             </Button>
+
+            <ReportBugDialog
+              variant="toolbar"
+              defaultCategory="terminal"
+              problemSlug={problemSlug}
+              terminalSessionId={sessionId}
+            />
           </div>
         </div>
 

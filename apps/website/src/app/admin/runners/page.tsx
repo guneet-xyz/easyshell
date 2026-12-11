@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/actions/admin-runners"
 import { requireAdmin } from "@/lib/server/admin"
 
+import { AdminNav } from "../_components/admin-nav"
 import { CreateRunnerForm } from "./_components/CreateRunnerForm"
 import { Forbidden } from "./_components/Forbidden"
 import { RunnersTable } from "./_components/RunnersTable"
@@ -32,6 +33,7 @@ export default async function Page() {
   return (
     <div className="min-h-screen p-6">
       <div className="mx-auto max-w-6xl space-y-6">
+        <AdminNav active="runners" />
         <div>
           <h1 className="text-2xl font-bold">Runner management</h1>
           <p className="text-sm text-gray-500">

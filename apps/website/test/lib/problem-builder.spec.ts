@@ -154,6 +154,22 @@ describe("problem image Dockerfile generation (build.ts)", () => {
     )
     expect(df).not.toContain("bash /tmp/easyshell-setup.sh")
   })
+
+  it("installs optional runtime boot.sh scripts with mode 0700 before ENTRYPOINT", () => {
+    const df = generateProblemDockerfile({
+      runtime: "linux-container",
+      hasProblemBoot: true,
+      hasTestcaseBoot: true,
+    })
+
+    expect(df).toContain("COPY boot.sh /easyshell-problem-boot.sh")
+    expect(df).toContain("RUN chmod 0700 /easyshell-problem-boot.sh")
+    expect(df).toContain("COPY testcase-boot.sh /easyshell-testcase-boot.sh")
+    expect(df).toContain("RUN chmod 0700 /easyshell-testcase-boot.sh")
+    expect(df.indexOf("/easyshell-testcase-boot.sh")).toBeLessThan(
+      df.indexOf('ENTRYPOINT ["/entrypoint"]'),
+    )
+  })
 })
 
 describe("parseLiveVerifyOutput (test.ts)", () => {

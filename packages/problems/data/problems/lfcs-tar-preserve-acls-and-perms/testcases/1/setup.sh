@@ -27,4 +27,5 @@ EOF
 chown -R builder:devs /srv/project
 chmod 2750 /srv/project /srv/project/configs /srv/project/reports
 chmod 0640 /srv/project/configs/app.conf /srv/project/reports/audit.txt
-setfacl -m u:auditor:r-- /srv/project/reports/audit.txt
+# POSIX ACLs are applied at container startup in boot.sh because OCI image
+# layers do not preserve system.posix_acl_* extended attributes across pull.

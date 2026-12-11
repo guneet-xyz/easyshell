@@ -104,6 +104,10 @@ export type GenerateProblemDockerfileOptions = {
   hasProblemSetup?: boolean
   /** Whether testcase-level `testcase-setup.sh` is present in the build context. */
   hasTestcaseSetup?: boolean
+  /** Whether problem-level `boot.sh` is present in the build context (runs at container startup). */
+  hasProblemBoot?: boolean
+  /** Whether testcase-level `testcase-boot.sh` is present in the build context (runs at container startup). */
+  hasTestcaseBoot?: boolean
 }
 
 /**
@@ -161,6 +165,20 @@ export function generateProblemDockerfile(
     )
   }
 
+  if (options.hasProblemBoot) {
+    finalLines.push(
+      "COPY boot.sh /easyshell-problem-boot.sh",
+      "RUN chmod 0700 /easyshell-problem-boot.sh",
+    )
+  }
+
+  if (options.hasTestcaseBoot) {
+    finalLines.push(
+      "COPY testcase-boot.sh /easyshell-testcase-boot.sh",
+      "RUN chmod 0700 /easyshell-testcase-boot.sh",
+    )
+  }
+
   finalLines.push("", 'ENTRYPOINT ["/entrypoint"]')
 
   sections.push(finalLines.join("\n"))
@@ -195,6 +213,7 @@ async function _readOptionalFile(path: string): Promise<string | undefined> {
  */
 const RESERVED_TESTCASE_FILES = new Set([
   "setup.sh",
+  "boot.sh",
   "Dockerfile.extra",
   "verify.sh",
 ])
@@ -209,6 +228,7 @@ async function prepareProblemContexts(
     `${PROBLEM_DIR}/Dockerfile.extra`,
   )
   const hasProblemSetup = await _existsAndIsFile(`${PROBLEM_DIR}/setup.sh`)
+  const hasProblemBoot = await _existsAndIsFile(`${PROBLEM_DIR}/boot.sh`)
 
   for (const testcase of info.testcases) {
     const image = problemImageName(problem, testcase.id)
@@ -277,6 +297,15 @@ async function prepareProblemContexts(
       await cp(`${TESTCASE_DIR}/setup.sh`, `${IMAGE_DIR}/testcase-setup.sh`)
     }
 
+    if (hasProblemBoot) {
+      await cp(`${PROBLEM_DIR}/boot.sh`, `${IMAGE_DIR}/boot.sh`)
+    }
+
+    const hasTestcaseBoot = await _existsAndIsFile(`${TESTCASE_DIR}/boot.sh`)
+    if (hasTestcaseBoot) {
+      await cp(`${TESTCASE_DIR}/boot.sh`, `${IMAGE_DIR}/testcase-boot.sh`)
+    }
+
     const testcaseDockerfileExtra = await _readOptionalFile(
       `${TESTCASE_DIR}/Dockerfile.extra`,
     )
@@ -304,6 +333,8 @@ async function prepareProblemContexts(
         dockerfileExtra: dockerfileExtra || undefined,
         hasProblemSetup,
         hasTestcaseSetup,
+        hasProblemBoot,
+        hasTestcaseBoot,
       }),
     )
 

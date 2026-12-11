@@ -9,6 +9,10 @@ const PostHogPageView = dynamic(() => import("./posthog-pageview"), {
   ssr: false,
 })
 
+const DiagnosticsRecorder = dynamic(() => import("./diagnostics-recorder"), {
+  ssr: false,
+})
+
 export function ClientSideProviders({
   children,
 }: {
@@ -31,6 +35,7 @@ export function ClientSideProviders({
   return (
     <PHProvider client={posthog}>
       <PostHogPageView />
+      <DiagnosticsRecorder />
       {children}
     </PHProvider>
   )

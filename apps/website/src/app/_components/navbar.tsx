@@ -2,6 +2,7 @@ import { HamburgerMenuIcon } from "@radix-ui/react-icons"
 import Link from "next/link"
 
 import { DesktopContainer, MobileContainer } from "@/components/media"
+import { ReportBugDialog } from "@/components/report-bug-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Drawer,
@@ -63,6 +64,7 @@ export function Navbar() {
         <div className="ml-auto">
           <DesktopContainer>
             <div className="flex items-center gap-3">
+              <ReportBugDialog variant="navbar" />
               <ThemeToggle />
               <NavbarAuth />
             </div>
@@ -129,6 +131,7 @@ function NavigationMenu() {
         <div className="flex justify-center">
           <ThemeToggle text />
         </div>
+        <ReportBugDialog variant="drawer" />
         <NavbarAuth drawer />
       </div>
     </div>

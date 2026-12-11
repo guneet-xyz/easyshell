@@ -32,6 +32,7 @@ import { computeTrackProgress, getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { DomainStudyNotes } from "./_components/domain-study-notes"
+import { TrackViewTracker } from "./_components/track-view-tracker"
 
 interface LabMeta {
   id: number
@@ -113,6 +114,7 @@ export default async function TrackDetailPage({
 
   return (
     <div className="flex min-h-full w-full flex-col">
+      <TrackViewTracker trackSlug={track.slug} />
       {/* Top Hero / Header */}
       <section className="relative overflow-hidden border-b border-neutral-200/80 dark:border-neutral-800/80">
         <div

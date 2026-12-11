@@ -29,6 +29,8 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
+import { pushDiagnosticBreadcrumb } from "@/lib/client/diagnostics"
+import { trackEvent } from "@/lib/client/telemetry"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import {
   getActiveTerminalSessions,
@@ -111,6 +113,15 @@ export function TestcaseTerminal({
         return { status: "limit_reached" }
       }
       if ("error" in session) {
+        pushDiagnosticBreadcrumb({
+          category: "terminal",
+          message: `Terminal session rate limited: ${session.message}`,
+          data: { problemSlug, testcase },
+        })
+        trackEvent("terminal.error", {
+          problemSlug,
+          properties: { testcase, reason: "rate_limited" },
+        })
         toast.error("Rate limit reached", {
           description: session.message,
         })
@@ -119,12 +130,21 @@ export function TestcaseTerminal({
       return { status: "ready", session }
     } catch {
       const message = "The terminal service is unavailable. Try again shortly."
+      pushDiagnosticBreadcrumb({
+        category: "terminal",
+        message: `Terminal session creation failed: ${message}`,
+        data: { problemSlug, testcase },
+      })
+      trackEvent("terminal.error", {
+        problemSlug,
+        properties: { testcase, reason: "service_unavailable" },
+      })
       toast.error("Could not open a terminal", {
         description: message,
       })
       return { status: "error", message }
     }
-  }, [problemId, testcase, isAnonymous])
+  }, [problemId, problemSlug, testcase, isAnonymous])
 
   const reloadSession = useCallback(async () => {
     const requestId = ++requestIdRef.current

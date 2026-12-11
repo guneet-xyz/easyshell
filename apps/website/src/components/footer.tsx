@@ -1,5 +1,6 @@
 import Link from "next/link"
 
+import { ReportBugDialog } from "@/components/report-bug-dialog"
 import { GITHUB_REPO_URL } from "@/lib/seo"
 import { cn } from "@/lib/utils"
 
@@ -42,6 +43,7 @@ export function Footer({ className }: { className?: string }) {
           >
             GitHub
           </Link>
+          <ReportBugDialog variant="footer" />
         </div>
       </div>
     </footer>

@@ -8,15 +8,18 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion"
+import { trackEvent } from "@/lib/client/telemetry"
 import { recordHintReveal } from "@/lib/server/actions/record-hint-reveal"
 
 export function HintsAccordion({
   problemId,
+  problemSlug,
   hints,
   initialRevealedHints,
   isAuthenticated,
 }: {
   problemId: number
+  problemSlug: string
   hints: Array<{
     hint: number
     node: React.ReactNode
@@ -38,6 +41,11 @@ export function HintsAccordion({
       const next = new Set(prev)
       next.add(hintIndex)
       return next
+    })
+
+    trackEvent("hint.reveal", {
+      problemSlug,
+      properties: { hintIndex },
     })
 
     if (isAuthenticated) {

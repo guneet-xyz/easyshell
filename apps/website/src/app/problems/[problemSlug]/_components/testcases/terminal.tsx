@@ -29,6 +29,7 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
+import { celebrateSubmissionIfEligible } from "@/lib/client/celebration"
 import {
   recordDiagnosticError,
   setDiagnosticContext,
@@ -72,6 +73,7 @@ export function TestcaseTerminal({
   onAnonymousSessionStarted,
   onEvaluated,
   hideSubmissionLink = false,
+  disableCelebration = false,
 }: {
   problemId: number
   problemSlug: string
@@ -86,6 +88,7 @@ export function TestcaseTerminal({
     result: LiveVerifyResult
   }) => void | Promise<void>
   hideSubmissionLink?: boolean
+  disableCelebration?: boolean
 }) {
   const targetKey = `${problemId}:${testcase}`
   const maxActiveSessions = isAnonymous ? 1 : 5
@@ -307,6 +310,7 @@ export function TestcaseTerminal({
         onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
         onEvaluated={onEvaluated}
         hideSubmissionLink={hideSubmissionLink}
+        disableCelebration={disableCelebration}
         handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
       />
     )
@@ -326,6 +330,7 @@ export function TestcaseTerminal({
       closing={closing}
       onEvaluated={onEvaluated}
       hideSubmissionLink={hideSubmissionLink}
+      disableCelebration={disableCelebration}
       handleRestartTerminal={handleRestartTerminal}
       handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
       onCurrentSessionClosed={() =>
@@ -350,9 +355,9 @@ function LaunchLiveTerminal({
   const loginHref = pathname ? `/login?callback=${pathname}` : "/login"
 
   return (
-    <div className="flex h-full flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black font-geist-mono shadow-xs">
       <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-3 px-6 py-8 text-center">
-        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white select-none">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-800 bg-neutral-900 px-3 py-0.5 text-center text-xs font-medium text-neutral-300 select-none">
           {problemSlug}-{testcase}
         </p>
         <div className="flex size-11 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900 text-emerald-400">
@@ -408,9 +413,9 @@ function LoadingTestcaseTerminal({
   restarting: boolean
 }) {
   return (
-    <div className="flex flex-col rounded-md border-4 border-gray-400 font-geist-mono">
-      <div className="relative flex h-80 flex-col overflow-auto bg-black px-2 py-1">
-        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white opacity-100 transition-opacity select-none hover:opacity-0">
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black font-geist-mono shadow-xs">
+      <div className="relative flex min-h-80 flex-1 flex-col overflow-auto bg-black px-2 py-1">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-800 bg-neutral-900 px-3 py-0.5 text-center text-xs font-medium text-neutral-300 opacity-100 transition-opacity select-none hover:opacity-0">
           {problemSlug}-{testcase}
         </p>
         <div
@@ -419,29 +424,17 @@ function LoadingTestcaseTerminal({
           )}
         >
           {restarting ? (
-            <div className="flex items-center gap-2 text-white">
+            <div className="flex items-center gap-2 text-sm text-white">
               <ImSpinner3 className="animate-spin" />
-              <span>Restarting ...</span>
+              <span>Restarting...</span>
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-neutral-400">
+            <div className="flex items-center gap-2 text-sm text-neutral-400">
               <ImSpinner3 className="animate-spin" />
-              <span>Loading ...</span>
+              <span>Starting sandbox...</span>
             </div>
           )}
         </div>
-      </div>
-      <div className="flex">
-        <input
-          disabled
-          className={cn(
-            "grow bg-neutral-800 px-2 py-1 text-white outline-hidden",
-          )}
-        />
-        <button
-          disabled
-          className="w-20 bg-green-800 px-2 text-neutral-200 select-none"
-        />
       </div>
     </div>
   )
@@ -463,9 +456,9 @@ function TerminalPlaceholder({
   onAction: () => void
 }) {
   return (
-    <div className="flex h-full flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black font-geist-mono shadow-xs">
       <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-3 px-6 py-8 text-center">
-        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white select-none">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-800 bg-neutral-900 px-3 py-0.5 text-center text-xs font-medium text-neutral-300 select-none">
           {problemSlug}-{testcase}
         </p>
         <p className="font-sans text-lg font-semibold text-white">{title}</p>
@@ -540,9 +533,9 @@ function TerminalLimitReached({
   }
 
   return (
-    <div className="flex h-full flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black font-geist-mono shadow-xs">
       <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-4 overflow-y-auto px-6 py-8">
-        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md bg-neutral-800 px-4 text-center font-semibold text-white select-none">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-800 bg-neutral-900 px-3 py-0.5 text-center text-xs font-medium text-neutral-300 select-none">
           {problemSlug}-{testcase}
         </p>
         <div className="mt-4 text-center font-sans">
@@ -615,6 +608,7 @@ function LoadedTestcaseTerminal({
   closing,
   onEvaluated,
   hideSubmissionLink = false,
+  disableCelebration = false,
   handleRestartTerminal,
   handleCloseTerminal,
   onCurrentSessionClosed,
@@ -633,11 +627,13 @@ function LoadedTestcaseTerminal({
     result: LiveVerifyResult
   }) => void | Promise<void>
   hideSubmissionLink?: boolean
+  disableCelebration?: boolean
   handleRestartTerminal: () => void
   handleCloseTerminal: () => void
   onCurrentSessionClosed: () => void
 }) {
   const router = useRouter()
+  const celebrationCleanupRef = useRef<(() => void) | null>(null)
   const [running, setRunning] = useState(false)
   const [evaluating, setEvaluating] = useState(false)
   const [evaluation, setEvaluation] = useState<{
@@ -834,6 +830,13 @@ function LoadedTestcaseTerminal({
     }
   }
 
+  useEffect(() => {
+    return () => {
+      celebrationCleanupRef.current?.()
+      celebrationCleanupRef.current = null
+    }
+  }, [])
+
   async function handleEvaluateEnvironment() {
     if (evaluating) return
     setEvaluating(true)
@@ -852,6 +855,17 @@ function LoadedTestcaseTerminal({
         terminalSessionId: session.id,
         lastSubmissionId: resp.submissionId,
       })
+      if (resp.result.passed) {
+        const cleanup = celebrateSubmissionIfEligible({
+          submissionId: resp.submissionId,
+          passed: resp.result.passed,
+          disableCelebration: disableCelebration || hideSubmissionLink,
+        })
+        if (cleanup) {
+          celebrationCleanupRef.current?.()
+          celebrationCleanupRef.current = cleanup
+        }
+      }
       if (onEvaluated) {
         await onEvaluated({
           submissionId: resp.submissionId,
@@ -877,8 +891,8 @@ function LoadedTestcaseTerminal({
   }
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4">
-      <div className="relative flex min-h-0 min-w-0 grow flex-col rounded-md border-4 border-neutral-400 bg-black font-geist-mono dark:border-neutral-800">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+      <div className="relative flex min-h-0 min-w-0 grow flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black font-geist-mono shadow-xs">
         <div
           className="flex min-h-0 grow flex-col overflow-x-auto overflow-y-auto bg-black px-2 py-1"
           ref={terminalRef}
@@ -998,45 +1012,38 @@ function LoadedTestcaseTerminal({
         </div>
       ) : null}
       <div className="flex items-center gap-2">
-        <div className="flex h-full min-w-0 grow items-center justify-between rounded-md border bg-neutral-100 px-4 text-xs dark:bg-neutral-800">
-          <div className="flex min-w-0 flex-col">
-            <p className="truncate font-semibold">
-              {problemSlug}-{testcase}-session-{session.id}
-            </p>
-            <p className="text-neutral-400">
-              created {moment(session.createdAt).fromNow()}
-            </p>
+        <div className="flex h-9 min-w-0 grow items-center justify-between gap-2 rounded-lg border border-border bg-card/60 px-3 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              title={`${problemSlug}-${testcase}-session-${session.id}`}
+              className="truncate font-geist-mono font-medium text-foreground"
+            >
+              Session #{session.id}
+            </span>
+            <span className="hidden truncate text-muted-foreground sm:inline">
+              · {moment(session.createdAt).fromNow()}
+            </span>
           </div>
-          <div className="flex shrink-0 flex-col items-end">
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="hidden text-muted-foreground md:inline">
+              checked {moment(onlineStatus.lastChecked).fromNow()}
+            </span>
             <div
               className={cn(
-                "flex items-center gap-2 rounded-full border px-2 shadow-xs",
-                {
-                  "border-green-200 bg-green-100 shadow-green-200 dark:border-green-800 dark:bg-green-900/60 dark:shadow-green-800/60":
-                    onlineStatus.isOnline,
-                  "border-red-200 bg-red-100 shadow-red-200 dark:border-red-800 dark:bg-red-900/60 dark:shadow-red-800/60":
-                    !onlineStatus.isOnline,
-                },
+                "flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                onlineStatus.isOnline
+                  ? "border-emerald-200 bg-emerald-100 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : "border-red-200 bg-red-100 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300",
               )}
             >
-              <div
-                className={cn("size-1.5 rounded-full shadow-xl", {
-                  "bg-green-500 shadow-green-300": onlineStatus.isOnline,
-                  "bg-red-500 shadow-red-300": !onlineStatus.isOnline,
-                })}
-              ></div>
-              <p
-                className={cn({
-                  "text-green-600": onlineStatus.isOnline,
-                  "text-red-600": !onlineStatus.isOnline,
-                })}
-              >
-                {onlineStatus.isOnline ? "online" : "offline"}
-              </p>
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  onlineStatus.isOnline ? "bg-emerald-500" : "bg-red-500",
+                )}
+              />
+              <span>{onlineStatus.isOnline ? "online" : "offline"}</span>
             </div>
-            <p className="text-neutral-400">
-              checked {moment(onlineStatus.lastChecked).fromNow()}
-            </p>
           </div>
         </div>
         <EasyTooltip tip="Close Terminal">
@@ -1045,7 +1052,7 @@ function LoadedTestcaseTerminal({
             aria-label="Close terminal"
             disabled={closing || restarting}
             onClick={handleCloseTerminal}
-            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border bg-neutral-100 text-neutral-500 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-800 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card/60 text-muted-foreground transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"
           >
             {closing ? (
               <ImSpinner3 className="h-4 w-4 animate-spin" />
@@ -1055,17 +1062,17 @@ function LoadedTestcaseTerminal({
           </button>
         </EasyTooltip>
         <Dialog open={settingsOpen} onOpenChange={handleSettingsOpenChange}>
-          <DialogTrigger asChild>
-            <EasyTooltip tip="Terminal Settings">
-              <div
-                className={cn(
-                  "group flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border bg-neutral-100 text-neutral-500 transition-all hover:w-10 hover:border-neutral-300 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700",
-                )}
+          <EasyTooltip tip="Terminal Settings">
+            <DialogTrigger asChild>
+              <button
+                type="button"
+                aria-label="Terminal settings"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card/60 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
-                <BsGearWideConnected />
-              </div>
-            </EasyTooltip>
-          </DialogTrigger>
+                <BsGearWideConnected className="size-4" />
+              </button>
+            </DialogTrigger>
+          </EasyTooltip>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Terminal Settings</DialogTitle>

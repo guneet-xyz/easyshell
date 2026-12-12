@@ -26,12 +26,21 @@ export default function Page() {
             <p className="text-sm text-gray-500">Customize your experience.</p>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="space-y-3">
               <div>
-                <p className="text-sm font-medium text-gray-700">Dark Mode</p>
-                <p className="text-sm text-gray-500">Toggle dark theme.</p>
+                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Theme
+                </p>
+                <p className="text-sm text-gray-500">
+                  Choose your preferred color palette for EasyShell and the live
+                  terminal.
+                </p>
               </div>
-              <div className="h-5 w-10 animate-pulse rounded-full bg-gray-200" />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="h-28 animate-pulse rounded-lg bg-gray-200 dark:bg-neutral-800" />
+                <div className="h-28 animate-pulse rounded-lg bg-gray-200 dark:bg-neutral-800" />
+                <div className="h-28 animate-pulse rounded-lg bg-gray-200 dark:bg-neutral-800" />
+              </div>
             </div>
           </CardContent>
         </Card>

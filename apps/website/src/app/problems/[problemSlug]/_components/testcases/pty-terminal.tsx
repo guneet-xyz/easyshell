@@ -3,7 +3,7 @@
 import "@xterm/xterm/css/xterm.css"
 
 import type { FitAddon } from "@xterm/addon-fit"
-import type { Terminal } from "@xterm/xterm"
+import type { ITheme, Terminal } from "@xterm/xterm"
 import { CheckCircle2, Power, RefreshCw, RotateCcw } from "lucide-react"
 import moment from "moment"
 import { useRouter } from "next/navigation"
@@ -22,6 +22,7 @@ import type { GradingMode, LiveVerifyResult } from "@easyshell/problems/schema"
 import { ReportBugButton } from "@/components/report-bug-button"
 import { Button } from "@/components/ui/button"
 import { EasyTooltip } from "@/components/ui/tooltip"
+import { useTheme } from "@/lib/client"
 import { celebrateSubmissionIfEligible } from "@/lib/client/celebration"
 import {
   recordDiagnosticError,
@@ -45,6 +46,7 @@ import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import { getTerminalPtyTicket } from "@/lib/server/actions/get-terminal-pty-ticket"
 import { getTerminalSession } from "@/lib/server/actions/get-terminal-session"
 import { killTerminalSession } from "@/lib/server/actions/kill-terminal-session"
+import { resolvePtyTerminalTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
 import { LiveVerifyResults } from "../submissions/live-verify-results"
@@ -112,6 +114,7 @@ export function PtyTerminal({
   handleCloseTerminal: () => void
 }) {
   const router = useRouter()
+  const { theme } = useTheme()
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -121,6 +124,7 @@ export function PtyTerminal({
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null)
   const celebrationCleanupRef = useRef<(() => void) | null>(null)
+  const terminalThemeRef = useRef<ITheme>(resolvePtyTerminalTheme(theme))
 
   const [localSession, setLocalSession] = useState<{
     id: number
@@ -309,6 +313,19 @@ export function PtyTerminal({
     }
     scheduleFitAndRefresh()
   }, [fontSize, scheduleFitAndRefresh])
+
+  // Dynamically sync xterm.js 16-color ANSI palette on theme change without
+  // recreating the Terminal instance or dropping the live PTY WebSocket.
+  useEffect(() => {
+    const nextTheme = resolvePtyTerminalTheme(theme)
+    terminalThemeRef.current = nextTheme
+    const term = termRef.current
+    if (!term) return
+    term.options.theme = nextTheme
+    if (term.rows > 0) {
+      term.refresh(0, Math.max(0, term.rows - 1))
+    }
+  }, [theme])
 
   const handleReconnect = useCallback(() => {
     setErrorMessage(null)
@@ -528,12 +545,7 @@ export function PtyTerminal({
           fontSize: fontSizeRef.current,
           lineHeight: 1.2,
           scrollback: 5000,
-          theme: {
-            background: "#000000",
-            foreground: "#f5f5f5",
-            cursor: "#22c55e",
-            selectionBackground: "#264f78",
-          },
+          theme: { ...terminalThemeRef.current },
         })
         const fitAddon = new FitAddon()
         term.loadAddon(fitAddon)
@@ -565,10 +577,11 @@ export function PtyTerminal({
         termRef.current = term
         fitAddonRef.current = fitAddon
 
-        // Ensure any font size change that arrived during async init is applied.
+        // Ensure any font size or theme change that arrived during async init is applied.
         if (term.options.fontSize !== fontSizeRef.current) {
           term.options.fontSize = fontSizeRef.current
         }
+        term.options.theme = { ...terminalThemeRef.current }
         scheduleFitAndRefresh()
         term.focus()
 

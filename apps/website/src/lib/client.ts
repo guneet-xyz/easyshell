@@ -3,18 +3,25 @@
 // ====================================================
 import { useTheme as _useTheme } from "next-themes"
 
-export function useTheme() {
-  const { theme: _theme, setTheme: _setTheme } = _useTheme()
+import { APP_THEMES, resolveAppTheme, type AppTheme } from "@/lib/theme"
 
-  function setTheme(t: "light" | "dark") {
+export function useTheme() {
+  const {
+    theme: _theme,
+    resolvedTheme: _resolvedTheme,
+    setTheme: _setTheme,
+  } = _useTheme()
+
+  function setTheme(t: AppTheme) {
     _setTheme(t)
   }
 
-  const theme: "light" | "dark" =
-    _theme === "dark" || _theme === "light" ? _theme : "dark"
+  const theme: AppTheme = resolveAppTheme(_theme, _resolvedTheme)
 
   return {
-    theme: theme,
+    theme,
+    resolvedTheme: theme,
+    themes: APP_THEMES,
     setTheme,
   }
 }

@@ -61,9 +61,12 @@ export function ProblemDifficulty({
   return (
     <span
       className={cn("text-xs lg:text-sm", {
-        "text-green-400 dark:text-green-600": difficulty === "easy",
-        "text-yellow-400 dark:text-yellow-600": difficulty === "medium",
-        "text-red-400 dark:text-red-600": difficulty === "hard",
+        "text-green-400 dark:text-green-600 gruvbox:text-green-400":
+          difficulty === "easy",
+        "text-yellow-400 dark:text-yellow-600 gruvbox:text-yellow-400":
+          difficulty === "medium",
+        "text-red-400 dark:text-red-600 gruvbox:text-red-400":
+          difficulty === "hard",
       })}
     >
       {difficulty}

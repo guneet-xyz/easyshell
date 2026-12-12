@@ -38,7 +38,7 @@ const config: ProblemConfig = {
   title: "Bot Hunter",
   description: `Someone's hammering your API at 3 a.m. Unmask the bots. 🤖`,
   difficulty: "hard",
-  tags: ["awk", "sort", "uniq"],
+  tags: ["logs", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

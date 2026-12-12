@@ -38,7 +38,7 @@ const config: ProblemConfig = {
   title: "Two Buckets",
   description: `Good news in one bucket, bad news in the other. Your boss only reads the first one. 🪣🪣`,
   difficulty: "medium",
-  tags: ["redirection", "stderr"],
+  tags: ["shell-basics"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

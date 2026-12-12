@@ -31,7 +31,7 @@ const config: ProblemConfig = {
   title: "Shhh, Errors",
   description: `A fortune teller who won't stop complaining. Keep the fortunes, silence the drama. 🤫`,
   difficulty: "easy",
-  tags: ["redirection", "stderr"],
+  tags: ["shell-basics"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

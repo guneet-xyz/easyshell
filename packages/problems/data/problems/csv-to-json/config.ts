@@ -32,7 +32,7 @@ const config: ProblemConfig = {
   title: "CSV to JSON",
   description: `Extract a CSV column and convert it to JSON.`,
   difficulty: "medium",
-  tags: ["tail", "jq", "cut", "awk"],
+  tags: ["csv", "json", "text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

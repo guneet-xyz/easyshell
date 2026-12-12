@@ -29,7 +29,7 @@ const config: ProblemConfig = {
   title: "Zip Peek",
   description: `The intern swears the database backup is in that zip. Look before you leap. 👀`,
   difficulty: "medium",
-  tags: ["unzip", "awk", "sort"],
+  tags: ["archives", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

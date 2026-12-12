@@ -39,7 +39,7 @@ const config: ProblemConfig = {
   title: "Group Chat",
   description: `Who's the loudest in the group chat? Everyone says Dave. Dave says it's not Dave. The data doesn't lie. 💬`,
   difficulty: "medium",
-  tags: ["jq"],
+  tags: ["json"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

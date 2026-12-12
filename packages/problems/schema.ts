@@ -93,6 +93,46 @@ export function resolveProblemResourceLimits(
   }
 }
 
+export const PROBLEM_TAGS = [
+  "shell-basics",
+  "scripting",
+  "files",
+  "text-processing",
+  "regex",
+  "json",
+  "csv",
+  "logs",
+  "archives",
+  "encoding",
+  "http",
+  "networking",
+  "storage",
+  "permissions",
+  "users",
+  "processes",
+  "services",
+  "scheduling",
+  "operations",
+  "security",
+  "troubleshooting",
+  "git",
+  "lfcs",
+] as const
+
+export const ProblemTagSchema = z.enum(PROBLEM_TAGS)
+export type ProblemTag = z.infer<typeof ProblemTagSchema>
+
+export const MIN_PROBLEM_TAGS = 1
+export const MAX_PROBLEM_TAGS = 4
+
+export const ProblemTagsSchema = z
+  .array(ProblemTagSchema)
+  .min(MIN_PROBLEM_TAGS, `A problem must have at least ${MIN_PROBLEM_TAGS} tag`)
+  .max(MAX_PROBLEM_TAGS, `A problem can have at most ${MAX_PROBLEM_TAGS} tags`)
+  .refine((tags) => new Set(tags).size === tags.length, {
+    message: "Problem tags must not contain duplicates",
+  })
+
 export const ProblemConfigSchema = z
   .object({
     id: z.number(),
@@ -104,15 +144,7 @@ export const ProblemConfigSchema = z
       .refine((val) => !val.endsWith(" ")),
     description: z.string().nonempty(),
     difficulty: z.enum(["easy", "medium", "hard"]),
-    tags: z
-      .array(
-        z
-          .string()
-          .nonempty()
-          .refine((val) => !val.startsWith(" "))
-          .refine((val) => !val.endsWith(" ")),
-      )
-      .default([]),
+    tags: ProblemTagsSchema,
     runtime: ProblemRuntimeSchema.default(DEFAULT_PROBLEM_RUNTIME),
     resource_limits: ProblemResourceLimitsSchema.optional(),
     terminal_mode: TerminalModeSchema.default(DEFAULT_TERMINAL_MODE),
@@ -172,15 +204,7 @@ export const ProblemInfoSchema = z.object({
     .refine((val) => !val.endsWith(" ")),
   description: z.string().nonempty(),
   difficulty: z.enum(["easy", "medium", "hard"]),
-  tags: z
-    .array(
-      z
-        .string()
-        .nonempty()
-        .refine((val) => !val.startsWith(" "))
-        .refine((val) => !val.endsWith(" ")),
-    )
-    .default([]),
+  tags: ProblemTagsSchema,
   runtime: ProblemRuntimeSchema.default(DEFAULT_PROBLEM_RUNTIME),
   resource_limits: ProblemResourceLimitsSchema.optional(),
   terminal_mode: TerminalModeSchema.default(DEFAULT_TERMINAL_MODE),

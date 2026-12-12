@@ -36,7 +36,7 @@ const config: ProblemConfig = {
   title: "Word Up",
   description: `Which word could Shakespeare just not stop saying? Thou shalt find out. 📜`,
   difficulty: "hard",
-  tags: ["tr", "sort", "uniq"],
+  tags: ["text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

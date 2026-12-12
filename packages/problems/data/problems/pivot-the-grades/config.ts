@@ -63,7 +63,7 @@ const config: ProblemConfig = {
   title: "Pivot the Grades",
   description: `Grandma wants a table, not a list. Spin it around! 🔄`,
   difficulty: "hard",
-  tags: ["awk", "sort", "jq"],
+  tags: ["csv", "json", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

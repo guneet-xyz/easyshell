@@ -41,7 +41,7 @@ const config: ProblemConfig = {
   title: "Caesar Salad",
   description: `A Caesar cipher with an unknown shift. Toss every key until the salad makes sense. 🥗`,
   difficulty: "hard",
-  tags: ["tr", "for", "grep"],
+  tags: ["encoding", "scripting", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

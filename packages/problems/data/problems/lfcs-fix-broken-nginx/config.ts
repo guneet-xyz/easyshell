@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "nginx", "networking", "troubleshooting", "services"],
+  tags: ["lfcs", "services", "networking", "troubleshooting"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "git", "merge", "branches", "tags", "essential-commands"],
+  tags: ["lfcs", "git"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

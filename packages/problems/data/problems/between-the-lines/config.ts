@@ -36,7 +36,7 @@ const config: ProblemConfig = {
   title: "Between the Lines",
   description: `The good stuff is always between BEGIN and END. Skip the bread, keep the filling. 🥪`,
   difficulty: "medium",
-  tags: ["sed", "awk"],
+  tags: ["text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

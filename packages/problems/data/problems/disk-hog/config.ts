@@ -53,7 +53,7 @@ const config: ProblemConfig = {
   title: "Disk Hog",
   description: `The shared server is full again. Somebody is hoarding. Name and shame. 🐷`,
   difficulty: "medium",
-  tags: ["du", "sort"],
+  tags: ["storage", "files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

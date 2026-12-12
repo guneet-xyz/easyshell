@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "dpkg", "packages", "audit", "operations"],
+  tags: ["lfcs", "operations"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

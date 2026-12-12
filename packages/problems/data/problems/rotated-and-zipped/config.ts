@@ -38,7 +38,7 @@ const config: ProblemConfig = {
   title: "Rotated and Zipped",
   description: `Logrotate ate your evidence and gzipped it. Count the 404s anyway. 🗜️`,
   difficulty: "medium",
-  tags: ["zcat", "gzip", "awk"],
+  tags: ["logs", "archives", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

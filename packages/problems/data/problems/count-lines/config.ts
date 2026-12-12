@@ -29,7 +29,7 @@ const config: ProblemConfig = {
   title: "Count Lines",
   description: `Count the number of lines in a file`,
   difficulty: "easy",
-  tags: ["cat", "wc"],
+  tags: ["text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

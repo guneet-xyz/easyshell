@@ -33,7 +33,7 @@ const config: ProblemConfig = {
   title: "__TITLE__",
   description: \`description\`,
   difficulty: "easy",
-  tags: ["Basics"],
+  tags: ["shell-basics"],
   testcases: [
     await testcaseConfig({
       id: 1,

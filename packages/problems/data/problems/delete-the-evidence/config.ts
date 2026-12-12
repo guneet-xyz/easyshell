@@ -53,7 +53,7 @@ const config: ProblemConfig = {
   title: "Delete the Evidence",
   description: `Melon Usk posted something regrettable. Again. Make it disappear before Legal wakes up. 🗑️`,
   difficulty: "medium",
-  tags: ["curl", "jq", "xargs"],
+  tags: ["http", "json"],
   testcases: [
     await testcaseConfig({
       id: 1,

@@ -31,7 +31,7 @@ const config: ProblemConfig = {
   title: "Backwards Day",
   description: `A spy wrote this message backwards. And upside down. Of course they did. 🕵️`,
   difficulty: "easy",
-  tags: ["rev", "tac"],
+  tags: ["text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

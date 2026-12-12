@@ -41,7 +41,7 @@ const config: ProblemConfig = {
   title: "Extract All the E-mails",
   description: `Your boss needs email addresses from a file to "gently encourage" potential investors and clients.`,
   difficulty: "easy",
-  tags: ["grep"],
+  tags: ["regex", "text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

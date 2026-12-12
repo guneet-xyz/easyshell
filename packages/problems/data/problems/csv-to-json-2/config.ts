@@ -39,7 +39,7 @@ const config: ProblemConfig = {
   title: "CSV to JSON 2",
   description: `Convert each row of a CSV file into a JSON object and output a JSON list.`,
   difficulty: "hard",
-  tags: ["jq", "awk", "cat"],
+  tags: ["csv", "json", "text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

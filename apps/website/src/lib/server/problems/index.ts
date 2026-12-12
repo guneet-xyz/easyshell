@@ -1,7 +1,8 @@
 import { z } from "zod"
 
-import { ProblemInfoSchema } from "@easyshell/problems/schema"
+import { ProblemInfoSchema, type ProblemTag } from "@easyshell/problems/schema"
 
+import { getTagCounts } from "@/lib/browse-filters"
 import { getUserSubmissionStats } from "@/lib/server/queries"
 import { getSeriesForProblem } from "@/lib/server/series"
 
@@ -160,13 +161,9 @@ export async function getProblemMetadata(slug: string): Promise<{
   }
 }
 
-export async function getAllTags() {
-  const tags = new Set<string>()
-  for (const problem of await getProblems()) {
-    const info = await getProblemInfo(problem)
-    for (const tag of info.tags) {
-      tags.add(tag)
-    }
-  }
-  return Array.from(tags)
+export async function getAllTags(): Promise<Array<ProblemTag>> {
+  const problems = await Promise.all(
+    (await getProblems()).map((problem) => getProblemInfo(problem)),
+  )
+  return getTagCounts(problems).map(({ tag }) => tag as ProblemTag)
 }

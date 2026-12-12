@@ -48,7 +48,7 @@ const config: ProblemConfig = {
   title: "Header Whisperer",
   description: `The backend dev is too shy to say it out loud, so the server whispers it in a header. Eavesdrop. 📨`,
   difficulty: "easy",
-  tags: ["curl", "grep"],
+  tags: ["http", "regex"],
   testcases: [
     await testcaseConfig({
       id: 1,

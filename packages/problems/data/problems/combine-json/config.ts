@@ -35,7 +35,7 @@ const config: ProblemConfig = {
   title: "Combine multiple JSON files",
   description: `Combine a pie of product JSONs.`,
   difficulty: "medium",
-  tags: ["jq", "find", "xargs", "cat"],
+  tags: ["json", "files"],
   testcases: [
     await testcaseConfig({
       id: 1,

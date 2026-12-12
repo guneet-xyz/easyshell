@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "networking", "ssh", "keys", "client-config"],
+  tags: ["lfcs", "networking", "security"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

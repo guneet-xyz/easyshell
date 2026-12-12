@@ -39,7 +39,7 @@ const config: ProblemConfig = {
   title: "Trust but Verify",
   description: `You downloaded everything from a sketchy mirror. Which files were tampered with? 🧪`,
   difficulty: "medium",
-  tags: ["sha256sum", "grep"],
+  tags: ["security", "files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

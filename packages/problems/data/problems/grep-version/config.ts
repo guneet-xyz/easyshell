@@ -38,7 +38,7 @@ const config: ProblemConfig = {
   title: "Grep Version",
   description: `Print the version of your python package.`,
   difficulty: "medium",
-  tags: ["grep", "cat", "find"],
+  tags: ["regex", "files", "text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

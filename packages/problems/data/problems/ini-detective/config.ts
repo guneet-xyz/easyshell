@@ -45,7 +45,7 @@ const config: ProblemConfig = {
   title: "INI Detective",
   description: `Which port is the database on? The config file knows, and it's not making it easy. 🔧`,
   difficulty: "medium",
-  tags: ["awk", "sed", "grep"],
+  tags: ["text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

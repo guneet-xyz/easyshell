@@ -36,7 +36,7 @@ const config: ProblemConfig = {
   title: "Rush Hour",
   description: `When does everyone doomscroll? Find the busiest hour. ⏰`,
   difficulty: "medium",
-  tags: ["cut", "sort", "uniq"],
+  tags: ["logs", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

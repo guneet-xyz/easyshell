@@ -30,7 +30,7 @@ const config: ProblemConfig = {
   title: "Base64 Postcard",
   description: `Your pen pal only writes in base64. Very romantic. 💌`,
   difficulty: "easy",
-  tags: ["base64"],
+  tags: ["encoding"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

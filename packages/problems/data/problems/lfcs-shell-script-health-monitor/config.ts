@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "bash", "scripting", "monitoring", "essential-commands"],
+  tags: ["lfcs", "scripting", "operations"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

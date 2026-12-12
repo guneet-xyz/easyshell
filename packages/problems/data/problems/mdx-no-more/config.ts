@@ -35,7 +35,7 @@ const config: ProblemConfig = {
   title: "Bye Bye MDX, Hello MD!",
   description: `Rename all .mdx files to .md because your plugin can't handle the fancy stuff.`,
   difficulty: "hard",
-  tags: ["mv", "find", "xargs", "sed", "grep"],
+  tags: ["files", "regex", "text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

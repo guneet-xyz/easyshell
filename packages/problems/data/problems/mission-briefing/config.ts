@@ -26,7 +26,7 @@ const config: ProblemConfig = {
   title: "Mission Briefing",
   description: `This message will self-destruct... right after you load the variables. 🕶️`,
   difficulty: "easy",
-  tags: ["variables", "source"],
+  tags: ["shell-basics", "scripting"],
   testcases: [
     testcaseConfig({
       id: 1,

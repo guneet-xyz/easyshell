@@ -73,7 +73,7 @@ const config: ProblemConfig = {
   title: "Search Party",
   description: `Search for posts full of spaces, ampersands and other things URLs hate. 🔎`,
   difficulty: "medium",
-  tags: ["curl", "jq"],
+  tags: ["http", "json"],
   testcases: [
     await testcaseConfig({
       id: 1,

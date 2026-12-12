@@ -46,7 +46,7 @@ const config: ProblemConfig = {
   title: "Coffee or Takeout",
   description: `Brew coffee only if the water boils. Otherwise, give up and order takeout. ☕`,
   difficulty: "easy",
-  tags: ["&&", "||"],
+  tags: ["shell-basics", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

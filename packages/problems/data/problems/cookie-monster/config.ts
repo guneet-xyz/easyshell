@@ -46,7 +46,7 @@ const config: ProblemConfig = {
   title: "Cookie Monster",
   description: `The server hands you a cookie when you log in. Don't eat it; you'll need it. 🍪`,
   difficulty: "medium",
-  tags: ["curl", "jq"],
+  tags: ["http", "json"],
   testcases: [
     await testcaseConfig({
       id: 1,

@@ -41,7 +41,7 @@ const config: ProblemConfig = {
   title: "Make a Post Request",
   description: `Good job on fetching the most recent post! Now, let's make a post of our own.`,
   difficulty: "medium",
-  tags: ["curl", "jq"],
+  tags: ["http", "json"],
   testcases: [
     await testcaseConfig({
       id: 1,

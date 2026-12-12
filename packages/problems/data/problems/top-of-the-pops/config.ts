@@ -34,7 +34,7 @@ const config: ProblemConfig = {
   title: "Top of the Pops",
   description: `Your music app's Year-in-Review is due tomorrow. You have a log file and a dream. 🎧`,
   difficulty: "medium",
-  tags: ["sort", "uniq", "head"],
+  tags: ["text-processing", "logs"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

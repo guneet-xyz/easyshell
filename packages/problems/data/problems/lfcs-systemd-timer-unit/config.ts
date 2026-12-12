@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "systemd", "timers", "scheduling", "operations"],
+  tags: ["lfcs", "services", "scheduling", "operations"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

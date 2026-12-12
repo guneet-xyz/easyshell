@@ -35,7 +35,7 @@ const config: ProblemConfig = {
   title: "Status Report",
   description: `Your boss wants a status report. You take it literally. 📊`,
   difficulty: "easy",
-  tags: ["awk", "sort", "uniq"],
+  tags: ["logs", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

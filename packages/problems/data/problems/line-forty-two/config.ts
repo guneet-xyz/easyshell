@@ -26,7 +26,7 @@ const config: ProblemConfig = {
   title: "Line Forty-Two",
   description: `The answer to life, the universe and everything is on line 42. Obviously. 🌌`,
   difficulty: "easy",
-  tags: ["sed", "head", "tail"],
+  tags: ["text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

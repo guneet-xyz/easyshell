@@ -33,7 +33,7 @@ const config: ProblemConfig = {
   title: "Who Knocked?",
   description: `Your Twitter clone went viral overnight. How many humans (or toasters) showed up? 🚪`,
   difficulty: "easy",
-  tags: ["cut", "sort", "uniq", "wc"],
+  tags: ["logs", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

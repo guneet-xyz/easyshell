@@ -29,7 +29,7 @@ const config: ProblemConfig = {
   title: "Ghost Files",
   description: `Your project is haunted by files with nothing inside. Who you gonna call? 👻`,
   difficulty: "easy",
-  tags: ["find", "rm"],
+  tags: ["files", "storage"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

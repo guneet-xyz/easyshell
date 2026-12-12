@@ -49,7 +49,7 @@ const config: ProblemConfig = {
   title: "Grandpa's Vault",
   description: `Grandpa learned web development at 82 and locked the treasure map behind Basic Auth. Bless him. 🔐`,
   difficulty: "easy",
-  tags: ["curl", "jq"],
+  tags: ["http", "json", "security"],
   testcases: [
     await testcaseConfig({
       id: 1,

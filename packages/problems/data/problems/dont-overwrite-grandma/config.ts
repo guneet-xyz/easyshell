@@ -29,7 +29,7 @@ const config: ProblemConfig = {
   title: "Don't Overwrite Grandma",
   description: `Add your secret ingredient to Grandma's recipe book. Do NOT lose her lasagna. 👵`,
   difficulty: "easy",
-  tags: ["echo", "redirection"],
+  tags: ["shell-basics", "files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

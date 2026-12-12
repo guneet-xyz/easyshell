@@ -41,7 +41,7 @@ const config: ProblemConfig = {
   title: "JSON to CSV",
   description: `Finance wants the users as a spreadsheet. By lunch. Of course they do. 📈`,
   difficulty: "medium",
-  tags: ["jq"],
+  tags: ["json", "csv"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

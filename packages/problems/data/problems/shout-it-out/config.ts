@@ -29,7 +29,7 @@ const config: ProblemConfig = {
   title: "Shout It Out",
   description: `Marketing wants the announcement LOUDER. Much LOUDER. 📢`,
   difficulty: "easy",
-  tags: ["tr"],
+  tags: ["text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

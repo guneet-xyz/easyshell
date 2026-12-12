@@ -34,7 +34,7 @@ const config: ProblemConfig = {
   title: "Flatten the Folders",
   description: `Seventeen nested folders for one PDF? Not on your watch. 🥞`,
   difficulty: "hard",
-  tags: ["find", "mv", "tr"],
+  tags: ["files", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

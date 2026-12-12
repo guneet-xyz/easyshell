@@ -44,7 +44,7 @@ const config: ProblemConfig = {
   title: "The Heavyweight",
   description: `Disk usage: 99%. Somewhere in there is a file that's been eating well. 🍔`,
   difficulty: "easy",
-  tags: ["find", "stat", "sort"],
+  tags: ["files", "storage"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

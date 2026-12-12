@@ -35,7 +35,7 @@ const config: ProblemConfig = {
   title: "Traffic Light",
   description: `The intern wrote the city's traffic light controller and quit. Red means stop. Purple means panic. 🚥`,
   difficulty: "easy",
-  tags: ["case", "if"],
+  tags: ["shell-basics", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

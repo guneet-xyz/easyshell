@@ -13,91 +13,160 @@ import {
 import { db } from "@/db"
 import { getProblemSlugFromId } from "@/lib/server/problems"
 
+export const SUBMISSION_INPUT_PREVIEW_LENGTH = 200
+export const DEFAULT_USER_SUBMISSIONS_LIMIT = 50
+export const MAX_USER_SUBMISSIONS_LIMIT = 100
+
+export type UserSubmissionSummary = {
+  id: number
+  input: string
+  submittedAt: Date
+  status: "running" | "passed" | "failed"
+  passedCount: number
+  totalCount: number
+  score: number | null
+  maxScore: number | null
+  attemptNumber: number
+}
+
+export type UserSubmissionsPage = {
+  submissions: UserSubmissionSummary[]
+  totalCount: number
+  hasMore: boolean
+}
+
 export async function getUserSubmissions({
   problemId,
   userId,
+  limit = DEFAULT_USER_SUBMISSIONS_LIMIT,
+  offset = 0,
 }: {
   problemId: number
   userId: string
-}) {
-  const past_submissions = await Promise.all(
-    (
-      await db
-        .select({
-          id: submissions.id,
-          input: submissions.input,
-          submittedAt: submissions.submittedAt,
-        })
-        .from(submissions)
-        .where(
-          and(
-            eq(submissions.problemId, problemId),
-            eq(submissions.userId, userId),
-          ),
-        )
-        .orderBy(desc(submissions.submittedAt))
-    ).map(async (submission) => {
-      const testcases = await db
-        .select({
-          id: submissionTestcaseQueue.testcaseId,
-          status: submissionTestcaseQueue.status,
-          passed: submissionTestcases.passed,
-          verificationResult: submissionTestcases.verificationResult,
-        })
-        .from(submissionTestcaseQueue)
-        .leftJoin(
-          submissionTestcases,
-          and(
-            eq(
-              submissionTestcaseQueue.submissionId,
-              submissionTestcases.submissionId,
-            ),
-            eq(
-              submissionTestcaseQueue.testcaseId,
-              submissionTestcases.testcaseId,
-            ),
-          ),
-        )
-        .where(eq(submissionTestcaseQueue.submissionId, submission.id))
+  limit?: number
+  offset?: number
+}): Promise<UserSubmissionsPage> {
+  const safeLimit = Number.isFinite(limit)
+    ? Math.min(Math.max(1, Math.trunc(limit)), MAX_USER_SUBMISSIONS_LIMIT)
+    : DEFAULT_USER_SUBMISSIONS_LIMIT
+  const safeOffset = Number.isFinite(offset)
+    ? Math.max(0, Math.trunc(offset))
+    : 0
 
-      const running = testcases.some(
-        (testcase) =>
-          testcase.status === "pending" || testcase.status === "running",
+  const recentSubmissions = db.$with("recent_submissions").as(
+    db
+      .select({
+        id: submissions.id,
+        input:
+          sql<string>`left(${submissions.input}, ${SUBMISSION_INPUT_PREVIEW_LENGTH})`.as(
+            "input_preview",
+          ),
+        submittedAt: submissions.submittedAt,
+      })
+      .from(submissions)
+      .where(
+        and(
+          eq(submissions.problemId, problemId),
+          eq(submissions.userId, userId),
+        ),
       )
-      const totalCount = testcases.length
-      const passedCount = testcases.filter(
-        (testcase) =>
-          testcase.status === "finished" && testcase.passed === true,
-      ).length
-      const passed = !running && totalCount > 0 && passedCount === totalCount
-
-      let score: number | null = null
-      let maxScore: number | null = null
-      for (const testcase of testcases) {
-        if (testcase.verificationResult) {
-          score = (score ?? 0) + testcase.verificationResult.score
-          maxScore = (maxScore ?? 0) + testcase.verificationResult.max_score
-        }
-      }
-
-      const resp = {
-        ...submission,
-        status: running
-          ? ("running" as const)
-          : passed
-            ? ("passed" as const)
-            : ("failed" as const),
-        passedCount,
-        totalCount,
-        score,
-        maxScore,
-      }
-
-      return resp
-    }),
+      .orderBy(desc(submissions.submittedAt), desc(submissions.id))
+      .limit(safeLimit)
+      .offset(safeOffset),
   )
 
-  return past_submissions
+  const rows = await db
+    .with(recentSubmissions)
+    .select({
+      id: recentSubmissions.id,
+      input: recentSubmissions.input,
+      submittedAt: recentSubmissions.submittedAt,
+      isRunning:
+        sql<boolean>`coalesce(bool_or(${submissionTestcaseQueue.status} in ('pending', 'running')), false)`.as(
+          "is_running",
+        ),
+      totalCount:
+        sql<number>`count(${submissionTestcaseQueue.testcaseId})::int`.as(
+          "total_count",
+        ),
+      passedCount:
+        sql<number>`count(*) filter (where ${submissionTestcaseQueue.status} = 'finished' and ${submissionTestcases.passed} = true)::int`.as(
+          "passed_count",
+        ),
+      score: sql<
+        number | null
+      >`sum(case when jsonb_typeof(${submissionTestcases.verificationResult}->'score') = 'number' then (${submissionTestcases.verificationResult}->>'score')::double precision end)`.as(
+        "score",
+      ),
+      maxScore: sql<
+        number | null
+      >`sum(case when jsonb_typeof(${submissionTestcases.verificationResult}->'max_score') = 'number' then (${submissionTestcases.verificationResult}->>'max_score')::double precision end)`.as(
+        "max_score",
+      ),
+      totalSubmissions:
+        sql<number>`(select count(*)::int from ${submissions} where ${submissions.problemId} = ${problemId} and ${submissions.userId} = ${userId})`.as(
+          "total_submissions",
+        ),
+    })
+    .from(recentSubmissions)
+    .leftJoin(
+      submissionTestcaseQueue,
+      eq(submissionTestcaseQueue.submissionId, recentSubmissions.id),
+    )
+    .leftJoin(
+      submissionTestcases,
+      and(
+        eq(
+          submissionTestcaseQueue.submissionId,
+          submissionTestcases.submissionId,
+        ),
+        eq(submissionTestcaseQueue.testcaseId, submissionTestcases.testcaseId),
+      ),
+    )
+    .groupBy(
+      recentSubmissions.id,
+      recentSubmissions.input,
+      recentSubmissions.submittedAt,
+    )
+    .orderBy(desc(recentSubmissions.submittedAt), desc(recentSubmissions.id))
+
+  const totalSubmissions =
+    rows.length > 0 ? Number(rows[0]!.totalSubmissions) : 0
+
+  const mapped: UserSubmissionSummary[] = rows.map((row, idx) => {
+    const running = Boolean(row.isRunning)
+    const totalCount = Number(row.totalCount)
+    const passedCount = Number(row.passedCount)
+    const passed = !running && totalCount > 0 && passedCount === totalCount
+    const score =
+      row.score !== null && row.score !== undefined ? Number(row.score) : null
+    const maxScore =
+      row.maxScore !== null && row.maxScore !== undefined
+        ? Number(row.maxScore)
+        : null
+
+    return {
+      id: row.id,
+      input: row.input,
+      submittedAt: row.submittedAt,
+      status: running
+        ? ("running" as const)
+        : passed
+          ? ("passed" as const)
+          : ("failed" as const),
+      passedCount,
+      totalCount,
+      score,
+      maxScore,
+      attemptNumber: Math.max(1, totalSubmissions - safeOffset - idx),
+    }
+  })
+
+  return {
+    submissions: mapped,
+    totalCount: totalSubmissions,
+    hasMore: safeOffset + mapped.length < totalSubmissions,
+  }
 }
 
 export async function isProblemBookmarked({

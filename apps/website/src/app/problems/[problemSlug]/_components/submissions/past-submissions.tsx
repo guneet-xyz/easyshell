@@ -10,11 +10,24 @@ import {
 import moment from "moment"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
+import { toast } from "sonner"
 
 import type { GradingMode } from "@easyshell/problems/schema"
 
+import { Button } from "@/components/ui/button"
+import {
+  applyLoadMoreFailure,
+  applyLoadMoreSuccess,
+  beginLoadMore,
+  createInitialPaginationState,
+  getPaginationKey,
+  mergeDisplayedSubmissions,
+  reconcilePaginationState,
+  type PastSubmissionsPaginationState,
+} from "@/lib/client/past-submissions-pagination"
+import { getMoreUserSubmissions } from "@/lib/server/actions/get-user-submissions"
 import type { getUserSubmissions } from "@/lib/server/queries"
 import { cn } from "@/lib/utils"
 
@@ -23,18 +36,51 @@ function formatCommandPreview(input: string): string {
 }
 
 export function PastSubmissions({
+  problemId,
   problemSlug,
   pastSubmissions,
   gradingMode = "script",
 }: {
+  problemId: number
   problemSlug: string
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
   gradingMode?: GradingMode
 }) {
   const router = useRouter()
+  const activeKey = getPaginationKey(problemId, pastSubmissions.totalCount)
+  const mountedRef = useRef(true)
+  const activeKeyRef = useRef(activeKey)
+  const generationRef = useRef(0)
+
+  const [paginationState, setPaginationState] =
+    useState<PastSubmissionsPaginationState>(() =>
+      createInitialPaginationState(activeKey, 0),
+    )
+
+  const effectivePagination = reconcilePaginationState(
+    paginationState,
+    activeKey,
+  )
 
   useEffect(() => {
-    const hasRunningSubmission = pastSubmissions.some(
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    activeKeyRef.current = activeKey
+    generationRef.current += 1
+    const nextGeneration = generationRef.current
+    setPaginationState(createInitialPaginationState(activeKey, nextGeneration))
+    return () => {
+      generationRef.current += 1
+    }
+  }, [activeKey])
+
+  useEffect(() => {
+    const hasRunningSubmission = pastSubmissions.submissions.some(
       (submission) => submission.status === "running",
     )
     if (!hasRunningSubmission) return
@@ -46,9 +92,68 @@ export function PastSubmissions({
     return () => {
       clearInterval(interval)
     }
-  }, [pastSubmissions, router])
+  }, [pastSubmissions.submissions, router])
 
-  if (pastSubmissions.length === 0) {
+  const allSubmissions = useMemo(
+    () =>
+      mergeDisplayedSubmissions(
+        pastSubmissions.submissions,
+        effectivePagination.extraSubmissions,
+      ),
+    [pastSubmissions.submissions, effectivePagination.extraSubmissions],
+  )
+
+  const totalAttempts = Math.max(
+    pastSubmissions.totalCount,
+    allSubmissions.length,
+  )
+  const hasMore =
+    !effectivePagination.exhausted &&
+    (effectivePagination.extraSubmissions.length === 0
+      ? pastSubmissions.hasMore
+      : allSubmissions.length < totalAttempts)
+
+  async function handleLoadMore() {
+    if (effectivePagination.isLoadingMore) return
+    const requestGeneration = generationRef.current
+    const requestKey = activeKey
+    const requestOffset = allSubmissions.length
+
+    setPaginationState((prev) => {
+      const started = beginLoadMore(prev, requestKey)
+      return started ? started.state : prev
+    })
+
+    try {
+      const nextPage = await getMoreUserSubmissions({
+        problemId,
+        offset: requestOffset,
+      })
+      if (!mountedRef.current || generationRef.current !== requestGeneration) {
+        return
+      }
+      setPaginationState((prev) =>
+        applyLoadMoreSuccess(
+          prev,
+          activeKeyRef.current,
+          requestGeneration,
+          nextPage,
+        ),
+      )
+    } catch {
+      if (!mountedRef.current || generationRef.current !== requestGeneration) {
+        return
+      }
+      setPaginationState(
+        (prev) =>
+          applyLoadMoreFailure(prev, activeKeyRef.current, requestGeneration)
+            .state,
+      )
+      toast.error("Failed to load older submissions")
+    }
+  }
+
+  if (allSubmissions.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card/30 px-6 py-10 text-center">
         <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground">
@@ -77,14 +182,14 @@ export function PastSubmissions({
           Past Submissions
         </h3>
         <span className="font-geist-mono text-xs text-muted-foreground">
-          {pastSubmissions.length}{" "}
-          {pastSubmissions.length === 1 ? "attempt" : "attempts"}
+          {totalAttempts > allSubmissions.length
+            ? `Showing ${allSubmissions.length} of ${totalAttempts} attempts`
+            : `${totalAttempts} ${totalAttempts === 1 ? "attempt" : "attempts"}`}
         </span>
       </div>
 
       <div className="flex flex-col gap-2">
-        {pastSubmissions.map((submission, idx) => {
-          const attemptNumber = pastSubmissions.length - idx
+        {allSubmissions.map((submission) => {
           const preview =
             gradingMode === "script" && submission.input
               ? formatCommandPreview(submission.input)
@@ -125,7 +230,7 @@ export function PastSubmissions({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="text-sm font-semibold text-foreground">
-                    Attempt #{attemptNumber}
+                    Attempt #{submission.attemptNumber}
                   </span>
                   <span
                     className={cn(
@@ -173,6 +278,26 @@ export function PastSubmissions({
           )
         })}
       </div>
+
+      {hasMore ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={effectivePagination.isLoadingMore}
+          onClick={() => void handleLoadMore()}
+          className="mt-1 w-full gap-1.5 text-xs"
+        >
+          {effectivePagination.isLoadingMore ? (
+            <>
+              <ImSpinner3 className="size-3 animate-spin" />
+              <span>Loading older submissions…</span>
+            </>
+          ) : (
+            <span>Load older submissions</span>
+          )}
+        </Button>
+      ) : null}
     </div>
   )
 }

@@ -55,7 +55,7 @@ export default async function Page({
   const testcaseIds = testcases.map((testcase) => testcase.id)
   const submissions = user
     ? await getUserSubmissions({ problemId, userId: user.id })
-    : []
+    : { submissions: [], totalCount: 0, hasMore: false }
 
   return (
     <WorkspaceView

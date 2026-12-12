@@ -1,3 +1,6 @@
+import { ArrowRight } from "lucide-react"
+import Link from "next/link"
+
 import { auth } from "@/lib/server/auth"
 import { getUserBookmarks } from "@/lib/server/bookmarks"
 import {
@@ -69,8 +72,18 @@ export default async function Page() {
       />
       <div className="flex flex-col-reverse gap-4 md:flex-row">
         <div className="flex grow flex-col overflow-hidden">
-          <div className="font-clash-display text-2xl font-semibold">
-            Series
+          <div className="flex items-baseline justify-between gap-4">
+            <div className="font-clash-display text-2xl font-semibold">
+              Series
+            </div>
+            <Link
+              href="/series"
+              prefetch={true}
+              className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+            >
+              View all series
+              <ArrowRight className="size-3.5" />
+            </Link>
           </div>
           <div className="mb-4 font-clash-display text-sm text-neutral-500 md:text-base">
             Curated list of problems to master specific topics.

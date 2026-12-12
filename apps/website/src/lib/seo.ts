@@ -95,6 +95,36 @@ export interface SeriesMetadataInput {
   sections: Array<{ problems: Array<string> }>
 }
 
+export function buildSeriesCatalogMetadata(): Metadata {
+  const title = "Practice Series"
+  const description =
+    "Browse curated Linux, Bash, and shell scripting problem series with hands-on browser sandboxes, difficulty breakdowns, and progress tracking."
+  const canonicalPath = "/series"
+  const socialTitle = `${title} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "website",
+      siteName: SITE_NAME,
+      images: ["/opengraph-image"],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      images: ["/opengraph-image"],
+    },
+  }
+}
+
 export function buildSeriesMetadata(
   series: SeriesMetadataInput | null,
 ): Metadata {

@@ -12,6 +12,7 @@ const {
   DEFAULT_SITE_URL,
   absoluteUrl,
   buildProblemMetadata,
+  buildSeriesCatalogMetadata,
   buildSeriesMetadata,
   buildTrackMetadata,
   buildTracksCatalogMetadata,
@@ -79,7 +80,17 @@ describe("buildProblemMetadata", () => {
   })
 })
 
-describe("buildSeriesMetadata", () => {
+describe("buildSeriesCatalogMetadata & buildSeriesMetadata", () => {
+  it("builds series directory catalog metadata with canonical /series URL", () => {
+    const meta = buildSeriesCatalogMetadata()
+    expect(meta.title).toBe("Practice Series")
+    expect(meta.description).toContain("series")
+    expect(meta.alternates?.canonical).toBe("/series")
+    expect(meta.openGraph?.title).toBe("Practice Series | easyshell")
+    expect(meta.openGraph?.url).toBe("/series")
+    expect(meta.twitter?.title).toBe("Practice Series | easyshell")
+  })
+
   it("builds track title, deduplicated problem count, clean description, and canonical URL", () => {
     const meta = buildSeriesMetadata({
       slug: "text-surgery",

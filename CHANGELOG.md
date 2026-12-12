@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/guneet-xyz/easyshell/compare/v0.8.0...v0.9.0) (2026-12-12)
+
+
+### Features
+
+* **problems,website:** consolidate problem tag taxonomy and improve /browse tag filter UX ([#515](https://github.com/guneet-xyz/easyshell/issues/515)) ([ebb77ab](https://github.com/guneet-xyz/easyshell/commit/ebb77ab4c979d74187a5f9f83cd8476aada9ca73))
+* **website:** add /series directory page and enhance /series/[slug] navigation ([#518](https://github.com/guneet-xyz/easyshell/issues/518)) ([e0fc325](https://github.com/guneet-xyz/easyshell/commit/e0fc325582bafb2f550c9f83a6f1c1d6e48bbf12))
+* **website:** add Gruvbox theme across EasyShell UI and PTY terminal ([#521](https://github.com/guneet-xyz/easyshell/issues/521)) ([5be8d58](https://github.com/guneet-xyz/easyshell/commit/5be8d5816adbff1c55d54e6dee507f8184328032))
+* **website:** replace /browse series carousel with personalized progress hub and Up Next recommendations ([#522](https://github.com/guneet-xyz/easyshell/issues/522)) ([793a794](https://github.com/guneet-xyz/easyshell/commit/793a7943e7ba9d2e3b4f0183f41bfb8b3c58531f))
+* **website:** require explicit confirmation before revealing hints or editorials ([#517](https://github.com/guneet-xyz/easyshell/issues/517)) ([a28762e](https://github.com/guneet-xyz/easyshell/commit/a28762e5d1c9c1aa0c224784f4203c9986fb2ed6))
+* **website:** revamp /profile page, add profile editing, and fix /settings bugs ([#519](https://github.com/guneet-xyz/easyshell/issues/519)) ([87ba923](https://github.com/guneet-xyz/easyshell/commit/87ba9239697d8c6f618f5aa09169d51e3dd05682))
+
+
+### Bug Fixes
+
+* **website,db:** optimize getUserSubmissions query and add composite index ([#516](https://github.com/guneet-xyz/easyshell/issues/516)) ([1c5a4ac](https://github.com/guneet-xyz/easyshell/commit/1c5a4aca4f411c5408eb07115f47464a61c02359))
+
 ## [0.8.0](https://github.com/guneet-xyz/easyshell/compare/v0.7.0...v0.8.0) (2026-12-11)
 
 

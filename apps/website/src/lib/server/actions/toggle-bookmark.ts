@@ -1,6 +1,7 @@
 "use server"
 
 import { and, eq } from "drizzle-orm"
+import { revalidatePath } from "next/cache"
 
 import { bookmarks } from "@easyshell/db/schema"
 
@@ -20,9 +21,11 @@ export async function toggleBookmark(problemId: number): Promise<{
       .where(
         and(eq(bookmarks.problemId, problemId), eq(bookmarks.userId, userId)),
       )
+    revalidatePath("/browse")
     return { newBookmarkState: false }
   }
 
   await db.insert(bookmarks).values({ problemId, userId })
+  revalidatePath("/browse")
   return { newBookmarkState: true }
 }

@@ -23,7 +23,7 @@ export function StarterHub({
   return (
     <section
       aria-labelledby="browse-starter-hub-heading"
-      className="relative overflow-hidden rounded-2xl border border-neutral-200/80 bg-white p-5 shadow-xs sm:p-6 dark:border-neutral-800 dark:bg-neutral-950/75"
+      className="relative isolate overflow-hidden rounded-2xl border border-neutral-200/80 bg-white p-5 shadow-xs sm:p-6 dark:border-neutral-800 dark:bg-neutral-950/75"
     >
       <div
         aria-hidden="true"

@@ -76,6 +76,7 @@ export function SavedActivityDialog({
                       <ProblemBookmark
                         problemId={problem.id}
                         isBookmarked={true}
+                        refreshOnToggle={true}
                         className="size-5 text-neutral-600 dark:text-neutral-400"
                       />
                     </div>

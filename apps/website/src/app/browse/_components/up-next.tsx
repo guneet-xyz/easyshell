@@ -125,34 +125,28 @@ export function UpNextStrip({
 
   return (
     <section aria-labelledby="browse-up-next-heading" className="mt-6">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h2
-            id="browse-up-next-heading"
-            className="font-clash-display text-xl font-semibold text-neutral-950 dark:text-white"
-          >
-            {mode === "returning" ? "Up Next" : "Recommended Starter Labs"}
-          </h2>
-          <p className="text-xs text-neutral-500 sm:text-sm dark:text-neutral-400">
-            {mode === "returning"
-              ? "Tailored next steps from your attempts, bookmarks, and active tracks."
-              : "Pick any beginner-friendly lab below to launch an instant container."}
-          </p>
-        </div>
-        <Link
-          href="/series"
-          prefetch={true}
-          className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+      <div className="mb-3">
+        <h2
+          id="browse-up-next-heading"
+          className="font-clash-display text-xl font-semibold text-neutral-950 dark:text-white"
         >
-          Browse all series
-          <ArrowRight className="size-3.5" aria-hidden="true" />
-        </Link>
+          {mode === "returning" ? "Up Next" : "Recommended Starter Labs"}
+        </h2>
+        <p className="text-xs text-neutral-500 sm:text-sm dark:text-neutral-400">
+          {mode === "returning"
+            ? "Tailored next steps from your attempts, bookmarks, and active tracks."
+            : "Pick any beginner-friendly lab below to launch an instant container."}
+        </p>
       </div>
 
       <div
         className={cn(
           "grid gap-3 sm:grid-cols-2",
-          recommendations.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4",
+          recommendations.length <= 2
+            ? "lg:grid-cols-2"
+            : recommendations.length === 3
+              ? "lg:grid-cols-3"
+              : "lg:grid-cols-4",
         )}
       >
         {recommendations.map((rec) => {

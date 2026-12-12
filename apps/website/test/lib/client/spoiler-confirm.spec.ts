@@ -1,0 +1,390 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+// ── Mocks MUST be registered before importing the SUT ────────────────────────
+
+const { envState } = vi.hoisted(() => ({
+  envState: {
+    LOG_LEVEL: "silent",
+    NODE_ENV: "test",
+  },
+}))
+
+vi.mock("@/env", () => ({ env: envState }))
+
+// ── Import the SUT after mocks are registered ────────────────────────────────
+
+const {
+  EDITORIAL_CONFIRMED_CHANGE_EVENT,
+  EDITORIAL_CONFIRMED_STORAGE_PREFIX,
+  cancelEditorialOpen,
+  cancelHintReveal,
+  confirmEditorialOpen,
+  confirmHintReveal,
+  createEditorialConfirmState,
+  createHintRevealState,
+  executeHintRevealSideEffects,
+  formatHintsUsedBadge,
+  formatHintsViewedSummary,
+  getEditorialStorageKey,
+  mergeServerRevealedHints,
+  parseHintIndex,
+  readEditorialConfirmed,
+  requestEditorialOpen,
+  requestHintToggle,
+  shouldConfirmEditorial,
+  subscribeEditorialConfirmed,
+  writeEditorialConfirmed,
+} = await import("@/lib/client/spoiler-confirm")
+
+class MemoryStorage implements Pick<Storage, "getItem" | "setItem"> {
+  private readonly store = new Map<string, string>()
+
+  getItem(key: string): string | null {
+    return this.store.get(key) ?? null
+  }
+
+  setItem(key: string, value: string): void {
+    this.store.set(key, value)
+  }
+}
+
+class FakeEventTarget implements Pick<
+  Window,
+  "addEventListener" | "removeEventListener" | "dispatchEvent"
+> {
+  private readonly listeners = new Map<string, Set<EventListener>>()
+
+  addEventListener(type: string, listener: EventListener): void {
+    let set = this.listeners.get(type)
+    if (!set) {
+      set = new Set()
+      this.listeners.set(type, set)
+    }
+    set.add(listener)
+  }
+
+  removeEventListener(type: string, listener: EventListener): void {
+    this.listeners.get(type)?.delete(listener)
+  }
+
+  dispatchEvent(event: Event): boolean {
+    const set = this.listeners.get(event.type)
+    if (!set) return true
+    for (const listener of set) {
+      listener(event)
+    }
+    return true
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+describe("Hint reveal confirmation gate", () => {
+  it("parses only positive integer hint indices", () => {
+    expect(parseHintIndex("1")).toBe(1)
+    expect(parseHintIndex(" 12 ")).toBe(12)
+    expect(parseHintIndex("")).toBeNull()
+    expect(parseHintIndex("0")).toBeNull()
+    expect(parseHintIndex("-2")).toBeNull()
+    expect(parseHintIndex("1.5")).toBeNull()
+    expect(parseHintIndex("1abc")).toBeNull()
+    expect(parseHintIndex("NaN")).toBeNull()
+  })
+
+  it("gates unrevealed hints behind explicit confirmation without expanding immediately", () => {
+    const initial = createHintRevealState([])
+    const toggleResult = requestHintToggle(initial, "1")
+
+    expect(toggleResult.action).toBe("prompt-confirm")
+    expect(toggleResult.hintIndex).toBe(1)
+    expect(toggleResult.state.pendingHint).toBe(1)
+    expect(toggleResult.state.openHint).toBe("")
+    expect(toggleResult.state.revealedHints.has(1)).toBe(false)
+  })
+
+  it("cancelling or dismissing confirmation leaves hint closed and unrevealed", () => {
+    const prompted = requestHintToggle(createHintRevealState([]), "2").state
+    const cancelled = cancelHintReveal(prompted)
+
+    expect(cancelled.pendingHint).toBeNull()
+    expect(cancelled.openHint).toBe("")
+    expect(cancelled.revealedHints.size).toBe(0)
+    // Cancelling when nothing is pending is a stable no-op
+    expect(cancelHintReveal(cancelled)).toBe(cancelled)
+  })
+
+  it("confirming marks the hint as revealed, expands it, and clears pendingHint", () => {
+    const prompted = requestHintToggle(createHintRevealState([]), "2").state
+    const { state: confirmed, revealedHintIndex } = confirmHintReveal(prompted)
+
+    expect(revealedHintIndex).toBe(2)
+    expect(confirmed.pendingHint).toBeNull()
+    expect(confirmed.openHint).toBe("2")
+    expect(confirmed.revealedHints.has(2)).toBe(true)
+
+    // Confirming when nothing is pending is a safe no-op
+    const noop = confirmHintReveal(confirmed)
+    expect(noop.revealedHintIndex).toBeNull()
+    expect(noop.state).toBe(confirmed)
+  })
+
+  it("allows single-click expand and collapse for already-revealed hints without confirmation", () => {
+    const initial = createHintRevealState([1, 3])
+
+    const opened = requestHintToggle(initial, "1")
+    expect(opened.action).toBe("open-revealed")
+    expect(opened.hintIndex).toBe(1)
+    expect(opened.state.openHint).toBe("1")
+    expect(opened.state.pendingHint).toBeNull()
+
+    // Collapsing an open revealed hint works in a single click
+    const collapsed = requestHintToggle(opened.state, "")
+    expect(collapsed.action).toBe("collapse")
+    expect(collapsed.state.openHint).toBe("")
+    expect(collapsed.state.pendingHint).toBeNull()
+
+    // Requesting an unrevealed hint while another revealed hint is open keeps
+    // the revealed hint open until the user confirms the new one
+    const openHint1 = requestHintToggle(initial, "1").state
+    const promptHint2 = requestHintToggle(openHint1, "2")
+    expect(promptHint2.action).toBe("prompt-confirm")
+    expect(promptHint2.state.openHint).toBe("1")
+    expect(promptHint2.state.pendingHint).toBe(2)
+
+    const cancelledHint2 = cancelHintReveal(promptHint2.state)
+    expect(cancelledHint2.openHint).toBe("1")
+    expect(cancelledHint2.revealedHints.has(2)).toBe(false)
+  })
+
+  it("ignores malformed hint values and merges server-revealed hints cleanly", () => {
+    const initial = createHintRevealState([1, 0, -3])
+    expect(Array.from(initial.revealedHints)).toEqual([1])
+
+    const invalid = requestHintToggle(initial, "not-a-number")
+    expect(invalid.action).toBe("noop")
+    expect(invalid.state).toBe(initial)
+
+    // Merging identical hints preserves reference identity
+    expect(mergeServerRevealedHints(initial, [1])).toBe(initial)
+
+    // Merging new server hints adds them without dropping existing state
+    const merged = mergeServerRevealedHints(initial, [1, 2])
+    expect(Array.from(merged.revealedHints)).toEqual([1, 2])
+  })
+})
+
+describe("executeHintRevealSideEffects", () => {
+  it("happy path: tracks telemetry and records reveal for authenticated users", async () => {
+    const recordHintRevealFn = vi.fn().mockResolvedValue({ recorded: true })
+    const trackEventFn = vi.fn()
+
+    const result = await executeHintRevealSideEffects({
+      problemId: 42,
+      problemSlug: "say-hello",
+      hintIndex: 2,
+      isAuthenticated: true,
+      recordHintRevealFn,
+      trackEventFn,
+    })
+
+    expect(result).toEqual({ tracked: true, recorded: true })
+    expect(trackEventFn).toHaveBeenCalledTimes(1)
+    expect(trackEventFn).toHaveBeenCalledWith("hint.reveal", {
+      problemSlug: "say-hello",
+      properties: { hintIndex: 2 },
+    })
+    expect(recordHintRevealFn).toHaveBeenCalledTimes(1)
+    expect(recordHintRevealFn).toHaveBeenCalledWith({
+      problemId: 42,
+      hintIndex: 2,
+    })
+  })
+
+  it("tracks telemetry without calling recordHintReveal for unauthenticated users", async () => {
+    const recordHintRevealFn = vi.fn().mockResolvedValue({ recorded: true })
+    const trackEventFn = vi.fn()
+
+    const result = await executeHintRevealSideEffects({
+      problemId: 42,
+      problemSlug: "say-hello",
+      hintIndex: 1,
+      isAuthenticated: false,
+      recordHintRevealFn,
+      trackEventFn,
+    })
+
+    expect(result).toEqual({ tracked: true, recorded: false })
+    expect(trackEventFn).toHaveBeenCalledTimes(1)
+    expect(recordHintRevealFn).not.toHaveBeenCalled()
+  })
+
+  it("failure path: handles recordHintReveal rejection and telemetry errors non-fatally", async () => {
+    const failingRecord = vi.fn().mockRejectedValue(new Error("network error"))
+    const trackEventFn = vi.fn()
+
+    const recordErrorResult = await executeHintRevealSideEffects({
+      problemId: 42,
+      problemSlug: "say-hello",
+      hintIndex: 1,
+      isAuthenticated: true,
+      recordHintRevealFn: failingRecord,
+      trackEventFn,
+    })
+    expect(recordErrorResult).toEqual({ tracked: true, recorded: false })
+
+    const throwingTrack = vi.fn(() => {
+      throw new Error("telemetry blocked")
+    })
+    const succeedingRecord = vi.fn().mockResolvedValue({ recorded: true })
+    const telemetryErrorResult = await executeHintRevealSideEffects({
+      problemId: 42,
+      problemSlug: "say-hello",
+      hintIndex: 1,
+      isAuthenticated: true,
+      recordHintRevealFn: succeedingRecord,
+      trackEventFn: throwingTrack,
+    })
+    expect(telemetryErrorResult).toEqual({ tracked: false, recorded: true })
+  })
+
+  it("failure path: refuses invalid problemId, hintIndex, or blank slug", async () => {
+    const recordHintRevealFn = vi.fn()
+    const trackEventFn = vi.fn()
+
+    await expect(
+      executeHintRevealSideEffects({
+        problemId: 0,
+        problemSlug: "say-hello",
+        hintIndex: 1,
+        isAuthenticated: true,
+        recordHintRevealFn,
+        trackEventFn,
+      }),
+    ).resolves.toEqual({ tracked: false, recorded: false })
+
+    await expect(
+      executeHintRevealSideEffects({
+        problemId: 1,
+        problemSlug: "   ",
+        hintIndex: 1,
+        isAuthenticated: true,
+        recordHintRevealFn,
+        trackEventFn,
+      }),
+    ).resolves.toEqual({ tracked: false, recorded: false })
+
+    expect(trackEventFn).not.toHaveBeenCalled()
+    expect(recordHintRevealFn).not.toHaveBeenCalled()
+  })
+})
+
+describe("Editorial confirmation gate & session storage", () => {
+  it("requires confirmation for unsolved unconfirmed problems and supports cancel + confirm", () => {
+    expect(
+      shouldConfirmEditorial({ isSolved: false, hasConfirmed: false }),
+    ).toBe(true)
+
+    const initial = createEditorialConfirmState({ isSolved: false })
+    const prompted = requestEditorialOpen(initial)
+    expect(prompted.action).toBe("prompt-confirm")
+    expect(prompted.state.dialogOpen).toBe(true)
+    expect(prompted.state.hasConfirmed).toBe(false)
+
+    // Cancelling closes the dialog without confirming
+    const cancelled = cancelEditorialOpen(prompted.state)
+    expect(cancelled.dialogOpen).toBe(false)
+    expect(cancelled.hasConfirmed).toBe(false)
+
+    // Confirming unlocks direct access without redundant prompts
+    const confirmed = confirmEditorialOpen(prompted.state)
+    expect(confirmed.dialogOpen).toBe(false)
+    expect(confirmed.hasConfirmed).toBe(true)
+
+    const subsequent = requestEditorialOpen(confirmed)
+    expect(subsequent.action).toBe("open-direct")
+    expect(subsequent.state.dialogOpen).toBe(false)
+  })
+
+  it("skips confirmation friction when the problem is already solved", () => {
+    expect(
+      shouldConfirmEditorial({ isSolved: true, hasConfirmed: false }),
+    ).toBe(false)
+
+    const solvedState = createEditorialConfirmState({ isSolved: true })
+    const result = requestEditorialOpen(solvedState)
+    expect(result.action).toBe("open-direct")
+    expect(result.state.dialogOpen).toBe(false)
+  })
+
+  it("persists editorial confirmation in sessionStorage and syncs matching slug events", () => {
+    const storage = new MemoryStorage()
+    const events = new FakeEventTarget()
+    const confirmedSpy = vi.fn()
+
+    expect(getEditorialStorageKey("find-files")).toBe(
+      `${EDITORIAL_CONFIRMED_STORAGE_PREFIX}find-files`,
+    )
+    expect(readEditorialConfirmed("find-files", storage)).toBe(false)
+
+    const unsubscribe = subscribeEditorialConfirmed(
+      "find-files",
+      confirmedSpy,
+      events,
+    )
+
+    // Unrelated slug does not trigger callback
+    expect(writeEditorialConfirmed("other-problem", storage, events)).toBe(true)
+    expect(confirmedSpy).not.toHaveBeenCalled()
+
+    // Matching slug persists and notifies subscribers
+    expect(writeEditorialConfirmed("find-files", storage, events)).toBe(true)
+    expect(readEditorialConfirmed("find-files", storage)).toBe(true)
+    expect(confirmedSpy).toHaveBeenCalledTimes(1)
+
+    // Unsubscribe stops notifications
+    unsubscribe()
+    writeEditorialConfirmed("find-files", storage, events)
+    expect(confirmedSpy).toHaveBeenCalledTimes(1)
+    expect(EDITORIAL_CONFIRMED_CHANGE_EVENT).toBe(
+      "easyshell:editorial-confirmed-change",
+    )
+  })
+
+  it("failure path: handles blank slugs, null storage, and throwing storage safely", () => {
+    const throwingStorage: Pick<Storage, "getItem" | "setItem"> = {
+      getItem() {
+        throw new Error("storage blocked")
+      },
+      setItem() {
+        throw new Error("storage blocked")
+      },
+    }
+
+    expect(readEditorialConfirmed("", throwingStorage)).toBe(false)
+    expect(readEditorialConfirmed("say-hello", null)).toBe(false)
+    expect(readEditorialConfirmed("say-hello", throwingStorage)).toBe(false)
+    expect(writeEditorialConfirmed("", throwingStorage, null)).toBe(false)
+    expect(writeEditorialConfirmed("say-hello", null, null)).toBe(false)
+    expect(writeEditorialConfirmed("say-hello", throwingStorage, null)).toBe(
+      false,
+    )
+  })
+})
+
+describe("Hint status formatting helpers", () => {
+  it("formats viewed summaries and Daily Challenge badges consistently", () => {
+    expect(formatHintsViewedSummary(0, 3)).toBe("No hints used yet")
+    expect(formatHintsViewedSummary(1, 3)).toBe("1 of 3 hints viewed")
+    expect(formatHintsViewedSummary(1, 1)).toBe("1 of 1 hint viewed")
+    expect(formatHintsViewedSummary(2, 0)).toBe("2 hints viewed")
+    expect(formatHintsViewedSummary(-1, 3)).toBe("No hints used yet")
+    expect(formatHintsViewedSummary(Number.NaN, 3)).toBe("No hints used yet")
+
+    expect(formatHintsUsedBadge(0)).toBe("No hints used")
+    expect(formatHintsUsedBadge(1)).toBe("1 hint used")
+    expect(formatHintsUsedBadge(4)).toBe("4 hints used")
+    expect(formatHintsUsedBadge(-5)).toBe("No hints used")
+  })
+})

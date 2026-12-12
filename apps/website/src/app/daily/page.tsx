@@ -9,10 +9,12 @@ import {
   PiTrophyDuotone,
 } from "react-icons/pi"
 
+import { EditorialConfirmTrigger } from "@/components/editorial-confirm-dialog"
 import { Footer } from "@/components/footer"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { formatHintsUsedBadge } from "@/lib/client/spoiler-confirm"
 import { auth } from "@/lib/server/auth"
 import {
   getDailyChallengeForDate,
@@ -145,11 +147,7 @@ export default async function DailyPage() {
                 <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-neutral-500 dark:text-neutral-400">
                   <span className="inline-flex items-center gap-1">
                     <PiLightbulbDuotone className="size-4 text-amber-500" />
-                    {hintsUsed === 0
-                      ? "No hints used"
-                      : hintsUsed === 1
-                        ? "1 hint used"
-                        : `${hintsUsed} hints used`}
+                    {formatHintsUsedBadge(hintsUsed)}
                   </span>
                   {solved && elapsedSeconds !== null ? (
                     <span>Solve time: {formatElapsedTime(elapsedSeconds)}</span>
@@ -167,12 +165,15 @@ export default async function DailyPage() {
                   <PiArrowRight className="size-4" />
                 </Link>
               </Button>
-              <Button asChild variant="outline" className="gap-2">
-                <Link href={`/wiki/${problem.slug}`} prefetch={true}>
-                  <PiBookOpenDuotone className="size-4" />
-                  <span>Editorial</span>
-                </Link>
-              </Button>
+              <EditorialConfirmTrigger
+                slug={problem.slug}
+                title={problem.title}
+                isSolved={solved}
+                className={cn(buttonVariants({ variant: "outline" }), "gap-2")}
+              >
+                <PiBookOpenDuotone className="size-4" aria-hidden="true" />
+                <span>Editorial</span>
+              </EditorialConfirmTrigger>
             </div>
           </Card>
 

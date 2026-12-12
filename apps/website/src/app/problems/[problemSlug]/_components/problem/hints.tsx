@@ -19,7 +19,15 @@ export function Wrapper({ children }: { children: React.ReactNode }) {
   )
 }
 
-export async function ProblemHints({ slug }: { slug: string }) {
+export async function ProblemHints({
+  slug,
+  isSolved = false,
+  isDailyChallenge = false,
+}: {
+  slug: string
+  isSolved?: boolean
+  isDailyChallenge?: boolean
+}) {
   const hintCount = await getProblemHintCount(slug)
   if (hintCount === 0)
     return (
@@ -57,6 +65,8 @@ export async function ProblemHints({ slug }: { slug: string }) {
         hints={hints}
         initialRevealedHints={initialRevealedHints}
         isAuthenticated={Boolean(session?.user)}
+        isSolved={isSolved}
+        isDailyChallenge={isDailyChallenge}
       />
     </Wrapper>
   )

@@ -1,0 +1,329 @@
+import type { SQL } from "drizzle-orm"
+import { PgDialect } from "drizzle-orm/pg-core"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+// ─── Mocks must be registered before importing the SUT ──────────────────────
+
+const { envState } = vi.hoisted(() => ({
+  envState: {
+    DATABASE_URL: "postgres://test",
+    LOG_LEVEL: "silent",
+    NODE_ENV: "test",
+  },
+}))
+
+vi.mock("@/env", () => ({ env: envState }))
+
+vi.mock("@/lib/server/problems", () => ({
+  getProblemSlugFromId: vi.fn().mockResolvedValue("sample-problem"),
+}))
+
+const cteSelectSpy = vi.fn()
+const cteLimitSpy = vi.fn()
+const cteOffsetSpy = vi.fn()
+const outerSelectSpy = vi.fn()
+const outerOrderBySpy = vi.fn()
+const withSpy = vi.fn()
+const dollarWithSpy = vi.fn()
+
+vi.mock("@/db", () => ({
+  db: {
+    $with: vi.fn((alias: string) => {
+      dollarWithSpy(alias)
+      return {
+        as: vi.fn((qb: unknown) => ({
+          _alias: alias,
+          _qb: qb,
+          id: { name: "id" },
+          input: { name: "input_preview" },
+          submittedAt: { name: "submitted_at" },
+        })),
+      }
+    }),
+    select: vi.fn((cols: Record<string, unknown>) => {
+      cteSelectSpy(cols)
+      return {
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            orderBy: vi.fn(() => ({
+              limit: vi.fn((n: number) => {
+                cteLimitSpy(n)
+                return {
+                  offset: vi.fn((o: number) => {
+                    cteOffsetSpy(o)
+                    return { limit: n, offset: o }
+                  }),
+                }
+              }),
+            })),
+          })),
+        })),
+      }
+    }),
+    with: vi.fn((...ctes: unknown[]) => {
+      withSpy(ctes)
+      return {
+        select: vi.fn((cols: Record<string, unknown>) => {
+          outerSelectSpy(cols)
+          return {
+            from: vi.fn(() => ({
+              leftJoin: vi.fn(() => ({
+                leftJoin: vi.fn(() => ({
+                  groupBy: vi.fn(() => ({
+                    orderBy: outerOrderBySpy,
+                  })),
+                })),
+              })),
+            })),
+          }
+        }),
+      }
+    }),
+  },
+}))
+
+// ─── SUT import (dynamic, after mocks) ──────────────────────────────────────
+const {
+  DEFAULT_USER_SUBMISSIONS_LIMIT,
+  MAX_USER_SUBMISSIONS_LIMIT,
+  SUBMISSION_INPUT_PREVIEW_LENGTH,
+  getUserSubmissions,
+} = await import("@/lib/server/queries")
+
+const pgDialect = new PgDialect()
+
+function renderSql(expr: unknown): { sql: string; params: unknown[] } {
+  const unwrapped =
+    typeof expr === "object" && expr !== null && "sql" in expr
+      ? (expr as { sql: SQL }).sql
+      : (expr as SQL)
+  const query = pgDialect.sqlToQuery(unwrapped)
+  return { sql: query.sql, params: query.params }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  outerOrderBySpy.mockResolvedValue([])
+})
+
+describe("getUserSubmissions", () => {
+  it("executes a single batched CTE query with server-side input truncation and SQL score aggregation", async () => {
+    const t3 = new Date("2026-12-10T12:03:00Z")
+    const t2 = new Date("2026-12-10T12:02:00Z")
+    const t1 = new Date("2026-12-10T12:01:00Z")
+
+    outerOrderBySpy.mockResolvedValueOnce([
+      {
+        id: 30,
+        input: "echo running",
+        submittedAt: t3,
+        isRunning: true,
+        totalCount: 3,
+        passedCount: 1,
+        score: null,
+        maxScore: null,
+        totalSubmissions: 3,
+      },
+      {
+        id: 20,
+        input: "echo passed",
+        submittedAt: t2,
+        isRunning: false,
+        totalCount: 2,
+        passedCount: 2,
+        score: 100,
+        maxScore: 100,
+        totalSubmissions: 3,
+      },
+      {
+        id: 10,
+        input: "echo failed",
+        submittedAt: t1,
+        isRunning: false,
+        totalCount: 2,
+        passedCount: 1,
+        score: 0,
+        maxScore: 100,
+        totalSubmissions: 3,
+      },
+    ])
+
+    const result = await getUserSubmissions({ problemId: 7, userId: "user-1" })
+
+    // Exactly one batched CTE query — no N+1 per-submission queries
+    expect(dollarWithSpy).toHaveBeenCalledTimes(1)
+    expect(withSpy).toHaveBeenCalledTimes(1)
+    expect(outerOrderBySpy).toHaveBeenCalledTimes(1)
+
+    // Default pagination bounds applied
+    expect(cteLimitSpy).toHaveBeenCalledWith(DEFAULT_USER_SUBMISSIONS_LIMIT)
+    expect(cteOffsetSpy).toHaveBeenCalledWith(0)
+
+    // CTE truncates submissions.input server-side to SUBMISSION_INPUT_PREVIEW_LENGTH
+    const cteCols = cteSelectSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    const inputSql = renderSql(cteCols.input)
+    expect(inputSql.sql).toContain("left(")
+    expect(inputSql.params).toContain(SUBMISSION_INPUT_PREVIEW_LENGTH)
+
+    // Outer query extracts only numeric score/max_score in SQL (never selects full JSONB blob)
+    const outerCols = outerSelectSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(outerCols).not.toHaveProperty("verificationResult")
+    expect(renderSql(outerCols.score).sql).toContain(
+      "verification_result\"->>'score'",
+    )
+    expect(renderSql(outerCols.maxScore).sql).toContain(
+      "verification_result\"->>'max_score'",
+    )
+
+    expect(result).toEqual({
+      submissions: [
+        {
+          id: 30,
+          input: "echo running",
+          submittedAt: t3,
+          status: "running",
+          passedCount: 1,
+          totalCount: 3,
+          score: null,
+          maxScore: null,
+          attemptNumber: 3,
+        },
+        {
+          id: 20,
+          input: "echo passed",
+          submittedAt: t2,
+          status: "passed",
+          passedCount: 2,
+          totalCount: 2,
+          score: 100,
+          maxScore: 100,
+          attemptNumber: 2,
+        },
+        {
+          id: 10,
+          input: "echo failed",
+          submittedAt: t1,
+          status: "failed",
+          passedCount: 1,
+          totalCount: 2,
+          score: 0,
+          maxScore: 100,
+          attemptNumber: 1,
+        },
+      ],
+      totalCount: 3,
+      hasMore: false,
+    })
+  })
+
+  it("returns empty page when user has no submissions", async () => {
+    outerOrderBySpy.mockResolvedValueOnce([])
+
+    const result = await getUserSubmissions({ problemId: 7, userId: "user-1" })
+
+    expect(result).toEqual({
+      submissions: [],
+      totalCount: 0,
+      hasMore: false,
+    })
+  })
+
+  it("marks a submission with zero testcases as failed", async () => {
+    const submittedAt = new Date("2026-12-10T12:00:00Z")
+    outerOrderBySpy.mockResolvedValueOnce([
+      {
+        id: 1,
+        input: "echo empty",
+        submittedAt,
+        isRunning: false,
+        totalCount: 0,
+        passedCount: 0,
+        score: null,
+        maxScore: null,
+        totalSubmissions: 1,
+      },
+    ])
+
+    const result = await getUserSubmissions({ problemId: 7, userId: "user-1" })
+
+    expect(result.submissions[0]).toMatchObject({
+      id: 1,
+      status: "failed",
+      passedCount: 0,
+      totalCount: 0,
+      attemptNumber: 1,
+    })
+  })
+
+  it("computes attemptNumber and hasMore accurately across paginated offsets", async () => {
+    const t = new Date("2026-12-10T12:00:00Z")
+    outerOrderBySpy.mockResolvedValueOnce([
+      {
+        id: 8,
+        input: "cmd 3",
+        submittedAt: t,
+        isRunning: false,
+        totalCount: 1,
+        passedCount: 1,
+        score: null,
+        maxScore: null,
+        totalSubmissions: 5,
+      },
+      {
+        id: 7,
+        input: "cmd 2",
+        submittedAt: t,
+        isRunning: false,
+        totalCount: 1,
+        passedCount: 0,
+        score: null,
+        maxScore: null,
+        totalSubmissions: 5,
+      },
+    ])
+
+    const page = await getUserSubmissions({
+      problemId: 7,
+      userId: "user-1",
+      limit: 2,
+      offset: 2,
+    })
+
+    expect(cteLimitSpy).toHaveBeenCalledWith(2)
+    expect(cteOffsetSpy).toHaveBeenCalledWith(2)
+    expect(page.totalCount).toBe(5)
+    expect(page.hasMore).toBe(true)
+    expect(page.submissions.map((s) => s.attemptNumber)).toEqual([3, 2])
+  })
+
+  it("clamps limit and offset to safe server bounds", async () => {
+    await getUserSubmissions({
+      problemId: 7,
+      userId: "user-1",
+      limit: 9999,
+      offset: -10,
+    })
+    expect(cteLimitSpy).toHaveBeenLastCalledWith(MAX_USER_SUBMISSIONS_LIMIT)
+    expect(cteOffsetSpy).toHaveBeenLastCalledWith(0)
+
+    await getUserSubmissions({
+      problemId: 7,
+      userId: "user-1",
+      limit: 0,
+      offset: Number.NaN,
+    })
+    expect(cteLimitSpy).toHaveBeenLastCalledWith(1)
+    expect(cteOffsetSpy).toHaveBeenLastCalledWith(0)
+  })
+
+  it("propagates database errors on failure", async () => {
+    outerOrderBySpy.mockRejectedValueOnce(new Error("connection reset"))
+
+    await expect(
+      getUserSubmissions({ problemId: 7, userId: "user-1" }),
+    ).rejects.toThrow("connection reset")
+  })
+})

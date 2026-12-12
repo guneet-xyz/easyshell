@@ -10,12 +10,18 @@ import {
 import moment from "moment"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
+import { toast } from "sonner"
 
 import type { GradingMode } from "@easyshell/problems/schema"
 
-import type { getUserSubmissions } from "@/lib/server/queries"
+import { Button } from "@/components/ui/button"
+import { getMoreUserSubmissions } from "@/lib/server/actions/get-user-submissions"
+import type {
+  getUserSubmissions,
+  UserSubmissionSummary,
+} from "@/lib/server/queries"
 import { cn } from "@/lib/utils"
 
 function formatCommandPreview(input: string): string {
@@ -23,18 +29,30 @@ function formatCommandPreview(input: string): string {
 }
 
 export function PastSubmissions({
+  problemId,
   problemSlug,
   pastSubmissions,
   gradingMode = "script",
 }: {
+  problemId: number
   problemSlug: string
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
   gradingMode?: GradingMode
 }) {
   const router = useRouter()
+  const [extraSubmissions, setExtraSubmissions] = useState<
+    UserSubmissionSummary[]
+  >([])
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [exhausted, setExhausted] = useState(false)
 
   useEffect(() => {
-    const hasRunningSubmission = pastSubmissions.some(
+    setExtraSubmissions([])
+    setExhausted(false)
+  }, [problemId])
+
+  useEffect(() => {
+    const hasRunningSubmission = pastSubmissions.submissions.some(
       (submission) => submission.status === "running",
     )
     if (!hasRunningSubmission) return
@@ -46,9 +64,54 @@ export function PastSubmissions({
     return () => {
       clearInterval(interval)
     }
-  }, [pastSubmissions, router])
+  }, [pastSubmissions.submissions, router])
 
-  if (pastSubmissions.length === 0) {
+  const allSubmissions = useMemo(() => {
+    if (extraSubmissions.length === 0) return pastSubmissions.submissions
+    const seen = new Set(pastSubmissions.submissions.map((s) => s.id))
+    return [
+      ...pastSubmissions.submissions,
+      ...extraSubmissions.filter((s) => !seen.has(s.id)),
+    ]
+  }, [pastSubmissions.submissions, extraSubmissions])
+
+  const totalAttempts = Math.max(
+    pastSubmissions.totalCount,
+    allSubmissions.length,
+  )
+  const hasMore =
+    !exhausted &&
+    (extraSubmissions.length === 0
+      ? pastSubmissions.hasMore
+      : allSubmissions.length < totalAttempts)
+
+  async function handleLoadMore() {
+    if (isLoadingMore) return
+    setIsLoadingMore(true)
+    try {
+      const nextPage = await getMoreUserSubmissions({
+        problemId,
+        offset: allSubmissions.length,
+      })
+      if (nextPage.submissions.length === 0) {
+        setExhausted(true)
+        return
+      }
+      setExtraSubmissions((prev) => {
+        const seen = new Set(prev.map((s) => s.id))
+        return [...prev, ...nextPage.submissions.filter((s) => !seen.has(s.id))]
+      })
+      if (!nextPage.hasMore) {
+        setExhausted(true)
+      }
+    } catch {
+      toast.error("Failed to load older submissions")
+    } finally {
+      setIsLoadingMore(false)
+    }
+  }
+
+  if (allSubmissions.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card/30 px-6 py-10 text-center">
         <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground">
@@ -77,14 +140,14 @@ export function PastSubmissions({
           Past Submissions
         </h3>
         <span className="font-geist-mono text-xs text-muted-foreground">
-          {pastSubmissions.length}{" "}
-          {pastSubmissions.length === 1 ? "attempt" : "attempts"}
+          {totalAttempts > allSubmissions.length
+            ? `Showing ${allSubmissions.length} of ${totalAttempts} attempts`
+            : `${totalAttempts} ${totalAttempts === 1 ? "attempt" : "attempts"}`}
         </span>
       </div>
 
       <div className="flex flex-col gap-2">
-        {pastSubmissions.map((submission, idx) => {
-          const attemptNumber = pastSubmissions.length - idx
+        {allSubmissions.map((submission) => {
           const preview =
             gradingMode === "script" && submission.input
               ? formatCommandPreview(submission.input)
@@ -125,7 +188,7 @@ export function PastSubmissions({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="text-sm font-semibold text-foreground">
-                    Attempt #{attemptNumber}
+                    Attempt #{submission.attemptNumber}
                   </span>
                   <span
                     className={cn(
@@ -173,6 +236,26 @@ export function PastSubmissions({
           )
         })}
       </div>
+
+      {hasMore ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isLoadingMore}
+          onClick={() => void handleLoadMore()}
+          className="mt-1 w-full gap-1.5 text-xs"
+        >
+          {isLoadingMore ? (
+            <>
+              <ImSpinner3 className="size-3 animate-spin" />
+              <span>Loading older submissions…</span>
+            </>
+          ) : (
+            <span>Load older submissions</span>
+          )}
+        </Button>
+      ) : null}
     </div>
   )
 }

@@ -81,6 +81,7 @@ export function Submissions({
             </PromptSettingsContextProvider>
           )}
           <PastSubmissions
+            problemId={problemId}
             problemSlug={problemSlug}
             pastSubmissions={pastSubmissions}
             gradingMode={gradingMode}

@@ -203,17 +203,27 @@ export const terminalSessionLogs = createTable(
   ],
 )
 
-export const submissions = createTable("submissions", {
-  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
-  userId: varchar("user_id", { length: 255 })
-    .notNull()
-    .references(() => users.id),
-  problemId: integer("problem_id").notNull(),
-  input: text("input").notNull(),
-  submittedAt: timestamp("submitted_at", { mode: "date", withTimezone: true })
-    .notNull()
-    .defaultNow(),
-})
+export const submissions = createTable(
+  "submissions",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    userId: varchar("user_id", { length: 255 })
+      .notNull()
+      .references(() => users.id),
+    problemId: integer("problem_id").notNull(),
+    input: text("input").notNull(),
+    submittedAt: timestamp("submitted_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("submissions_user_problem_submitted_at_idx").on(
+      t.userId,
+      t.problemId,
+      t.submittedAt.desc().nullsFirst(),
+    ),
+  ],
+)
 
 export type LiveVerifyCheckRecord = {
   name: string

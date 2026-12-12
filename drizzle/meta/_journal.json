@@ -85,6 +85,13 @@
       "when": 1796993772833,
       "tag": "0011_drop_bug_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797066676846,
+      "tag": "0012_submissions_user_problem_idx",
+      "breakpoints": true
     }
   ]
 }

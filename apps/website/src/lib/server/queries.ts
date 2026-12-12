@@ -95,12 +95,12 @@ export async function getUserSubmissions({
         ),
       score: sql<
         number | null
-      >`sum((${submissionTestcases.verificationResult}->>'score')::double precision)`.as(
+      >`sum(case when jsonb_typeof(${submissionTestcases.verificationResult}->'score') = 'number' then (${submissionTestcases.verificationResult}->>'score')::double precision end)`.as(
         "score",
       ),
       maxScore: sql<
         number | null
-      >`sum((${submissionTestcases.verificationResult}->>'max_score')::double precision)`.as(
+      >`sum(case when jsonb_typeof(${submissionTestcases.verificationResult}->'max_score') = 'number' then (${submissionTestcases.verificationResult}->>'max_score')::double precision end)`.as(
         "max_score",
       ),
       totalSubmissions:

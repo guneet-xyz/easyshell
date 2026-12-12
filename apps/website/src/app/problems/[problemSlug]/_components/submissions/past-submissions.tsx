@@ -10,18 +10,25 @@ import {
 import moment from "moment"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
 import type { GradingMode } from "@easyshell/problems/schema"
 
 import { Button } from "@/components/ui/button"
+import {
+  applyLoadMoreFailure,
+  applyLoadMoreSuccess,
+  beginLoadMore,
+  createInitialPaginationState,
+  getPaginationKey,
+  mergeDisplayedSubmissions,
+  reconcilePaginationState,
+  type PastSubmissionsPaginationState,
+} from "@/lib/client/past-submissions-pagination"
 import { getMoreUserSubmissions } from "@/lib/server/actions/get-user-submissions"
-import type {
-  getUserSubmissions,
-  UserSubmissionSummary,
-} from "@/lib/server/queries"
+import type { getUserSubmissions } from "@/lib/server/queries"
 import { cn } from "@/lib/utils"
 
 function formatCommandPreview(input: string): string {
@@ -40,16 +47,37 @@ export function PastSubmissions({
   gradingMode?: GradingMode
 }) {
   const router = useRouter()
-  const [extraSubmissions, setExtraSubmissions] = useState<
-    UserSubmissionSummary[]
-  >([])
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const [exhausted, setExhausted] = useState(false)
+  const activeKey = getPaginationKey(problemId, pastSubmissions.totalCount)
+  const mountedRef = useRef(true)
+  const activeKeyRef = useRef(activeKey)
+  const generationRef = useRef(0)
+
+  const [paginationState, setPaginationState] =
+    useState<PastSubmissionsPaginationState>(() =>
+      createInitialPaginationState(activeKey, 0),
+    )
+
+  const effectivePagination = reconcilePaginationState(
+    paginationState,
+    activeKey,
+  )
 
   useEffect(() => {
-    setExtraSubmissions([])
-    setExhausted(false)
-  }, [problemId])
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    activeKeyRef.current = activeKey
+    generationRef.current += 1
+    const nextGeneration = generationRef.current
+    setPaginationState(createInitialPaginationState(activeKey, nextGeneration))
+    return () => {
+      generationRef.current += 1
+    }
+  }, [activeKey])
 
   useEffect(() => {
     const hasRunningSubmission = pastSubmissions.submissions.some(
@@ -66,48 +94,62 @@ export function PastSubmissions({
     }
   }, [pastSubmissions.submissions, router])
 
-  const allSubmissions = useMemo(() => {
-    if (extraSubmissions.length === 0) return pastSubmissions.submissions
-    const seen = new Set(pastSubmissions.submissions.map((s) => s.id))
-    return [
-      ...pastSubmissions.submissions,
-      ...extraSubmissions.filter((s) => !seen.has(s.id)),
-    ]
-  }, [pastSubmissions.submissions, extraSubmissions])
+  const allSubmissions = useMemo(
+    () =>
+      mergeDisplayedSubmissions(
+        pastSubmissions.submissions,
+        effectivePagination.extraSubmissions,
+      ),
+    [pastSubmissions.submissions, effectivePagination.extraSubmissions],
+  )
 
   const totalAttempts = Math.max(
     pastSubmissions.totalCount,
     allSubmissions.length,
   )
   const hasMore =
-    !exhausted &&
-    (extraSubmissions.length === 0
+    !effectivePagination.exhausted &&
+    (effectivePagination.extraSubmissions.length === 0
       ? pastSubmissions.hasMore
       : allSubmissions.length < totalAttempts)
 
   async function handleLoadMore() {
-    if (isLoadingMore) return
-    setIsLoadingMore(true)
+    if (effectivePagination.isLoadingMore) return
+    const requestGeneration = generationRef.current
+    const requestKey = activeKey
+    const requestOffset = allSubmissions.length
+
+    setPaginationState((prev) => {
+      const started = beginLoadMore(prev, requestKey)
+      return started ? started.state : prev
+    })
+
     try {
       const nextPage = await getMoreUserSubmissions({
         problemId,
-        offset: allSubmissions.length,
+        offset: requestOffset,
       })
-      if (nextPage.submissions.length === 0) {
-        setExhausted(true)
+      if (!mountedRef.current || generationRef.current !== requestGeneration) {
         return
       }
-      setExtraSubmissions((prev) => {
-        const seen = new Set(prev.map((s) => s.id))
-        return [...prev, ...nextPage.submissions.filter((s) => !seen.has(s.id))]
-      })
-      if (!nextPage.hasMore) {
-        setExhausted(true)
-      }
+      setPaginationState((prev) =>
+        applyLoadMoreSuccess(
+          prev,
+          activeKeyRef.current,
+          requestGeneration,
+          nextPage,
+        ),
+      )
     } catch {
+      if (!mountedRef.current || generationRef.current !== requestGeneration) {
+        return
+      }
+      setPaginationState(
+        (prev) =>
+          applyLoadMoreFailure(prev, activeKeyRef.current, requestGeneration)
+            .state,
+      )
       toast.error("Failed to load older submissions")
-    } finally {
-      setIsLoadingMore(false)
     }
   }
 
@@ -242,11 +284,11 @@ export function PastSubmissions({
           type="button"
           variant="outline"
           size="sm"
-          disabled={isLoadingMore}
+          disabled={effectivePagination.isLoadingMore}
           onClick={() => void handleLoadMore()}
           className="mt-1 w-full gap-1.5 text-xs"
         >
-          {isLoadingMore ? (
+          {effectivePagination.isLoadingMore ? (
             <>
               <ImSpinner3 className="size-3 animate-spin" />
               <span>Loading older submissions…</span>

@@ -165,18 +165,23 @@ describe("getUserSubmissions", () => {
     expect(inputSql.sql).toContain("left(")
     expect(inputSql.params).toContain(SUBMISSION_INPUT_PREVIEW_LENGTH)
 
-    // Outer query extracts only numeric score/max_score in SQL (never selects full JSONB blob)
+    // Outer query extracts only numeric score/max_score in SQL with jsonb_typeof guards
+    // (never selects full JSONB blob and never throws 22P02 on non-numeric values)
     const outerCols = outerSelectSpy.mock.calls[0]?.[0] as Record<
       string,
       unknown
     >
     expect(outerCols).not.toHaveProperty("verificationResult")
-    expect(renderSql(outerCols.score).sql).toContain(
-      "verification_result\"->>'score'",
+    const scoreSql = renderSql(outerCols.score).sql
+    const maxScoreSql = renderSql(outerCols.maxScore).sql
+    expect(scoreSql).toContain("jsonb_typeof(")
+    expect(scoreSql).toContain("verification_result\"->'score') = 'number'")
+    expect(scoreSql).toContain("verification_result\"->>'score'")
+    expect(maxScoreSql).toContain("jsonb_typeof(")
+    expect(maxScoreSql).toContain(
+      "verification_result\"->'max_score') = 'number'",
     )
-    expect(renderSql(outerCols.maxScore).sql).toContain(
-      "verification_result\"->>'max_score'",
-    )
+    expect(maxScoreSql).toContain("verification_result\"->>'max_score'")
 
     expect(result).toEqual({
       submissions: [

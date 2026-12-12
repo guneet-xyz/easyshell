@@ -1,25 +1,24 @@
-import { ArrowRight } from "lucide-react"
-import Link from "next/link"
-
+import { getTagCounts } from "@/lib/browse-filters"
+import {
+  buildBrowseHubModel,
+  type BrowseProblemSummary,
+} from "@/lib/browse-hub"
+import type { ProblemSolveStatus } from "@/lib/series"
 import { auth } from "@/lib/server/auth"
-import { getUserBookmarks } from "@/lib/server/bookmarks"
+import { getUserBrowseProgress } from "@/lib/server/browse-hub"
 import {
-  getDailyChallengeForDate,
-  getUserStreak,
-} from "@/lib/server/daily-activity"
-import { getUtcDateString } from "@/lib/server/daily-challenge"
-import {
-  getAllTags,
-  getProblems,
-  getPublicProblemInfo,
-} from "@/lib/server/problems"
-import { getUserSubmissionStats } from "@/lib/server/queries"
+  getUtcDateString,
+  selectDailyChallenge,
+} from "@/lib/server/daily-challenge"
+import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getAllSeries } from "@/lib/server/series"
+import { getTrackBySlug } from "@/lib/tracks"
 
-import { RecentActivity } from "./_components/activity"
 import { DailyChallengeCard } from "./_components/daily-challenge-card"
 import { ProblemList } from "./_components/problems"
-import { SeriesCarousel } from "./_components/series"
+import { ProgressHub } from "./_components/progress-hub"
+import { StarterHub } from "./_components/starter-hub"
+import { UpNextStrip } from "./_components/up-next"
 
 export const metadata = {
   title: "easyshell - browse",
@@ -28,78 +27,108 @@ export const metadata = {
 export default async function Page() {
   const session = await auth()
   const user = session?.user
-  const submission_stats = user ? await getUserSubmissionStats(user.id) : null
-
-  const problems = (
-    await Promise.all(
-      (await getProblems()).map(async (problem) => {
-        const info = await getPublicProblemInfo(problem)
-        return {
-          ...info,
-          status: submission_stats
-            ? submission_stats.problems[info.slug]
-            : undefined,
-        }
-      }),
-    )
-  ).sort((a, b) => a.id - b.id)
-  const tags = await getAllTags()
-  const allSeries = await getAllSeries()
-
   const today = getUtcDateString()
-  const [daily, streak] = await Promise.all([
-    getDailyChallengeForDate(today),
-    user ? getUserStreak(user.id, today) : Promise.resolve(null),
+
+  const [problemSlugs, allSeries, userProgress] = await Promise.all([
+    getProblems(),
+    getAllSeries(),
+    user ? getUserBrowseProgress(user.id, today) : Promise.resolve(null),
   ])
 
-  const user_bookmarks = user ? await getUserBookmarks(user.id) : []
-  const user_attempted = submission_stats
-    ? Object.keys(submission_stats.problems).filter(
-        (slug) => submission_stats.problems[slug] === "attempted",
-      )
-    : []
+  const rawProblems = (
+    await Promise.all(problemSlugs.map((slug) => getPublicProblemInfo(slug)))
+  ).sort((a, b) => a.id - b.id)
 
-  const dailySolved =
-    submission_stats?.problems[daily.problem.slug] === "solved"
+  const problemStatuses: Record<string, ProblemSolveStatus> = {}
+  const lastActivityBySlug = new Map<string, number>()
+  const problemById = new Map<number, BrowseProblemSummary>()
+
+  const problems = rawProblems.map((info) => {
+    const status = userProgress?.statusesByProblemId[info.id]
+    if (status) {
+      problemStatuses[info.slug] = status
+    }
+    const lastMs = userProgress?.lastActivityByProblemId[info.id]
+    if (lastMs) {
+      lastActivityBySlug.set(info.slug, lastMs)
+    }
+    const item = {
+      ...info,
+      status,
+    }
+    problemById.set(info.id, item)
+    return item
+  })
+
+  const tags = getTagCounts(problems).map(({ tag }) => tag)
+  const dailyProblem = selectDailyChallenge(problems, today)
+  const dailySolved = problemStatuses[dailyProblem.slug] === "solved"
+
+  const hub = buildBrowseHubModel({
+    problems,
+    allSeries,
+    lfcsTrack: getTrackBySlug("lfcs") ?? null,
+    problemStatuses: userProgress ? problemStatuses : null,
+    lastActivityBySlug: userProgress ? lastActivityBySlug : null,
+    bookmarkedProblemIds: userProgress?.bookmarkedProblemIds ?? [],
+    streak: userProgress?.streak ?? null,
+    dailyChallengeSlug: dailyProblem.slug,
+  })
+
+  const bookmarkedProblems: Array<BrowseProblemSummary> = []
+  const seenBookmarkIds = new Set<number>()
+  for (const id of userProgress?.bookmarkedProblemIds ?? []) {
+    if (seenBookmarkIds.has(id)) continue
+    const problem = problemById.get(id)
+    if (!problem) continue
+    seenBookmarkIds.add(id)
+    bookmarkedProblems.push(problem)
+  }
+
+  const attemptedProblems = problems
+    .filter((p) => p.status === "attempted")
+    .sort((a, b) => {
+      const aMs = lastActivityBySlug.get(a.slug) ?? 0
+      const bMs = lastActivityBySlug.get(b.slug) ?? 0
+      if (bMs !== aMs) return bMs - aMs
+      return a.id - b.id
+    })
 
   return (
     <div className="flex flex-col">
       <DailyChallengeCard
-        date={daily.date}
-        problem={daily.problem}
+        date={today}
+        problem={dailyProblem}
         solved={dailySolved}
-        streak={streak}
+        streak={userProgress?.streak ?? null}
       />
-      <div className="flex flex-col-reverse gap-4 md:flex-row">
-        <div className="flex grow flex-col overflow-hidden">
-          <div className="flex items-baseline justify-between gap-4">
-            <div className="font-clash-display text-2xl font-semibold">
-              Series
-            </div>
-            <Link
-              href="/series"
-              prefetch={true}
-              className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
-            >
-              View all series
-              <ArrowRight className="size-3.5" />
-            </Link>
-          </div>
-          <div className="mb-4 font-clash-display text-sm text-neutral-500 md:text-base">
-            Curated list of problems to master specific topics.
-          </div>
-          <SeriesCarousel
-            submission_stats={submission_stats}
-            allSeries={allSeries}
-          />
-        </div>
-        <RecentActivity
-          bookmarks={user_bookmarks}
-          loggedIn={!!user}
-          attempted={user_attempted}
+
+      {hub.mode === "returning" ? (
+        <ProgressHub
+          hub={hub}
+          isAnonymous={Boolean(user?.isAnonymous)}
+          username={user?.username}
+          bookmarkedProblems={bookmarkedProblems}
+          attemptedProblems={attemptedProblems}
         />
+      ) : (
+        <StarterHub
+          starter={hub.starter}
+          loggedIn={Boolean(user)}
+          isAnonymous={Boolean(user?.isAnonymous)}
+        />
+      )}
+
+      <UpNextStrip
+        recommendations={hub.upNext}
+        mode={hub.mode}
+        allSolved={hub.allSolved}
+        totalProblems={hub.difficulty.totalProblems}
+      />
+
+      <div className="mt-4">
+        <ProblemList problems={problems} tags={tags} />
       </div>
-      <ProblemList problems={problems} tags={tags} />
     </div>
   )
 }

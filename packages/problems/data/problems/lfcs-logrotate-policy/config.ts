@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "logrotate", "logging", "maintenance", "operations"],
+  tags: ["lfcs", "logs", "scheduling", "operations"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

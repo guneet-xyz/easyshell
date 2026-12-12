@@ -42,7 +42,7 @@ const config: ProblemConfig = {
   title: "Crime Scene",
   description: `Every FATAL error has a backstory. Show the two lines before it. 🔍`,
   difficulty: "easy",
-  tags: ["grep"],
+  tags: ["logs", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

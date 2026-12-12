@@ -34,7 +34,7 @@ const config: ProblemConfig = {
   title: "Does It Spark Joy?",
   description: `Trailing whitespace does not spark joy. Thank it, and let it go. ✨`,
   difficulty: "medium",
-  tags: ["sed", "awk"],
+  tags: ["text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

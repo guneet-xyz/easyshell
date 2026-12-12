@@ -39,7 +39,7 @@ const config: ProblemConfig = {
   title: "Strings Attached",
   description: `The admin password is somewhere inside this binary. Probably. 🧵`,
   difficulty: "easy",
-  tags: ["strings", "grep"],
+  tags: ["encoding", "regex", "security"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

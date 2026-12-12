@@ -27,7 +27,7 @@ const config: ProblemConfig = {
   title: "Show Hidden Files",
   description: `Reveal all the sneaky hidden files and folders in your current directory.`,
   difficulty: "easy",
-  tags: ["find"],
+  tags: ["files"],
   testcases: [
     await testcaseConfig({
       id: 1,

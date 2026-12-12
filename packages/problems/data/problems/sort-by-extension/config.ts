@@ -42,7 +42,7 @@ const config: ProblemConfig = {
   title: "Sort by Extension",
   description: `Your Downloads folder is a crime scene. Organize the evidence. 🗂️`,
   difficulty: "medium",
-  tags: ["mv", "for", "mkdir"],
+  tags: ["files", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

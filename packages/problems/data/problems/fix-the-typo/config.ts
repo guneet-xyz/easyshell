@@ -64,7 +64,7 @@ const config: ProblemConfig = {
   title: "Fix the Typo",
   description: `You posted a typo. Your boss follows you. Fix it before he wakes up. ✏️`,
   difficulty: "medium",
-  tags: ["curl", "jq"],
+  tags: ["http", "json"],
   testcases: [
     await testcaseConfig({
       id: 1,

@@ -15,9 +15,19 @@ import { DesktopContainer, MobileContainer } from "@/components/media"
 import { Problems } from "@/components/problems"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { matchesProblemTagFilter } from "@/lib/browse-filters"
+import {
+  DEFAULT_VISIBLE_TAG_LIMIT,
+  getTagCounts,
+  getVisibleTags,
+  matchesProblemTagFilter,
+} from "@/lib/browse-filters"
 import type { getPublicProblemInfo } from "@/lib/server/problems"
 import { cn } from "@/lib/utils"
 
@@ -41,8 +51,10 @@ export function ProblemList({
   }>({
     search: "",
     difficulty: { easy: true, medium: true, hard: true },
-    tags: new Set(tags),
+    tags: new Set<string>(),
   })
+
+  const [tagsExpanded, setTagsExpanded] = useState(false)
 
   const [options, setOptions] = useState<{ showTags: boolean }>({
     showTags: false,
@@ -55,6 +67,34 @@ export function ProblemList({
     id: "asc",
     difficulty: undefined,
   })
+
+  const tagCounts = useMemo(() => {
+    const computed = getTagCounts(problems)
+    const seen = new Set(computed.map((entry) => entry.tag))
+    const missing = tags
+      .filter((tag) => !seen.has(tag))
+      .sort((a, b) => a.localeCompare(b))
+      .map((tag) => ({ tag, count: 0 }))
+    return [...computed, ...missing]
+  }, [problems, tags])
+
+  const visibleTags = useMemo(
+    () =>
+      getVisibleTags(
+        tagCounts,
+        filter.tags,
+        tagsExpanded,
+        DEFAULT_VISIBLE_TAG_LIMIT,
+      ),
+    [tagCounts, filter.tags, tagsExpanded],
+  )
+
+  const hasHiddenTags = tagCounts.length > DEFAULT_VISIBLE_TAG_LIMIT
+
+  const activeFilterCount =
+    filter.tags.size +
+    (filter.search.trim().length > 0 ? 1 : 0) +
+    difficulties.filter((d) => !filter.difficulty[d]).length
 
   const filteredProblems = useMemo(() => {
     return problems
@@ -80,7 +120,7 @@ export function ProblemList({
                   .replaceAll(" ", ""),
               )) &&
           filter.difficulty[problem.difficulty] &&
-          matchesProblemTagFilter(problem.tags, filter.tags, tags.length),
+          matchesProblemTagFilter(problem.tags, filter.tags),
       )
       .sort((a, b) => {
         if (sortOptions.difficulty === "asc" && a.difficulty !== b.difficulty) {
@@ -99,10 +139,22 @@ export function ProblemList({
         }
         return sortOptions.id === "asc" ? a.id - b.id : b.id - a.id
       })
-  }, [filter, problems, sortOptions, tags.length])
+  }, [filter, problems, sortOptions])
+
+  const toggleTag = (tag: string) => {
+    setFilter((prev) => {
+      const nextTags = new Set(prev.tags)
+      if (nextTags.has(tag)) {
+        nextTags.delete(tag)
+      } else {
+        nextTags.add(tag)
+      }
+      return { ...prev, tags: nextTags }
+    })
+  }
 
   const filtersComponent = (
-    <div className="flex w-60 flex-col gap-4">
+    <div className="flex w-64 flex-col gap-4">
       <div className="text-center text-xl font-bold text-neutral-500">
         FILTERS
       </div>
@@ -111,7 +163,7 @@ export function ProblemList({
           OPTIONS
         </div>
         <div className="my-2 flex flex-col items-center justify-center gap-4">
-          <div className="relative">
+          <div className="relative w-full">
             <Input
               className="h-8 text-neutral-500 placeholder:text-neutral-400 dark:bg-black"
               placeholder="Search"
@@ -213,55 +265,76 @@ export function ProblemList({
           ))}
         </div>
       </Card>
-      <Card className="px-4 py-2">
-        <div className="text-center text-sm font-semibold text-neutral-400">
-          TAGS
-        </div>
-        <div className="flex justify-between px-4">
-          <button
-            className="cursor-pointer text-xs text-neutral-300 transition-all hover:text-neutral-400 hover:underline dark:text-neutral-700 dark:hover:text-neutral-600"
-            onClick={() => {
-              setFilter((prev) => ({
-                ...prev,
-                tags: new Set(tags),
-              }))
-            }}
-          >
-            Select All
-          </button>
-          <button
-            className="cursor-pointer text-xs text-neutral-300 transition-all hover:text-neutral-400 hover:underline dark:text-neutral-700 dark:hover:text-neutral-600"
-            onClick={() => {
-              setFilter((prev) => ({
-                ...prev,
-                tags: new Set(),
-              }))
-            }}
-          >
-            Clear All
-          </button>
-        </div>
-        <div className="my-2 flex flex-wrap items-center justify-center gap-2">
-          {tags.map((t) => (
-            <BadgeCheckbox
-              key={t}
-              value={filter.tags.has(t)}
-              onValueChange={(val) => {
+      <Card className="px-4 py-3">
+        <div className="relative flex items-center justify-center">
+          <div className="text-center text-sm font-semibold text-neutral-400">
+            TAGS
+          </div>
+          {filter.tags.size > 0 && (
+            <button
+              type="button"
+              className="absolute right-0 cursor-pointer text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900 hover:underline dark:text-neutral-400 dark:hover:text-neutral-100"
+              onClick={() => {
                 setFilter((prev) => ({
                   ...prev,
-                  tags: new Set(
-                    val
-                      ? [...prev.tags, t]
-                      : [...prev.tags].filter((tag) => tag !== t),
-                  ),
+                  tags: new Set<string>(),
                 }))
               }}
-              className="w-16"
             >
-              {t}
-            </BadgeCheckbox>
-          ))}
+              Clear ({filter.tags.size})
+            </button>
+          )}
         </div>
+        <div className="my-2.5 flex flex-wrap gap-1.5">
+          {visibleTags.map(({ tag, count }) => {
+            const isSelected = filter.tags.has(tag)
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => toggleTag(tag)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:outline-none",
+                  isSelected
+                    ? "border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800 dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
+                    : "border-neutral-300 bg-neutral-100 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-200 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800",
+                )}
+              >
+                <span>{tag}</span>
+                <span
+                  className={cn(
+                    "text-[10px] tabular-nums",
+                    isSelected
+                      ? "text-neutral-300 dark:text-neutral-600"
+                      : "text-neutral-400 dark:text-neutral-500",
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        {hasHiddenTags && (
+          <button
+            type="button"
+            className="mt-1 flex w-full cursor-pointer items-center justify-center gap-1 rounded-md py-1 text-xs font-medium text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+            onClick={() => setTagsExpanded((prev) => !prev)}
+          >
+            {tagsExpanded ? (
+              <>
+                <PiCaretUp className="size-3.5" />
+                <span>Show fewer tags</span>
+              </>
+            ) : (
+              <>
+                <PiCaretDown className="size-3.5" />
+                <span>Show all {tagCounts.length} tags</span>
+              </>
+            )}
+          </button>
+        )}
       </Card>
     </div>
   )
@@ -280,11 +353,23 @@ export function ProblemList({
         <MobileContainer className="w-fit">
           <Dialog>
             <DialogTrigger asChild>
-              <Button className="px-2 py-2" variant="outline">
+              <Button
+                className="relative px-2 py-2"
+                variant="outline"
+                aria-label="Open problem filters"
+              >
                 <PiFunnelDuotone className="size-6" />
+                {activeFilterCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-neutral-900 text-[10px] font-semibold text-white dark:bg-neutral-100 dark:text-neutral-900">
+                    {activeFilterCount}
+                  </span>
+                )}
               </Button>
             </DialogTrigger>
-            <DialogContent className="w-fit">{filtersComponent}</DialogContent>
+            <DialogContent className="max-h-[85vh] w-fit overflow-y-auto">
+              <DialogTitle className="sr-only">Problem Filters</DialogTitle>
+              {filtersComponent}
+            </DialogContent>
           </Dialog>
         </MobileContainer>
       </div>
@@ -315,7 +400,7 @@ export function ProblemListSkeleton() {
           ))}
         </div>
       </div>
-      <div className="flex w-60 flex-col gap-4">
+      <div className="flex w-64 flex-col gap-4">
         <div className="text-center text-xl font-bold text-neutral-500">
           FILTERS
         </div>
@@ -324,7 +409,7 @@ export function ProblemListSkeleton() {
             OPTIONS
           </div>
           <div className="my-2 flex flex-col items-center justify-center gap-2">
-            <div className="relative">
+            <div className="relative w-full">
               <Input
                 className="h-8 text-neutral-500 placeholder:text-neutral-400"
                 placeholder="Search"

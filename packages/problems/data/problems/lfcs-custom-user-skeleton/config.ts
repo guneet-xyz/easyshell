@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "users", "skel", "useradd", "bashrc", "permissions"],
+  tags: ["lfcs", "users", "permissions", "shell-basics"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

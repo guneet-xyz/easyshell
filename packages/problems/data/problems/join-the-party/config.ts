@@ -57,7 +57,7 @@ const config: ProblemConfig = {
   title: "Join the Party",
   description: `Orders in one file, customers in another, and your boss wants names. Join the party. 🤝`,
   difficulty: "hard",
-  tags: ["awk", "sort"],
+  tags: ["csv", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

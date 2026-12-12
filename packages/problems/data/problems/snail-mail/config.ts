@@ -44,7 +44,7 @@ const config: ProblemConfig = {
   title: "Snail Mail",
   description: `Some requests are slower than a snail carrying a fridge. 🐌`,
   difficulty: "medium",
-  tags: ["sort", "awk", "head"],
+  tags: ["logs", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

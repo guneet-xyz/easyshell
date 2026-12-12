@@ -14,12 +14,15 @@ import {
 } from "@easyshell/problems/schema"
 
 describe("problem schema extensions (terminal_mode, grading_mode, verify_command)", () => {
+  // Includes canonical tags because ProblemConfigSchema/ProblemInfoSchema now
+  // enforce 1–4 curated tags per problem (#508).
   const baseProblem = {
     id: 901,
     slug: "fix-nginx-lab",
     title: "Fix Nginx Lab",
     description: "Repair the broken nginx configuration.",
     difficulty: "medium" as const,
+    tags: ["lfcs", "services"] as const,
     testcases: [{ id: 1, public: true }],
   }
 

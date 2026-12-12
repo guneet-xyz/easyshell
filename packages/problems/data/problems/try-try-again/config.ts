@@ -51,7 +51,7 @@ const config: ProblemConfig = {
   title: "Try, Try Again",
   description: `The fortune server is having a bad day. Keep asking nicely until it answers. 🔁`,
   difficulty: "medium",
-  tags: ["curl", "until"],
+  tags: ["http", "scripting"],
   testcases: [
     await testcaseConfig({
       id: 1,

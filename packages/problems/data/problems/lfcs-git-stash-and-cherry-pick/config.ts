@@ -18,14 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: [
-    "lfcs",
-    "git",
-    "cherry-pick",
-    "gitignore",
-    "secrets",
-    "essential-commands",
-  ],
+  tags: ["lfcs", "git", "security"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

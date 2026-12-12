@@ -31,7 +31,7 @@ const config: ProblemConfig = {
   title: "Spaces Are Evil",
   description: `"final report (FINAL) v2.txt". Who does this? Fix it. 😤`,
   difficulty: "medium",
-  tags: ["mv", "quoting", "for"],
+  tags: ["shell-basics", "files", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

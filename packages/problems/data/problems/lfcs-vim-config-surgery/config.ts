@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "vim", "sed", "config", "text-editing", "essential-commands"],
+  tags: ["lfcs", "text-processing", "files"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

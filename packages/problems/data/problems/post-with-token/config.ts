@@ -43,7 +43,7 @@ const config: ProblemConfig = {
   title: "Make a POST Request using an Auth Token",
   difficulty: "medium",
   description: `Your boss is mad! Do it again and do it right.`,
-  tags: ["curl", "jq"],
+  tags: ["http", "json"],
   testcases: [
     await testcaseConfig({
       id: 1,

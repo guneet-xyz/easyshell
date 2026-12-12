@@ -35,7 +35,7 @@ const config: ProblemConfig = {
   title: "Unwrap the Present",
   description: `Grandma learned what a tarball is. Your birthday will never be the same. 🎁`,
   difficulty: "easy",
-  tags: ["tar", "gzip"],
+  tags: ["archives"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

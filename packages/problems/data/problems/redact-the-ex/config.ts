@@ -28,7 +28,7 @@ const config: ProblemConfig = {
   title: "Redact the Ex",
   description: `Your best-man speech mentions the groom's ex 14 times. The wedding starts in an hour. 💍`,
   difficulty: "easy",
-  tags: ["sed"],
+  tags: ["text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

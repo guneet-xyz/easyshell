@@ -47,7 +47,7 @@ const config: ProblemConfig = {
   title: "Comma Chaos",
   description: `Somebody put commas inside the CSV fields. Chaos ensues. 🌀`,
   difficulty: "hard",
-  tags: ["awk", "sed", "grep"],
+  tags: ["csv", "text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

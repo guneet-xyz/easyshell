@@ -31,7 +31,7 @@ const config: ProblemConfig = {
   title: "Flaky or Not",
   description: `Run a mysterious script and report if it flops or flies!`,
   difficulty: "easy",
-  tags: ["if"],
+  tags: ["shell-basics", "scripting"],
   testcases: [
     await testcaseConfig({
       id: 1,

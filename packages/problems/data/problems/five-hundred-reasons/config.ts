@@ -38,7 +38,7 @@ const config: ProblemConfig = {
   title: "Five Hundred Reasons",
   description: `Something keeps throwing 500s. Find the guilty endpoint. 🔥`,
   difficulty: "medium",
-  tags: ["awk", "sort", "uniq"],
+  tags: ["logs", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

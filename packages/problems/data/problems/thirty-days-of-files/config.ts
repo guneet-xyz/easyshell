@@ -32,7 +32,7 @@ const config: ProblemConfig = {
   title: "Thirty Days of Files",
   description: `You promised to journal every day this month. Pre-create the guilt. 📅`,
   difficulty: "medium",
-  tags: ["for", "seq", "printf"],
+  tags: ["shell-basics", "scripting", "files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

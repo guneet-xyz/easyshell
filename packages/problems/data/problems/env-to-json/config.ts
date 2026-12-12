@@ -34,7 +34,7 @@ const config: ProblemConfig = {
   title: "Env to JSON",
   description: `The shiny new deploy tool only speaks JSON. Your .env file only speaks .env. Time to translate. 🔁`,
   difficulty: "medium",
-  tags: ["jq", "sed", "grep"],
+  tags: ["json", "text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

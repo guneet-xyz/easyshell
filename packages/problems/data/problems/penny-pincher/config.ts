@@ -32,7 +32,7 @@ const config: ProblemConfig = {
   title: "Penny Pincher",
   description: `Where did all your money go? Let awk do the crying. 💸`,
   difficulty: "medium",
-  tags: ["awk"],
+  tags: ["text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

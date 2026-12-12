@@ -31,7 +31,7 @@ const config: ProblemConfig = {
   title: "Backup Before You Wreck",
   description: `Your boss learned about backups. From you. The hard way. 💾`,
   difficulty: "easy",
-  tags: ["cp"],
+  tags: ["files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "users", "groups", "acl", "sudo", "permissions"],
+  tags: ["lfcs", "users", "permissions", "security"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

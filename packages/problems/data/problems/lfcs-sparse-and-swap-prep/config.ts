@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "storage", "swap", "mkswap", "sparse", "truncate", "fstab"],
+  tags: ["lfcs", "storage"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

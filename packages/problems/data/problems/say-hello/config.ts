@@ -6,7 +6,7 @@ const config: ProblemConfig = {
   title: "Say Hello to the Shell",
   description: `Print "Hello, World!"—your first step into the world of shell commands.`,
   difficulty: "easy",
-  tags: ["echo"],
+  tags: ["shell-basics"],
   testcases: [{ id: 1, public: true, expected_stdout: "Hello, World!\n" }],
   tests: [{ testcase: 1, pass: true, input: `echo "Hello, World!"` }],
 }

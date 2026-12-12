@@ -33,7 +33,7 @@ const config: ProblemConfig = {
   title: "Move That File",
   description: `Move a file from one location to another—because sometimes, things just need to be somewhere else. 🚀`,
   difficulty: "easy",
-  tags: ["mv"],
+  tags: ["files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: false }),

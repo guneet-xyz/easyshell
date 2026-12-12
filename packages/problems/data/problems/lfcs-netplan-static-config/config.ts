@@ -18,7 +18,7 @@ const config: ProblemConfig = {
     network_mode: "none",
     timeout_ms: 60_000,
   },
-  tags: ["lfcs", "networking", "netplan", "yaml", "static-ip"],
+  tags: ["lfcs", "networking", "permissions"],
   testcases: [{ id: 1, public: true }],
   tests: [
     {

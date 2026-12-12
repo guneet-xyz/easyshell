@@ -26,7 +26,7 @@ const config: ProblemConfig = {
   title: "Count Files",
   description: `Count every file (including hidden ones) in the current directory and below.`,
   difficulty: "easy",
-  tags: ["find", "wc"],
+  tags: ["files", "text-processing"],
   testcases: [
     await testcaseConfig({
       id: 1,

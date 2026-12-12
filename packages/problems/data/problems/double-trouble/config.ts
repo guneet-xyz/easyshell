@@ -34,7 +34,7 @@ const config: ProblemConfig = {
   title: "Double Trouble",
   description: `You saved the same frog meme four times. Keep one, free the rest. 🐸`,
   difficulty: "medium",
-  tags: ["md5sum", "sort", "awk", "rm"],
+  tags: ["files", "storage", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

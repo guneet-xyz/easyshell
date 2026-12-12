@@ -215,7 +215,7 @@ const config: ProblemConfig = {
   title: "Page Turner",
   description: `The API only hands out 10 posts at a time, and nobody's clicking "next" 40 times. 📖`,
   difficulty: "medium",
-  tags: ["curl", "jq", "while"],
+  tags: ["http", "json", "scripting"],
   testcases: await Promise.all(
     testcases.map(({ id, isPublic, chain, decoys, lastPageSize, authors }) =>
       testcaseConfig({

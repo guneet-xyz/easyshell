@@ -37,7 +37,7 @@ const config: ProblemConfig = {
   title: "ROT13 Roulette",
   description: `Your nerdy friend encrypted the party address with ROT13. Twice would've been funnier. 🎲`,
   difficulty: "easy",
-  tags: ["tr"],
+  tags: ["encoding", "text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

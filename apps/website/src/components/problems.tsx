@@ -64,11 +64,14 @@ function Problem({
           <ProblemDifficulty difficulty={info.difficulty} />
         </div>
         {showTags && (
-          <div className="flex items-center justify-between px-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1">
             <div className="text-xs text-neutral-400">{info.slug}</div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {info.tags.map((t) => (
-                <Badge className="px-2 py-0 text-xs" key={t}>
+                <Badge
+                  className="px-2 py-0 text-xs dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                  key={t}
+                >
                   {t}
                 </Badge>
               ))}

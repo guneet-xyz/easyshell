@@ -45,7 +45,7 @@ const config: ProblemConfig = {
   title: "Literally Dollars",
   description: `Write a script with the shell, without the shell eating your dollar signs. 💸`,
   difficulty: "medium",
-  tags: ["heredoc", "quoting"],
+  tags: ["shell-basics", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

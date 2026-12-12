@@ -31,7 +31,7 @@ const config: ProblemConfig = {
   title: "Dear Diary",
   description: `Your feelings deserve a file, not just a terminal. 📔`,
   difficulty: "easy",
-  tags: ["echo", "redirection"],
+  tags: ["shell-basics", "files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

@@ -32,7 +32,7 @@ const config: ProblemConfig = {
   title: "Exit Stage Left",
   description: `The CI pipeline can't read. It only understands exit codes. 🚦`,
   difficulty: "easy",
-  tags: ["exit", "if"],
+  tags: ["shell-basics", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

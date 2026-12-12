@@ -43,7 +43,7 @@ const config: ProblemConfig = {
   title: "Pulse Check",
   description: `It's 2 a.m. and the pager is screaming. Is the server alive? Just give me the number. 🩺`,
   difficulty: "easy",
-  tags: ["curl"],
+  tags: ["http"],
   testcases: [
     await testcaseConfig({
       id: 1,

@@ -44,7 +44,7 @@ const config: ProblemConfig = {
   title: "Buried Treasure",
   description: `Somewhere in Captain Shellbeard's horribly nested map lies gold. Lots of it. Probably. 🏴‍☠️`,
   difficulty: "medium",
-  tags: ["jq"],
+  tags: ["json"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

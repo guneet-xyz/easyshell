@@ -30,7 +30,7 @@ const config: ProblemConfig = {
   title: "Crew Manifest",
   description: `Who's actually on this spaceship? Captain Shellbeard would like to know. 🚀`,
   difficulty: "easy",
-  tags: ["cut", "grep"],
+  tags: ["text-processing", "regex"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

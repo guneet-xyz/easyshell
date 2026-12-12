@@ -34,7 +34,7 @@ const config: ProblemConfig = {
   title: "Filter JSON Logs",
   description: `Extract authentication failures from JSON logs.`,
   difficulty: "easy",
-  tags: ["jq"],
+  tags: ["json", "logs"],
   testcases: [
     await testcaseConfig({
       id: 1,

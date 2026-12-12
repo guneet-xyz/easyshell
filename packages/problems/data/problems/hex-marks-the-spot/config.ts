@@ -29,7 +29,7 @@ const config: ProblemConfig = {
   title: "Hex Marks the Spot",
   description: `Captain Shellbeard saved his treasure map as hex. Arr, matey. 🗺️`,
   difficulty: "medium",
-  tags: ["xxd"],
+  tags: ["encoding"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),
     await testcaseConfig({ id: 2, isPublic: true }),

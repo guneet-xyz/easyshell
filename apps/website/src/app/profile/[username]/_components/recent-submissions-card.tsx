@@ -9,7 +9,7 @@ import {
 } from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -42,17 +42,46 @@ export function RecentSubmissionsCard({
   totalSubmissions: number
   isOwnProfile: boolean
 }) {
+  const [trackedProps, setTrackedProps] = useState({
+    username,
+    initialItems,
+    initialHasMore,
+  })
   const [filter, setFilter] = useState<SubmissionFilterStatus>("all")
   const [items, setItems] = useState<Array<RecentSubmissionItem>>(initialItems)
   const [hasMore, setHasMore] = useState(initialHasMore)
   const [loadingMore, setLoadingMore] = useState(false)
   const [loadingFilter, setLoadingFilter] = useState(false)
+  const requestIdRef = useRef(0)
+
+  // Reset pagination/filter state when server props change (React-recommended pattern).
+  if (
+    trackedProps.username !== username ||
+    trackedProps.initialItems !== initialItems ||
+    trackedProps.initialHasMore !== initialHasMore
+  ) {
+    setTrackedProps({ username, initialItems, initialHasMore })
+    setFilter("all")
+    setItems(initialItems)
+    setHasMore(initialHasMore)
+    setLoadingMore(false)
+    setLoadingFilter(false)
+  }
+
+  // Invalidate any in-flight pagination/filter requests when server props change.
+  useEffect(() => {
+    requestIdRef.current++
+  }, [username, initialItems, initialHasMore])
 
   async function handleFilterChange(nextFilter: SubmissionFilterStatus) {
     if (nextFilter === filter) return
+
+    const requestId = ++requestIdRef.current
     setFilter(nextFilter)
+    setLoadingMore(false)
 
     if (nextFilter === "all") {
+      setLoadingFilter(false)
       setItems(initialItems)
       setHasMore(initialHasMore)
       return
@@ -66,6 +95,8 @@ export function RecentSubmissionsCard({
         limit: PAGE_SIZE,
         status: nextFilter,
       })
+      if (requestIdRef.current !== requestId) return
+
       if (resp.success) {
         setItems(resp.items)
         setHasMore(resp.hasMore)
@@ -73,14 +104,19 @@ export function RecentSubmissionsCard({
         toast.error(resp.message ?? "Failed to filter submissions.")
       }
     } catch {
+      if (requestIdRef.current !== requestId) return
       toast.error("Failed to filter submissions.")
     } finally {
-      setLoadingFilter(false)
+      if (requestIdRef.current === requestId) {
+        setLoadingFilter(false)
+      }
     }
   }
 
   async function handleShowMore() {
-    if (loadingMore || !hasMore) return
+    if (loadingMore || loadingFilter || !hasMore) return
+
+    const requestId = ++requestIdRef.current
     setLoadingMore(true)
     try {
       const resp = await getProfileSubmissions({
@@ -89,6 +125,8 @@ export function RecentSubmissionsCard({
         limit: PAGE_SIZE,
         status: filter,
       })
+      if (requestIdRef.current !== requestId) return
+
       if (resp.success) {
         setItems((prev) => {
           const seen = new Set(prev.map((item) => item.submissionId))
@@ -102,9 +140,12 @@ export function RecentSubmissionsCard({
         toast.error(resp.message ?? "Failed to load more submissions.")
       }
     } catch {
+      if (requestIdRef.current !== requestId) return
       toast.error("Failed to load more submissions.")
     } finally {
-      setLoadingMore(false)
+      if (requestIdRef.current === requestId) {
+        setLoadingMore(false)
+      }
     }
   }
 

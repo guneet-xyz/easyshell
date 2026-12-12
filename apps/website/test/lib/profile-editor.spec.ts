@@ -116,4 +116,17 @@ describe("resolvePostSaveNavigation", () => {
       }),
     ).toEqual({ type: "refresh" })
   })
+
+  it("redirects on partial-save username rename from profile page to avoid 404 on stale URL", () => {
+    expect(
+      resolvePostSaveNavigation({
+        mode: "profile",
+        previousUsername: "old_handle",
+        nextUsername: "renamed_handle",
+      }),
+    ).toEqual({
+      type: "redirect",
+      href: "/profile/renamed_handle",
+    })
+  })
 })

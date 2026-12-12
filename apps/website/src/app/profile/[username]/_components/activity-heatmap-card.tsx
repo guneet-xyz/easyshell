@@ -1,8 +1,13 @@
 "use client"
 
+import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 import { CalendarDays, Flame, Trophy } from "lucide-react"
 
-import { EasyTooltip } from "@/components/ui/tooltip"
+import {
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type {
   ActivityHeatmapData,
   ActivityHeatmapDay,
@@ -72,9 +77,11 @@ function formatDayTooltip(day: ActivityHeatmapDay): string {
 export function ActivityHeatmapCard({
   heatmap,
   streak,
+  isOwnProfile,
 }: {
   heatmap: ActivityHeatmapData
   streak: StreakSummary
+  isOwnProfile: boolean
 }) {
   const monthLabelByWeek = new Map<number, string>()
   for (const item of heatmap.monthLabels) {
@@ -108,8 +115,10 @@ export function ActivityHeatmapCard({
                 active {heatmap.activeDays === 1 ? "day" : "days"} in the past
                 year
               </>
-            ) : (
+            ) : isOwnProfile ? (
               "Solve a problem to start building your daily activity streak."
+            ) : (
+              "No activity recorded in the past year."
             )}
           </p>
         </div>
@@ -143,86 +152,91 @@ export function ActivityHeatmapCard({
         </div>
       </div>
 
-      {/* Heatmap Grid */}
-      <div className="mt-5 overflow-x-auto pb-1">
-        <div className="inline-flex min-w-max flex-col gap-1.5">
-          {/* Month labels row */}
-          <div className="flex items-center gap-[3px] pl-8">
-            {heatmap.weeks.map((_, weekIdx) => (
-              <div
-                key={`month-${weekIdx}`}
-                className="relative h-4 w-[13px] shrink-0"
-              >
-                {monthLabelByWeek.has(weekIdx) ? (
-                  <span className="absolute top-0 left-0 font-geist-mono text-[10px] whitespace-nowrap text-neutral-500 dark:text-neutral-400">
-                    {monthLabelByWeek.get(weekIdx)}
-                  </span>
-                ) : null}
-              </div>
-            ))}
-          </div>
-
-          {/* Day labels + weeks matrix */}
-          <div className="flex items-start gap-2">
-            <div className="flex w-6 shrink-0 flex-col gap-[3px]">
-              {Array.from({ length: 7 }, (_, rowIdx) => {
-                const label = DAY_LABELS.find(
-                  (d) => d.rowIndex === rowIdx,
-                )?.label
-                return (
-                  <div
-                    key={`dow-${rowIdx}`}
-                    className="flex h-[13px] items-center font-geist-mono text-[10px] leading-none text-neutral-400 dark:text-neutral-500"
-                  >
-                    {label ?? ""}
-                  </div>
-                )
-              })}
-            </div>
-
-            <div
-              className="flex gap-[3px]"
-              role="grid"
-              aria-label="Daily submission activity calendar"
-            >
-              {heatmap.weeks.map((week, weekIdx) => (
+      {/* Heatmap Grid (shares a single TooltipProvider across all cells) */}
+      <TooltipProvider delayDuration={100}>
+        <div className="mt-5 overflow-x-auto pb-1">
+          <div className="inline-flex min-w-max flex-col gap-1.5">
+            {/* Month labels row */}
+            <div className="flex items-center gap-[3px] pl-8">
+              {heatmap.weeks.map((_, weekIdx) => (
                 <div
-                  key={`week-${weekIdx}`}
-                  className="flex flex-col gap-[3px]"
-                  role="row"
+                  key={`month-${weekIdx}`}
+                  className="relative h-4 w-[13px] shrink-0"
                 >
-                  {week.map((day, dow) => {
-                    if (!day) {
-                      return (
-                        <div
-                          key={`empty-${weekIdx}-${dow}`}
-                          className="size-[13px] shrink-0"
-                          aria-hidden="true"
-                        />
-                      )
-                    }
-
-                    const tooltipText = formatDayTooltip(day)
-
-                    return (
-                      <EasyTooltip key={day.date} tip={tooltipText}>
-                        <div
-                          role="gridcell"
-                          aria-label={tooltipText}
-                          className={cn(
-                            "size-[13px] shrink-0 rounded-[3px] border transition-transform hover:scale-110",
-                            LEVEL_CLASSES[day.level],
-                          )}
-                        />
-                      </EasyTooltip>
-                    )
-                  })}
+                  {monthLabelByWeek.has(weekIdx) ? (
+                    <span className="absolute top-0 left-0 font-geist-mono text-[10px] whitespace-nowrap text-neutral-500 dark:text-neutral-400">
+                      {monthLabelByWeek.get(weekIdx)}
+                    </span>
+                  ) : null}
                 </div>
               ))}
             </div>
+
+            {/* Day labels + weeks matrix */}
+            <div className="flex items-start gap-2">
+              <div className="flex w-6 shrink-0 flex-col gap-[3px]">
+                {Array.from({ length: 7 }, (_, rowIdx) => {
+                  const label = DAY_LABELS.find(
+                    (d) => d.rowIndex === rowIdx,
+                  )?.label
+                  return (
+                    <div
+                      key={`dow-${rowIdx}`}
+                      className="flex h-[13px] items-center font-geist-mono text-[10px] leading-none text-neutral-400 dark:text-neutral-500"
+                    >
+                      {label ?? ""}
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div
+                className="flex gap-[3px]"
+                role="grid"
+                aria-label="Daily submission activity calendar"
+              >
+                {heatmap.weeks.map((week, weekIdx) => (
+                  <div
+                    key={`week-${weekIdx}`}
+                    className="flex flex-col gap-[3px]"
+                    role="row"
+                  >
+                    {week.map((day, dow) => {
+                      if (!day) {
+                        return (
+                          <div
+                            key={`empty-${weekIdx}-${dow}`}
+                            className="size-[13px] shrink-0"
+                            aria-hidden="true"
+                          />
+                        )
+                      }
+
+                      const tooltipText = formatDayTooltip(day)
+
+                      return (
+                        <TooltipPrimitive.Root key={day.date}>
+                          <TooltipTrigger asChild>
+                            <div
+                              role="gridcell"
+                              aria-label={tooltipText}
+                              className={cn(
+                                "size-[13px] shrink-0 rounded-[3px] border transition-transform hover:scale-110",
+                                LEVEL_CLASSES[day.level],
+                              )}
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent>{tooltipText}</TooltipContent>
+                        </TooltipPrimitive.Root>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      </TooltipProvider>
 
       {/* Footer legend */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">

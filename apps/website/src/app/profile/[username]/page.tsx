@@ -271,6 +271,7 @@ export default async function ProfilePage({
         <ActivityHeatmapCard
           heatmap={profileData.heatmap}
           streak={profileData.streak}
+          isOwnProfile={isOwnProfile}
         />
 
         {/* Row 3 (Owner-only): Mock Exam Summary when user has exam attempts */}
@@ -282,6 +283,7 @@ export default async function ProfilePage({
 
         {/* Row 4: Paginated & Filterable Recent Submissions */}
         <RecentSubmissionsCard
+          key={user.id}
           username={user.username}
           initialItems={profileData.recentSubmissions}
           initialHasMore={profileData.hasMoreSubmissions}

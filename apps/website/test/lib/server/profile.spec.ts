@@ -321,4 +321,29 @@ describe("getProfileSubmissionsPage", () => {
     expect(page3.items).toHaveLength(1)
     expect(page3.hasMore).toBe(false)
   })
+
+  it("falls back safely when offset or limit are non-finite (NaN / Infinity)", async () => {
+    queryState.gradedRows = Array.from({ length: 3 }, (_, idx) => ({
+      submissionId: 100 - idx,
+      problemId: 1,
+      submittedAt: new Date("2026-12-10T10:00:00Z"),
+      passed: true,
+    }))
+
+    const nanResult = await getProfileSubmissionsPage({
+      userId: "user-1",
+      offset: Number.NaN,
+      limit: Number.NaN,
+    })
+    expect(nanResult.items).toHaveLength(3)
+    expect(nanResult.hasMore).toBe(false)
+
+    const infResult = await getProfileSubmissionsPage({
+      userId: "user-1",
+      offset: Number.POSITIVE_INFINITY,
+      limit: Number.NEGATIVE_INFINITY,
+    })
+    expect(infResult.items).toHaveLength(3)
+    expect(infResult.hasMore).toBe(false)
+  })
 })

@@ -295,8 +295,12 @@ export async function getProfileSubmissionsPage({
   items: Array<RecentSubmissionItem>
   hasMore: boolean
 }> {
-  const safeOffset = Math.max(0, Math.floor(offset))
-  const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)))
+  const normalizedOffset = Number.isFinite(offset) ? offset : 0
+  const normalizedLimit = Number.isFinite(limit)
+    ? limit
+    : PROFILE_SUBMISSIONS_PAGE_SIZE
+  const safeOffset = Math.max(0, Math.floor(normalizedOffset))
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(normalizedLimit)))
 
   const [catalog, rows] = await Promise.all([
     loadProblemCatalog(),

@@ -128,6 +128,62 @@ describe("setUserImage", () => {
     expect(updateSetMock).toHaveBeenCalledWith({ image: res2.imageUrl })
   })
 
+  it("rejects files whose actual arrayBuffer byteLength is empty or exceeds 1 MB", async () => {
+    authMock.mockResolvedValue({
+      user: { id: "user-1", isAnonymous: false },
+    })
+
+    const fakeOversized = {
+      size: 100,
+      type: "image/png",
+      name: "spoofed-size.png",
+      arrayBuffer: async () => new Uint8Array(1024 * 1024 + 1).buffer,
+    } as unknown as File
+    const oversizedRes = await setUserImage(fakeOversized)
+    expect(oversizedRes.success).toBe(false)
+    expect(oversizedRes.message).toMatch(/1 MB/i)
+
+    const fakeEmpty = {
+      size: 100,
+      type: "image/png",
+      name: "spoofed-empty.png",
+      arrayBuffer: async () => new Uint8Array(0).buffer,
+    } as unknown as File
+    const emptyRes = await setUserImage(fakeEmpty)
+    expect(emptyRes.success).toBe(false)
+    expect(emptyRes.message).toMatch(/empty/i)
+    expect(transactionMock).not.toHaveBeenCalled()
+  })
+
+  it("deletes previous owned /images/ row in the same transaction on replacement, but ignores external OAuth URLs", async () => {
+    authMock.mockResolvedValueOnce({
+      user: {
+        id: "user-1",
+        isAnonymous: false,
+        image: "/images/550e8400-e29b-41d4-a716-446655440000.png",
+      },
+    })
+
+    const file1 = new File([PNG_BYTES], "next.png", { type: "image/png" })
+    const res1 = await setUserImage(file1)
+    expect(res1.success).toBe(true)
+    expect(deleteMock).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    authMock.mockResolvedValueOnce({
+      user: {
+        id: "user-1",
+        isAnonymous: false,
+        image: "https://avatars.githubusercontent.com/u/12345",
+      },
+    })
+
+    const file2 = new File([PNG_BYTES], "next2.png", { type: "image/png" })
+    const res2 = await setUserImage(file2)
+    expect(res2.success).toBe(true)
+    expect(deleteMock).not.toHaveBeenCalled()
+  })
+
   it("returns a clean error when the database transaction fails", async () => {
     authMock.mockResolvedValue({
       user: { id: "user-1", isAnonymous: false },

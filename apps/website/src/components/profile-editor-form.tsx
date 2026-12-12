@@ -309,8 +309,21 @@ export function ProfileEditorForm({
           router.refresh()
         }
       } else if (anySucceeded) {
-        router.refresh()
+        const nav = resolvePostSaveNavigation({
+          mode,
+          previousUsername,
+          nextUsername,
+        })
+        if (nav.type === "redirect") {
+          router.replace(nav.href)
+        } else {
+          router.refresh()
+        }
       }
+    } catch {
+      toast.error("Failed to update profile", {
+        description: "A network or server error occurred. Please try again.",
+      })
     } finally {
       setSubmitting(false)
     }

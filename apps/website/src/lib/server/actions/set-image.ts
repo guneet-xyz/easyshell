@@ -9,6 +9,7 @@ import { images, users } from "@easyshell/db/schema"
 import { db } from "@/db"
 import {
   detectImageFormatFromBytes,
+  MAX_AVATAR_BYTES,
   validateAvatarFile,
 } from "@/lib/profile-validation"
 import { auth } from "@/lib/server/auth"
@@ -17,6 +18,15 @@ export interface SetUserImageResult {
   success: boolean
   message: string
   imageUrl?: string
+}
+
+function extractUploadedImageName(
+  imageUrl: string | null | undefined,
+): string | null {
+  if (!imageUrl || !imageUrl.startsWith("/images/")) return null
+  const name = imageUrl.slice("/images/".length)
+  if (name.length === 0 || name.includes("/")) return null
+  return name
 }
 
 export async function setUserImage(file: File): Promise<SetUserImageResult> {
@@ -36,6 +46,19 @@ export async function setUserImage(file: File): Promise<SetUserImageResult> {
 
     const imageBuffer = await file.arrayBuffer()
     const bytes = new Uint8Array(imageBuffer)
+    if (bytes.byteLength === 0) {
+      return {
+        success: false,
+        message: "Image file is empty.",
+      }
+    }
+    if (bytes.byteLength > MAX_AVATAR_BYTES) {
+      return {
+        success: false,
+        message: "Image must be 1 MB or smaller.",
+      }
+    }
+
     const detected = detectImageFormatFromBytes(bytes)
     if (!detected) {
       return {
@@ -47,6 +70,7 @@ export async function setUserImage(file: File): Promise<SetUserImageResult> {
     const name = `${crypto.randomUUID()}.${detected.extension}`
     const imageUrl = `/images/${name}`
     const base64 = encode(imageBuffer)
+    const previousImageName = extractUploadedImageName(user.image)
 
     await db.transaction(async (tx) => {
       await tx.insert(images).values({
@@ -61,6 +85,17 @@ export async function setUserImage(file: File): Promise<SetUserImageResult> {
           image: imageUrl,
         })
         .where(eq(users.id, user.id))
+
+      if (previousImageName && previousImageName !== name) {
+        await tx
+          .delete(images)
+          .where(
+            and(
+              eq(images.name, previousImageName),
+              eq(images.uploadedBy, user.id),
+            ),
+          )
+      }
     })
 
     return {
@@ -86,7 +121,7 @@ export async function removeUserImage(): Promise<{
       return { success: false, message: "Not authenticated." }
     }
 
-    const previousImage = user.image ?? null
+    const previousImageName = extractUploadedImageName(user.image)
 
     await db.transaction(async (tx) => {
       await tx
@@ -96,18 +131,15 @@ export async function removeUserImage(): Promise<{
         })
         .where(eq(users.id, user.id))
 
-      if (previousImage && previousImage.startsWith("/images/")) {
-        const previousName = previousImage.slice("/images/".length)
-        if (previousName.length > 0 && !previousName.includes("/")) {
-          await tx
-            .delete(images)
-            .where(
-              and(
-                eq(images.name, previousName),
-                eq(images.uploadedBy, user.id),
-              ),
-            )
-        }
+      if (previousImageName) {
+        await tx
+          .delete(images)
+          .where(
+            and(
+              eq(images.name, previousImageName),
+              eq(images.uploadedBy, user.id),
+            ),
+          )
       }
     })
 

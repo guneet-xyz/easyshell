@@ -77,6 +77,7 @@ export function ThemeToggle() {
             type="button"
             role="radio"
             aria-checked={isSelected}
+            tabIndex={isSelected || (!isHydrated && index === 0) ? 0 : -1}
             data-testid={`settings-theme-${option.id}`}
             onClick={() => setTheme(option.id)}
             onKeyDown={(e) => handleKeyDown(e, index)}

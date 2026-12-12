@@ -9,7 +9,7 @@ export const customComponents: MDXComponents = {
   ),
   pre: ({ children }) => (
     <div className="text-md group relative m-4">
-      <pre className="overflow-x-auto rounded-md border border-neutral-700/60 bg-neutral-900 p-4 text-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 [&>code]:rounded-none [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit">
+      <pre className="overflow-x-auto rounded-md border border-neutral-700/60 bg-neutral-900 p-4 text-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 [&>code]:rounded-none [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit dark:[&>code]:bg-transparent dark:[&>code]:text-inherit">
         {children}
       </pre>
     </div>

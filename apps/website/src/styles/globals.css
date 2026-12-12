@@ -265,6 +265,7 @@
     --color-slate-950: #1d2021;
 
     /* Gruvbox accents: green / aqua (emerald) */
+    --color-emerald-100: #e3edd1;
     --color-emerald-200: #cbe0b8;
     --color-emerald-300: #c8cb52;
     --color-emerald-400: #b8bb26;
@@ -275,6 +276,7 @@
     --color-emerald-900: #2f412f;
     --color-emerald-950: #243025;
 
+    --color-green-100: #eaebb4;
     --color-green-200: #d5d77a;
     --color-green-300: #c8cb52;
     --color-green-400: #b8bb26;
@@ -286,6 +288,7 @@
     --color-green-950: #222610;
 
     /* Gruvbox yellow / amber */
+    --color-amber-100: #fbe9b2;
     --color-amber-200: #fde098;
     --color-amber-300: #fcd068;
     --color-amber-400: #fabd2f;
@@ -296,6 +299,7 @@
     --color-amber-900: #453315;
     --color-amber-950: #312512;
 
+    --color-yellow-100: #fbe9b2;
     --color-yellow-200: #fde098;
     --color-yellow-300: #fcd068;
     --color-yellow-400: #fabd2f;

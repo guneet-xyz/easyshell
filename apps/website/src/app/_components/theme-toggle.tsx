@@ -90,7 +90,7 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
       <div
         role="radiogroup"
         aria-label="Color theme"
-        className="grid w-full grid-cols-3 gap-1 rounded-lg border border-neutral-200/80 bg-neutral-100/80 p-1 dark:border-neutral-800 dark:bg-neutral-900/80"
+        className="grid w-full grid-cols-3 gap-1 rounded-lg border border-neutral-200/80 bg-neutral-100/80 p-1 dark:border-neutral-800 dark:bg-neutral-900/80 gruvbox:bg-neutral-950/90"
       >
         {THEME_OPTIONS.map((option, index) => {
           const isSelected = isHydrated && theme === option.id
@@ -100,13 +100,14 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
               type="button"
               role="radio"
               aria-checked={isSelected}
+              tabIndex={isSelected || (!isHydrated && index === 0) ? 0 : -1}
               data-testid={`drawer-theme-${option.id}`}
               onClick={() => setTheme(option.id)}
               onKeyDown={(e) => handleRadioKeyDown(e, index)}
               className={cn(
                 "flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
                 isSelected
-                  ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                  ? "bg-background text-foreground shadow-xs ring-1 ring-border gruvbox:bg-secondary gruvbox:text-accent-foreground"
                   : "text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white",
               )}
             >
@@ -159,6 +160,7 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
+                tabIndex={isSelected || (!isHydrated && index === 0) ? 0 : -1}
                 data-testid={`navbar-theme-option-${option.id}`}
                 onClick={() => handleSelect(option.id)}
                 onKeyDown={(e) => handleRadioKeyDown(e, index)}
@@ -175,14 +177,23 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
                     "size-4 shrink-0",
                     option.id === "gruvbox"
                       ? "text-amber-500 dark:text-amber-400"
-                      : "text-muted-foreground",
+                      : isSelected
+                        ? "text-accent-foreground"
+                        : "text-muted-foreground",
                   )}
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="leading-tight font-medium">
                     {option.label}
                   </span>
-                  <span className="truncate text-[11px] text-muted-foreground">
+                  <span
+                    className={cn(
+                      "truncate text-[11px]",
+                      isSelected
+                        ? "text-accent-foreground/80"
+                        : "text-muted-foreground",
+                    )}
+                  >
                     {option.description}
                   </span>
                 </span>

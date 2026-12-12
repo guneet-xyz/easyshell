@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 
 export const NAV_LINKS = [
   { name: "Browse", href: "/browse" },
+  { name: "Series", href: "/series" },
   { name: "Tracks", href: "/tracks" },
   { name: "Exams", href: "/exams" },
   { name: "Wiki", href: "/wiki" },

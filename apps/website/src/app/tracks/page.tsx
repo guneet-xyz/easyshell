@@ -282,14 +282,24 @@ export default async function TracksPage() {
                   Expanding beyond LFCS
                 </h2>
               </div>
-              <Link
-                href="/browse"
-                prefetch={true}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
-              >
-                Browse all challenges
-                <ArrowRight className="size-4" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link
+                  href="/series"
+                  prefetch={true}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+                >
+                  Explore practice series
+                  <ArrowRight className="size-4" />
+                </Link>
+                <Link
+                  href="/browse"
+                  prefetch={true}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+                >
+                  Browse all challenges
+                  <ArrowRight className="size-4" />
+                </Link>
+              </div>
             </div>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">

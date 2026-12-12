@@ -51,9 +51,11 @@ describe("sitemap()", () => {
     const entries = await sitemap()
     const urls = entries.map((entry) => entry.url)
 
+    // Updated for #511: dedicated /series directory page added to staticRoutes
     expect(urls).toEqual([
       "https://easyshell.sh/",
       "https://easyshell.sh/browse",
+      "https://easyshell.sh/series",
       "https://easyshell.sh/tracks",
       "https://easyshell.sh/exams",
       "https://easyshell.sh/wiki",
@@ -82,6 +84,7 @@ describe("sitemap()", () => {
     expect(entries.map((entry) => entry.url)).toEqual([
       "https://custom.easyshell.sh/",
       "https://custom.easyshell.sh/browse",
+      "https://custom.easyshell.sh/series",
       "https://custom.easyshell.sh/tracks",
       "https://custom.easyshell.sh/exams",
       "https://custom.easyshell.sh/wiki",

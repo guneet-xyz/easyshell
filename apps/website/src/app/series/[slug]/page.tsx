@@ -1,18 +1,54 @@
+import {
+  ArrowLeft,
+  ArrowRight,
+  Box,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  Layers,
+  Play,
+} from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { PiPlayDuotone } from "react-icons/pi"
 
-import { AlternativeProblemStatus } from "@/components/problem-status"
-import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { buildSeriesMetadata } from "@/lib/seo"
+import { buildSeriesMetadata, stripInlineMarkdown } from "@/lib/seo"
+import {
+  computeSectionProgress,
+  computeSeriesProgress,
+  getUniqueSeriesProblems,
+  type Difficulty,
+  type ProblemSolveStatus,
+  type SeriesLevel,
+} from "@/lib/series"
 import { auth } from "@/lib/server/auth"
-import { getPublicProblemInfo } from "@/lib/server/problems"
+import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
 import { getSeries } from "@/lib/server/series"
-import { getPathname } from "@/lib/server/utils"
 import { cn } from "@/lib/utils"
+
+interface SeriesProblemMeta {
+  id: number
+  slug: string
+  title: string
+  description: string
+  difficulty: Difficulty
+}
+
+function levelBadgeClasses(level: SeriesLevel): string {
+  switch (level) {
+    case "Beginner":
+      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+    case "Intermediate":
+      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+    case "Advanced":
+      return "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+    case "Mixed":
+    default:
+      return "border-neutral-300 bg-neutral-100 text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+  }
+}
 
 export async function generateMetadata({
   params,
@@ -37,235 +73,472 @@ export default async function Page({
 
   const session = await auth()
   const userId = session?.user.id
-  const submissionStats = userId ? await getUserSubmissionStats(userId) : null
-  const problems = Array.from(
-    new Set(series.sections.map((s) => s.problems).flat()),
+  const isAnonymous = Boolean(session?.user.isAnonymous)
+
+  const [availableProblems, submissionStats] = await Promise.all([
+    getProblems(),
+    userId ? getUserSubmissionStats(userId) : Promise.resolve(null),
+  ])
+
+  const availableSet = new Set(availableProblems)
+  const uniqueSlugs = getUniqueSeriesProblems(series).filter((problemSlug) =>
+    availableSet.has(problemSlug),
   )
 
-  return (
-    <div className="flex flex-col">
-      <div className="mt-10 font-clash-display text-4xl font-bold">
-        {series.name}
-      </div>
-      <div className="mb-10 font-clash-display text-2xl">
-        {series.description}
-      </div>
-      <div className="flex flex-col-reverse gap-8 md:flex-row">
-        <div className="flex w-full flex-col md:flex-1">
-          <div className="flex flex-col gap-4">
-            {series.sections.map((section) => (
-              <div key={section.title}>
-                <div className="font-clash-display text-2xl font-semibold">
-                  {section.title}
-                </div>
-                <div className="dark:text-neutral-200">
-                  {section.description}
-                </div>
-                <div className="flex flex-col items-center justify-center gap-2 p-2">
-                  {section.problems.map((p) => (
-                    <Problem
-                      key={p}
-                      slug={p}
-                      status={submissionStats?.problems[p]}
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="mx-auto h-fit w-full max-w-120 rounded-xl border px-6 py-4 md:w-auto md:min-w-60">
-          {submissionStats ? (
-            <ProgressColumn
-              submissionStats={submissionStats}
-              problems={problems}
-            />
-          ) : (
-            <div>
-              <div className="text-center font-clash-display text-2xl font-semibold">
-                Progress
-              </div>
-              <div className="mt-2 rounded-xl border p-4 shadow-lg">
-                <div className="rounded-md border p-2 text-center text-sm text-neutral-600 dark:text-neutral-400">
-                  Log in to see your progress
-                </div>
-                <LoginButton />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-async function LoginButton() {
-  const pathname = await getPathname()
-  return (
-    <Link href={`/login?callback=${pathname}`} prefetch={true}>
-      <Button className="mt-2 w-full py-2">Login</Button>
-    </Link>
-  )
-}
-
-async function ProgressColumn({
-  submissionStats,
-  problems,
-}: {
-  submissionStats: Awaited<ReturnType<typeof getUserSubmissionStats>>
-  problems: Array<string>
-}) {
-  const num_solved = problems.filter(
-    (p) => submissionStats.problems[p] === "solved",
-  ).length
-  const total = problems.length
-  const progress = total === 0 ? 0 : Math.round((num_solved * 100) / total)
-  const next_problem = problems.find(
-    (p) => submissionStats.problems[p] !== "solved",
+  const problemEntries = await Promise.all(
+    uniqueSlugs.map(
+      async (problemSlug): Promise<[string, SeriesProblemMeta]> => {
+        const info = await getPublicProblemInfo(problemSlug)
+        return [
+          problemSlug,
+          {
+            id: info.id,
+            slug: info.slug,
+            title: info.title,
+            description: info.description,
+            difficulty: info.difficulty,
+          },
+        ]
+      },
+    ),
   )
 
-  const next_problem_info = next_problem
-    ? await getPublicProblemInfo(next_problem)
+  const problemMap = new Map<string, SeriesProblemMeta>(problemEntries)
+  const difficultyBySlug = new Map<string, Difficulty>(
+    problemEntries.map(([problemSlug, meta]) => [problemSlug, meta.difficulty]),
+  )
+
+  const progress = computeSeriesProgress(
+    series,
+    submissionStats?.problems ?? null,
+    difficultyBySlug,
+  )
+
+  const nextProblem = progress.nextUnsolvedSlug
+    ? (problemMap.get(progress.nextUnsolvedSlug) ?? null)
     : null
+  const firstProblem = progress.firstProblemSlug
+    ? (problemMap.get(progress.firstProblemSlug) ?? null)
+    : null
+  const hasSession = submissionStats !== null
+  const isCompleted = hasSession && progress.status === "completed"
+  const isInProgress = hasSession && progress.status === "in_progress"
 
   return (
-    <div className="flex flex-col items-center justify-between gap-4 sm:flex-row sm:gap-8 md:flex-col md:gap-4">
-      <div className="flex w-full flex-col">
-        <div className="text-center font-clash-display text-2xl font-semibold">
-          Progress
-        </div>
-        <Progress
-          value={progress}
-          className="my-2 bg-emerald-100 *:bg-emerald-600 dark:bg-emerald-950 dark:*:bg-emerald-800"
+    <div className="flex flex-1 flex-col">
+      {/* Hero / Header */}
+      <section className="relative overflow-hidden border-b border-neutral-200/80 dark:border-neutral-800/80">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.12),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(34,197,94,0.06),transparent_50%)]"
         />
-        <div className="flex w-full items-center justify-between">
-          <div className="rounded-full border px-2 font-geist-mono text-sm whitespace-nowrap dark:border-emerald-500/20 dark:bg-emerald-700/20">
-            {num_solved}/{total}
-          </div>
-          <div className="rounded-full border px-2 font-geist-mono text-sm whitespace-nowrap dark:border-emerald-500/20 dark:bg-emerald-700/20">
-            {progress} %
-          </div>
-        </div>
-      </div>
-      {next_problem_info && (
-        <div className="flex w-full flex-col">
-          <div className="text-center font-clash-display font-semibold">
-            {progress === 0 ? `Start Your Journey :` : `Next Up :`}
-          </div>
-          <Link
-            prefetch={true}
-            href={`/problems/${next_problem_info.slug}`}
-            className={cn(
-              "mt-2 flex w-full justify-between gap-4 rounded-xl border px-4 py-2 transition-colors",
-              {
-                "border-emerald-700/50 hover:border-emerald-700":
-                  next_problem_info.difficulty === "easy",
-                "border-yellow-700/50 hover:border-yellow-700":
-                  next_problem_info.difficulty === "medium",
-                "border-rose-700/50 hover:border-rose-700":
-                  next_problem_info.difficulty === "hard",
-              },
-              {
-                "bg-emerald-500/10 hover:bg-emerald-500/15":
-                  next_problem_info.difficulty === "easy",
-                "bg-yellow-500/10 hover:bg-yellow-500/15":
-                  next_problem_info.difficulty === "medium",
-                "bg-rose-500/10 hover:bg-rose-500/15":
-                  next_problem_info.difficulty === "hard",
-              },
-            )}
+        <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:py-12">
+          {/* Breadcrumb / Back-link */}
+          <nav
+            aria-label="Breadcrumb"
+            className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-neutral-500 dark:text-neutral-400"
           >
-            <div className="flex flex-col justify-between">
-              <div className="font-clash-display font-medium whitespace-nowrap">
-                {next_problem_info.title}
+            <Link
+              href="/series"
+              prefetch={true}
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-neutral-900 dark:hover:text-white"
+            >
+              <ArrowLeft className="size-3.5" />
+              All Series
+            </Link>
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 text-neutral-400 dark:text-neutral-600"
+            />
+            <span
+              aria-current="page"
+              className="text-neutral-900 dark:text-neutral-200"
+            >
+              {series.name}
+            </span>
+          </nav>
+
+          <div className="mt-5 grid gap-8 lg:grid-cols-12 lg:items-start">
+            {/* Series Summary */}
+            <div className="lg:col-span-8">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full border px-2.5 py-0.5 font-geist-mono text-xs font-semibold",
+                    levelBadgeClasses(progress.level),
+                  )}
+                >
+                  {progress.level}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white/80 px-2.5 py-0.5 font-geist-mono text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-300">
+                  <Box className="size-3 text-emerald-500" />
+                  {progress.total}{" "}
+                  {progress.total === 1 ? "problem" : "problems"}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white/80 px-2.5 py-0.5 font-geist-mono text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-300">
+                  <Layers className="size-3 text-emerald-500" />
+                  {series.sections.length}{" "}
+                  {series.sections.length === 1 ? "section" : "sections"}
+                </span>
+                {isCompleted ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="size-3.5" />
+                    Completed
+                  </span>
+                ) : null}
               </div>
-              <div className="font-geist-mono text-xs whitespace-nowrap">
-                {next_problem_info.slug}
+
+              <h1 className="mt-3 font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
+                {series.name}
+              </h1>
+
+              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-neutral-600 sm:text-base dark:text-neutral-300">
+                {stripInlineMarkdown(series.description)}
+              </p>
+
+              {/* Difficulty mix badges */}
+              <div className="mt-5 flex flex-wrap gap-2">
+                {progress.difficulties.easy > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    {progress.difficulties.easy} Easy
+                  </span>
+                ) : null}
+                {progress.difficulties.medium > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1 font-geist-mono text-xs font-medium text-amber-700 dark:text-amber-300">
+                    <span className="size-1.5 rounded-full bg-amber-500" />
+                    {progress.difficulties.medium} Medium
+                  </span>
+                ) : null}
+                {progress.difficulties.hard > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1 font-geist-mono text-xs font-medium text-rose-700 dark:text-rose-300">
+                    <span className="size-1.5 rounded-full bg-rose-500" />
+                    {progress.difficulties.hard} Hard
+                  </span>
+                ) : null}
               </div>
             </div>
-            <div className="flex flex-col items-end justify-between">
-              <PiPlayDuotone
-                className={cn("text-lg dark:text-neutral-500", {})}
-              />
-              <span
-                className={cn("text-xs", {
-                  "text-red-500": next_problem_info.difficulty === "hard",
-                  "text-yellow-500": next_problem_info.difficulty === "medium",
-                  "text-green-500": next_problem_info.difficulty === "easy",
-                })}
+
+            {/* Progress & Next Unsolved CTA Card */}
+            <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:col-span-4 dark:border-neutral-800 dark:bg-neutral-950/90">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
+                  {hasSession ? "Series Progress" : "Start This Series"}
+                </span>
+                <span className="font-geist-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                  {hasSession
+                    ? `${progress.solved}/${progress.total} solved`
+                    : `${progress.total} ${progress.total === 1 ? "problem" : "problems"}`}
+                </span>
+              </div>
+
+              {hasSession ? (
+                <>
+                  <Progress
+                    value={progress.percentage}
+                    className="mt-3 h-2.5 bg-emerald-100 *:bg-emerald-600 dark:bg-emerald-950 dark:*:bg-emerald-500"
+                  />
+                  <div className="mt-2.5 flex items-center justify-between font-geist-mono text-xs text-neutral-500 dark:text-neutral-400">
+                    <span>
+                      {progress.attempted > 0 && !isCompleted
+                        ? `${progress.attempted} attempted`
+                        : "Completion"}
+                    </span>
+                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                      {progress.percentage}%
+                    </span>
+                  </div>
+                </>
+              ) : null}
+
+              {nextProblem ? (
+                <div
+                  className={cn(
+                    hasSession
+                      ? "mt-5 border-t border-neutral-200/80 pt-4 dark:border-neutral-800/80"
+                      : "mt-4",
+                  )}
+                >
+                  <div className="font-geist-mono text-[11px] font-medium tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+                    {isInProgress ? "Up Next" : "First Problem"}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <div className="min-w-0 truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                      #{nextProblem.id} {nextProblem.title}
+                    </div>
+                    <DifficultyBadge difficulty={nextProblem.difficulty} />
+                  </div>
+                  <Link
+                    href={`/problems/${nextProblem.slug}`}
+                    prefetch={true}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+                  >
+                    <Play className="size-4 fill-current" />
+                    {isInProgress ? "Continue next unsolved" : "Start series"}
+                  </Link>
+                </div>
+              ) : isCompleted ? (
+                <div className="mt-5 space-y-3 border-t border-neutral-200/80 pt-4 dark:border-neutral-800/80">
+                  <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                      All {progress.total} problems in this series completed!
+                    </span>
+                  </div>
+                  {firstProblem ? (
+                    <Link
+                      href={`/problems/${firstProblem.slug}`}
+                      prefetch={true}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm font-semibold text-neutral-800 transition-colors hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                    >
+                      Practice from start
+                      <ArrowRight className="size-4" />
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {!hasSession ? (
+                <p className="mt-3.5 border-t border-neutral-100 pt-3 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+                  <Link
+                    href={`/login?callback=/series/${series.slug}`}
+                    prefetch={true}
+                    className="font-medium text-emerald-600 underline-offset-4 hover:underline dark:text-emerald-400"
+                  >
+                    Sign in
+                  </Link>{" "}
+                  to track solved problems and resume where you left off.
+                </p>
+              ) : isAnonymous ? (
+                <p className="mt-3.5 border-t border-neutral-100 pt-3 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+                  Guest session active.{" "}
+                  <Link
+                    href={`/login?callback=/series/${series.slug}`}
+                    prefetch={true}
+                    className="font-medium text-emerald-600 underline-offset-4 hover:underline dark:text-emerald-400"
+                  >
+                    Sign in
+                  </Link>{" "}
+                  to save progress permanently.
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Quick-jump section nav for multi-section series */}
+          {series.sections.length > 2 ? (
+            <nav
+              aria-label="Series sections"
+              className="mt-8 flex flex-wrap gap-2"
+            >
+              {series.sections.map((section, index) => {
+                const sectionProgress = computeSectionProgress(
+                  section.problems,
+                  submissionStats?.problems ?? null,
+                )
+                return (
+                  <a
+                    key={section.title}
+                    href={`#section-${index + 1}`}
+                    className="group inline-flex items-center gap-2 rounded-xl border border-neutral-200/80 bg-white/80 px-3 py-1.5 text-xs transition-colors hover:border-emerald-500/60 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-emerald-500/50"
+                  >
+                    <span className="font-geist-mono text-[11px] text-neutral-400 dark:text-neutral-500">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <span className="font-medium text-neutral-900 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
+                      {section.title}
+                    </span>
+                    <span className="font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                      {hasSession
+                        ? `${sectionProgress.solved}/${sectionProgress.total}`
+                        : sectionProgress.total}
+                    </span>
+                  </a>
+                )
+              })}
+            </nav>
+          ) : null}
+        </div>
+      </section>
+
+      {/* Sections & Problems List */}
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:py-12">
+        <div className="flex flex-col gap-8">
+          {series.sections.map((section, index) => {
+            const sectionProgress = computeSectionProgress(
+              section.problems,
+              submissionStats?.problems ?? null,
+            )
+            const sectionProblems = section.problems
+              .map((problemSlug) => problemMap.get(problemSlug))
+              .filter(
+                (problem): problem is SeriesProblemMeta =>
+                  problem !== undefined,
+              )
+
+            return (
+              <section
+                key={section.title}
+                id={`section-${index + 1}`}
+                className="scroll-mt-6 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-950/70"
               >
-                {next_problem_info.difficulty}
-              </span>
-            </div>
+                {/* Section Header */}
+                <div className="border-b border-neutral-200/80 p-5 sm:p-6 dark:border-neutral-800/80">
+                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                    <div className="max-w-3xl">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-geist-mono text-xs font-semibold text-neutral-400 dark:text-neutral-500">
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                        <h2 className="font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white">
+                          {section.title}
+                        </h2>
+                        {hasSession &&
+                        sectionProgress.total > 0 &&
+                        sectionProgress.solved === sectionProgress.total ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 className="size-3" />
+                            Done
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
+                        {stripInlineMarkdown(section.description)}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 flex-col sm:w-44 sm:items-end">
+                      <div className="flex w-full items-center justify-between gap-3 font-geist-mono text-xs">
+                        <span className="text-neutral-500 dark:text-neutral-400">
+                          {hasSession
+                            ? `${sectionProgress.solved}/${sectionProgress.total} solved`
+                            : `${sectionProgress.total} ${sectionProgress.total === 1 ? "problem" : "problems"}`}
+                        </span>
+                        {hasSession ? (
+                          <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                            {sectionProgress.percentage}%
+                          </span>
+                        ) : null}
+                      </div>
+                      {hasSession ? (
+                        <Progress
+                          value={sectionProgress.percentage}
+                          className="mt-2 h-2 w-full bg-neutral-100 *:bg-emerald-600 dark:bg-neutral-900 dark:*:bg-emerald-500"
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Problems List */}
+                <div className="p-5 sm:p-6">
+                  <div className="divide-y divide-neutral-200/70 overflow-hidden rounded-xl border border-neutral-200/80 dark:divide-neutral-800/80 dark:border-neutral-800">
+                    {sectionProblems.map((problem) => (
+                      <ProblemRow
+                        key={problem.slug}
+                        problem={problem}
+                        status={submissionStats?.problems[problem.slug]}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </section>
+            )
+          })}
+        </div>
+
+        {/* Bottom return link */}
+        <div className="mt-10 flex items-center justify-between border-t border-neutral-200/80 pt-6 dark:border-neutral-800/80">
+          <Link
+            href="/series"
+            prefetch={true}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-600 transition-colors hover:text-emerald-600 dark:text-neutral-400 dark:hover:text-emerald-400"
+          >
+            <ArrowLeft className="size-4" />
+            Back to all series
+          </Link>
+          <Link
+            href="/browse"
+            prefetch={true}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-600 transition-colors hover:text-emerald-600 dark:text-neutral-400 dark:hover:text-emerald-400"
+          >
+            Browse all problems
+            <ArrowRight className="size-4" />
           </Link>
         </div>
-      )}
+      </main>
     </div>
   )
 }
 
-async function Problem({
-  slug,
-  status,
-}: {
-  slug: string
-  status?: "solved" | "attempted"
-}) {
-  const { id, title, difficulty } = await getPublicProblemInfo(slug)
-
+function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
   return (
-    <Link
-      prefetch={true}
-      href={`/problems/${slug}`}
+    <span
       className={cn(
-        "group flex w-full max-w-120 items-center justify-between gap-2 overflow-hidden rounded-xl px-4 py-2 shadow",
-        "relative border border-b-4",
+        "shrink-0 rounded-md border px-2 py-0.5 font-geist-mono text-[11px] font-medium capitalize",
         {
-          "border-green-600/40 dark:border-green-400/40": difficulty === "easy",
-          "border-yellow-600/40 dark:border-amber-400/40":
+          "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300":
+            difficulty === "easy",
+          "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300":
             difficulty === "medium",
-          "border-red-600/40 dark:border-rose-400/40": difficulty === "hard",
+          "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300":
+            difficulty === "hard",
         },
       )}
     >
-      <div
-        className={cn(
-          "absolute top-0 left-0 -z-10 h-full w-full",
-          "bg-linear-to-b via-10% to-neutral-100 opacity-50 transition-opacity group-hover:opacity-100 dark:to-neutral-900",
-          {
-            "from-emerald-100 via-emerald-50 dark:from-emerald-500/20 dark:via-emerald-300/10":
-              difficulty === "easy",
-            "from-yellow-100 via-yellow-50 dark:from-yellow-500/20 dark:via-yellow-300/10":
-              difficulty === "medium",
-            "from-rose-100 via-rose-50 dark:from-rose-500/20 dark:via-rose-300/10":
-              difficulty === "hard",
-          },
-        )}
-      />
-      <div className="flex min-w-0 flex-col">
-        <div className="truncate font-clash-display text-xl font-medium">
-          {title}
+      {difficulty}
+    </span>
+  )
+}
+
+function ProblemRow({
+  problem,
+  status,
+}: {
+  problem: SeriesProblemMeta
+  status?: ProblemSolveStatus
+}) {
+  const isSolved = status === "solved"
+  const isAttempted = status === "attempted"
+
+  return (
+    <Link
+      href={`/problems/${problem.slug}`}
+      prefetch={true}
+      className="group flex flex-col justify-between gap-3 bg-white px-4 py-3.5 transition-colors hover:bg-neutral-50 sm:flex-row sm:items-center dark:bg-neutral-950/40 dark:hover:bg-neutral-900/70"
+    >
+      <div className="flex min-w-0 items-start gap-3 sm:items-center">
+        <div
+          className="mt-0.5 shrink-0 sm:mt-0"
+          aria-label={status ?? "Not started"}
+        >
+          {isSolved ? (
+            <CheckCircle2 className="size-5 text-emerald-500" />
+          ) : isAttempted ? (
+            <Circle className="size-5 text-amber-500" />
+          ) : (
+            <Circle className="size-5 text-neutral-300 dark:text-neutral-700" />
+          )}
         </div>
-        <div className="flex flex-wrap gap-2 font-geist-mono text-xs">
-          <span className="truncate dark:text-neutral-400">{slug}</span>
-          <span
-            className={cn({
-              "text-red-500": difficulty === "hard",
-              "text-yellow-500": difficulty === "medium",
-              "text-green-500": difficulty === "easy",
-            })}
-          >
-            {difficulty}
-          </span>
+
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="font-geist-mono text-xs text-neutral-400 dark:text-neutral-500">
+              #{problem.id}
+            </span>
+            <span className="font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
+              {problem.title}
+            </span>
+          </div>
+          <p className="mt-0.5 line-clamp-1 text-xs text-neutral-500 dark:text-neutral-400">
+            {stripInlineMarkdown(problem.description)}
+          </p>
         </div>
       </div>
-      <div className="flex shrink-0 flex-col items-end font-clash-display font-semibold text-neutral-600">
-        <div>#{id}</div>
-        <AlternativeProblemStatus
-          status={status}
-          showTooltip
-          showNotAttempted
-        />
+
+      <div className="flex shrink-0 items-center gap-2 pl-8 sm:pl-0">
+        <DifficultyBadge difficulty={problem.difficulty} />
+        <ArrowRight className="hidden size-4 text-neutral-400 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-500 sm:block" />
       </div>
     </Link>
   )

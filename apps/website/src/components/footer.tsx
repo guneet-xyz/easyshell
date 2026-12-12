@@ -22,12 +22,24 @@ export function Footer({ className }: { className?: string }) {
             Interactive Linux, Shell &amp; DevOps practice
           </span>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           <Link
             href="/browse"
             className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
           >
             Browse
+          </Link>
+          <Link
+            href="/series"
+            className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            Series
+          </Link>
+          <Link
+            href="/tracks"
+            className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            Tracks
           </Link>
           <Link
             href="/wiki"

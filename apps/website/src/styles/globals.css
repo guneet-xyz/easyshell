@@ -2,7 +2,8 @@
 
 @plugin "tailwindcss-animate";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark *, .gruvbox *));
+@custom-variant gruvbox (&:is(.gruvbox *));
 
 @theme {
   --font-geist: var(--font-geist-sans);
@@ -116,6 +117,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --background: 0 0% 100%;
     --foreground: 0 0% 3.9%;
     --card: 0 0% 100%;
@@ -143,6 +145,7 @@
     --radius: 0.5rem;
   }
   .dark {
+    color-scheme: dark;
     --background: 0 0% 3.9%;
     --foreground: 0 0% 98%;
     --card: 0 0% 3.9%;
@@ -167,6 +170,230 @@
     --chart-3: 30 80% 55%;
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
+  }
+  .gruvbox {
+    color-scheme: dark;
+
+    /* Semantic UI tokens (authentic Gruvbox Dark) */
+    --background: 0 0% 15.7%; /* #282828 bg0 */
+    --foreground: 43 59% 81%; /* #ebdbb2 fg1 */
+    --card: 195 7% 12%; /* #1d2021 bg0_h */
+    --card-foreground: 43 59% 81%; /* #ebdbb2 fg1 */
+    --popover: 20 5% 19%; /* #32302f bg0_s */
+    --popover-foreground: 43 59% 81%; /* #ebdbb2 fg1 */
+    --primary: 43 59% 81%; /* #ebdbb2 fg1 */
+    --primary-foreground: 195 7% 12%; /* #1d2021 bg0_h */
+    --secondary: 20 5% 22%; /* #3c3836 bg1 */
+    --secondary-foreground: 43 59% 81%; /* #ebdbb2 fg1 */
+    --muted: 20 5% 22%; /* #3c3836 bg1 */
+    --muted-foreground: 35 17% 59%; /* #a89984 fg4 */
+    --accent: 22 7% 29%; /* #504945 bg2 */
+    --accent-foreground: 48 87% 88%; /* #fbf1c7 fg0 */
+    --destructive: 2 75% 46%; /* #cc241d red */
+    --destructive-foreground: 48 87% 88%; /* #fbf1c7 fg0 */
+    --border: 22 7% 29%; /* #504945 bg2 */
+    --input: 22 7% 29%; /* #504945 bg2 */
+    --ring: 42 95% 58%; /* #fabd2f yellow */
+    --chart-1: 61 66% 44%; /* #b8bb26 green */
+    --chart-2: 104 35% 62%; /* #8ec07c aqua */
+    --chart-3: 42 95% 58%; /* #fabd2f yellow */
+    --chart-4: 27 99% 55%; /* #fe8019 orange */
+    --chart-5: 157 16% 58%; /* #83a598 blue */
+
+    /* Warm Gruvbox surfaces & foregrounds for Tailwind v4 utilities */
+    --color-black: #1d2021;
+    --color-white: #fbf1c7;
+
+    --color-neutral-50: #fbf1c7;
+    --color-neutral-100: #ebdbb2;
+    --color-neutral-200: #d5c4a1;
+    --color-neutral-300: #bdae93;
+    --color-neutral-400: #a89984;
+    --color-neutral-500: #9d8e7a;
+    --color-neutral-600: #7c6f64;
+    --color-neutral-700: #504945;
+    --color-neutral-800: #3c3836;
+    --color-neutral-900: #282828;
+    --color-neutral-950: #1d2021;
+
+    --color-gray-50: #fbf1c7;
+    --color-gray-100: #ebdbb2;
+    --color-gray-200: #d5c4a1;
+    --color-gray-300: #bdae93;
+    --color-gray-400: #a89984;
+    --color-gray-500: #9d8e7a;
+    --color-gray-600: #7c6f64;
+    --color-gray-700: #504945;
+    --color-gray-800: #3c3836;
+    --color-gray-900: #282828;
+    --color-gray-950: #1d2021;
+
+    --color-stone-50: #fbf1c7;
+    --color-stone-100: #ebdbb2;
+    --color-stone-200: #d5c4a1;
+    --color-stone-300: #bdae93;
+    --color-stone-400: #a89984;
+    --color-stone-500: #9d8e7a;
+    --color-stone-600: #7c6f64;
+    --color-stone-700: #504945;
+    --color-stone-800: #3c3836;
+    --color-stone-900: #282828;
+    --color-stone-950: #1d2021;
+
+    --color-zinc-50: #fbf1c7;
+    --color-zinc-100: #ebdbb2;
+    --color-zinc-200: #d5c4a1;
+    --color-zinc-300: #bdae93;
+    --color-zinc-400: #a89984;
+    --color-zinc-500: #9d8e7a;
+    --color-zinc-600: #7c6f64;
+    --color-zinc-700: #504945;
+    --color-zinc-800: #3c3836;
+    --color-zinc-900: #282828;
+    --color-zinc-950: #1d2021;
+
+    --color-slate-50: #fbf1c7;
+    --color-slate-100: #ebdbb2;
+    --color-slate-200: #d5c4a1;
+    --color-slate-300: #bdae93;
+    --color-slate-400: #a89984;
+    --color-slate-500: #9d8e7a;
+    --color-slate-600: #7c6f64;
+    --color-slate-700: #504945;
+    --color-slate-800: #3c3836;
+    --color-slate-900: #282828;
+    --color-slate-950: #1d2021;
+
+    /* Gruvbox accents: green / aqua (emerald) */
+    --color-emerald-200: #cbe0b8;
+    --color-emerald-300: #c8cb52;
+    --color-emerald-400: #b8bb26;
+    --color-emerald-500: #8ec07c;
+    --color-emerald-600: #3c6e4f;
+    --color-emerald-700: #2f593f;
+    --color-emerald-800: #3c573c;
+    --color-emerald-900: #2f412f;
+    --color-emerald-950: #243025;
+
+    --color-green-200: #d5d77a;
+    --color-green-300: #c8cb52;
+    --color-green-400: #b8bb26;
+    --color-green-500: #b8bb26;
+    --color-green-600: #687314;
+    --color-green-700: #555e10;
+    --color-green-800: #3d4515;
+    --color-green-900: #2e3412;
+    --color-green-950: #222610;
+
+    /* Gruvbox yellow / amber */
+    --color-amber-200: #fde098;
+    --color-amber-300: #fcd068;
+    --color-amber-400: #fabd2f;
+    --color-amber-500: #d79921;
+    --color-amber-600: #b57614;
+    --color-amber-700: #8f5c10;
+    --color-amber-800: #5c4319;
+    --color-amber-900: #453315;
+    --color-amber-950: #312512;
+
+    --color-yellow-200: #fde098;
+    --color-yellow-300: #fcd068;
+    --color-yellow-400: #fabd2f;
+    --color-yellow-500: #d79921;
+    --color-yellow-600: #b57614;
+    --color-yellow-700: #8f5c10;
+    --color-yellow-800: #5c4319;
+    --color-yellow-900: #453315;
+    --color-yellow-950: #312512;
+
+    /* Gruvbox orange */
+    --color-orange-200: #feb87d;
+    --color-orange-300: #fe9b4b;
+    --color-orange-400: #fe8019;
+    --color-orange-500: #d65d0e;
+    --color-orange-600: #af3a03;
+    --color-orange-700: #8a2f06;
+    --color-orange-800: #633516;
+    --color-orange-900: #4a2813;
+    --color-orange-950: #351e10;
+
+    /* Gruvbox red / rose */
+    --color-red-200: #fc887a;
+    --color-red-300: #fc7261;
+    --color-red-400: #fb4934;
+    --color-red-500: #fb4934;
+    --color-red-600: #cc241d;
+    --color-red-700: #9d0006;
+    --color-red-800: #61221e;
+    --color-red-900: #471d1a;
+    --color-red-950: #331715;
+
+    --color-rose-200: #fc887a;
+    --color-rose-300: #fc7261;
+    --color-rose-400: #fb4934;
+    --color-rose-500: #fb4934;
+    --color-rose-600: #cc241d;
+    --color-rose-700: #9d0006;
+    --color-rose-800: #61221e;
+    --color-rose-900: #471d1a;
+    --color-rose-950: #331715;
+
+    /* Gruvbox blue / aqua / cyan / teal */
+    --color-blue-200: #bbd1c7;
+    --color-blue-300: #a3bfb2;
+    --color-blue-400: #83a598;
+    --color-blue-500: #458588;
+    --color-blue-600: #376b6e;
+    --color-blue-700: #2b5457;
+    --color-blue-800: #284547;
+    --color-blue-900: #213537;
+    --color-blue-950: #1a282a;
+
+    --color-sky-200: #bbd1c7;
+    --color-sky-300: #a3bfb2;
+    --color-sky-400: #83a598;
+    --color-sky-500: #458588;
+    --color-sky-600: #376b6e;
+    --color-sky-800: #284547;
+    --color-sky-900: #213537;
+    --color-sky-950: #1a282a;
+
+    --color-cyan-200: #c2dec0;
+    --color-cyan-300: #a7d09b;
+    --color-cyan-400: #8ec07c;
+    --color-cyan-500: #689d6a;
+    --color-cyan-600: #427b58;
+    --color-cyan-800: #2d4c3b;
+    --color-cyan-900: #233b2e;
+    --color-cyan-950: #1b2d24;
+
+    --color-teal-200: #c2dec0;
+    --color-teal-300: #a7d09b;
+    --color-teal-400: #8ec07c;
+    --color-teal-500: #689d6a;
+    --color-teal-600: #427b58;
+    --color-teal-800: #2d4c3b;
+    --color-teal-900: #233b2e;
+    --color-teal-950: #1b2d24;
+
+    /* Gruvbox purple / violet */
+    --color-purple-200: #ebc0cc;
+    --color-purple-300: #e0a3b3;
+    --color-purple-400: #d3869b;
+    --color-purple-500: #b16286;
+    --color-purple-600: #8f3f71;
+    --color-purple-800: #4f2a3d;
+    --color-purple-900: #3b212e;
+    --color-purple-950: #2b1922;
+
+    --color-violet-200: #ebc0cc;
+    --color-violet-300: #e0a3b3;
+    --color-violet-400: #d3869b;
+    --color-violet-500: #b16286;
+    --color-violet-600: #8f3f71;
+    --color-violet-800: #4f2a3d;
+    --color-violet-900: #3b212e;
+    --color-violet-950: #2b1922;
   }
 }
 @layer base {

@@ -48,13 +48,16 @@ export default async function Page() {
               easyshell.
             </p>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
+          <CardContent className="space-y-6">
+            <div className="space-y-3">
               <div>
                 <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Dark Mode
+                  Theme
                 </p>
-                <p className="text-sm text-gray-500">Toggle dark theme.</p>
+                <p className="text-sm text-gray-500">
+                  Choose your preferred color palette for EasyShell and the live
+                  terminal.
+                </p>
               </div>
               <ThemeToggle />
             </div>

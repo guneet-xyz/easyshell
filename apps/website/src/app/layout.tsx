@@ -9,6 +9,7 @@ import { type Metadata } from "next"
 import { ThemeProvider } from "next-themes"
 
 import { getSiteUrl, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE } from "@/lib/seo"
+import { APP_THEMES, DEFAULT_THEME } from "@/lib/theme"
 
 import { Navbar } from "./_components/navbar"
 import { ClientSideProviders } from "./client-side-providers"
@@ -55,7 +56,12 @@ export default function RootLayout({
       </head>
       <body className="flex h-screen flex-col font-geist dark:bg-neutral-900">
         <ClientSideProviders>
-          <ThemeProvider attribute="class" defaultTheme="dark">
+          <ThemeProvider
+            attribute="class"
+            defaultTheme={DEFAULT_THEME}
+            themes={[...APP_THEMES]}
+            enableSystem={false}
+          >
             <Toaster />
             <TooltipProvider>
               <Navbar />

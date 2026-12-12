@@ -10,6 +10,7 @@ import { auth, isUsernameValid } from "@/lib/server/auth"
 export async function changeUsername(username: string): Promise<{
   success: boolean
   message: string
+  username?: string
 }> {
   const user = (await auth())?.user
   if (!user || user.isAnonymous)
@@ -56,5 +57,6 @@ export async function changeUsername(username: string): Promise<{
   return {
     success: true,
     message: "Username updated.",
+    username,
   }
 }

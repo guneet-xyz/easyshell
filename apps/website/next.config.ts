@@ -8,6 +8,9 @@ const config: NextConfig = {
   reactStrictMode: false,
   experimental: {
     mdxRs: true,
+    serverActions: {
+      bodySizeLimit: "2mb",
+    },
   },
   output: "standalone",
   serverExternalPackages: ["pino", "pino-pretty"],

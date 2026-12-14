@@ -1,144 +1,132 @@
 "use client"
 
-import { ArrowUpRight, CheckCircle2, Terminal } from "lucide-react"
+import { ArrowRight, CheckCircle2, Terminal } from "lucide-react"
 import Link from "next/link"
-import { useState } from "react"
+import { useRef, useState, type KeyboardEvent } from "react"
 
+import {
+  resolveActiveTerminalScenario,
+  resolveTerminalTabIndex,
+  TERMINAL_PREVIEW_SCENARIOS,
+  type TerminalScenario,
+} from "@/lib/homepage"
 import { cn } from "@/lib/utils"
 
-interface TerminalScenario {
-  id: string
-  track: string
-  problemTitle: string
-  problemSlug: string
-  difficulty: "easy" | "medium" | "hard"
-  cwd: string
-  command: string
-  output: Array<string>
-  passedCount: number
-  totalCount: number
-  checks: Array<string>
+interface TerminalPreviewProps {
+  scenarios?: ReadonlyArray<TerminalScenario>
 }
 
-const SCENARIOS: Array<TerminalScenario> = [
-  {
-    id: "log-detective",
-    track: "Log Detective",
-    problemTitle: "Five Hundred Reasons",
-    problemSlug: "five-hundred-reasons",
-    difficulty: "medium",
-    cwd: "~/logs",
-    command:
-      "awk '$9 == 500 {print $7}' access.log | sort | uniq -c | sort -rn | head -n 3",
-    output: [
-      "    412 /api/v2/timeline",
-      "    128 /api/v2/checkout",
-      "     37 /api/v2/upload",
-    ],
-    passedCount: 4,
-    totalCount: 4,
-    checks: ["stdout exact match", "exit code 0", "no extra files modified"],
-  },
-  {
-    id: "text-surgery",
-    track: "Text Surgery",
-    problemTitle: "Top of the Pops",
-    problemSlug: "top-of-the-pops",
-    difficulty: "easy",
-    cwd: "~/music",
-    command: "sort plays.log | uniq -c | sort -rn | head -n 3",
-    output: [
-      "     94 Daft Punk - Digital Love",
-      "     81 Radiohead - Reckoner",
-      "     67 Boards of Canada - Roygbiv",
-    ],
-    passedCount: 4,
-    totalCount: 4,
-    checks: ["stdout exact match", "exit code 0", "all hidden testcases pass"],
-  },
-  {
-    id: "talking-to-servers",
-    track: "Talking to Servers",
-    problemTitle: "Header Whisperer",
-    problemSlug: "header-whisperer",
-    difficulty: "medium",
-    cwd: "~/api",
-    command:
-      "curl -sI http://localhost:4000/status | grep -i '^x-request-id:' | cut -d' ' -f2",
-    output: ["req_8f92c4a1b0e7"],
-    passedCount: 4,
-    totalCount: 4,
-    checks: ["live container daemon", "stdout exact match", "exit code 0"],
-  },
-]
+export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
+  const activeScenarios =
+    scenarios && scenarios.length > 0 ? scenarios : TERMINAL_PREVIEW_SCENARIOS
+  const [activeId, setActiveId] = useState<string>(activeScenarios[0]!.id)
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const scenario = resolveActiveTerminalScenario(activeScenarios, activeId)
 
-export function TerminalPreview() {
-  const [activeId, setActiveId] = useState<string>(SCENARIOS[0]!.id)
-  const scenario =
-    SCENARIOS.find((item) => item.id === activeId) ?? SCENARIOS[0]!
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const nextIndex = resolveTerminalTabIndex(
+      event.key,
+      index,
+      activeScenarios.length,
+    )
+    if (nextIndex === null) return
+    event.preventDefault()
+    const nextScenario = activeScenarios[nextIndex]
+    if (nextScenario) {
+      setActiveId(nextScenario.id)
+      tabRefs.current[nextIndex]?.focus()
+    }
+  }
 
   return (
-    <div className="w-full overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-950 text-neutral-100 shadow-2xl dark:border-neutral-800">
+    <div className="w-full overflow-hidden rounded-2xl border border-neutral-300 bg-neutral-950 text-neutral-100 shadow-xl shadow-neutral-900/10 dark:border-neutral-800 dark:shadow-2xl gruvbox:border-neutral-700">
       {/* Window chrome */}
-      <div className="flex items-center justify-between border-b border-neutral-800 bg-neutral-900/90 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="size-3 rounded-full bg-red-500/80" />
-          <span className="size-3 rounded-full bg-amber-400/80" />
-          <span className="size-3 rounded-full bg-emerald-500/80" />
-          <span className="ml-2 flex items-center gap-1.5 font-geist-mono text-xs text-neutral-400">
-            <Terminal className="size-3.5 text-emerald-400" />
-            sandbox@easyshell:{scenario.cwd}
+      <div className="flex items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="size-3 shrink-0 rounded-full bg-red-500/85"
+          />
+          <span
+            aria-hidden="true"
+            className="size-3 shrink-0 rounded-full bg-amber-400/85"
+          />
+          <span
+            aria-hidden="true"
+            className="size-3 shrink-0 rounded-full bg-emerald-500/85"
+          />
+          <span className="ml-2 flex min-w-0 items-center gap-1.5 truncate font-geist-mono text-xs text-neutral-200">
+            <Terminal
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-emerald-300"
+            />
+            <span className="truncate">sandbox@easyshell:{scenario.cwd}</span>
           </span>
         </div>
-        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-[11px] font-medium text-emerald-400">
-          container: live
+        <span className="shrink-0 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 font-geist-mono text-[11px] font-medium text-emerald-200">
+          {scenario.runtimeLabel}
         </span>
       </div>
 
       {/* Scenario switcher tabs */}
       <div
         role="tablist"
-        aria-label="Sample shell challenges"
-        className="flex flex-wrap gap-1.5 border-b border-neutral-800/80 bg-neutral-900/40 px-3 py-2"
+        aria-label="Interactive shell challenge previews"
+        className="flex flex-wrap gap-1.5 border-b border-neutral-800 bg-neutral-900/70 px-3 py-2"
       >
-        {SCENARIOS.map((item) => {
+        {activeScenarios.map((item, index) => {
           const isActive = item.id === scenario.id
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                tabRefs.current[index] = el
+              }}
+              id={`terminal-preview-tab-${item.id}`}
               type="button"
               role="tab"
+              tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
+              aria-controls={`terminal-preview-panel-${item.id}`}
               onClick={() => setActiveId(item.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
               className={cn(
-                "rounded-md px-2.5 py-1 font-geist-mono text-xs transition-colors",
+                "cursor-pointer rounded-md px-2.5 py-1.5 font-geist-mono text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none",
                 isActive
-                  ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
-                  : "text-neutral-400 hover:bg-neutral-800/80 hover:text-neutral-200",
+                  ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/50"
+                  : "text-neutral-300 hover:bg-neutral-800 hover:text-white",
               )}
             >
-              {item.track}
+              {item.tabLabel}
             </button>
           )
         })}
       </div>
 
       {/* Terminal body */}
-      <div className="space-y-4 p-5 font-geist-mono text-xs leading-relaxed sm:text-sm">
-        <div className="flex items-center justify-between gap-2 text-xs text-neutral-400">
-          <div className="flex items-center gap-2">
-            <span className="font-sans font-medium text-neutral-200">
+      <div
+        id={`terminal-preview-panel-${scenario.id}`}
+        role="tabpanel"
+        aria-labelledby={`terminal-preview-tab-${scenario.id}`}
+        className="space-y-4 p-5 font-geist-mono text-xs leading-relaxed sm:text-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-sans text-sm font-semibold text-white">
               {scenario.problemTitle}
             </span>
             <span
               className={cn(
-                "rounded px-1.5 py-0.5 text-[11px] capitalize",
+                "rounded px-1.5 py-0.5 text-[11px] font-medium capitalize",
                 scenario.difficulty === "easy" &&
-                  "bg-emerald-500/15 text-emerald-400",
+                  "bg-emerald-500/20 text-emerald-200",
                 scenario.difficulty === "medium" &&
-                  "bg-amber-500/15 text-amber-300",
+                  "bg-amber-500/20 text-amber-200",
                 scenario.difficulty === "hard" &&
-                  "bg-rose-500/15 text-rose-400",
+                  "bg-rose-500/20 text-rose-200",
               )}
             >
               {scenario.difficulty}
@@ -146,21 +134,23 @@ export function TerminalPreview() {
           </div>
           <Link
             href={`/problems/${scenario.problemSlug}`}
-            className="inline-flex items-center gap-1 font-sans text-xs text-emerald-400 transition-colors hover:text-emerald-300"
+            prefetch={true}
+            aria-label={`Try ${scenario.problemTitle} in live sandbox`}
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-sans text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 hover:text-white"
           >
-            Try challenge
-            <ArrowUpRight className="size-3.5" />
+            Try this lab
+            <ArrowRight aria-hidden="true" className="size-3.5" />
           </Link>
         </div>
 
-        <div className="space-y-2 rounded-lg border border-neutral-800/90 bg-black/50 p-4">
+        <div className="space-y-2 rounded-lg border border-neutral-800 bg-black/65 p-4">
           <div className="flex items-start gap-2 break-all">
-            <span className="shrink-0 text-emerald-400 select-none">$</span>
-            <code className="text-neutral-100">{scenario.command}</code>
+            <span className="shrink-0 text-emerald-300 select-none">$</span>
+            <code className="text-white">{scenario.command}</code>
           </div>
-          <div className="space-y-0.5 pt-1 text-neutral-300">
-            {scenario.output.map((line) => (
-              <div key={line} className="whitespace-pre">
+          <div className="space-y-0.5 overflow-x-auto pt-1 text-neutral-200">
+            {scenario.output.map((line, index) => (
+              <div key={`${scenario.id}-${index}`} className="whitespace-pre">
                 {line}
               </div>
             ))}
@@ -168,20 +158,26 @@ export function TerminalPreview() {
         </div>
 
         {/* Grader summary */}
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-3">
-          <div className="flex items-center justify-between text-xs font-medium text-emerald-300">
+        <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/60 px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-emerald-200">
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="size-4 text-emerald-400" />
-              Passed {scenario.passedCount}/{scenario.totalCount} container
-              testcases
+              <CheckCircle2
+                aria-hidden="true"
+                className="size-4 shrink-0 text-emerald-300"
+              />
+              {scenario.gradingSummaryLabel}
             </span>
-            <span className="text-emerald-400/80">graded in 0.4s</span>
+            <span className="text-emerald-300">
+              {scenario.gradingMode === "live_verify"
+                ? "live container verify"
+                : "container graded"}
+            </span>
           </div>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-2.5 flex flex-wrap gap-2">
             {scenario.checks.map((check) => (
               <span
                 key={check}
-                className="rounded bg-neutral-950/70 px-2 py-0.5 text-[11px] text-neutral-300"
+                className="rounded border border-neutral-800 bg-neutral-950/90 px-2 py-0.5 text-[11px] text-neutral-200"
               >
                 ✓ {check}
               </span>

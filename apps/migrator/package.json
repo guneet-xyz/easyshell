@@ -1,0 +1,11 @@
+{
+  "name": "@easyshell/migrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "drizzle-kit": "^0.31.9",
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^3.4.5"
+  }
+}

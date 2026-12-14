@@ -1,5 +1,9 @@
-import { and, eq, gt, sql } from "drizzle-orm"
+import { and, desc, eq, gt, sql } from "drizzle-orm"
 
+import {
+  buildPassedSubmissionPredicate,
+  recordUserDailySolve as recordUserDailySolveInDb,
+} from "@easyshell/db/daily-activity"
 import {
   submissions,
   submissionTestcases,
@@ -37,146 +41,87 @@ export async function getUserRevealedHintsForProblem(
   return rows.map((r) => r.hintIndex).sort((a, b) => a - b)
 }
 
-/**
- * Computes per-UTC-date distinct solved problem counts for a user from
- * `submissions` + `submission_testcase`.
- */
-async function getPassedSolveCountsByUtcDate(
-  userId: string,
-): Promise<Map<string, number>> {
-  const userSubmissions = db.$with("user_submissions").as(
-    db
-      .select({
-        submissionId: submissions.id,
-        problemId: submissions.problemId,
-        submittedAt: submissions.submittedAt,
-      })
-      .from(submissions)
-      .where(eq(submissions.userId, userId)),
-  )
+/** Maximum number of distinct active UTC days materialized during a one-time backfill. */
+export const DAILY_ACTIVITY_BACKFILL_MAX_DAYS = 3650
 
-  const passedSubmissions = db.$with("passed_submissions").as(
-    db
-      .with(userSubmissions)
-      .select({
-        submissionId: userSubmissions.submissionId,
-        problemId: userSubmissions.problemId,
-        submittedAt: userSubmissions.submittedAt,
-        passed:
-          sql<boolean>`cast(bool_and(${submissionTestcases.passed}) as boolean)`.as(
-            "passed",
-          ),
-      })
-      .from(userSubmissions)
-      .innerJoin(
-        submissionTestcases,
-        eq(userSubmissions.submissionId, submissionTestcases.submissionId),
-      )
-      .groupBy(
-        userSubmissions.submissionId,
-        userSubmissions.problemId,
-        userSubmissions.submittedAt,
-      ),
-  )
-
-  const rows = await db
-    .with(passedSubmissions)
-    .select({
-      problemId: passedSubmissions.problemId,
-      submittedAt: passedSubmissions.submittedAt,
-    })
-    .from(passedSubmissions)
-    .where(eq(passedSubmissions.passed, true))
-
-  const problemsByDate = new Map<string, Set<number>>()
-  for (const row of rows) {
-    const dateStr = getUtcDateString(row.submittedAt)
-    let set = problemsByDate.get(dateStr)
-    if (!set) {
-      set = new Set<number>()
-      problemsByDate.set(dateStr, set)
-    }
-    set.add(row.problemId)
-  }
-
-  const counts = new Map<string, number>()
-  for (const [dateStr, problemSet] of problemsByDate) {
-    counts.set(dateStr, problemSet.size)
-  }
-  return counts
+export interface GetUserStreakOptions {
+  /**
+   * When `true` (default), if `easyshell_user_daily_activity` has 0 rows for
+   * the user, performs a cheap `LIMIT 1` passed-submission check and runs a
+   * one-time bounded backfill so legacy pre-migration solves are preserved.
+   *
+   * Callers that already know whether the user has solved any problems (such
+   * as `getUserBrowseProgress`) can pass `false` for a strictly read-only
+   * lookup and call `backfillUserDailyActivity()` only when needed.
+   */
+  backfillIfEmpty?: boolean
 }
 
 /**
  * Records a solved problem on a given UTC `YYYY-MM-DD` date in
- * `easyshell_user_daily_activity` (idempotent upsert keeping the higher count).
+ * `easyshell_user_daily_activity` (idempotent upsert keeping the higher count),
+ * scoping the solve-count query strictly to that single UTC date window.
  */
 export async function recordUserDailySolve(
   userId: string,
   activityDate: string = getUtcDateString(),
 ): Promise<void> {
-  const countsByDate = await getPassedSolveCountsByUtcDate(userId)
-  const solvesCount = Math.max(1, countsByDate.get(activityDate) ?? 1)
-
-  await db
-    .insert(userDailyActivity)
-    .values({
-      userId,
-      activityDate,
-      solvesCount,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: [userDailyActivity.userId, userDailyActivity.activityDate],
-      set: {
-        solvesCount: sql`GREATEST(${userDailyActivity.solvesCount}, ${solvesCount})`,
-        updatedAt: new Date(),
-      },
-    })
+  await recordUserDailySolveInDb(db, userId, activityDate)
 }
 
 /**
- * Computes a user's streak summary by combining `easyshell_user_daily_activity`
- * with passed submissions, and lazily backfills any missing daily activity rows
- * so historical solves and background-completed submissions are always reflected.
+ * Checks whether the user has at least one fully-passed submission using a
+ * bounded `LIMIT 1` lookup on `submissions_user_submitted_at_id_idx`.
  */
-export async function getUserStreak(
+async function userHasAnyPassedSubmission(userId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(eq(submissions.userId, userId), buildPassedSubmissionPredicate()),
+    )
+    .limit(1)
+
+  return rows.length > 0
+}
+
+/**
+ * Performs a bounded one-time historical backfill of `easyshell_user_daily_activity`
+ * from passed submissions aggregated by UTC date in SQL (at most one row per
+ * active UTC day, capped at `DAILY_ACTIVITY_BACKFILL_MAX_DAYS`), and returns
+ * the resulting `StreakSummary`.
+ */
+export async function backfillUserDailyActivity(
   userId: string,
   todayStr: string = getUtcDateString(),
 ): Promise<StreakSummary> {
-  const [activityRows, submissionCountsByDate] = await Promise.all([
-    db
-      .select({
-        activityDate: userDailyActivity.activityDate,
-        solvesCount: userDailyActivity.solvesCount,
-      })
-      .from(userDailyActivity)
-      .where(
-        and(
-          eq(userDailyActivity.userId, userId),
-          gt(userDailyActivity.solvesCount, 0),
+  const activityDateExpr = sql<string>`to_char(${submissions.submittedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`
+
+  const rows = await db
+    .select({
+      activityDate: activityDateExpr.as("activity_date"),
+      solvesCount:
+        sql<number>`count(distinct ${submissions.problemId})::int`.as(
+          "solves_count",
         ),
-      ),
-    getPassedSolveCountsByUtcDate(userId),
-  ])
+    })
+    .from(submissions)
+    .where(
+      and(eq(submissions.userId, userId), buildPassedSubmissionPredicate()),
+    )
+    .groupBy(activityDateExpr)
+    .orderBy(desc(activityDateExpr))
+    .limit(DAILY_ACTIVITY_BACKFILL_MAX_DAYS)
 
-  const existingByDate = new Map<string, number>()
-  for (const row of activityRows) {
-    existingByDate.set(row.activityDate, row.solvesCount)
-  }
-
-  // Backfill any dates present in passed submissions that are missing or stale
-  // in `easyshell_user_daily_activity`.
-  const rowsToUpsert: Array<{
-    userId: string
-    activityDate: string
-    solvesCount: number
-  }> = []
-  for (const [activityDate, solvesCount] of submissionCountsByDate) {
-    const existing = existingByDate.get(activityDate) ?? 0
-    if (solvesCount > existing) {
-      rowsToUpsert.push({ userId, activityDate, solvesCount })
-    }
-  }
+  const now = new Date()
+  const rowsToUpsert = rows
+    .map((row) => ({
+      userId,
+      activityDate: row.activityDate,
+      solvesCount: Number(row.solvesCount) || 0,
+      updatedAt: now,
+    }))
+    .filter((row) => row.solvesCount > 0)
 
   if (rowsToUpsert.length > 0) {
     try {
@@ -187,20 +132,64 @@ export async function getUserStreak(
           target: [userDailyActivity.userId, userDailyActivity.activityDate],
           set: {
             solvesCount: sql`GREATEST(${userDailyActivity.solvesCount}, excluded.solves_count)`,
-            updatedAt: new Date(),
+            updatedAt: now,
           },
         })
     } catch {
-      // Best-effort sync; streak calculation still succeeds from merged dates.
+      // Best-effort sync; streak calculation still succeeds from aggregated dates.
     }
   }
 
-  const allActiveDates = new Set<string>([
-    ...existingByDate.keys(),
-    ...submissionCountsByDate.keys(),
-  ])
+  return calculateStreak(
+    rowsToUpsert.map((row) => row.activityDate),
+    todayStr,
+  )
+}
 
-  return calculateStreak(Array.from(allActiveDates), todayStr)
+/**
+ * Computes a user's streak summary directly from `easyshell_user_daily_activity`.
+ *
+ * Steady-state reads are 100% pure reads (zero writes, zero submission scans).
+ * When `user_daily_activity` is completely empty for a user and
+ * `backfillIfEmpty` is enabled (default), performs a cheap `LIMIT 1` check and
+ * runs a one-time bounded historical backfill if the user has pre-existing
+ * passed submissions.
+ */
+export async function getUserStreak(
+  userId: string,
+  todayStr: string = getUtcDateString(),
+  options: GetUserStreakOptions = {},
+): Promise<StreakSummary> {
+  const activityRows = await db
+    .select({
+      activityDate: userDailyActivity.activityDate,
+      solvesCount: userDailyActivity.solvesCount,
+    })
+    .from(userDailyActivity)
+    .where(
+      and(
+        eq(userDailyActivity.userId, userId),
+        gt(userDailyActivity.solvesCount, 0),
+      ),
+    )
+
+  if (activityRows.length > 0) {
+    return calculateStreak(
+      activityRows.map((row) => row.activityDate),
+      todayStr,
+    )
+  }
+
+  if (options.backfillIfEmpty === false) {
+    return calculateStreak([], todayStr)
+  }
+
+  const hasPassed = await userHasAnyPassedSubmission(userId)
+  if (!hasPassed) {
+    return calculateStreak([], todayStr)
+  }
+
+  return backfillUserDailyActivity(userId, todayStr)
 }
 
 /**

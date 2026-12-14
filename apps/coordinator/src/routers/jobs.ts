@@ -18,6 +18,7 @@
 import { initTRPC, TRPCError } from "@trpc/server"
 import { and, eq, inArray, isNull } from "drizzle-orm"
 
+import { recordSubmissionDailySolveIfPassed } from "@easyshell/db/daily-activity"
 import {
   executionJobs,
   submissions,
@@ -187,15 +188,25 @@ export const jobsRouter = router({
           job.submissionId != null &&
           job.testcaseId != null
         let passed = false
+        let submissionMeta: {
+          problemId: number
+          userId: string
+          submittedAt: Date
+        } | null = null
         if (isSubmissionJob) {
           const submissionRow = await db
-            .select({ problemId: submissions.problemId })
+            .select({
+              problemId: submissions.problemId,
+              userId: submissions.userId,
+              submittedAt: submissions.submittedAt,
+            })
             .from(submissions)
             .where(eq(submissions.id, job.submissionId!))
             .limit(1)
             .then((r) => r[0])
 
           if (submissionRow) {
+            submissionMeta = submissionRow
             const problemSlug = await getProblemSlugFromId(
               submissionRow.problemId,
             )
@@ -224,6 +235,7 @@ export const jobsRouter = router({
           }
         }
 
+        let transitioned = false
         await db.transaction(async (tx) => {
           const updated = await tx
             .update(executionJobs)
@@ -246,6 +258,8 @@ export const jobsRouter = router({
             await handleZeroRowsUpdated(tx, input.job_id, ctx.runnerId)
             return
           }
+
+          transitioned = true
 
           if (
             job.mode === "submission" &&
@@ -288,6 +302,37 @@ export const jobsRouter = router({
             )
           }
         })
+
+        // Post-commit daily-activity upsert: running outside the transaction
+        // keeps grading atomic/short and ensures concurrent multi-testcase
+        // completions see each other's committed queue/testcase rows under
+        // READ COMMITTED isolation.
+        if (
+          transitioned &&
+          passed &&
+          isSubmissionJob &&
+          submissionMeta?.userId &&
+          submissionMeta.submittedAt
+        ) {
+          try {
+            await recordSubmissionDailySolveIfPassed(
+              db,
+              job.submissionId!,
+              submissionMeta.userId,
+              submissionMeta.submittedAt,
+            )
+          } catch (err) {
+            log.warn(
+              {
+                job_id: input.job_id,
+                submission_id: job.submissionId,
+                user_id: submissionMeta.userId,
+                err: err instanceof Error ? err.message : String(err),
+              },
+              "reportResult.daily-activity-failed",
+            )
+          }
+        }
       } else if (outcome.status === "failed") {
         await db.transaction(async (tx) => {
           const updated = await tx

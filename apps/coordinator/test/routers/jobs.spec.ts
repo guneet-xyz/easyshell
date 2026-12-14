@@ -48,16 +48,19 @@ vi.mock("../../src/services/problems", () => ({
 // ── Drizzle chain mock ──────────────────────────────────────────────────────
 type AnyFn = (...args: unknown[]) => unknown
 
-// SELECT chain (`db.select(cols?).from(tbl).where(cond).limit(n)` → Promise<rows[]>)
+// SELECT chain (`db.select(cols?).from(tbl)[.leftJoin(tbl, on)].where(cond)[.limit(n)]` → Promise<rows[]>)
 const selectColumnsSpy = vi.fn<AnyFn>()
 const selectFromSpy = vi.fn<AnyFn>()
+const selectLeftJoinSpy = vi.fn<AnyFn>()
 const selectWhereSpy = vi.fn<AnyFn>()
+const selectWhereThenSpy = vi.fn<AnyFn>().mockResolvedValue([])
 const selectLimitSpy = vi.fn<AnyFn>()
 
-// INSERT chain (`db.insert(tbl).values(vals).onConflictDoNothing()`)
+// INSERT chain (`db.insert(tbl).values(vals)[.onConflictDoNothing() | .onConflictDoUpdate(cfg)]`)
 const insertTableSpy = vi.fn<AnyFn>()
 const insertValuesSpy = vi.fn<AnyFn>()
 const onConflictDoNothingSpy = vi.fn<AnyFn>().mockResolvedValue([])
+const onConflictDoUpdateSpy = vi.fn<AnyFn>().mockResolvedValue([])
 
 // UPDATE chain (`db.update(tbl).set(vals).where(cond)[.returning(cols)]`)
 const updateTableSpy = vi.fn<AnyFn>()
@@ -67,24 +70,46 @@ const updateReturningSpy = vi.fn<AnyFn>().mockResolvedValue([{ id: "job-1" }])
 const transactionSpy = vi.fn<AnyFn>()
 
 vi.mock("../../src/db", () => {
-  const selectChain = {
-    from: (table: unknown) => {
-      selectFromSpy(table)
-      return selectChain
-    },
-    where: (cond: unknown) => {
-      selectWhereSpy(cond)
-      return selectChain
-    },
-    limit: (n: number) => selectLimitSpy(n),
+  type Then = (
+    onResolve: (v: unknown) => unknown,
+    onReject?: (e: unknown) => unknown,
+  ) => Promise<unknown>
+
+  const makeSelectChain = () => {
+    const chain: {
+      from: (table: unknown) => typeof chain
+      leftJoin: (table: unknown, on: unknown) => typeof chain
+      where: (cond: unknown) => typeof chain
+      limit: (n: number) => unknown
+      then: Then
+    } = {
+      from: (table: unknown) => {
+        selectFromSpy(table)
+        return chain
+      },
+      leftJoin: (table: unknown, on: unknown) => {
+        selectLeftJoinSpy(table, on)
+        return chain
+      },
+      where: (cond: unknown) => {
+        selectWhereSpy(cond)
+        return chain
+      },
+      limit: (n: number) => selectLimitSpy(n),
+      then: (onResolve, onReject) =>
+        (selectWhereThenSpy() as Promise<unknown>).then(onResolve, onReject),
+    }
+    return chain
   }
   const insertChain = {
     values: (vals: unknown) => {
       insertValuesSpy(vals)
       const p: Promise<unknown[]> & {
         onConflictDoNothing?: typeof onConflictDoNothingSpy
+        onConflictDoUpdate?: typeof onConflictDoUpdateSpy
       } = Promise.resolve([])
       p.onConflictDoNothing = onConflictDoNothingSpy
+      p.onConflictDoUpdate = onConflictDoUpdateSpy
       return p
     },
   }
@@ -107,7 +132,7 @@ vi.mock("../../src/db", () => {
   const txObj = {
     select: (cols?: unknown) => {
       selectColumnsSpy(cols)
-      return selectChain
+      return makeSelectChain()
     },
     insert: (table: unknown) => {
       insertTableSpy(table)
@@ -131,15 +156,19 @@ vi.mock("../../src/db", () => {
 
 // ── Import the SUT after mocks are registered ──────────────────────────────
 const { jobsRouter } = await import("../../src/routers/jobs")
+const { userDailyActivity } = await import("@easyshell/db/schema")
 
 beforeEach(() => {
   selectColumnsSpy.mockReset()
   selectFromSpy.mockReset()
+  selectLeftJoinSpy.mockReset()
   selectWhereSpy.mockReset()
+  selectWhereThenSpy.mockReset().mockResolvedValue([])
   selectLimitSpy.mockReset().mockResolvedValue([])
   insertTableSpy.mockReset()
   insertValuesSpy.mockReset()
   onConflictDoNothingSpy.mockReset().mockResolvedValue([])
+  onConflictDoUpdateSpy.mockReset().mockResolvedValue([])
   updateTableSpy.mockReset()
   updateSetSpy.mockReset()
   updateWhereSpy.mockReset().mockResolvedValue([])
@@ -179,8 +208,13 @@ const successOutcome = {
 // (job.runnerId === ctx.runnerId), and reportResult now executes the
 // conditional execution_job UPDATE FIRST inside db.transaction before any
 // downstream submission_testcase / queue / terminal_session writes.
+// Note (#530): on a passing submission testcase, after the atomic transaction
+// commits, reportResult checks if all queued testcases for that submission
+// are finished+passed and upserts `user_daily_activity` scoped to the
+// submission's single UTC date window.
 describe("jobs.reportResult — succeeded path", () => {
-  it("transitions job → succeeded first inside a transaction, then inserts submission_testcase + flips queue → finished", async () => {
+  it("transitions job → succeeded first inside a transaction, then inserts submission_testcase + flips queue → finished + upserts daily activity when all testcases passed", async () => {
+    const submittedAt = new Date("2026-12-14T15:30:00.000Z")
     // 1st select: job lookup; 2nd select: submission lookup (before transaction)
     selectLimitSpy
       .mockResolvedValueOnce([
@@ -193,7 +227,11 @@ describe("jobs.reportResult — succeeded path", () => {
           status: "running",
         },
       ])
-      .mockResolvedValueOnce([{ problemId: 5 }])
+      .mockResolvedValueOnce([{ problemId: 5, userId: "user-1", submittedAt }])
+    // Post-commit selects: 1st = queue LEFT JOIN submission_testcase, 2nd = date-bounded count
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 2 }])
 
     const caller = jobsRouter.createCaller(runnerCtx)
     const result = await caller.reportResult({
@@ -204,9 +242,9 @@ describe("jobs.reportResult — succeeded path", () => {
     expect(result).toEqual({ acked: true })
     expect(transactionSpy).toHaveBeenCalledTimes(1)
 
-    // INSERT submission_testcases (via .values().onConflictDoNothing())
-    expect(insertTableSpy).toHaveBeenCalledTimes(1)
-    expect(insertValuesSpy).toHaveBeenCalledTimes(1)
+    // 2 inserts: submission_testcases (inside tx) + user_daily_activity (post-commit)
+    expect(insertTableSpy).toHaveBeenCalledTimes(2)
+    expect(insertValuesSpy).toHaveBeenCalledTimes(2)
     expect(onConflictDoNothingSpy).toHaveBeenCalledTimes(1)
     const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
       string,
@@ -218,6 +256,24 @@ describe("jobs.reportResult — succeeded path", () => {
     expect(insertedRow.exitCode).toBe(0)
     expect(insertedRow.passed).toBe(true) // expected_stdout matches
 
+    // Daily activity upsert targets user_daily_activity for the submission's UTC date
+    expect(insertTableSpy.mock.calls[1]?.[0]).toBe(userDailyActivity)
+    expect(insertValuesSpy.mock.calls[1]?.[0]).toMatchObject({
+      userId: "user-1",
+      activityDate: "2026-12-14",
+      solvesCount: 2,
+    })
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+
+    // Verify date-bounded SQL window on the daily solve count query
+    const dayCountWhere = renderWhere(
+      selectWhereSpy.mock.calls[selectWhereSpy.mock.calls.length - 1]?.[0],
+    )
+    expect(dayCountWhere.sql).toContain('"submitted_at" >=')
+    expect(dayCountWhere.sql).toContain('"submitted_at" <')
+    expect(dayCountWhere.params).toContain("2026-12-14T00:00:00.000Z")
+    expect(dayCountWhere.params).toContain("2026-12-15T00:00:00.000Z")
+
     // TWO updates inside the transaction: executionJobs FIRST, then queue
     expect(updateTableSpy).toHaveBeenCalledTimes(2)
     const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
@@ -227,6 +283,145 @@ describe("jobs.reportResult — succeeded path", () => {
 
     // TOCTOU guard: executionJobs UPDATE filters by job id, runner_id, AND IN_FLIGHT_STATUSES.
     expectInFlightRunnerGuard(updateWhereSpy.mock.calls[0]?.[0], "r-1")
+  })
+
+  it("does not upsert user_daily_activity when other testcases are still pending/running (partial submission)", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-partial",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 10,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T10:00:00.000Z"),
+        },
+      ])
+    // Testcase 1 finished+passed, testcase 2 still running
+    selectWhereThenSpy.mockResolvedValueOnce([
+      { status: "finished", passed: true },
+      { status: "running", passed: null },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportResult({
+      job_id: "job-partial",
+      outcome: successOutcome,
+    })
+
+    expect(result).toEqual({ acked: true })
+    // Only submission_testcases was inserted; user_daily_activity was NOT touched.
+    expect(insertTableSpy).toHaveBeenCalledTimes(1)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not upsert user_daily_activity when another testcase failed", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-other-fail",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 11,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T10:00:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy.mockResolvedValueOnce([
+      { status: "finished", passed: true },
+      { status: "finished", passed: false },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportResult({
+      job_id: "job-other-fail",
+      outcome: successOutcome,
+    })
+
+    expect(result).toEqual({ acked: true })
+    expect(insertTableSpy).toHaveBeenCalledTimes(1)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not query or upsert user_daily_activity when the reported testcase itself failed", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-wrong-out",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 12,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T10:00:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportResult({
+      job_id: "job-wrong-out",
+      outcome: { ...successOutcome, stdout: "wrong\n" },
+    })
+
+    expect(result).toEqual({ acked: true })
+    expect(insertTableSpy).toHaveBeenCalledTimes(1)
+    expect(selectLeftJoinSpy).not.toHaveBeenCalled()
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("still acks cleanly if the post-commit daily activity upsert throws", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-da-err",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 13,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T10:00:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+    onConflictDoUpdateSpy.mockRejectedValueOnce(new Error("transient db error"))
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportResult({
+      job_id: "job-da-err",
+      outcome: successOutcome,
+    })
+
+    expect(result).toEqual({ acked: true })
+    expect(transactionSpy).toHaveBeenCalledTimes(1)
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
   })
 })
 

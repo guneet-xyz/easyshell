@@ -5,7 +5,10 @@ import { submissions, submissionTestcases } from "@easyshell/db/schema"
 import { db } from "@/db"
 import type { ProblemSolveStatus } from "@/lib/series"
 import { getUserBookmarks } from "@/lib/server/bookmarks"
-import { getUserStreak } from "@/lib/server/daily-activity"
+import {
+  backfillUserDailyActivity,
+  getUserStreak,
+} from "@/lib/server/daily-activity"
 import {
   getUtcDateString,
   type StreakSummary,
@@ -94,11 +97,17 @@ export async function getUserBrowseProgress(
     .from(gradedSubmissions)
     .groupBy(gradedSubmissions.problemId)
 
-  const [summaryRows, bookmarkedProblemIds, streak] = await Promise.all([
+  const [summaryRows, bookmarkedProblemIds, initialStreak] = await Promise.all([
     problemSummaryQuery,
     getUserBookmarks(userId),
-    getUserStreak(userId, todayStr),
+    getUserStreak(userId, todayStr, { backfillIfEmpty: false }),
   ])
+
+  const hasSolvedProblem = summaryRows.some((row) => row.passed)
+  const streak =
+    initialStreak.totalActiveDays === 0 && hasSolvedProblem
+      ? await backfillUserDailyActivity(userId, todayStr)
+      : initialStreak
 
   const statusesByProblemId: Record<number, ProblemSolveStatus> = {}
   const lastActivityByProblemId: Record<number, number> = {}

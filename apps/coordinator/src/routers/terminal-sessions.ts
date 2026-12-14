@@ -4,6 +4,10 @@ import { eq } from "drizzle-orm"
 import type { z } from "zod"
 
 import {
+  getUtcDateString,
+  recordUserDailySolve,
+} from "@easyshell/db/daily-activity"
+import {
   executionJobs,
   runners,
   submissions,
@@ -608,7 +612,10 @@ export const terminalSessionsRouter = router({
             problemId: session.problemId,
             input: `[live verification — session #${session.id}]`,
           })
-          .returning({ id: submissions.id })
+          .returning({
+            id: submissions.id,
+            submittedAt: submissions.submittedAt,
+          })
       )[0]
 
       if (!inserted) {
@@ -636,6 +643,26 @@ export const terminalSessionsRouter = router({
         passed: verifyResp.result.passed,
         verificationResult: verifyResp.result,
       })
+
+      if (verifyResp.result.passed) {
+        try {
+          await recordUserDailySolve(
+            db,
+            session.userId,
+            getUtcDateString(inserted.submittedAt ?? new Date()),
+          )
+        } catch (err) {
+          log.warn(
+            {
+              terminal_session_id: session.id,
+              submission_id: inserted.id,
+              user_id: session.userId,
+              err: errMessage(err),
+            },
+            "terminal-session.evaluate.daily-activity-failed",
+          )
+        }
+      }
 
       log.info(
         {

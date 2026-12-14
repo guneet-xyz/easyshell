@@ -183,12 +183,18 @@ describe("checkTerminalCommandRateLimit", () => {
 })
 
 describe("resolveClientIp & parseTrustedProxies", () => {
-  it("parses comma-separated proxy entries cleanly", () => {
+  it("parses comma-separated proxy entries and filters out malformed IPs/CIDRs", () => {
     expect(parseTrustedProxies(undefined)).toEqual([])
     expect(parseTrustedProxies("  127.0.0.1 , 10.0.0.0/8 , ")).toEqual([
       "127.0.0.1",
       "10.0.0.0/8",
     ])
+    expect(
+      parseTrustedProxies("not-a-cidr, 172.18.0.0/33, 2001:db8::/129"),
+    ).toEqual([])
+    expect(
+      parseTrustedProxies("not-a-cidr, 127.0.0.1, 172.18.0.0/33, 10.0.0.0/8"),
+    ).toEqual(["127.0.0.1", "10.0.0.0/8"])
   })
 
   // #524: Forwarded headers must never be trusted without explicit TRUSTED_PROXIES.
@@ -282,11 +288,39 @@ describe("resolveClientIp & parseTrustedProxies", () => {
     ).toBeNull()
   })
 
-  it("normalizes IPv4-mapped IPv6 addresses to IPv4 and handles plain-object headers case-insensitively", () => {
-    const h = { "X-Real-IP": "::ffff:203.0.113.11" }
-    expect(resolveClientIp(h, { trustedProxies: ["127.0.0.1"] })).toBe(
-      "203.0.113.11",
-    )
+  it("normalizes IPv4-mapped IPv6 addresses (compressed and uncompressed dotted-quad) to IPv4 and handles plain-object headers case-insensitively", () => {
+    expect(
+      resolveClientIp(
+        { "X-Real-IP": "::ffff:203.0.113.11" },
+        { trustedProxies: ["127.0.0.1"] },
+      ),
+    ).toBe("203.0.113.11")
+
+    expect(
+      resolveClientIp(
+        new Headers({ "x-real-ip": "0:0:0:0:0:ffff:203.0.113.11" }),
+        { trustedProxies: ["127.0.0.1"] },
+      ),
+    ).toBe("203.0.113.11")
+
+    expect(
+      resolveClientIp(
+        new Headers({
+          "x-real-ip": "0000:0000:0000:0000:0000:FFFF:203.0.113.11",
+        }),
+        { trustedProxies: ["127.0.0.1"] },
+      ),
+    ).toBe("203.0.113.11")
+
+    // Uncompressed dotted-quad IPv4-mapped IPv6 proxy hops match IPv4 trusted CIDRs
+    expect(
+      resolveClientIp(
+        new Headers({
+          "x-forwarded-for": "203.0.113.42, 0:0:0:0:0:ffff:10.0.0.5",
+        }),
+        { trustedProxies: ["10.0.0.0/8"] },
+      ),
+    ).toBe("203.0.113.42")
   })
 
   it("returns null for malformed IP values even when trustedProxies is configured", () => {

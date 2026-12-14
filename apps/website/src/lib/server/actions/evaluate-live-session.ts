@@ -1,13 +1,21 @@
 "use server"
 
+import crypto from "node:crypto"
+import { and, eq, gt, lte } from "drizzle-orm"
+
+import { verification } from "@easyshell/db/schema"
 import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
+import { db } from "@/db"
 import { auth } from "@/lib/server/auth"
 import { coordinatorEvaluateSession } from "@/lib/server/coordinator"
 import { recordUserDailySolve } from "@/lib/server/daily-activity"
 import { getUtcDateString } from "@/lib/server/daily-challenge"
 import { checkSubmissionRateLimit } from "@/lib/server/rate-limit"
-import { tryWithUserLock } from "@/lib/server/user-limits"
+import { withUserLock } from "@/lib/server/user-limits"
+
+const LIVE_EVALUATION_LEASE_PREFIX = "live-eval-lock:"
+const LIVE_EVALUATION_LEASE_TTL_MS = 60_000
 
 export type EvaluateLiveSessionResponse =
   | {
@@ -61,50 +69,77 @@ export async function evaluateLiveSession({
   }
 
   const isAnonymous = Boolean(user.isAnonymous)
+  const leaseIdentifier = `${LIVE_EVALUATION_LEASE_PREFIX}${user.id}`
+  const now = new Date()
 
-  // Serialize live evaluations per user via a non-blocking advisory lock so
-  // rapid clicks or scripted floods cannot spawn parallel `docker exec` runs
-  // or race `checkSubmissionRateLimit`.
-  const locked = await tryWithUserLock(
+  // Acquire a DB-backed lease inside a short (~2ms) transaction so concurrent
+  // evaluations are serialized across replicas without pinning a PostgreSQL
+  // pool connection across the 15-30s coordinator/runner `docker exec` call.
+  const lease = await withUserLock(
     user.id,
     "live-evaluation",
-    async (tx): Promise<EvaluateLiveSessionResponse> => {
+    async (
+      tx,
+    ): Promise<
+      | { status: "acquired"; leaseId: string }
+      | { status: "in_progress" }
+      | {
+          status: "rate_limited"
+          message: string
+          retryAfterSeconds: number
+        }
+    > => {
+      await tx
+        .delete(verification)
+        .where(
+          and(
+            eq(verification.identifier, leaseIdentifier),
+            lte(verification.expiresAt, now),
+          ),
+        )
+
+      const activeLeases = await tx
+        .select({ id: verification.id })
+        .from(verification)
+        .where(
+          and(
+            eq(verification.identifier, leaseIdentifier),
+            gt(verification.expiresAt, now),
+          ),
+        )
+        .limit(1)
+
+      if (activeLeases.length > 0) {
+        return { status: "in_progress" }
+      }
+
       const rateLimit = await checkSubmissionRateLimit(user.id, {
         executor: tx,
         isAnonymous,
       })
       if (!rateLimit.allowed) {
         return {
-          status: "error",
-          type: "rate_limited",
+          status: "rate_limited",
           message: rateLimit.message,
           retryAfterSeconds: rateLimit.retryAfterSeconds,
         }
       }
 
-      const resp = await coordinatorEvaluateSession({
-        sessionId,
-        userId: user.id,
+      const leaseId = crypto.randomUUID()
+      await tx.insert(verification).values({
+        id: leaseId,
+        identifier: leaseIdentifier,
+        value: leaseId,
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: new Date(now.getTime() + LIVE_EVALUATION_LEASE_TTL_MS),
       })
 
-      if (resp.status === "error") {
-        return {
-          status: "error",
-          type: resp.type,
-          message: resp.message,
-        }
-      }
-
-      return {
-        status: "success",
-        submissionId: resp.submission_id,
-        testcaseId: resp.testcase_id,
-        result: resp.result,
-      }
+      return { status: "acquired", leaseId }
     },
   )
 
-  if (!locked.acquired) {
+  if (lease.status === "in_progress") {
     return {
       status: "error",
       type: "evaluation_in_progress",
@@ -113,9 +148,46 @@ export async function evaluateLiveSession({
     }
   }
 
-  const response = locked.value
+  if (lease.status === "rate_limited") {
+    return {
+      status: "error",
+      type: "rate_limited",
+      message: lease.message,
+      retryAfterSeconds: lease.retryAfterSeconds,
+    }
+  }
 
-  if (response.status === "success" && response.result.passed) {
+  let resp: Awaited<ReturnType<typeof coordinatorEvaluateSession>>
+  try {
+    resp = await coordinatorEvaluateSession({
+      sessionId,
+      userId: user.id,
+    })
+  } finally {
+    try {
+      await db
+        .delete(verification)
+        .where(
+          and(
+            eq(verification.id, lease.leaseId),
+            eq(verification.identifier, leaseIdentifier),
+          ),
+        )
+    } catch {
+      // Non-fatal: lease auto-expires after LIVE_EVALUATION_LEASE_TTL_MS and
+      // cleanup failures must never mask the evaluation outcome.
+    }
+  }
+
+  if (resp.status === "error") {
+    return {
+      status: "error",
+      type: resp.type,
+      message: resp.message,
+    }
+  }
+
+  if (resp.result.passed) {
     try {
       await recordUserDailySolve(user.id, getUtcDateString())
     } catch {
@@ -123,5 +195,10 @@ export async function evaluateLiveSession({
     }
   }
 
-  return response
+  return {
+    status: "success",
+    submissionId: resp.submission_id,
+    testcaseId: resp.testcase_id,
+    result: resp.result,
+  }
 }

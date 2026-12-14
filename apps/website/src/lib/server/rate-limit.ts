@@ -396,12 +396,17 @@ export async function checkTerminalCommandRateLimit(
 
 // ─── Proxy-aware client IP resolution ────────────────────────────────────────
 
+/**
+ * Parses a comma-separated list of trusted proxy IPs or CIDR ranges, dropping
+ * empty and malformed entries so callers (including Better Auth) fail closed
+ * when `TRUSTED_PROXIES` contains only invalid values.
+ */
 export function parseTrustedProxies(raw?: string): string[] {
   if (!raw) return []
   return raw
     .split(",")
     .map((entry) => entry.trim())
-    .filter(Boolean)
+    .filter((entry) => entry.length > 0 && parseCidr(entry) !== null)
 }
 
 function expandIpv6Groups(ipv6: string): string[] {
@@ -424,6 +429,29 @@ function extractMappedIpv4(ipv6: string): string | null {
   if (lower.startsWith("::ffff:")) {
     const candidate = lower.slice(7)
     if (net.isIP(candidate) === 4) return candidate
+  }
+  const lastColon = lower.lastIndexOf(":")
+  if (lastColon !== -1) {
+    const tail = lower.slice(lastColon + 1)
+    if (net.isIP(tail) === 4) {
+      // Handle uncompressed and compressed dotted-quad IPv4-mapped IPv6 forms
+      // such as `0:0:0:0:0:ffff:1.2.3.4` and `0::ffff:1.2.3.4`.
+      const expanded = expandIpv6Groups(
+        `${lower.slice(0, lastColon)}:0000:0000`,
+      )
+      if (
+        expanded.length === 8 &&
+        expanded[0] === "0000" &&
+        expanded[1] === "0000" &&
+        expanded[2] === "0000" &&
+        expanded[3] === "0000" &&
+        expanded[4] === "0000" &&
+        expanded[5] === "ffff"
+      ) {
+        return tail
+      }
+      return null
+    }
   }
   const groups = expandIpv6Groups(lower)
   if (

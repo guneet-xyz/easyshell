@@ -55,36 +55,6 @@ export async function withUserLock<T>(
   })
 }
 
-/**
- * Non-blocking variant of `withUserLock` backed by `pg_try_advisory_xact_lock`.
- * Returns `{ acquired: false }` immediately if another request for the same
- * `(scope, userId)` is already in progress, avoiding connection-pool exhaustion
- * under concurrent floods on long-running actions (e.g. live evaluation).
- */
-export async function tryWithUserLock<T>(
-  userId: string,
-  scope: string,
-  fn: (tx: Tx) => Promise<T>,
-): Promise<{ acquired: true; value: T } | { acquired: false }> {
-  return db.transaction(async (tx) => {
-    const result = await tx.execute(
-      sql`SELECT pg_try_advisory_xact_lock(hashtext(${`${scope}:${userId}`})) AS acquired`,
-    )
-    const rows = Array.isArray(result)
-      ? result
-      : ((result as { rows?: Array<Record<string, unknown>> } | null)?.rows ??
-        [])
-    const acquired = Boolean(
-      (rows[0] as { acquired?: unknown } | undefined)?.acquired,
-    )
-    if (!acquired) {
-      return { acquired: false as const }
-    }
-    const value = await fn(tx)
-    return { acquired: true as const, value }
-  })
-}
-
 export async function countPendingTestcases(
   userId: string,
   tx: Tx | typeof db = db,

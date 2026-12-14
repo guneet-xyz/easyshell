@@ -27,6 +27,26 @@ export type ImageContext = {
   context: string
 }
 
+/** Core Alpine 3.21 shell toolkit and lightweight man/help documentation. */
+export const ALPINE_APK_PACKAGES = [
+  "zip",
+  "jq",
+  "curl",
+  "grep",
+  "mandoc",
+  "mandoc-apropos",
+  "less",
+  "busybox-doc",
+  "grep-doc",
+  "curl-doc",
+  "jq-doc",
+  "zip-doc",
+  "unzip-doc",
+  "tar-doc",
+  "man-pages",
+  "man-pages-posix",
+] as const
+
 /** Core LFCS userland packages installed in the Ubuntu 24.04 base stage. */
 export const LFCS_APT_PACKAGES = [
   "bash",
@@ -35,14 +55,20 @@ export const LFCS_APT_PACKAGES = [
   "sudo",
   "acl",
   "iproute2",
+  "iputils-ping",
   "procps",
   "cron",
   "openssh-client",
+  "openssl",
   "git",
   "rsync",
   "curl",
   "jq",
+  "gawk",
   "man-db",
+  "manpages",
+  "manpages-posix",
+  "less",
   "lsof",
   "dnsutils",
   "netcat-openbsd",
@@ -55,6 +81,29 @@ export const LFCS_APT_PACKAGES = [
   "unzip",
   "passwd",
   "login",
+] as const
+
+/**
+ * Pre-installed Ubuntu 24.04 base packages whose `/usr/share/man` pages were
+ * stripped by `/etc/dpkg/dpkg.cfg.d/excludes` and must be reinstalled once the
+ * man-page exclusion is removed.
+ */
+export const UBUNTU_MAN_REINSTALL_PACKAGES = [
+  "coreutils",
+  "findutils",
+  "grep",
+  "sed",
+  "diffutils",
+  "util-linux",
+  "bsdutils",
+  "mount",
+  "e2fsprogs",
+  "dpkg",
+  "apt",
+  "dash",
+  "hostname",
+  "ncurses-bin",
+  "debianutils",
 ] as const
 
 // Shared static entrypoint builder stage. Compiling with CGO_ENABLED=0 produces
@@ -71,24 +120,31 @@ RUN CGO_ENABLED=0 go build -C /src/entrypoint -o /bin/entrypoint
 `
 
 // Every alpine-shell problem image starts from alpine:3.21 with the shell tools
-// problems rely on, plus the static entrypoint. BuildKit caches the identical
-// stages across images.
+// and man/help documentation problems rely on, plus the static entrypoint.
+// BuildKit caches the identical stages across images.
 export const ALPINE_BASE_STAGE = `
 FROM alpine:3.21 AS easyshell-base
 
-RUN apk add --no-cache zip jq curl grep
+RUN apk add --no-cache ${ALPINE_APK_PACKAGES.join(" ")} && \\
+    makewhatis /usr/share/man
 
 COPY --from=entrypoint-build /bin/entrypoint /entrypoint
 `
 
 // Every linux-container problem image starts from Ubuntu 24.04 with standard
-// LFCS userland tools and the identical static entrypoint.
+// LFCS userland tools, restored `/usr/share/man` pages (for both base packages
+// and per-problem `Dockerfile.extra` installs), and the static entrypoint.
 export const UBUNTU_BASE_STAGE = `
 FROM ubuntu:24.04 AS easyshell-base
 
-RUN DEBIAN_FRONTEND=noninteractive apt-get update && \\
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-    ${LFCS_APT_PACKAGES.join(" ")} && \\
+RUN sed -i '\\|/usr/share/man|d' /etc/dpkg/dpkg.cfg.d/excludes && \\
+    if [ "$(dpkg-divert --truename /usr/bin/man)" = "/usr/bin/man.REAL" ]; then \\
+      rm -f /usr/bin/man && dpkg-divert --quiet --remove --rename /usr/bin/man; \\
+    fi && \\
+    rm -f /etc/update-motd.d/60-unminimize && \\
+    DEBIAN_FRONTEND=noninteractive apt-get update && \\
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --reinstall \\
+    ${[...LFCS_APT_PACKAGES, ...UBUNTU_MAN_REINSTALL_PACKAGES].join(" ")} && \\
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=entrypoint-build /bin/entrypoint /entrypoint

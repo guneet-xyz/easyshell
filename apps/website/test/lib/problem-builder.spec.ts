@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  ALPINE_APK_PACKAGES,
   ALPINE_BASE_STAGE,
   ENTRYPOINT_BUILD_STAGE,
   generateProblemDockerfile,
   LFCS_APT_PACKAGES,
   UBUNTU_BASE_STAGE,
+  UBUNTU_MAN_REINSTALL_PACKAGES,
 } from "../../../../packages/problems/scripts/build"
 import {
   DAEMON_READINESS_PROBE_SCRIPT,
@@ -23,7 +25,7 @@ describe("problem image Dockerfile generation (build.ts)", () => {
     )
   })
 
-  it("keeps the alpine:3.21 base stage unchanged for default / alpine-shell problems", () => {
+  it("builds the alpine:3.21 base stage with core tools and mandoc man pages for default / alpine-shell problems", () => {
     const defaultDf = generateProblemDockerfile()
     const explicitDf = generateProblemDockerfile({ runtime: "alpine-shell" })
 
@@ -32,11 +34,35 @@ describe("problem image Dockerfile generation (build.ts)", () => {
     expect(defaultDf).toContain("CGO_ENABLED=0 go build")
     expect(defaultDf).toContain("FROM alpine:3.21 AS easyshell-base")
     expect(defaultDf).toContain("RUN apk add --no-cache zip jq curl grep")
+    expect(defaultDf).toContain("makewhatis /usr/share/man")
     expect(defaultDf).toContain(
       "COPY --from=entrypoint-build /bin/entrypoint /entrypoint",
     )
     expect(defaultDf).toContain("COPY home /home")
     expect(defaultDf).toContain('ENTRYPOINT ["/entrypoint"]')
+
+    for (const pkg of [
+      "zip",
+      "jq",
+      "curl",
+      "grep",
+      "mandoc",
+      "mandoc-apropos",
+      "less",
+      "busybox-doc",
+      "grep-doc",
+      "curl-doc",
+      "jq-doc",
+      "zip-doc",
+      "unzip-doc",
+      "tar-doc",
+      "man-pages",
+      "man-pages-posix",
+    ]) {
+      expect(ALPINE_APK_PACKAGES).toContain(pkg)
+      expect(ALPINE_BASE_STAGE).toContain(pkg)
+      expect(defaultDf).toContain(pkg)
+    }
 
     expect(defaultDf).not.toContain("ubuntu:24.04")
     expect(defaultDf).not.toContain("COPY root/* .")
@@ -66,9 +92,21 @@ describe("problem image Dockerfile generation (build.ts)", () => {
       "RUN CGO_ENABLED=0 go build -C /src/entrypoint -o /bin/entrypoint",
     )
     expect(df).toContain("FROM ubuntu:24.04 AS easyshell-base")
+    expect(df).toContain(
+      "sed -i '\\|/usr/share/man|d' /etc/dpkg/dpkg.cfg.d/excludes",
+    )
+    expect(df).toContain("dpkg-divert --quiet --remove --rename /usr/bin/man")
     expect(df).toContain("DEBIAN_FRONTEND=noninteractive apt-get update")
-    expect(df).toContain("DEBIAN_FRONTEND=noninteractive apt-get install")
+    expect(df).toContain(
+      "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --reinstall",
+    )
     expect(df).toContain("rm -rf /var/lib/apt/lists/*")
+    expect(df.indexOf("/etc/dpkg/dpkg.cfg.d/excludes")).toBeLessThan(
+      df.indexOf("apt-get install"),
+    )
+    expect(df.indexOf("dpkg-divert")).toBeLessThan(
+      df.indexOf("apt-get install"),
+    )
     expect(df).toContain(
       "COPY --from=entrypoint-build /bin/entrypoint /entrypoint",
     )
@@ -82,14 +120,20 @@ describe("problem image Dockerfile generation (build.ts)", () => {
       "sudo",
       "acl",
       "iproute2",
+      "iputils-ping",
       "procps",
       "cron",
       "openssh-client",
+      "openssl",
       "git",
       "rsync",
       "curl",
       "jq",
+      "gawk",
       "man-db",
+      "manpages",
+      "manpages-posix",
+      "less",
       "lsof",
       "dnsutils",
       "netcat-openbsd",
@@ -104,6 +148,24 @@ describe("problem image Dockerfile generation (build.ts)", () => {
       "login",
     ]) {
       expect(LFCS_APT_PACKAGES).toContain(pkg)
+      expect(UBUNTU_BASE_STAGE).toContain(pkg)
+      expect(df).toContain(pkg)
+    }
+
+    for (const pkg of [
+      "coreutils",
+      "findutils",
+      "grep",
+      "sed",
+      "diffutils",
+      "util-linux",
+      "bsdutils",
+      "mount",
+      "e2fsprogs",
+      "dpkg",
+      "apt",
+    ]) {
+      expect(UBUNTU_MAN_REINSTALL_PACKAGES).toContain(pkg)
       expect(UBUNTU_BASE_STAGE).toContain(pkg)
       expect(df).toContain(pkg)
     }

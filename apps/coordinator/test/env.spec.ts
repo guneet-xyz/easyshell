@@ -100,3 +100,24 @@ describe("coordinator env — MAX_IN_FLIGHT_DISPATCHES validation", () => {
     await expect(import("../src/env")).rejects.toThrow()
   })
 })
+
+describe("coordinator env — startup probe configuration", () => {
+  it("defaults STARTUP_PROBE_TIMEOUT_MS to 15000 and SKIP_STARTUP_PROBES to false", async () => {
+    const { env } = await import("../src/env")
+    expect(env.STARTUP_PROBE_TIMEOUT_MS).toBe(15_000)
+    expect(env.SKIP_STARTUP_PROBES).toBe(false)
+  })
+
+  it("parses custom STARTUP_PROBE_TIMEOUT_MS and SKIP_STARTUP_PROBES values", async () => {
+    vi.stubEnv("STARTUP_PROBE_TIMEOUT_MS", "5000")
+    vi.stubEnv("SKIP_STARTUP_PROBES", "true")
+    const { env } = await import("../src/env")
+    expect(env.STARTUP_PROBE_TIMEOUT_MS).toBe(5_000)
+    expect(env.SKIP_STARTUP_PROBES).toBe(true)
+  })
+
+  it("rejects non-positive STARTUP_PROBE_TIMEOUT_MS", async () => {
+    vi.stubEnv("STARTUP_PROBE_TIMEOUT_MS", "0")
+    await expect(import("../src/env")).rejects.toThrow()
+  })
+})

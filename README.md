@@ -211,6 +211,8 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 | `POSTHOG_HOST` / `NEXT_PUBLIC_POSTHOG_KEY`    | No                         | Optional PostHog analytics host (`/ph` proxy) and public key                                                                                                                                                                                                                                                                             |
 | `NEXT_PUBLIC_APP_URL`                         | No                         | Optional public app URL exposed to client components                                                                                                                                                                                                                                                                                     |
 | `METRICS_PORT`                                | No                         | Port for the internal Prometheus `/metrics` HTTP server in the standalone server (disabled when unset)                                                                                                                                                                                                                                   |
+| `STARTUP_PROBE_TIMEOUT_MS`                    | No                         | Bounded startup probe window (ms) in the standalone server for PostgreSQL and Coordinator reachability retries before failing fast (default: `15000`)                                                                                                                                                                                    |
+| `SKIP_STARTUP_PROBES`                         | No                         | Set to `true` or `1` to skip standalone startup probes in isolated single-container smoke tests (default: `false`; keep disabled in production)                                                                                                                                                                                          |
 | `SKIP_ENV_VALIDATION`                         | No                         | Set to `1` or `true` to bypass env checks during Docker image builds                                                                                                                                                                                                                                                                     |
 
 ### Coordinator (`apps/coordinator/src/env.ts`)
@@ -223,35 +225,39 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 | `COORDINATOR_PORT`         | No               | Listen port (default: `4100`)                                                                                                                                                                                                       |
 | `MAX_ATTEMPTS`             | No               | Maximum dispatch retry attempts per testcase (default: `3`)                                                                                                                                                                         |
 | `MAX_IN_FLIGHT_DISPATCHES` | No               | Maximum concurrent in-flight queue-poller dispatches (default: `16`)                                                                                                                                                                |
+| `STARTUP_PROBE_TIMEOUT_MS` | No               | Bounded startup probe window in ms for PostgreSQL reachability retries before failing fast (default: `15000`)                                                                                                                       |
+| `SKIP_STARTUP_PROBES`      | No               | Set to `true` or `1` to skip startup probes (default: `false`; keep disabled in production)                                                                                                                                         |
 | `LOG_LEVEL`                | No               | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                                                                                                                                             |
 | `NODE_ENV`                 | No               | `development`, `production`, or `test` (default: `development`)                                                                                                                                                                     |
 
 ### Runner (`apps/runner/src/env.ts`)
 
-| Variable                           | Required | Description                                                                                               |
-| ---------------------------------- | -------- | --------------------------------------------------------------------------------------------------------- |
-| `RUNNER_ID`                        | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                     |
-| `RUNNER_TOKEN`                     | Yes      | Server-issued bearer token (shown once on creation or rotation)                                           |
-| `RUNNER_NAME`                      | Yes      | Human-readable runner label                                                                               |
-| `RUNNER_PUBLIC_URL`                | Yes      | URL the coordinator uses to call this runner                                                              |
-| `COORDINATOR_URL`                  | Yes      | Coordinator HTTP API URL                                                                                  |
-| `RUNNER_PORT`                      | No       | Listen port (default: `4200`)                                                                             |
-| `RUNNER_REGION`                    | No       | Optional region tag reported to the coordinator                                                           |
-| `RUNNER_LABELS`                    | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                        |
-| `RUNNER_RUNTIME_LABELS`            | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`) |
-| `RUNNER_MAX_MEMORY_MB`             | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                               |
-| `RUNNER_MAX_CPUS`                  | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                          |
-| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | No       | Max submission timeout in ms (default: `120000`)                                                          |
-| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | No       | Max terminal exec timeout in ms (default: `30000`)                                                        |
-| `RUNNER_ALLOW_BRIDGE_NETWORK`      | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                   |
-| `DOCKER_REGISTRY`                  | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                |
-| `WORKING_DIR`                      | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                    |
-| `SUBMISSION_MAX_CONCURRENCY`       | No       | Max concurrent submission containers (default: `4`)                                                       |
-| `SESSION_MAX_CONCURRENCY`          | No       | Max concurrent terminal session containers (default: `64`)                                                |
-| `SESSION_IDLE_TIMEOUT_MS`          | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                         |
-| `RUNNER_DB_PATH`                   | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                     |
-| `LOG_LEVEL`                        | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                   |
-| `NODE_ENV`                         | No       | `development`, `production`, or `test` (default: `development`)                                           |
+| Variable                           | Required | Description                                                                                                |
+| ---------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `RUNNER_ID`                        | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                      |
+| `RUNNER_TOKEN`                     | Yes      | Server-issued bearer token (shown once on creation or rotation)                                            |
+| `RUNNER_NAME`                      | Yes      | Human-readable runner label                                                                                |
+| `RUNNER_PUBLIC_URL`                | Yes      | URL the coordinator uses to call this runner                                                               |
+| `COORDINATOR_URL`                  | Yes      | Coordinator HTTP API URL                                                                                   |
+| `RUNNER_PORT`                      | No       | Listen port (default: `4200`)                                                                              |
+| `RUNNER_REGION`                    | No       | Optional region tag reported to the coordinator                                                            |
+| `RUNNER_LABELS`                    | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                         |
+| `RUNNER_RUNTIME_LABELS`            | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`)  |
+| `RUNNER_MAX_MEMORY_MB`             | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                                |
+| `RUNNER_MAX_CPUS`                  | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                           |
+| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | No       | Max submission timeout in ms (default: `120000`)                                                           |
+| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | No       | Max terminal exec timeout in ms (default: `30000`)                                                         |
+| `RUNNER_ALLOW_BRIDGE_NETWORK`      | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                    |
+| `DOCKER_REGISTRY`                  | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                 |
+| `WORKING_DIR`                      | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                     |
+| `SUBMISSION_MAX_CONCURRENCY`       | No       | Max concurrent submission containers (default: `4`)                                                        |
+| `SESSION_MAX_CONCURRENCY`          | No       | Max concurrent terminal session containers (default: `64`)                                                 |
+| `SESSION_IDLE_TIMEOUT_MS`          | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                          |
+| `RUNNER_DB_PATH`                   | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                      |
+| `STARTUP_PROBE_TIMEOUT_MS`         | No       | Bounded startup probe window in ms for Docker daemon and Coordinator retries before failing fast (`15000`) |
+| `SKIP_STARTUP_PROBES`              | No       | Set to `true` or `1` to skip startup probes in isolated single-container smoke tests (default: `false`)    |
+| `LOG_LEVEL`                        | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                    |
+| `NODE_ENV`                         | No       | `development`, `production`, or `test` (default: `development`)                                            |
 
 ### Problems CLI (`packages/problems/env.ts`)
 

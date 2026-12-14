@@ -93,6 +93,27 @@ expect_http() {
   return 1
 }
 
+# Verifies that the image fails fast (non-zero exit + expected fatal log) when
+# required startup dependencies are unreachable.
+expect_fail_fast() {
+  expected=$1
+  shift
+  set +e
+  output=$(docker run --rm "$@" 2>&1)
+  code=$?
+  set -e
+  if [ "$code" -eq 0 ]; then
+    echo "$app unexpectedly exited 0 when required dependencies were unreachable" >&2
+    return 1
+  fi
+  if ! grep --quiet --fixed-strings "$expected" <<<"$output"; then
+    echo "$app exited $code, but did not emit expected fail-fast log ($expected):" >&2
+    echo "$output" | tail -n 40 >&2
+    return 1
+  fi
+  echo "$app failed fast as expected ($expected)"
+}
+
 case "$app" in
 migrator)
   start_database
@@ -113,14 +134,26 @@ coordinator)
   expect_http 4100 '/health.ping?input=%7B%7D' '"ok":true'
   ;;
 runner)
-  # The coordinator is unreachable: the runner keeps retrying its heartbeat
-  # but must still boot and serve.
+  # First verify fail-fast startup probes reject missing Docker/Coordinator by default.
+  expect_fail_fast 'runner.boot.docker-unreachable' \
+    --env RUNNER_ID=smoke-test-runner \
+    --env RUNNER_TOKEN=smoke-test-token \
+    --env RUNNER_NAME=smoke-test \
+    --env RUNNER_PUBLIC_URL=http://localhost:4200 \
+    --env COORDINATOR_URL=http://127.0.0.1:9 \
+    --env STARTUP_PROBE_TIMEOUT_MS=1000 \
+    --env NODE_ENV=production \
+    "$image"
+  # Isolated single-container smoke test: no Docker daemon or Coordinator is
+  # attached, so explicitly opt out of startup probes to verify the HTTP server
+  # boots and serves health.ping.
   docker run --detach --name "$container" --publish 127.0.0.1::4200 \
     --env RUNNER_ID=smoke-test-runner \
     --env RUNNER_TOKEN=smoke-test-token \
     --env RUNNER_NAME=smoke-test \
     --env RUNNER_PUBLIC_URL=http://localhost:4200 \
     --env COORDINATOR_URL=http://127.0.0.1:9 \
+    --env SKIP_STARTUP_PROBES=true \
     --env NODE_ENV=production \
     "$image" >/dev/null
   expect_http 4200 '/health.ping?input=%7B%7D' '"ok":true'
@@ -130,6 +163,21 @@ runner)
 website)
   start_database
   migrate_from_checkout
+  # First verify fail-fast startup probes reject an unreachable Coordinator by default.
+  expect_fail_fast '[website-startup] FATAL: Coordinator' \
+    --network "$network" \
+    --env DATABASE_URL="$database_url" \
+    --env BETTER_AUTH_SECRET=smoke-test-secret-of-at-least-32-characters \
+    --env BETTER_AUTH_URL=http://localhost:3000 \
+    --env COORDINATOR_URL=http://127.0.0.1:9 \
+    --env WEBSITE_TOKEN=smoke-test-token \
+    --env ADMIN_EMAILS=admin@example.com \
+    --env STARTUP_PROBE_TIMEOUT_MS=1000 \
+    --env NODE_ENV=production \
+    "$image"
+  # Isolated single-container smoke test: PostgreSQL is live, but no Coordinator
+  # container runs alongside the website image, so explicitly opt out of startup
+  # probes to verify Next.js routes and Better Auth endpoints.
   docker run --detach --name "$container" --network "$network" --publish 127.0.0.1::3000 \
     --env DATABASE_URL="$database_url" \
     --env BETTER_AUTH_SECRET=smoke-test-secret-of-at-least-32-characters \
@@ -137,6 +185,7 @@ website)
     --env COORDINATOR_URL=http://127.0.0.1:9 \
     --env WEBSITE_TOKEN=smoke-test-token \
     --env ADMIN_EMAILS=admin@example.com \
+    --env SKIP_STARTUP_PROBES=true \
     --env NODE_ENV=production \
     "$image" >/dev/null
   expect_http 3000 / 'Master the Linux terminal'

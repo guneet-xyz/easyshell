@@ -9,6 +9,7 @@ import {
   createMetricsRequestHandler,
   type MetricsCollector,
 } from "./metrics"
+import { runWebsiteStartupProbes, StartupProbeError } from "./startup-probe"
 import { attachTerminalWsProxy, createHttpProxyHandler } from "./ws-proxy"
 
 const currentDir = fileURLToPath(new URL(".", import.meta.url))
@@ -104,6 +105,20 @@ async function waitForInternalServer(
 }
 
 async function main(): Promise<void> {
+  const bootAbort = new AbortController()
+  const onBootSignal = () => {
+    bootAbort.abort()
+    process.exit(0)
+  }
+  process.once("SIGTERM", onBootSignal)
+  process.once("SIGINT", onBootSignal)
+  try {
+    await runWebsiteStartupProbes({ signal: bootAbort.signal })
+  } finally {
+    process.off("SIGTERM", onBootSignal)
+    process.off("SIGINT", onBootSignal)
+  }
+
   const internalPort =
     parsePositiveInt(process.env.NEXT_INTERNAL_PORT) ??
     (await findFreePort(INTERNAL_HOST))
@@ -302,6 +317,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error("[website-proxy] Fatal startup error:", err)
+  if (!(err instanceof StartupProbeError)) {
+    console.error("[website-proxy] Fatal startup error:", err)
+  }
   process.exit(1)
 })

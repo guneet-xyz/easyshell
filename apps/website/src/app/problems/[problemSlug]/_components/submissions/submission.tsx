@@ -493,7 +493,7 @@ function Testcase({
             Testcase #{testcaseId}
           </h1>
           {isArchived ? (
-            <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
               Archived
             </span>
           ) : null}
@@ -518,7 +518,7 @@ function Testcase({
       {isArchived ? (
         <div
           data-testid="archived-testcase-notice"
-          className="rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground"
+          className="rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-xs text-neutral-700 dark:text-neutral-300"
         >
           This testcase is from an earlier version of the problem. Only your
           recorded result is shown.
@@ -601,6 +601,54 @@ function Testcase({
       {info.expected_fs !== undefined ? (
         <FsDiff expected={info.expected_fs} actual={info.fs ?? {}} />
       ) : null}
+
+      {isArchived &&
+      info.expected_fs === undefined &&
+      info.fs &&
+      Object.keys(info.fs).length > 0 ? (
+        <ArchivedFs fs={info.fs} />
+      ) : null}
+    </div>
+  )
+}
+
+function ArchivedFs({ fs }: { fs: Record<string, string> }) {
+  const paths = Object.keys(fs).sort()
+  return (
+    <div
+      data-testid="archived-fs-card"
+      className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-semibold text-foreground">File System</div>
+        <span className="font-geist-mono text-xs text-muted-foreground">
+          {paths.length} {paths.length === 1 ? "file" : "files"}
+        </span>
+      </div>
+      <div className="flex flex-col gap-2">
+        {paths.map((filePath) => {
+          const content = fs[filePath] ?? ""
+          return (
+            <div
+              key={filePath}
+              className="overflow-hidden rounded-lg border border-border bg-background/70"
+            >
+              <div className="border-b border-border bg-muted/60 px-3 py-1.5 font-geist-mono text-xs font-medium text-foreground">
+                {filePath}
+              </div>
+              {content.length > 0 ? (
+                <pre className="overflow-x-auto p-3 font-geist-mono text-xs whitespace-pre text-foreground sm:text-sm">
+                  {content}
+                </pre>
+              ) : (
+                <div className="px-3 py-2 text-xs text-muted-foreground italic">
+                  (empty file)
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

@@ -1,3 +1,6 @@
+import { TRPCError } from "@trpc/server"
+import { type SQL } from "drizzle-orm"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ── Mocks MUST be registered before importing the SUT ───────────────────────
@@ -125,6 +128,12 @@ beforeEach(() => {
   updateWhereSpy.mockReset().mockResolvedValue([])
 })
 
+const pgDialect = new PgDialect()
+
+function renderWhere(cond: unknown): { sql: string; params: unknown[] } {
+  return pgDialect.sqlToQuery(cond as SQL)
+}
+
 const runnerCtx = { actor: "runner" as const, runnerId: "r-1" }
 
 const successOutcome = {
@@ -137,6 +146,8 @@ const successOutcome = {
   finished_at: new Date(1000).toISOString(),
 }
 
+// Note (#526): reportResult and reportProgress now enforce runner ownership
+// (job.runnerId === ctx.runnerId), so valid-owner fixtures include runnerId: "r-1".
 describe("jobs.reportResult — succeeded path", () => {
   it("inserts a submission_testcase row + flips queue → finished + job → succeeded", async () => {
     // 1st select: job lookup; 2nd select: submission lookup
@@ -144,6 +155,7 @@ describe("jobs.reportResult — succeeded path", () => {
       .mockResolvedValueOnce([
         {
           id: "job-1",
+          runnerId: "r-1",
           mode: "submission",
           submissionId: 1,
           testcaseId: 1,
@@ -180,6 +192,11 @@ describe("jobs.reportResult — succeeded path", () => {
     expect(queueSet.status).toBe("finished")
     const jobSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
     expect(jobSet.status).toBe("succeeded")
+
+    // TOCTOU guard: executionJobs UPDATE filters by both job id and runner id.
+    const jobWhere = renderWhere(updateWhereSpy.mock.calls[1]?.[0])
+    expect(jobWhere.sql).toContain('"runner_id"')
+    expect(jobWhere.params).toContain("r-1")
   })
 })
 
@@ -189,6 +206,7 @@ describe("jobs.reportResult — timed-out run", () => {
       .mockResolvedValueOnce([
         {
           id: "job-2",
+          runnerId: "r-1",
           mode: "submission",
           submissionId: 1,
           testcaseId: 1,
@@ -220,6 +238,7 @@ describe("jobs.reportResult — failed path", () => {
       .mockResolvedValueOnce([
         {
           id: "job-1",
+          runnerId: "r-1",
           mode: "submission",
           submissionId: 1,
           testcaseId: 1,
@@ -248,6 +267,11 @@ describe("jobs.reportResult — failed path", () => {
     const jobSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
     expect(jobSet.status).toBe("failed")
     expect(jobSet.errorMessage).toBe("boom")
+
+    // TOCTOU guard: executionJobs UPDATE filters by runner id.
+    const jobWhere = renderWhere(updateWhereSpy.mock.calls[1]?.[0])
+    expect(jobWhere.sql).toContain('"runner_id"')
+    expect(jobWhere.params).toContain("r-1")
   })
 
   it("writes synthetic fail + sets queue → failed at MAX_ATTEMPTS", async () => {
@@ -255,6 +279,7 @@ describe("jobs.reportResult — failed path", () => {
       .mockResolvedValueOnce([
         {
           id: "job-1",
+          runnerId: "r-1",
           mode: "submission",
           submissionId: 1,
           testcaseId: 1,
@@ -292,6 +317,7 @@ describe("jobs.reportResult — cancelled path", () => {
     selectLimitSpy.mockResolvedValueOnce([
       {
         id: "job-1",
+        runnerId: "r-1",
         mode: "submission",
         submissionId: 1,
         testcaseId: 1,
@@ -310,12 +336,18 @@ describe("jobs.reportResult — cancelled path", () => {
     const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(jobSet.status).toBe("cancelled")
     expect(insertTableSpy).not.toHaveBeenCalled()
+
+    // TOCTOU guard: executionJobs UPDATE filters by runner id.
+    const jobWhere = renderWhere(updateWhereSpy.mock.calls[0]?.[0])
+    expect(jobWhere.sql).toContain('"runner_id"')
+    expect(jobWhere.params).toContain("r-1")
   })
 
   it("soft-deletes the terminal_session row when a session job is cancelled (e.g. idle reaped)", async () => {
     selectLimitSpy.mockResolvedValueOnce([
       {
         id: "job-sess-1",
+        runnerId: "r-1",
         mode: "session",
         submissionId: null,
         testcaseId: null,
@@ -347,6 +379,7 @@ describe("jobs.reportResult — idempotency", () => {
     selectLimitSpy.mockResolvedValueOnce([
       {
         id: "job-1",
+        runnerId: "r-1",
         mode: "submission",
         submissionId: 1,
         testcaseId: 1,
@@ -381,7 +414,7 @@ describe("jobs.reportResult — idempotency", () => {
   })
 })
 
-describe("jobs.reportResult — auth", () => {
+describe("jobs.reportResult — auth & runner ownership", () => {
   it("rejects when actor is not runner (UNAUTHORIZED)", async () => {
     const caller = jobsRouter.createCaller({ actor: "unauth" })
     await expect(
@@ -395,10 +428,113 @@ describe("jobs.reportResult — auth", () => {
       caller.reportResult({ job_id: "job-1", outcome: successOutcome }),
     ).rejects.toThrow(/Runner credentials required|UNAUTHORIZED/)
   })
+
+  it("rejects cross-runner spoofing on succeeded submission job with FORBIDDEN and no mutations", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-other",
+        runnerId: "r-2",
+        mode: "submission",
+        submissionId: 1,
+        testcaseId: 1,
+        status: "running",
+      },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await expect(
+      caller.reportResult({ job_id: "job-other", outcome: successOutcome }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    } satisfies Partial<TRPCError>)
+
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("rejects cross-runner spoofing on session job cancellation with FORBIDDEN without soft-deleting terminal_sessions", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-sess-other",
+        runnerId: "r-2",
+        mode: "session",
+        submissionId: null,
+        testcaseId: null,
+        terminalSessionId: 99,
+        status: "running",
+      },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await expect(
+      caller.reportResult({
+        job_id: "job-sess-other",
+        outcome: { status: "cancelled" },
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    } satisfies Partial<TRPCError>)
+
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("rejects reporting result for an unassigned job with FORBIDDEN and no mutations", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-unassigned",
+        runnerId: "unassigned",
+        mode: "submission",
+        submissionId: 1,
+        testcaseId: 1,
+        status: "dispatched",
+      },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await expect(
+      caller.reportResult({
+        job_id: "job-unassigned",
+        outcome: { status: "failed", error: "spoofed" },
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    } satisfies Partial<TRPCError>)
+
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("rejects cross-runner calls even when the target job is already terminal", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-terminal-other",
+        runnerId: "r-2",
+        mode: "submission",
+        submissionId: 1,
+        testcaseId: 1,
+        status: "succeeded",
+      },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await expect(
+      caller.reportResult({
+        job_id: "job-terminal-other",
+        outcome: successOutcome,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    } satisfies Partial<TRPCError>)
+
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe("jobs.reportProgress", () => {
-  it("maps state=accepted → status=accepted in the UPDATE", async () => {
+  it("maps state=accepted → status=accepted in the UPDATE for the owning runner", async () => {
+    selectLimitSpy.mockResolvedValueOnce([{ runnerId: "r-1" }])
     const caller = jobsRouter.createCaller(runnerCtx)
     const result = await caller.reportProgress({
       job_id: "job-1",
@@ -410,9 +546,15 @@ describe("jobs.reportProgress", () => {
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("accepted")
     expect(setArg.lastPushAt).toBeInstanceOf(Date)
+
+    // TOCTOU guard: UPDATE filters by runner_id in addition to job id + in-flight status.
+    const whereArg = renderWhere(updateWhereSpy.mock.calls[0]?.[0])
+    expect(whereArg.sql).toContain('"runner_id"')
+    expect(whereArg.params).toContain("r-1")
   })
 
   it("maps state=running → status=running in the UPDATE", async () => {
+    selectLimitSpy.mockResolvedValueOnce([{ runnerId: "r-1" }])
     const caller = jobsRouter.createCaller(runnerCtx)
     await caller.reportProgress({ job_id: "job-1", state: "running" })
 
@@ -421,11 +563,48 @@ describe("jobs.reportProgress", () => {
   })
 
   it("maps state=starting → status=running in the UPDATE", async () => {
+    selectLimitSpy.mockResolvedValueOnce([{ runnerId: "r-1" }])
     const caller = jobsRouter.createCaller(runnerCtx)
     await caller.reportProgress({ job_id: "job-1", state: "starting" })
 
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("running")
+  })
+
+  it("acks gracefully when the job row is missing without issuing an UPDATE", async () => {
+    selectLimitSpy.mockResolvedValueOnce([])
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportProgress({
+      job_id: "job-missing",
+      state: "running",
+    })
+
+    expect(result).toEqual({ acked: true })
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("rejects cross-runner spoofing with FORBIDDEN without issuing an UPDATE", async () => {
+    selectLimitSpy.mockResolvedValueOnce([{ runnerId: "r-2" }])
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await expect(
+      caller.reportProgress({ job_id: "job-other", state: "running" }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    } satisfies Partial<TRPCError>)
+
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("rejects progress updates on an unassigned job with FORBIDDEN without issuing an UPDATE", async () => {
+    selectLimitSpy.mockResolvedValueOnce([{ runnerId: "unassigned" }])
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await expect(
+      caller.reportProgress({ job_id: "job-unassigned", state: "accepted" }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    } satisfies Partial<TRPCError>)
+
+    expect(updateTableSpy).not.toHaveBeenCalled()
   })
 
   it("rejects unauthenticated callers (UNAUTHORIZED)", async () => {

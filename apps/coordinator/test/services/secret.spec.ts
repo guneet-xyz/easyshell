@@ -21,6 +21,10 @@ vi.mock("@easyshell/logger", () => ({
 const REQUIRED_ENV: Record<string, string> = {
   DATABASE_URL: "postgres://test/test",
   WEBSITE_TOKEN: "test-website-token",
+  NODE_ENV: "test",
+  // Explicitly blank so host COORDINATOR_SECRET_KEY cannot leak into tests
+  // (env.ts uses emptyStringAsUndefined: true).
+  COORDINATOR_SECRET_KEY: "",
 }
 
 beforeEach(() => {
@@ -121,5 +125,67 @@ describe("secret — with COORDINATOR_SECRET_KEY (real AES-256-GCM)", () => {
       await import("../../src/services/secret")
 
     expect(() => decryptSecret(envelope.ciphertext, envelope.nonce)).toThrow()
+  })
+})
+
+describe("secret — production enforcement (#529)", () => {
+  const KEY = "c".repeat(64)
+
+  it("refuses to decrypt plaintext envelopes in production even when COORDINATOR_SECRET_KEY is set", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", KEY)
+    const { decryptSecret }: SecretModule =
+      await import("../../src/services/secret")
+
+    const plaintextB64 = Buffer.from("leaked-runner-token", "utf8").toString(
+      "base64",
+    )
+    expect(() => decryptSecret(plaintextB64, "plaintext")).toThrow(
+      /Refusing to decrypt plaintext runner secret envelope in production/,
+    )
+  })
+
+  it("encrypts and decrypts AES-256-GCM envelopes normally in production when key is set", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", KEY)
+    const { encryptSecret, decryptSecret }: SecretModule =
+      await import("../../src/services/secret")
+
+    const envelope = encryptSecret("prod-runner-secret")
+    expect(envelope.nonce).not.toBe("plaintext")
+    expect(decryptSecret(envelope.ciphertext, envelope.nonce)).toBe(
+      "prod-runner-secret",
+    )
+  })
+
+  it("refuses to encrypt as plaintext in production if env.COORDINATOR_SECRET_KEY is absent (defense-in-depth)", async () => {
+    vi.doMock("../../src/env", () => ({
+      env: {
+        NODE_ENV: "production",
+        COORDINATOR_SECRET_KEY: undefined,
+      },
+    }))
+    try {
+      const { encryptSecret }: SecretModule =
+        await import("../../src/services/secret")
+      expect(() => encryptSecret("prod-runner-secret")).toThrow(
+        /Refusing to store plaintext runner secret in production/,
+      )
+    } finally {
+      vi.doUnmock("../../src/env")
+    }
+  })
+
+  it("keeps plaintext envelope working in development when key is unset", async () => {
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", "")
+    const { encryptSecret, decryptSecret }: SecretModule =
+      await import("../../src/services/secret")
+
+    const envelope = encryptSecret("dev-runner-secret")
+    expect(envelope.nonce).toBe("plaintext")
+    expect(decryptSecret(envelope.ciphertext, envelope.nonce)).toBe(
+      "dev-runner-secret",
+    )
   })
 })

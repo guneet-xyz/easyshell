@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+// env.ts calls createEnv() at module-load time. Each test clears the module
+// cache and stubs process.env explicitly so host environment variables never
+// leak into assertions.
+const BASE_ENV: Record<string, string> = {
+  DATABASE_URL: "postgres://test/test",
+  WEBSITE_TOKEN: "test-website-token",
+  NODE_ENV: "test",
+  COORDINATOR_SECRET_KEY: "",
+}
+
+beforeEach(() => {
+  vi.resetModules()
+  for (const [k, v] of Object.entries(BASE_ENV)) {
+    vi.stubEnv(k, v)
+  }
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe("coordinator env — COORDINATOR_SECRET_KEY validation", () => {
+  it("allows omitting COORDINATOR_SECRET_KEY in test and development", async () => {
+    const { env: testEnv } = await import("../src/env")
+    expect(testEnv.NODE_ENV).toBe("test")
+    expect(testEnv.COORDINATOR_SECRET_KEY).toBeUndefined()
+
+    vi.resetModules()
+    vi.stubEnv("NODE_ENV", "development")
+    const { env: devEnv } = await import("../src/env")
+    expect(devEnv.NODE_ENV).toBe("development")
+    expect(devEnv.COORDINATOR_SECRET_KEY).toBeUndefined()
+  })
+
+  it("loads cleanly in production when COORDINATOR_SECRET_KEY is a valid 64-char hex string", async () => {
+    const validKey = "0123456789abcdefABCDEF0123456789".repeat(2)
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", validKey)
+
+    const { env } = await import("../src/env")
+    expect(env.NODE_ENV).toBe("production")
+    expect(env.COORDINATOR_SECRET_KEY).toBe(validKey)
+  })
+
+  it("fails fast in production when COORDINATOR_SECRET_KEY is missing", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", undefined)
+
+    await expect(import("../src/env")).rejects.toThrow(
+      /COORDINATOR_SECRET_KEY is required when NODE_ENV=production/,
+    )
+  })
+
+  it("fails fast in production when COORDINATOR_SECRET_KEY is empty string", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", "")
+
+    await expect(import("../src/env")).rejects.toThrow(
+      /COORDINATOR_SECRET_KEY is required when NODE_ENV=production/,
+    )
+  })
+
+  it("rejects non-64-char COORDINATOR_SECRET_KEY in production", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", "a".repeat(32))
+
+    await expect(import("../src/env")).rejects.toThrow()
+  })
+
+  it("rejects 64 non-hex characters in COORDINATOR_SECRET_KEY in production", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", "g".repeat(64))
+
+    await expect(import("../src/env")).rejects.toThrow()
+  })
+
+  it("rejects malformed non-hex COORDINATOR_SECRET_KEY even in development", async () => {
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("COORDINATOR_SECRET_KEY", "z".repeat(64))
+
+    await expect(import("../src/env")).rejects.toThrow()
+  })
+})

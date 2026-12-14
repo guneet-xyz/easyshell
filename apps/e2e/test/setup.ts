@@ -18,6 +18,7 @@ const RUNNER_PORT = 4299
 const COORDINATOR_URL = `http://localhost:${COORDINATOR_PORT}`
 const RUNNER_PUBLIC_URL = `http://localhost:${RUNNER_PORT}`
 const WEBSITE_TOKEN = "test-token"
+const COORDINATOR_SECRET_KEY = "e".repeat(64)
 const WORKING_DIR = "/tmp/easyshell-e2e"
 
 let pgContainer: StartedPostgreSqlContainer | undefined
@@ -46,17 +47,26 @@ async function seedRunner(databaseUrl: string): Promise<{
   runnerToken: string
 }> {
   const { default: postgres } = await import("postgres")
-  const { createHash, randomBytes } = await import("node:crypto")
+  const { createCipheriv, createHash, randomBytes } =
+    await import("node:crypto")
 
   const sql = postgres(databaseUrl, { max: 1 })
 
   const runnerId = randomBytes(16).toString("hex")
   const runnerToken = randomBytes(32).toString("hex")
   const secretHash = createHash("sha256").update(runnerToken).digest("hex")
-  // Plaintext envelope — matches coordinator's secret.ts fallback when
-  // COORDINATOR_SECRET_KEY is unset (see apps/coordinator/src/services/secret.ts).
-  const secretCiphertext = Buffer.from(runnerToken, "utf8").toString("base64")
-  const secretNonce = "plaintext"
+  // AES-256-GCM envelope matching apps/coordinator/src/services/secret.ts
+  // (production refuses plaintext envelopes).
+  const key = Buffer.from(COORDINATOR_SECRET_KEY, "hex")
+  const nonceBytes = randomBytes(12)
+  const cipher = createCipheriv("aes-256-gcm", key, nonceBytes)
+  const encrypted = Buffer.concat([
+    cipher.update(runnerToken, "utf8"),
+    cipher.final(),
+  ])
+  const tag = cipher.getAuthTag()
+  const secretCiphertext = Buffer.concat([encrypted, tag]).toString("base64")
+  const secretNonce = nonceBytes.toString("hex")
 
   try {
     await sql`
@@ -90,6 +100,7 @@ function spawnCoordinator(databaseUrl: string): ChildProcess {
         ...process.env,
         DATABASE_URL: databaseUrl,
         WEBSITE_TOKEN,
+        COORDINATOR_SECRET_KEY,
         MAX_ATTEMPTS: "3",
         LOG_LEVEL: "fatal",
         NODE_ENV: "production",

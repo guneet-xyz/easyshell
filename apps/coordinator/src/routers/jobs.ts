@@ -103,7 +103,7 @@ export const jobsRouter = router({
   reportResult: runnerProcedure
     .input(ReportResultInputSchema)
     .output(ReportResultOutputSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const job = await db
         .select()
         .from(executionJobs)
@@ -114,6 +114,21 @@ export const jobsRouter = router({
       if (!job) {
         log.warn({ job_id: input.job_id }, "reportResult.job-not-found")
         return { acked: true as const }
+      }
+
+      if (job.runnerId !== ctx.runnerId) {
+        log.warn(
+          {
+            job_id: input.job_id,
+            caller_runner_id: ctx.runnerId,
+            owner_runner_id: job.runnerId,
+          },
+          "reportResult.runner-mismatch",
+        )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Job does not belong to this runner",
+        })
       }
 
       // Idempotency: a terminal job is a no-op.
@@ -213,7 +228,12 @@ export const jobsRouter = router({
             lastPushAt: new Date(),
             finishedAt: new Date(outcome.finished_at),
           })
-          .where(eq(executionJobs.id, input.job_id))
+          .where(
+            and(
+              eq(executionJobs.id, input.job_id),
+              eq(executionJobs.runnerId, ctx.runnerId),
+            ),
+          )
       } else if (outcome.status === "failed") {
         if (job.submissionId != null && job.testcaseId != null) {
           const attempts = await fetchAttempts(job.submissionId, job.testcaseId)
@@ -282,7 +302,12 @@ export const jobsRouter = router({
             lastPushAt: new Date(),
             finishedAt: new Date(),
           })
-          .where(eq(executionJobs.id, input.job_id))
+          .where(
+            and(
+              eq(executionJobs.id, input.job_id),
+              eq(executionJobs.runnerId, ctx.runnerId),
+            ),
+          )
 
         if (job.mode === "session" && job.terminalSessionId != null) {
           await db
@@ -304,7 +329,12 @@ export const jobsRouter = router({
             lastPushAt: new Date(),
             finishedAt: new Date(),
           })
-          .where(eq(executionJobs.id, input.job_id))
+          .where(
+            and(
+              eq(executionJobs.id, input.job_id),
+              eq(executionJobs.runnerId, ctx.runnerId),
+            ),
+          )
 
         if (job.mode === "session" && job.terminalSessionId != null) {
           await db
@@ -326,7 +356,34 @@ export const jobsRouter = router({
   reportProgress: runnerProcedure
     .input(ReportProgressInputSchema)
     .output(ReportProgressOutputSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
+      const job = await db
+        .select({ runnerId: executionJobs.runnerId })
+        .from(executionJobs)
+        .where(eq(executionJobs.id, input.job_id))
+        .limit(1)
+        .then((r) => r[0])
+
+      if (!job) {
+        log.warn({ job_id: input.job_id }, "reportProgress.job-not-found")
+        return { acked: true as const }
+      }
+
+      if (job.runnerId !== ctx.runnerId) {
+        log.warn(
+          {
+            job_id: input.job_id,
+            caller_runner_id: ctx.runnerId,
+            owner_runner_id: job.runnerId,
+          },
+          "reportProgress.runner-mismatch",
+        )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Job does not belong to this runner",
+        })
+      }
+
       const statusMap = {
         accepted: "accepted",
         starting: "running",
@@ -341,6 +398,7 @@ export const jobsRouter = router({
         .where(
           and(
             eq(executionJobs.id, input.job_id),
+            eq(executionJobs.runnerId, ctx.runnerId),
             inArray(executionJobs.status, IN_FLIGHT_STATUSES),
           ),
         )

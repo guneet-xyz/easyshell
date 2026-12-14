@@ -31,15 +31,15 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 
 ### Coordinator
 
-| Variable                 | Required    | Notes                                                                                                        |
-| ------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`           | yes         | PostgreSQL connection string.                                                                                |
-| `WEBSITE_TOKEN`          | yes         | Bearer token used by the website. Must match website `WEBSITE_TOKEN`.                                        |
-| `COORDINATOR_PORT`       | no          | Defaults to `4100`.                                                                                          |
-| `MAX_ATTEMPTS`           | no          | Defaults to `3`.                                                                                             |
-| `LOG_LEVEL`              | no          | One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                   |
-| `NODE_ENV`               | no          | Use `production` for deployed services.                                                                      |
-| `COORDINATOR_SECRET_KEY` | recommended | 64 hex chars. Enables AES-GCM storage for runner secrets. Without it, dev/test plaintext envelopes are used. |
+| Variable                 | Required         | Notes                                                                                                                                                                                            |
+| ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`           | yes              | PostgreSQL connection string.                                                                                                                                                                    |
+| `WEBSITE_TOKEN`          | yes              | Bearer token used by the website. Must match website `WEBSITE_TOKEN`.                                                                                                                            |
+| `COORDINATOR_PORT`       | no               | Defaults to `4100`.                                                                                                                                                                              |
+| `MAX_ATTEMPTS`           | no               | Defaults to `3`.                                                                                                                                                                                 |
+| `LOG_LEVEL`              | no               | One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                                                                                                       |
+| `NODE_ENV`               | no               | Use `production` for deployed services.                                                                                                                                                          |
+| `COORDINATOR_SECRET_KEY` | yes (production) | 64 hex chars (32 bytes, e.g. `openssl rand -hex 32`). Required when `NODE_ENV=production`; enables AES-256-GCM storage for runner secrets and refuses plaintext envelopes. Optional in dev/test. |
 
 ### Runner
 
@@ -105,7 +105,7 @@ Runners are provisioned by an admin via the website's `/admin/runners` UI (backe
 
    The Compose stack does this through the `migrator` service.
 
-2. Boot the coordinator and the website with their production environment. The coordinator needs `WEBSITE_TOKEN`; the website needs the matching `WEBSITE_TOKEN` plus `ADMIN_EMAILS`.
+2. Boot the coordinator and the website with their production environment. The coordinator needs `WEBSITE_TOKEN` and `COORDINATOR_SECRET_KEY` (64 hex chars; generate with `openssl rand -hex 32`); the website needs the matching `WEBSITE_TOKEN` plus `ADMIN_EMAILS`. If upgrading an older deployment that previously ran without `COORDINATOR_SECRET_KEY`, check for legacy plaintext rows (`SELECT id, name FROM easyshell_runner WHERE secret_nonce = 'plaintext';`) and rotate each runner's token via `/admin/runners` before/during rollout because production refuses to decrypt plaintext envelopes.
 
    ```sh
    docker run --rm -d \

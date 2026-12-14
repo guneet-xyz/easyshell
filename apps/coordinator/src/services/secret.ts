@@ -6,10 +6,11 @@
 // encrypted copy so the coordinator can replay the secret to the runner
 // when dispatching/polling.
 //
-// The encryption key is `env.COORDINATOR_SECRET_KEY` (64 hex chars). When
-// it is unset (dev/test boot), we fall back to a base64-encoded plaintext
-// envelope with the literal nonce `"plaintext"` so test environments do
-// not require a key.
+// The encryption key is `env.COORDINATOR_SECRET_KEY` (64 hex chars). In
+// production (`NODE_ENV === "production"`), a valid key is required and
+// plaintext envelopes are always refused. When unset in dev/test, we fall back
+// to a base64-encoded plaintext envelope with the literal nonce `"plaintext"`
+// so local/test environments do not require a key.
 // ==========================================
 
 import crypto from "node:crypto"
@@ -33,12 +34,18 @@ export type EncryptedSecret = {
  * Encrypts the runner's plaintext secret for at-rest storage in the
  * `runner.secret_ciphertext` / `runner.secret_nonce` columns.
  *
- * When `COORDINATOR_SECRET_KEY` is absent we store a base64-encoded
- * plaintext envelope with the literal nonce `"plaintext"` so dev/test
- * environments boot without configuring a key. PRODUCTION MUST SET A KEY.
+ * When `COORDINATOR_SECRET_KEY` is absent in dev/test we store a
+ * base64-encoded plaintext envelope with the literal nonce `"plaintext"`.
+ * In production (`NODE_ENV === "production"`), encrypting without a key is
+ * refused and throws an error.
  */
 export function encryptSecret(plaintext: string): EncryptedSecret {
   if (!env.COORDINATOR_SECRET_KEY) {
+    if (env.NODE_ENV === "production") {
+      throw new Error(
+        "Refusing to store plaintext runner secret in production: set COORDINATOR_SECRET_KEY (64 hex chars)",
+      )
+    }
     log.warn(
       "secret.encrypt.no-key — storing plaintext envelope (dev/test only)",
     )
@@ -66,12 +73,18 @@ export function encryptSecret(plaintext: string): EncryptedSecret {
 /**
  * Decrypts a runner secret stored via {@link encryptSecret}.
  *
+ * Refuses `"plaintext"` envelopes in production (`NODE_ENV === "production"`).
  * Throws when the nonce indicates a non-plaintext envelope but the
  * coordinator has no key configured (post-key-loss recovery is out of
  * scope — re-register the runner).
  */
 export function decryptSecret(ciphertext: string, nonce: string): string {
   if (nonce === PLAINTEXT_NONCE_MARKER) {
+    if (env.NODE_ENV === "production") {
+      throw new Error(
+        "Refusing to decrypt plaintext runner secret envelope in production: rotate or re-create the runner token with COORDINATOR_SECRET_KEY configured",
+      )
+    }
     return Buffer.from(ciphertext, "base64").toString("utf8")
   }
   if (!env.COORDINATOR_SECRET_KEY) {

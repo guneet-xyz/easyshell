@@ -1,6 +1,8 @@
 import { createEnv } from "@t3-oss/env-core"
 import { z } from "zod"
 
+const HEX_64_RE = /^[0-9a-fA-F]{64}$/
+
 /** Environment variables for the **coordinator** app (`@easyshell/coordinator`). */
 export const env = createEnv({
   server: {
@@ -14,9 +16,22 @@ export const env = createEnv({
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("development"),
-    // 32-byte hex for AES-256-GCM; optional so scaffold boots without it.
-    COORDINATOR_SECRET_KEY: z.string().length(64).optional(),
+    // 32-byte hex (64 hex chars) for AES-256-GCM runner secret encryption.
+    // Required when NODE_ENV === "production"; optional in dev/test.
+    COORDINATOR_SECRET_KEY: z
+      .string()
+      .regex(
+        HEX_64_RE,
+        "COORDINATOR_SECRET_KEY must be a 64-character hex string (32 bytes)",
+      )
+      .optional(),
   },
   runtimeEnv: process.env,
   emptyStringAsUndefined: true,
 })
+
+if (env.NODE_ENV === "production" && !env.COORDINATOR_SECRET_KEY) {
+  throw new Error(
+    "COORDINATOR_SECRET_KEY is required when NODE_ENV=production (must be a 64-character hex string / 32 bytes; generate with `openssl rand -hex 32`)",
+  )
+}

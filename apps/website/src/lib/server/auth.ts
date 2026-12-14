@@ -427,10 +427,16 @@ export function createAuthServer() {
       },
     }),
     advanced: {
-      ipAddress: {
-        ipAddressHeaders: [...AUTH_IP_ADDRESS_HEADERS],
-        ...(trustedProxies.length > 0 ? { trustedProxies } : {}),
-      },
+      ipAddress:
+        trustedProxies.length > 0
+          ? {
+              ipAddressHeaders: [...AUTH_IP_ADDRESS_HEADERS],
+              trustedProxies,
+            }
+          : {
+              // Never trust spoofable forwarded IP headers unless TRUSTED_PROXIES is configured.
+              ipAddressHeaders: [],
+            },
     },
     user: {
       // easyshell_user keeps its existing joined_at column as createdAt.

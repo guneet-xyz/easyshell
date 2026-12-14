@@ -62,10 +62,17 @@ vi.mock("@/db", () => ({
 }))
 
 const {
+  ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER,
+  ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT,
+  ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER,
+  ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT,
   MAGIC_LINK_RATE_LIMIT_IDENTIFIER,
   SESSION_CREATION_RATE_LIMIT,
   SUBMISSION_RATE_LIMIT,
   TERMINAL_COMMAND_RATE_LIMIT,
+  UNKNOWN_CLIENT_IP,
+  checkAndRecordAnonymousSessionIpRateLimit,
+  checkAndRecordAnonymousSignInIpRateLimit,
   checkAndRecordMagicLinkRateLimit,
   checkSessionCreationRateLimit,
   checkSubmissionRateLimit,
@@ -176,25 +183,46 @@ describe("checkTerminalCommandRateLimit", () => {
 })
 
 describe("resolveClientIp & parseTrustedProxies", () => {
-  it("parses comma-separated proxy entries cleanly", () => {
+  it("parses comma-separated proxy entries and filters out malformed IPs/CIDRs", () => {
     expect(parseTrustedProxies(undefined)).toEqual([])
     expect(parseTrustedProxies("  127.0.0.1 , 10.0.0.0/8 , ")).toEqual([
       "127.0.0.1",
       "10.0.0.0/8",
     ])
+    expect(
+      parseTrustedProxies("not-a-cidr, 172.18.0.0/33, 2001:db8::/129"),
+    ).toEqual([])
+    expect(
+      parseTrustedProxies("not-a-cidr, 127.0.0.1, 172.18.0.0/33, 10.0.0.0/8"),
+    ).toEqual(["127.0.0.1", "10.0.0.0/8"])
   })
 
-  it("accepts a single-value x-forwarded-for when no trustedProxies are set", () => {
-    const h = new Headers({ "x-forwarded-for": "203.0.113.5" })
-    expect(resolveClientIp(h)).toBe("203.0.113.5")
+  // #524: Forwarded headers must never be trusted without explicit TRUSTED_PROXIES.
+  it("returns null for single-value x-forwarded-for, x-real-ip, and cf-connecting-ip when trustedProxies is unset", () => {
+    expect(
+      resolveClientIp(new Headers({ "x-forwarded-for": "203.0.113.5" })),
+    ).toBeNull()
+    expect(
+      resolveClientIp(new Headers({ "x-real-ip": "203.0.113.5" })),
+    ).toBeNull()
+    expect(
+      resolveClientIp(new Headers({ "cf-connecting-ip": "203.0.113.5" })),
+    ).toBeNull()
+    expect(
+      resolveClientIp(new Headers({ "x-forwarded-for": "203.0.113.5" }), {
+        trustedProxies: ["not-a-valid-cidr"],
+      }),
+    ).toBeNull()
   })
 
-  it("ignores spoofable multi-value x-forwarded-for when trustedProxies is unset and falls back to x-real-ip", () => {
+  // #524: Never fall through to unvalidated x-real-ip when x-forwarded-for is multi-valued and trustedProxies is unset.
+  it("ignores spoofed multi-value x-forwarded-for and x-real-ip when trustedProxies is unset", () => {
     const h = new Headers({
       "x-forwarded-for": "1.2.3.4, 203.0.113.9",
       "x-real-ip": "203.0.113.9",
+      "cf-connecting-ip": "203.0.113.9",
     })
-    expect(resolveClientIp(h)).toBe("203.0.113.9")
+    expect(resolveClientIp(h)).toBeNull()
   })
 
   it("strips trusted proxy hops right-to-left when trustedProxies is configured", () => {
@@ -206,14 +234,176 @@ describe("resolveClientIp & parseTrustedProxies", () => {
     ).toBe("203.0.113.42")
   })
 
-  it("normalizes IPv4-mapped IPv6 addresses to IPv4", () => {
-    const h = new Headers({ "x-real-ip": "::ffff:203.0.113.11" })
-    expect(resolveClientIp(h)).toBe("203.0.113.11")
+  it("handles Cloudflare + reverse-proxy multi-hop x-forwarded-for chains when trustedProxies includes both", () => {
+    const h = new Headers({
+      "x-forwarded-for": "198.51.100.1, 203.0.113.77, 173.245.48.10, 10.0.0.2",
+      "cf-connecting-ip": "203.0.113.77",
+    })
+    expect(
+      resolveClientIp(h, {
+        trustedProxies: ["10.0.0.0/8", "173.245.48.0/20"],
+      }),
+    ).toBe("203.0.113.77")
   })
 
-  it("returns null for malformed IP values", () => {
+  it("does not fall through to x-real-ip or cf-connecting-ip when x-forwarded-for has malformed hops or only trusted proxies", () => {
+    const malformedXff = new Headers({
+      "x-forwarded-for": "203.0.113.10, not-an-ip, 10.0.0.1",
+      "x-real-ip": "203.0.113.10",
+      "cf-connecting-ip": "203.0.113.10",
+    })
+    expect(
+      resolveClientIp(malformedXff, { trustedProxies: ["10.0.0.0/8"] }),
+    ).toBeNull()
+
+    const allTrustedXff = new Headers({
+      "x-forwarded-for": "10.0.0.5, 127.0.0.1",
+      "x-real-ip": "203.0.113.88",
+    })
+    expect(
+      resolveClientIp(allTrustedXff, {
+        trustedProxies: ["127.0.0.1", "10.0.0.0/8"],
+      }),
+    ).toBeNull()
+  })
+
+  it("resolves single-value x-real-ip or cf-connecting-ip when x-forwarded-for is absent and trustedProxies is configured", () => {
+    expect(
+      resolveClientIp(new Headers({ "x-real-ip": "203.0.113.11" }), {
+        trustedProxies: ["127.0.0.1"],
+      }),
+    ).toBe("203.0.113.11")
+
+    expect(
+      resolveClientIp(new Headers({ "cf-connecting-ip": "203.0.113.55" }), {
+        trustedProxies: ["173.245.48.0/20"],
+      }),
+    ).toBe("203.0.113.55")
+
+    // Multi-value single-IP headers must be rejected
+    expect(
+      resolveClientIp(new Headers({ "x-real-ip": "1.2.3.4, 203.0.113.11" }), {
+        trustedProxies: ["127.0.0.1"],
+      }),
+    ).toBeNull()
+  })
+
+  it("normalizes IPv4-mapped IPv6 addresses (compressed and uncompressed dotted-quad) to IPv4 and handles plain-object headers case-insensitively", () => {
+    expect(
+      resolveClientIp(
+        { "X-Real-IP": "::ffff:203.0.113.11" },
+        { trustedProxies: ["127.0.0.1"] },
+      ),
+    ).toBe("203.0.113.11")
+
+    expect(
+      resolveClientIp(
+        new Headers({ "x-real-ip": "0:0:0:0:0:ffff:203.0.113.11" }),
+        { trustedProxies: ["127.0.0.1"] },
+      ),
+    ).toBe("203.0.113.11")
+
+    expect(
+      resolveClientIp(
+        new Headers({
+          "x-real-ip": "0000:0000:0000:0000:0000:FFFF:203.0.113.11",
+        }),
+        { trustedProxies: ["127.0.0.1"] },
+      ),
+    ).toBe("203.0.113.11")
+
+    // Uncompressed dotted-quad IPv4-mapped IPv6 proxy hops match IPv4 trusted CIDRs
+    expect(
+      resolveClientIp(
+        new Headers({
+          "x-forwarded-for": "203.0.113.42, 0:0:0:0:0:ffff:10.0.0.5",
+        }),
+        { trustedProxies: ["10.0.0.0/8"] },
+      ),
+    ).toBe("203.0.113.42")
+  })
+
+  it("returns null for malformed IP values even when trustedProxies is configured", () => {
     const h = new Headers({ "x-forwarded-for": "not-an-ip" })
-    expect(resolveClientIp(h)).toBeNull()
+    expect(resolveClientIp(h, { trustedProxies: ["127.0.0.1"] })).toBeNull()
+  })
+})
+
+describe("fail-closed IP audit rate limits for null/unresolvable client IPs (#524)", () => {
+  it("buckets null and blank IPs into UNKNOWN_CLIENT_IP for anonymous session limits and denies once the fallback cap is reached", async () => {
+    txSelectWhereSpy.mockResolvedValueOnce([])
+    const first = await checkAndRecordAnonymousSessionIpRateLimit(null, {
+      now: NOW,
+    })
+
+    expect(first).toEqual({
+      allowed: true,
+      remaining: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.max - 1,
+      limit: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.max,
+      windowMs: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.windowMs,
+    })
+    expect(txInsertValuesSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identifier: ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER,
+        value: JSON.stringify({ ip: UNKNOWN_CLIENT_IP }),
+      }),
+    )
+
+    // Reaching the fallback cap rejects subsequent null/blank-IP requests
+    txInsertValuesSpy.mockClear()
+    const rows = Array.from(
+      { length: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.max },
+      (_, idx) => ({
+        value: JSON.stringify({ ip: UNKNOWN_CLIENT_IP }),
+        createdAt: new Date(NOW.getTime() - (idx + 1) * 30_000),
+      }),
+    )
+    txSelectWhereSpy.mockResolvedValueOnce(rows)
+
+    const denied = await checkAndRecordAnonymousSessionIpRateLimit("   ", {
+      now: NOW,
+    })
+    expect(denied.allowed).toBe(false)
+    if (!denied.allowed) {
+      expect(denied.limit).toBe(ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.max)
+      expect(denied.retryAfterSeconds).toBeGreaterThan(0)
+    }
+    expect(txInsertValuesSpy).not.toHaveBeenCalled()
+  })
+
+  it("buckets null IPs into UNKNOWN_CLIENT_IP for anonymous sign-in limits and denies once the fallback cap is reached", async () => {
+    const rows = Array.from(
+      { length: ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT.max },
+      (_, idx) => ({
+        value: JSON.stringify({ ip: UNKNOWN_CLIENT_IP }),
+        createdAt: new Date(NOW.getTime() - (idx + 1) * 60_000),
+      }),
+    )
+    txSelectWhereSpy.mockResolvedValueOnce(rows)
+
+    const denied = await checkAndRecordAnonymousSignInIpRateLimit(null, {
+      now: NOW,
+    })
+
+    expect(denied.allowed).toBe(false)
+    if (!denied.allowed) {
+      expect(denied.limit).toBe(ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT.max)
+      expect(denied.message).toContain("Too many guest sessions")
+    }
+    expect(txInsertValuesSpy).not.toHaveBeenCalled()
+
+    // Under cap records under UNKNOWN_CLIENT_IP
+    txSelectWhereSpy.mockResolvedValueOnce([])
+    const allowed = await checkAndRecordAnonymousSignInIpRateLimit(null, {
+      now: NOW,
+    })
+    expect(allowed.allowed).toBe(true)
+    expect(txInsertValuesSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identifier: ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER,
+        value: JSON.stringify({ ip: UNKNOWN_CLIENT_IP }),
+      }),
+    )
   })
 })
 
@@ -311,6 +501,28 @@ describe("checkAndRecordMagicLinkRateLimit", () => {
     expect(res.allowed).toBe(false)
     if (!res.allowed) {
       expect(res.reason).toBe("global_daily_limit")
+    }
+    expect(txInsertValuesSpy).not.toHaveBeenCalled()
+  })
+
+  it("buckets null and whitespace IPs into UNKNOWN_CLIENT_IP and enforces per-IP daily cap (#524)", async () => {
+    const rows = Array.from({ length: 2 }, (_, idx) => ({
+      value: JSON.stringify({
+        email: `user${idx}@example.com`,
+        ip: UNKNOWN_CLIENT_IP,
+      }),
+      createdAt: new Date(NOW.getTime() - (idx + 2) * 60_000),
+    }))
+    txSelectWhereSpy.mockResolvedValueOnce(rows)
+
+    const res = await checkAndRecordMagicLinkRateLimit(
+      { email: "new-target@example.com", ip: "   " },
+      { now: NOW, config: { perIpDailyMax: 2, globalDailyMax: 500 } },
+    )
+
+    expect(res.allowed).toBe(false)
+    if (!res.allowed) {
+      expect(res.reason).toBe("ip_daily_limit")
     }
     expect(txInsertValuesSpy).not.toHaveBeenCalled()
   })

@@ -96,19 +96,33 @@ describe("auth magic-link configuration and rate limiting", () => {
     expect(capturedBetterAuthOptions).toHaveLength(1)
     expect(capturedBetterAuthOptions[0]?.advanced).toEqual({
       ipAddress: {
-        ipAddressHeaders: ["x-forwarded-for", "x-real-ip"],
+        ipAddressHeaders: ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"],
         trustedProxies: ["127.0.0.1", "10.0.0.0/8"],
       },
     })
   })
 
-  it("omits trustedProxies when TRUSTED_PROXIES is unset while keeping ipAddressHeaders", () => {
+  // #524: When TRUSTED_PROXIES is unset or contains only malformed IP/CIDR
+  // entries, disable forwarded IP headers so Better Auth cannot fail open and
+  // trust spoofed X-Forwarded-For / X-Real-IP values.
+  it("disables forwarded ipAddressHeaders in Better Auth when TRUSTED_PROXIES is unset", () => {
     envState.TRUSTED_PROXIES = undefined
     createAuthServer()
 
     expect(capturedBetterAuthOptions[0]?.advanced).toEqual({
       ipAddress: {
-        ipAddressHeaders: ["x-forwarded-for", "x-real-ip"],
+        ipAddressHeaders: [],
+      },
+    })
+  })
+
+  it("disables forwarded ipAddressHeaders in Better Auth when TRUSTED_PROXIES contains only malformed entries (#524)", () => {
+    envState.TRUSTED_PROXIES = "not-a-valid-cidr, 172.18.0.0/33"
+    createAuthServer()
+
+    expect(capturedBetterAuthOptions[0]?.advanced).toEqual({
+      ipAddress: {
+        ipAddressHeaders: [],
       },
     })
   })

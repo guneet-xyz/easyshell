@@ -12,6 +12,7 @@ import {
   resolveClientIp,
   SlidingWindowRateLimiter,
   TELEMETRY_RATE_LIMIT,
+  UNKNOWN_CLIENT_IP,
 } from "@/lib/server/rate-limit"
 import {
   MAX_TELEMETRY_BODY_BYTES,
@@ -87,7 +88,7 @@ export async function POST(request: Request) {
     trustedProxies,
   })
 
-  const actorKey = userId ? `user:${userId}` : `ip:${ip ?? "unknown"}`
+  const actorKey = userId ? `user:${userId}` : `ip:${ip ?? UNKNOWN_CLIENT_IP}`
   const rateLimit = telemetryRateLimiter.check(actorKey)
   if (!rateLimit.allowed) {
     return NextResponse.json(

@@ -52,9 +52,27 @@ export const ANONYMOUS_SESSION_IP_RATE_LIMIT: RateLimitConfig = {
   windowMs: 10 * 60 * 1000,
 }
 
+/**
+ * Conservative shared fallback cap for anonymous terminal sessions when no
+ * trustworthy client IP can be resolved (e.g. `TRUSTED_PROXIES` is unset).
+ */
+export const ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT: RateLimitConfig = {
+  max: 5,
+  windowMs: 10 * 60 * 1000,
+}
+
 /** Max anonymous guest accounts a single IP may create within a rolling 1-hour window. */
 export const ANONYMOUS_SIGN_IN_IP_RATE_LIMIT: RateLimitConfig = {
   max: 20,
+  windowMs: 60 * 60 * 1000,
+}
+
+/**
+ * Conservative shared fallback cap for anonymous guest account creation when no
+ * trustworthy client IP can be resolved (e.g. `TRUSTED_PROXIES` is unset).
+ */
+export const ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT: RateLimitConfig = {
+  max: 10,
   windowMs: 60 * 60 * 1000,
 }
 
@@ -141,8 +159,23 @@ const MAGIC_LINK_LOCK_KEY = "magic-link-rate-limit"
 const ANONYMOUS_SESSION_IP_LOCK_KEY = "anon-session-ip-rate-limit"
 const ANONYMOUS_SIGN_IN_IP_LOCK_KEY = "anon-signin-ip-rate-limit"
 
-/** Forwarded IP headers checked in order by Better Auth and magic-link limits. */
-export const AUTH_IP_ADDRESS_HEADERS = ["x-forwarded-for", "x-real-ip"] as const
+/**
+ * Shared fallback bucket key used when no trustworthy client IP can be
+ * resolved (e.g. `TRUSTED_PROXIES` is unset or headers are absent/malformed).
+ * Rate limits fail closed into this shared bucket rather than failing open.
+ */
+export const UNKNOWN_CLIENT_IP = "unknown"
+
+/**
+ * Forwarded IP headers checked in order when `TRUSTED_PROXIES` is configured.
+ * `x-forwarded-for` is checked first so right-to-left trusted-proxy stripping
+ * takes precedence over single-value headers like `x-real-ip` / `cf-connecting-ip`.
+ */
+export const AUTH_IP_ADDRESS_HEADERS = [
+  "x-forwarded-for",
+  "x-real-ip",
+  "cf-connecting-ip",
+] as const
 
 // ─── Sliding-window helpers ──────────────────────────────────────────────────
 
@@ -363,12 +396,17 @@ export async function checkTerminalCommandRateLimit(
 
 // ─── Proxy-aware client IP resolution ────────────────────────────────────────
 
+/**
+ * Parses a comma-separated list of trusted proxy IPs or CIDR ranges, dropping
+ * empty and malformed entries so callers (including Better Auth) fail closed
+ * when `TRUSTED_PROXIES` contains only invalid values.
+ */
 export function parseTrustedProxies(raw?: string): string[] {
   if (!raw) return []
   return raw
     .split(",")
     .map((entry) => entry.trim())
-    .filter(Boolean)
+    .filter((entry) => entry.length > 0 && parseCidr(entry) !== null)
 }
 
 function expandIpv6Groups(ipv6: string): string[] {
@@ -391,6 +429,29 @@ function extractMappedIpv4(ipv6: string): string | null {
   if (lower.startsWith("::ffff:")) {
     const candidate = lower.slice(7)
     if (net.isIP(candidate) === 4) return candidate
+  }
+  const lastColon = lower.lastIndexOf(":")
+  if (lastColon !== -1) {
+    const tail = lower.slice(lastColon + 1)
+    if (net.isIP(tail) === 4) {
+      // Handle uncompressed and compressed dotted-quad IPv4-mapped IPv6 forms
+      // such as `0:0:0:0:0:ffff:1.2.3.4` and `0::ffff:1.2.3.4`.
+      const expanded = expandIpv6Groups(
+        `${lower.slice(0, lastColon)}:0000:0000`,
+      )
+      if (
+        expanded.length === 8 &&
+        expanded[0] === "0000" &&
+        expanded[1] === "0000" &&
+        expanded[2] === "0000" &&
+        expanded[3] === "0000" &&
+        expanded[4] === "0000" &&
+        expanded[5] === "ffff"
+      ) {
+        return tail
+      }
+      return null
+    }
   }
   const groups = expandIpv6Groups(lower)
   if (
@@ -467,14 +528,38 @@ function matchesCidr(ipBytes: Uint8Array, cidr: ParsedCidr): boolean {
   return true
 }
 
+function getHeaderValue(
+  headers: Headers | Record<string, string | undefined>,
+  name: string,
+): string | null {
+  if (headers instanceof Headers) {
+    return headers.get(name)
+  }
+  const direct = headers[name] ?? headers[name.toLowerCase()]
+  if (direct !== undefined) return direct
+  const target = name.toLowerCase()
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target && value !== undefined) {
+      return value
+    }
+  }
+  return null
+}
+
 /**
- * Resolves the client IP from forwarded request headers using the same
- * anti-spoofing rules as Better Auth's `advanced.ipAddress` config:
- * - When `trustedProxies` is non-empty, walks multi-hop chains right-to-left,
- *   skipping trusted proxy hops to pick the first untrusted client IP.
- * - When `trustedProxies` is empty, only accepts single-value IP headers
- *   (skipping multi-value `x-forwarded-for` chains and falling through to
- *   `x-real-ip`).
+ * Resolves the client IP from forwarded request headers only when at least one
+ * valid trusted proxy IP/CIDR is explicitly configured via `trustedProxies`:
+ * - When `trustedProxies` is empty (or contains no valid IPs/CIDRs), returns
+ *   `null` so untrusted clients cannot spoof `X-Forwarded-For`, `X-Real-IP`,
+ *   or `CF-Connecting-IP` headers.
+ * - When `trustedProxies` is non-empty, checks `ipAddressHeaders` in order:
+ *   - For `x-forwarded-for`, walks multi-hop chains right-to-left, stripping
+ *     trusted proxy hops to pick the first untrusted client IP. If the header
+ *     is present but malformed or consists solely of trusted proxies, returns
+ *     `null` rather than falling through to another header.
+ *   - For single-value proxy headers (`x-real-ip`, `cf-connecting-ip`, etc.),
+ *     accepts only a single valid non-proxy IP; returns `null` if present but
+ *     malformed, multi-valued, or a trusted proxy IP.
  */
 export function resolveClientIp(
   headers: Headers | Record<string, string | undefined> | null | undefined,
@@ -489,12 +574,15 @@ export function resolveClientIp(
     .map(parseCidr)
     .filter((cidr): cidr is ParsedCidr => cidr !== null)
 
+  // Fail closed when no valid TRUSTED_PROXIES are configured so attackers
+  // cannot spoof forwarded headers to rotate IP rate-limit buckets.
+  if (parsedProxies.length === 0) {
+    return null
+  }
+
   for (const name of headerNames) {
-    const raw =
-      headers instanceof Headers
-        ? headers.get(name)
-        : (headers[name] ?? headers[name.toLowerCase()])
-    if (!raw) continue
+    const raw = getHeaderValue(headers, name)
+    if (!raw || raw.trim().length === 0) continue
 
     const parts = raw
       .split(",")
@@ -502,26 +590,30 @@ export function resolveClientIp(
       .filter(Boolean)
     if (parts.length === 0) continue
 
-    if (parsedProxies.length > 0) {
-      let resolved: string | null = null
+    if (name.toLowerCase() === "x-forwarded-for") {
       for (let i = parts.length - 1; i >= 0; i--) {
         const token = parts[i]!
         const bytes = ipToBytes(token)
         if (!bytes) {
-          resolved = null
-          break
+          // Malformed hop in a present X-Forwarded-For chain: fail closed and
+          // do NOT fall through to an unvalidated X-Real-IP / CF-Connecting-IP.
+          return null
         }
         if (parsedProxies.some((proxy) => matchesCidr(bytes, proxy))) continue
-        resolved = normalizeIp(token)
-        break
+        return normalizeIp(token)
       }
-      if (resolved) return resolved
-      continue
+      // Every hop in X-Forwarded-For was a trusted proxy: fail closed rather
+      // than falling through to another header.
+      return null
     }
 
-    if (parts.length !== 1) continue
-    const single = normalizeIp(parts[0]!)
-    if (single) return single
+    // Single-value proxy headers (x-real-ip, cf-connecting-ip, etc.)
+    if (parts.length !== 1) return null
+    const token = parts[0]!
+    const bytes = ipToBytes(token)
+    if (!bytes) return null
+    if (parsedProxies.some((proxy) => matchesCidr(bytes, proxy))) return null
+    return normalizeIp(token)
   }
 
   return null
@@ -560,7 +652,7 @@ export async function checkAndRecordMagicLinkRateLimit(
   const now = options?.now ?? new Date()
   const nowMs = now.getTime()
   const normalizedEmail = email.trim().toLowerCase()
-  const normalizedIp = ip ?? "unknown"
+  const normalizedIp = ip?.trim() || UNKNOWN_CLIENT_IP
   const dayCutoff = new Date(nowMs - cfg.dailyWindowMs)
   const cooldownCutoffMs = nowMs - cfg.cooldownMs
   const executor = options?.executor ?? db
@@ -697,6 +789,7 @@ async function checkAndRecordIpAuditRateLimit(
     identifier,
     lockKey,
     config,
+    unknownIpConfig,
     messageBuilder,
     now,
     executor,
@@ -704,33 +797,24 @@ async function checkAndRecordIpAuditRateLimit(
     identifier: string
     lockKey: string
     config: RateLimitConfig
+    unknownIpConfig?: RateLimitConfig
     messageBuilder: (retryAfterSeconds: number) => string
     now?: Date
     executor?: typeof db
   },
 ): Promise<RateLimitResult> {
-  if (!ip) {
-    return {
-      allowed: true,
-      remaining: config.max,
-      limit: config.max,
-      windowMs: config.windowMs,
-    }
-  }
-
-  const normalizedIp = ip.trim()
-  if (!normalizedIp) {
-    return {
-      allowed: true,
-      remaining: config.max,
-      limit: config.max,
-      windowMs: config.windowMs,
-    }
-  }
+  // Never fail open when client IP is missing/unresolvable: bucket into a
+  // shared fallback key with a conservative cap so spoofing or omitting
+  // headers can never bypass per-IP abuse limits.
+  const trimmedIp = ip?.trim() ?? ""
+  const isUnknownIp = trimmedIp.length === 0
+  const normalizedIp = isUnknownIp ? UNKNOWN_CLIENT_IP : trimmedIp
+  const effectiveConfig =
+    isUnknownIp && unknownIpConfig ? unknownIpConfig : config
 
   const currentNow = now ?? new Date()
   const nowMs = currentNow.getTime()
-  const windowStart = new Date(nowMs - config.windowMs)
+  const windowStart = new Date(nowMs - effectiveConfig.windowMs)
   const dbExecutor = executor ?? db
 
   return dbExecutor.transaction(async (tx) => {
@@ -785,17 +869,17 @@ async function checkAndRecordIpAuditRateLimit(
       }
     }
 
-    if (ipCount >= config.max) {
+    if (ipCount >= effectiveConfig.max) {
       const retryAfterSeconds = computeRetryAfterSeconds(
         oldestIpMs !== null ? new Date(oldestIpMs) : null,
-        config.windowMs,
+        effectiveConfig.windowMs,
         nowMs,
       )
       return {
         allowed: false,
         remaining: 0,
-        limit: config.max,
-        windowMs: config.windowMs,
+        limit: effectiveConfig.max,
+        windowMs: effectiveConfig.windowMs,
         retryAfterSeconds,
         message: messageBuilder(retryAfterSeconds),
       }
@@ -807,21 +891,22 @@ async function checkAndRecordIpAuditRateLimit(
       value: JSON.stringify({ ip: normalizedIp }),
       createdAt: currentNow,
       updatedAt: currentNow,
-      expiresAt: new Date(nowMs + config.windowMs),
+      expiresAt: new Date(nowMs + effectiveConfig.windowMs),
     })
 
     return {
       allowed: true,
-      remaining: Math.max(0, config.max - ipCount - 1),
-      limit: config.max,
-      windowMs: config.windowMs,
+      remaining: Math.max(0, effectiveConfig.max - ipCount - 1),
+      limit: effectiveConfig.max,
+      windowMs: effectiveConfig.windowMs,
     }
   })
 }
 
 /**
  * Limits anonymous terminal session creation per client IP so rotating guest
- * cookies cannot bypass per-user session limits.
+ * cookies cannot bypass per-user session limits. When `ip` is `null`, fails
+ * closed into the shared `UNKNOWN_CLIENT_IP` fallback bucket.
  */
 export async function checkAndRecordAnonymousSessionIpRateLimit(
   ip: string | null,
@@ -836,6 +921,9 @@ export async function checkAndRecordAnonymousSessionIpRateLimit(
     identifier: ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER,
     lockKey: ANONYMOUS_SESSION_IP_LOCK_KEY,
     config: cfg,
+    unknownIpConfig: options?.config
+      ? undefined
+      : ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT,
     now: options?.now,
     executor: options?.executor,
     messageBuilder: (retryAfterSeconds) =>
@@ -845,7 +933,8 @@ export async function checkAndRecordAnonymousSessionIpRateLimit(
 
 /**
  * Limits anonymous guest account creation per client IP to protect against
- * automated signup/session storms.
+ * automated signup/session storms. When `ip` is `null`, fails closed into the
+ * shared `UNKNOWN_CLIENT_IP` fallback bucket.
  */
 export async function checkAndRecordAnonymousSignInIpRateLimit(
   ip: string | null,
@@ -860,6 +949,9 @@ export async function checkAndRecordAnonymousSignInIpRateLimit(
     identifier: ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER,
     lockKey: ANONYMOUS_SIGN_IN_IP_LOCK_KEY,
     config: cfg,
+    unknownIpConfig: options?.config
+      ? undefined
+      : ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT,
     now: options?.now,
     executor: options?.executor,
     messageBuilder: (retryAfterSeconds) =>

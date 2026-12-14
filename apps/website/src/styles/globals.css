@@ -143,6 +143,21 @@
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
     --radius: 0.5rem;
+
+    /* MDX syntax highlighting tokens (WCAG AA >= 4.8:1 on #fafafa) */
+    --syntax-comment: #525252;
+    --syntax-keyword: #b91c1c;
+    --syntax-string: #047857;
+    --syntax-number: #1d4ed8;
+    --syntax-attr: #0f766e;
+    --syntax-function: #6d28d9;
+    --syntax-variable: #b45309;
+    --syntax-meta: #4338ca;
+    --syntax-punctuation: #525252;
+    --syntax-addition: #166534;
+    --syntax-addition-bg: rgba(22, 163, 74, 0.12);
+    --syntax-deletion: #991b1b;
+    --syntax-deletion-bg: rgba(220, 38, 38, 0.12);
   }
   .dark {
     color-scheme: dark;
@@ -170,6 +185,21 @@
     --chart-3: 30 80% 55%;
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
+
+    /* MDX syntax highlighting tokens (WCAG AA >= 6.6:1 on #0a0a0a) */
+    --syntax-comment: #a3a3a3;
+    --syntax-keyword: #fb7185;
+    --syntax-string: #34d399;
+    --syntax-number: #60a5fa;
+    --syntax-attr: #38bdf8;
+    --syntax-function: #c084fc;
+    --syntax-variable: #fbbf24;
+    --syntax-meta: #818cf8;
+    --syntax-punctuation: #a3a3a3;
+    --syntax-addition: #4ade80;
+    --syntax-addition-bg: rgba(74, 222, 128, 0.14);
+    --syntax-deletion: #fda4af;
+    --syntax-deletion-bg: rgba(251, 113, 133, 0.16);
   }
   .gruvbox {
     color-scheme: dark;
@@ -398,6 +428,21 @@
     --color-violet-800: #4f2a3d;
     --color-violet-900: #3b212e;
     --color-violet-950: #2b1922;
+
+    /* MDX syntax highlighting tokens (authentic Gruvbox Dark, WCAG AA >= 4.7:1 on #1d2021) */
+    --syntax-comment: #a89984;
+    --syntax-keyword: #fb4934;
+    --syntax-string: #b8bb26;
+    --syntax-number: #d3869b;
+    --syntax-attr: #83a598;
+    --syntax-function: #fabd2f;
+    --syntax-variable: #fe8019;
+    --syntax-meta: #8ec07c;
+    --syntax-punctuation: #bdae93;
+    --syntax-addition: #b8bb26;
+    --syntax-addition-bg: rgba(152, 151, 26, 0.2);
+    --syntax-deletion: #fc887a;
+    --syntax-deletion-bg: rgba(204, 36, 29, 0.2);
   }
 }
 @layer base {
@@ -406,5 +451,90 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+@layer components {
+  .hljs-comment,
+  .hljs-quote {
+    color: var(--syntax-comment);
+    font-style: italic;
+  }
+
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-type,
+  .hljs-doctag,
+  .hljs-template-tag,
+  .hljs-tag {
+    color: var(--syntax-keyword);
+  }
+
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-template-variable {
+    color: var(--syntax-string);
+  }
+
+  .hljs-number,
+  .hljs-literal,
+  .hljs-symbol,
+  .hljs-bullet,
+  .hljs-link {
+    color: var(--syntax-number);
+  }
+
+  .hljs-attr,
+  .hljs-attribute,
+  .hljs-name,
+  .hljs-property,
+  .hljs-selector-attr,
+  .hljs-selector-pseudo {
+    color: var(--syntax-attr);
+  }
+
+  .hljs-built_in,
+  .hljs-title,
+  .hljs-section,
+  .hljs-selector-id,
+  .hljs-selector-class {
+    color: var(--syntax-function);
+  }
+
+  .hljs-variable,
+  .hljs-subst,
+  .hljs-params {
+    color: var(--syntax-variable);
+  }
+
+  .hljs-meta,
+  .hljs-meta .hljs-keyword,
+  .hljs-meta .hljs-string {
+    color: var(--syntax-meta);
+  }
+
+  .hljs-punctuation,
+  .hljs-operator {
+    color: var(--syntax-punctuation);
+  }
+
+  .hljs-addition {
+    color: var(--syntax-addition);
+    background-color: var(--syntax-addition-bg);
+    border-radius: 0.125rem;
+  }
+
+  .hljs-deletion {
+    color: var(--syntax-deletion);
+    background-color: var(--syntax-deletion-bg);
+    border-radius: 0.125rem;
+  }
+
+  .hljs-emphasis {
+    font-style: italic;
+  }
+
+  .hljs-strong {
+    font-weight: 600;
   }
 }

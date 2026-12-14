@@ -1,12 +1,12 @@
 import { Lock } from "lucide-react"
 import type { Metadata } from "next"
-import { serialize } from "next-mdx-remote/serialize"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 
 import { Button } from "@/components/ui/button"
 import { getExamAttempt } from "@/lib/server/actions/exams"
 import { auth } from "@/lib/server/auth"
+import { serializeMdx } from "@/lib/server/mdx"
 import { getProblemBody } from "@/lib/server/problems"
 
 import { ExamScoreReport } from "./_components/exam-score-report"
@@ -99,7 +99,7 @@ export default async function ExamAttemptPage({
       } catch {
         bodyText = q.description || "Problem statement unavailable."
       }
-      const serializedBody = await serialize(bodyText)
+      const serializedBody = await serializeMdx(bodyText)
       return {
         ...q,
         serializedBody,

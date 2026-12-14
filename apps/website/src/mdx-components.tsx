@@ -1,5 +1,8 @@
 import type { MDXComponents } from "mdx/types"
 
+import { CodeBlock } from "@/components/markdown/code-block"
+import { cn } from "@/lib/utils"
+
 export const customComponents: MDXComponents = {
   h1: ({ children }) => (
     <h1 className="mt-6 text-xl font-bold first:mt-0">{children}</h1>
@@ -7,28 +10,18 @@ export const customComponents: MDXComponents = {
   p: ({ children }) => (
     <p className="text-md my-2 dark:text-neutral-300">{children}</p>
   ),
-  pre: ({ children }) => (
-    <div className="text-md group relative m-4">
-      <pre className="overflow-x-auto rounded-md border border-neutral-700/60 bg-neutral-900 p-4 text-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 [&>code]:rounded-none [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit dark:[&>code]:bg-transparent dark:[&>code]:text-inherit">
-        {children}
-      </pre>
-    </div>
+  pre: ({ children, ...props }) => <CodeBlock {...props}>{children}</CodeBlock>,
+  code: ({ children, className, ...props }) => (
+    <code
+      className={cn(
+        "rounded-md bg-neutral-200 px-1.5 py-0.5 font-geist-mono text-sm text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </code>
   ),
-  code: ({ children, className }) => {
-    const language = className?.replace("language-", "")
-    return (
-      <>
-        {language && (
-          <p className="absolute top-0 right-0 rounded-tr-md rounded-bl-md bg-neutral-700 px-2 py-0.5 text-xs text-neutral-100 opacity-0 transition-opacity group-hover:opacity-100">
-            {language}
-          </p>
-        )}
-        <code className="rounded-md bg-neutral-200 px-1.5 py-0.5 text-sm dark:bg-neutral-800 dark:text-neutral-100">
-          {children}
-        </code>
-      </>
-    )
-  },
   li: ({ children }) => (
     <li className="my-1 dark:text-neutral-300">{children}</li>
   ),

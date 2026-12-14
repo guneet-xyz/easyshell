@@ -98,7 +98,7 @@ export function NavbarLinks({
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex h-8 items-center rounded-md px-2.5 text-sm font-medium whitespace-nowrap transition-colors",
+              "inline-flex h-8 items-center rounded-md px-2 text-sm font-medium whitespace-nowrap transition-colors lg:px-2.5",
               active
                 ? "bg-neutral-100 text-neutral-950 dark:bg-neutral-800/90 dark:text-white"
                 : "text-neutral-600 hover:bg-neutral-100/70 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800/60 dark:hover:text-white",

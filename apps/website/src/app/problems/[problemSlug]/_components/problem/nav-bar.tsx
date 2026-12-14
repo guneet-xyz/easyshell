@@ -61,7 +61,7 @@ export function ProblemNavBar({
         />
         <ContextIcon kind={navigation.kind} />
         <span className="truncate font-medium">{navigation.label}</span>
-        <span className="shrink-0 font-geist-mono text-[11px] text-neutral-400 tabular-nums dark:text-neutral-500">
+        <span className="shrink-0 font-geist-mono text-[11px] text-neutral-500 tabular-nums dark:text-neutral-400">
           {navigation.position}/{navigation.total}
         </span>
       </Link>

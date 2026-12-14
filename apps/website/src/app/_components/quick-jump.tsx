@@ -237,6 +237,7 @@ export function QuickJumpProvider({
                 ref={inputRef}
                 type="text"
                 role="combobox"
+                aria-autocomplete="list"
                 aria-expanded={true}
                 aria-controls="quick-jump-listbox"
                 aria-activedescendant={
@@ -289,7 +290,7 @@ export function QuickJumpProvider({
                       role="group"
                       aria-label={group.label}
                     >
-                      <div className="px-2.5 py-1 font-geist-mono text-[10px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
+                      <div className="px-2.5 py-1 font-geist-mono text-[10px] font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
                         {group.label}
                       </div>
                       <div className="flex flex-col gap-0.5">
@@ -310,7 +311,9 @@ export function QuickJumpProvider({
                               }}
                               type="button"
                               role="option"
+                              tabIndex={-1}
                               aria-selected={isActive}
+                              onMouseDown={(e) => e.preventDefault()}
                               onMouseEnter={() => setActiveIndex(itemIndex)}
                               onClick={() => handleSelect(item)}
                               className={cn(
@@ -337,7 +340,14 @@ export function QuickJumpProvider({
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
                                     {item.problemId !== undefined ? (
-                                      <span className="shrink-0 font-geist-mono text-xs text-neutral-400 dark:text-neutral-500">
+                                      <span
+                                        className={cn(
+                                          "shrink-0 font-geist-mono text-xs",
+                                          isActive
+                                            ? "text-neutral-600 dark:text-neutral-300"
+                                            : "text-neutral-500 dark:text-neutral-400",
+                                        )}
+                                      >
                                         #{item.problemId}
                                       </span>
                                     ) : null}
@@ -346,7 +356,14 @@ export function QuickJumpProvider({
                                     </span>
                                   </div>
                                   {item.subtitle ? (
-                                    <p className="truncate text-xs text-neutral-500 dark:text-neutral-400">
+                                    <p
+                                      className={cn(
+                                        "truncate text-xs",
+                                        isActive
+                                          ? "text-neutral-600 dark:text-neutral-200"
+                                          : "text-neutral-500 dark:text-neutral-400",
+                                      )}
+                                    >
                                       {item.subtitle}
                                     </p>
                                   ) : null}
@@ -450,11 +467,12 @@ export function QuickJumpTrigger({
       type="button"
       onClick={ctx.openPalette}
       aria-label={`Quick Jump search (${shortcutLabel})`}
-      className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-neutral-200/80 bg-neutral-50/70 px-2.5 text-xs font-medium text-neutral-600 transition-colors hover:border-neutral-300 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-2 focus-visible:ring-emerald-500/60 focus-visible:outline-none dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-400 dark:hover:border-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-white"
+      title={`Quick Jump search (${shortcutLabel})`}
+      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center gap-0 rounded-md border border-neutral-200/80 bg-neutral-50/70 px-0 text-xs font-medium text-neutral-600 transition-colors hover:border-neutral-300 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-2 focus-visible:ring-emerald-500/60 focus-visible:outline-none lg:w-auto lg:gap-2 lg:px-2.5 dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-400 dark:hover:border-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-white"
     >
       <Search className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="hidden lg:inline">Search</span>
-      <kbd className="rounded border border-neutral-200/90 bg-white px-1.5 py-0.5 font-geist-mono text-[10px] leading-none text-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-400">
+      <span className="hidden xl:inline">Search</span>
+      <kbd className="hidden rounded border border-neutral-200/90 bg-white px-1.5 py-0.5 font-geist-mono text-[10px] leading-none text-neutral-500 lg:inline dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-400">
         {shortcutLabel}
       </kbd>
     </button>

@@ -218,12 +218,12 @@ export function ReportBugButton({
         title="Report a Bug"
         onClick={handleOpen}
         className={cn(
-          "h-8 w-8 gap-1.5 rounded-md px-0 text-sm font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 lg:w-auto lg:px-2.5 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white",
+          "h-8 w-8 gap-1.5 rounded-md px-0 text-sm font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 xl:w-auto xl:px-2.5 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white",
           className,
         )}
       >
         <Bug className="size-4 shrink-0" aria-hidden="true" />
-        <span className="hidden lg:inline">Report a Bug</span>
+        <span className="hidden xl:inline">Report a Bug</span>
       </Button>
     )
 

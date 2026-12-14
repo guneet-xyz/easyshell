@@ -88,11 +88,11 @@ const SORT_LABELS: Record<BrowseSortOption, string> = {
 function difficultyActiveClass(difficulty: BrowseDifficulty): string {
   switch (difficulty) {
     case "easy":
-      return "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300"
+      return "border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300"
     case "medium":
-      return "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300"
+      return "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300"
     case "hard":
-      return "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300"
+      return "border-rose-500/40 bg-rose-500/15 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300"
   }
 }
 
@@ -136,26 +136,41 @@ export function ProblemList({
   // Local input buffer so typing is zero-latency while URL sync is debounced.
   const [searchInput, setSearchInput] = useState(urlState.search)
   const [tagsExpanded, setTagsExpanded] = useState(false)
-  const lastWrittenQueryRef = useRef<string | null>(null)
+  const pendingQueriesRef = useRef<Set<string>>(new Set())
+  const searchDebounceTimerRef = useRef<number | null>(null)
+
+  const cancelPendingSearchDebounce = useCallback(() => {
+    if (searchDebounceTimerRef.current !== null) {
+      window.clearTimeout(searchDebounceTimerRef.current)
+      searchDebounceTimerRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
-    if (lastWrittenQueryRef.current === searchParamsString) {
-      lastWrittenQueryRef.current = null
+    if (pendingQueriesRef.current.has(searchParamsString)) {
+      pendingQueriesRef.current.delete(searchParamsString)
       return
     }
+    // External navigation (e.g. browser Back/Forward): sync search input from URL.
+    pendingQueriesRef.current.clear()
+    cancelPendingSearchDebounce()
     setSearchInput(urlState.search)
-  }, [searchParamsString, urlState.search])
+  }, [cancelPendingSearchDebounce, searchParamsString, urlState.search])
 
   const commitState = useCallback(
     (
       nextState: BrowseFilterState,
       options?: { replace?: boolean; scrollToTop?: boolean },
     ) => {
+      cancelPendingSearchDebounce()
       const serialized = serializeBrowseSearchParams(nextState).toString()
       if (serialized === searchParamsString) {
         return
       }
-      lastWrittenQueryRef.current = serialized
+      if (pendingQueriesRef.current.size > 16) {
+        pendingQueriesRef.current.clear()
+      }
+      pendingQueriesRef.current.add(serialized)
       const nextUrl = serialized ? `${pathname}?${serialized}` : pathname
       if (options?.replace) {
         router.replace(nextUrl, { scroll: false })
@@ -169,16 +184,19 @@ export function ProblemList({
         })
       }
     },
-    [pathname, router, searchParamsString],
+    [cancelPendingSearchDebounce, pathname, router, searchParamsString],
   )
 
   // Debounce free-text search changes into the URL without polluting history.
   useEffect(() => {
     const trimmed = searchInput.trim()
     if (trimmed === urlState.search) {
+      cancelPendingSearchDebounce()
       return
     }
-    const timer = window.setTimeout(() => {
+    cancelPendingSearchDebounce()
+    searchDebounceTimerRef.current = window.setTimeout(() => {
+      searchDebounceTimerRef.current = null
       commitState(
         {
           ...urlState,
@@ -188,17 +206,19 @@ export function ProblemList({
         { replace: true },
       )
     }, SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [commitState, searchInput, urlState])
+    return () => cancelPendingSearchDebounce()
+  }, [cancelPendingSearchDebounce, commitState, searchInput, urlState])
 
-  // Apply live searchInput immediately for instant client filtering while typing.
-  const effectiveState = useMemo<BrowseFilterState>(
-    () => ({
+  // Apply live searchInput immediately for instant client filtering while typing,
+  // and immediately preview page 1 when the search query differs from the URL.
+  const effectiveState = useMemo<BrowseFilterState>(() => {
+    const trimmedSearch = searchInput.trim()
+    return {
       ...urlState,
-      search: searchInput.trim(),
-    }),
-    [searchInput, urlState],
-  )
+      search: trimmedSearch,
+      page: trimmedSearch !== urlState.search ? 1 : urlState.page,
+    }
+  }, [searchInput, urlState])
 
   const updateFilter = useCallback(
     (
@@ -475,26 +495,35 @@ export function ProblemList({
     return undefined
   }, [effectiveState.series, effectiveState.track])
 
-  const filtersComponent = (
-    <div className="flex w-full flex-col gap-3.5 sm:w-72 lg:w-68">
-      <div className="flex items-center justify-between px-1">
-        <span className="font-geist-mono text-xs font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-          Filters
-        </span>
-        {hasAnyActiveFilter ? (
-          <button
-            type="button"
-            onClick={resetAllFilters}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300",
-              FOCUS_RING,
-            )}
-          >
-            <RotateCcw className="size-3" aria-hidden="true" />
-            Reset all
-          </button>
-        ) : null}
-      </div>
+  const signInHref = useMemo(() => {
+    const callback = searchParamsString
+      ? `${pathname}?${searchParamsString}`
+      : pathname
+    return `/login?callback=${encodeURIComponent(callback)}`
+  }, [pathname, searchParamsString])
+
+  const renderFiltersContent = (showHeader: boolean) => (
+    <div className="flex w-full flex-col gap-3.5">
+      {showHeader ? (
+        <div className="flex items-center justify-between px-1">
+          <span className="font-geist-mono text-xs font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+            Filters
+          </span>
+          {hasAnyActiveFilter ? (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-emerald-700 transition-colors hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-300",
+                FOCUS_RING,
+              )}
+            >
+              <RotateCcw className="size-3" aria-hidden="true" />
+              Reset all
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Status Filter (signed-in & guest sessions) */}
       {hasSession ? (
@@ -519,7 +548,7 @@ export function ProblemList({
                     "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                     FOCUS_RING,
                     active
-                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300"
+                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300"
                       : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700 dark:hover:bg-neutral-800",
                   )}
                 >
@@ -528,8 +557,8 @@ export function ProblemList({
                     className={cn(
                       "font-geist-mono text-[10px] tabular-nums",
                       active
-                        ? "text-emerald-700/80 dark:text-emerald-200/80"
-                        : "text-neutral-400 dark:text-neutral-500",
+                        ? "text-emerald-800 dark:text-emerald-200"
+                        : "text-neutral-600 dark:text-neutral-400",
                     )}
                   >
                     {statusCounts[statusOption]}
@@ -642,7 +671,14 @@ export function ProblemList({
                 )}
               >
                 <span>{difficulty}</span>
-                <span className="font-geist-mono text-[10px] tabular-nums opacity-70">
+                <span
+                  className={cn(
+                    "font-geist-mono text-[10px] tabular-nums",
+                    active
+                      ? "text-current"
+                      : "text-neutral-600 dark:text-neutral-400",
+                  )}
+                >
                   {difficultyCounts[difficulty]}
                 </span>
               </button>
@@ -699,7 +735,14 @@ export function ProblemList({
                         )}
                       >
                         <span>{label}</span>
-                        <span className="font-geist-mono text-[10px] tabular-nums opacity-70">
+                        <span
+                          className={cn(
+                            "font-geist-mono text-[10px] tabular-nums",
+                            active
+                              ? "text-current"
+                              : "text-neutral-600 dark:text-neutral-400",
+                          )}
+                        >
                           {count}
                         </span>
                       </button>
@@ -745,12 +788,19 @@ export function ProblemList({
                           "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                           FOCUS_RING,
                           active
-                            ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300"
+                            ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300"
                             : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
                         )}
                       >
                         <span>{label}</span>
-                        <span className="font-geist-mono text-[10px] tabular-nums opacity-70">
+                        <span
+                          className={cn(
+                            "font-geist-mono text-[10px] tabular-nums",
+                            active
+                              ? "text-current"
+                              : "text-neutral-600 dark:text-neutral-400",
+                          )}
+                        >
                           {count}
                         </span>
                       </button>
@@ -809,8 +859,8 @@ export function ProblemList({
                   className={cn(
                     "font-geist-mono text-[10px] tabular-nums",
                     isSelected
-                      ? "text-neutral-300 dark:text-neutral-600"
-                      : "text-neutral-400 dark:text-neutral-500",
+                      ? "text-neutral-200 dark:text-neutral-700"
+                      : "text-neutral-600 dark:text-neutral-400",
                   )}
                 >
                   {count}
@@ -907,15 +957,32 @@ export function ProblemList({
                 <SlidersHorizontal className="size-4" aria-hidden="true" />
                 <span>Filters</span>
                 {activeFilterCount > 0 ? (
-                  <span className="ml-0.5 flex size-5 items-center justify-center rounded-full bg-emerald-600 font-geist-mono text-[10px] font-semibold text-white dark:bg-emerald-500 dark:text-neutral-950">
+                  <span className="ml-0.5 flex size-5 items-center justify-center rounded-full bg-emerald-700 font-geist-mono text-[10px] font-semibold text-white dark:bg-emerald-500 dark:text-neutral-950">
                     {activeFilterCount}
                   </span>
                 ) : null}
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-h-[85vh] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto p-4">
-              <DialogTitle className="sr-only">Problem Filters</DialogTitle>
-              {filtersComponent}
+            <DialogContent className="max-h-[85vh] w-[calc(100%-1.5rem)] overflow-y-auto p-4 sm:max-w-sm">
+              <div className="flex items-center justify-between pr-8">
+                <DialogTitle className="font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
+                  Problem Filters
+                </DialogTitle>
+                {hasAnyActiveFilter ? (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-emerald-700 transition-colors hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-300",
+                      FOCUS_RING,
+                    )}
+                  >
+                    <RotateCcw className="size-3" aria-hidden="true" />
+                    Reset all
+                  </button>
+                ) : null}
+              </div>
+              {renderFiltersContent(false)}
             </DialogContent>
           </Dialog>
         </MobileContainer>
@@ -1032,19 +1099,35 @@ export function ProblemList({
 
           {/* Unauthenticated shared-URL status notice */}
           {!hasSession && effectiveState.status !== "all" ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
               <span>
                 Personal status filters (
                 {BROWSE_STATUS_LABELS[effectiveState.status]}) require a
                 session. Showing all matching problems instead.
               </span>
-              <Link
-                href="/login?callback=/browse"
-                prefetch={true}
-                className="font-semibold underline underline-offset-4 hover:opacity-80"
-              >
-                Sign in
-              </Link>
+              <div className="flex shrink-0 items-center gap-3">
+                <Link
+                  href={signInHref}
+                  prefetch={true}
+                  className={cn(
+                    "rounded font-semibold underline underline-offset-4 hover:opacity-80",
+                    FOCUS_RING,
+                  )}
+                >
+                  Sign in
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setStatus("all")}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-amber-900/90 transition-colors hover:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/20",
+                    FOCUS_RING,
+                  )}
+                >
+                  <X className="size-3" aria-hidden="true" />
+                  Dismiss
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -1137,7 +1220,7 @@ export function ProblemList({
                           "inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-md border px-2 font-geist-mono text-xs font-medium tabular-nums transition-colors",
                           FOCUS_RING,
                           entry === pagination.page
-                            ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-neutral-950"
+                            ? "border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-neutral-950"
                             : "border-neutral-200 bg-transparent text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800",
                         )}
                       >
@@ -1164,8 +1247,8 @@ export function ProblemList({
         </div>
 
         {/* Desktop Sidebar */}
-        <DesktopContainer className="w-fit shrink-0">
-          {filtersComponent}
+        <DesktopContainer className="shrink-0 md:w-68">
+          {renderFiltersContent(true)}
         </DesktopContainer>
       </div>
     </section>

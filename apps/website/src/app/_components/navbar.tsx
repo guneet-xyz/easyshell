@@ -36,12 +36,12 @@ export async function Navbar() {
   return (
     <QuickJumpProvider items={quickJumpItems}>
       <header className="shrink-0 border-b border-neutral-200/80 bg-background/95 backdrop-blur dark:border-neutral-800/80">
-        <div className="flex h-14 items-center gap-4 px-4 sm:px-6 md:gap-5 lg:gap-8">
+        <div className="flex h-14 items-center gap-4 px-4 sm:px-6 md:gap-3 lg:gap-5 xl:gap-8">
           <Logo />
           <NavbarLinks variant="desktop" />
           <div className="ml-auto flex shrink-0 items-center">
             <DesktopContainer>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 lg:gap-2">
                 <QuickJumpTrigger variant="desktop" />
                 <ReportBugButton variant="navbar" />
                 <ThemeToggle />

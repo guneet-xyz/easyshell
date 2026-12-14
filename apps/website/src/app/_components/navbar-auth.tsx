@@ -174,7 +174,9 @@ export function NavbarAuth({ drawer = false }: { drawer?: boolean }) {
               {fallbackInitial}
             </AvatarFallback>
           </Avatar>
-          <span className="max-w-28 truncate">{displayLabel}</span>
+          <span className="hidden max-w-28 truncate lg:inline">
+            {displayLabel}
+          </span>
           <ChevronDown
             className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"
             aria-hidden="true"

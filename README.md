@@ -1,353 +1,313 @@
-# easyshell - overview
+# easyshell
 
-**easyshell** is a platform for trying, learning and mastering shell commands. See it for yourself - [easyshell.sh](https://easyshell.sh).
+[![CI](https://github.com/guneet-xyz/easyshell/actions/workflows/ci.yml/badge.svg)](https://github.com/guneet-xyz/easyshell/actions/workflows/ci.yml)
+
+**easyshell** is an interactive, browser-based platform for learning, practicing, and mastering Linux, Bash, shell scripting, and system administration in real sandboxed containers. Try it live at **[easyshell.sh](https://easyshell.sh)**.
 
 ## Quick Links
 
-- [Overview](#easyshell---overview)
-  - [Architecture and Features](#architecture-and-features)
-    - [Website](apps/website/README.md)
-    - [Coordinator](apps/coordinator/README.md)
-    - [Runner](apps/runner/README.md)
-    - [Entrypoint](apps/entrypoint/README.md)
-- [Development Guide](#development-guide)
-  - [Pre-Requisites](#pre-requisites)
-  - [Local Docker setup](#local-docker-setup)
-  - [Environment Variables](#environment-variables)
-  - [Scripts](#scripts)
-  - [Problems](#problems)
-- [Deployment Guide](docs/deployment.md)
-- [Releases](docs/releases.md)
-
-## Architecture and Features
-
-### Services
-
-There are a few microservices that work together to make the platform work.
-
-![architecture.svg](./.github/assets/architecture.svg)
-
-- #### Website
-
-  Frontend for [easyshell.sh](https://easyshell.sh). See [Website](apps/website/README.md) for more information.
-
-- #### Coordinator
-
-  Central control plane. Accepts work from the website (interactive terminal sessions, submission grading), polls the queued submissions table, and dispatches jobs to registered runners. See [Coordinator](apps/coordinator/README.md) for more information.
-
-- #### Runner
-
-  Executes the dispatched jobs. Owns the Docker socket on its host, launches the problem containers, streams output back through the coordinator, and reports capacity. See [Runner](apps/runner/README.md) for more information.
-
-- #### Entrypoint
-
-  Entrypoint for all testcase images. See [Entrypoint](apps/entrypoint/README.md) for more information.
+- [Product Features & Routes](#product-features--routes)
+- [Problem Library](#problem-library)
+- [Architecture](#architecture)
+- [Local Development](#local-development)
+- [Environment Variables](#environment-variables)
+- [Scripts & Testing](#scripts--testing)
+- [Documentation](#documentation)
 
 ---
 
-## Development Guide
+## Product Features & Routes
 
-In this section,
+- **Interactive Browser PTY Terminals:** Full `xterm.js` raw PTY sessions over WebSockets (with line-mode fallback), **Reset Sandbox** container reset, a live monospace font & size selector (`Geist Mono`, `JetBrains Mono`, `Fira Code`, `IBM Plex Mono`, `Source Code Pro`, `System Mono`; `11–22px`, persisted in `localStorage` and synced across tabs), and **Light / Dark / Gruvbox** themes spanning the UI and 16-color ANSI terminal palette.
+- **Dual Container Grading:**
+  - `script` grading — runs submitted shell scripts inside isolated containers across public and hidden testcases, verifying `stdout`, `stderr`, exit codes, and `/home` filesystem diffs.
+  - `live_verify` grading — evaluates live container state via out-of-container stdin-piped `verify.sh` scripts (or in-container `verify_command`) and returns weighted check-by-check scores.
+- **Anonymous Guest Sessions ("Try Now"):** Launch live terminals, submit solutions, and start mock exams immediately without signing in via Better Auth anonymous sessions; sign in later with Email magic links (Amazon SES) or GitHub / Google / Discord OAuth to keep your progress.
+- **Structured Learning & Certification Prep:** Curated skill series, weighted 5-domain LFCS syllabus tracking with domain study guides, rotating UTC Daily Challenges with streak tracking, and Free Timed Mock Exams with domain score reports.
+- **Learner UX, Diagnostics & Observability:** Explicit spoiler confirmation before revealing hints or Wiki editorials, learner profiles with activity heatmaps and editing, in-app **Report a Bug** (pre-filling a GitHub Issue with sanitized diagnostic context and a per-tab `ES-XXXXXX` Correlation ID), admin runner and telemetry consoles, and an optional internal Prometheus `/metrics` HTTP endpoint.
 
-- [Pre-Requisites](#pre-requisites)
-- [Environment Variables](#environment-variables)
-- [Scripts](#scripts)
-- [Problems](#problems)
+### Key Routes
 
-### Pre-Requisites
+| Route                                | Purpose                                                                                                                                                                          |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                  | Landing page with interactive terminal preview and featured tracks                                                                                                               |
+| `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, bookmarks, search, difficulty toggles, collapsible 23-tag filter, and sorting         |
+| `/problems/[problemSlug]`            | Problem workspace with live PTY terminal, Reset Sandbox, spoiler-guarded hints, submission history, and live environment evaluation                                              |
+| `/series`, `/series/[slug]`          | Directory of all 10 curated problem series with section progress and quick-jump navigation                                                                                       |
+| `/tracks`, `/tracks/lfcs`            | Weighted 5-domain LFCS certification syllabus tracker (`Essential Commands 20%`, `Users & Groups 10%`, `Operations & Deployment 25%`, `Networking 25%`, `Storage 20%`)           |
+| `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS Full Mock Exam** (120 min, 15 tasks) and **LFCS Quick Practice Exam** (45 min, 6 tasks), 67% passing threshold, with domain-weighted score reports |
+| `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                        |
+| `/wiki`, `/wiki/[slug]`              | 133 problem editorials and 5 LFCS domain study guides                                                                                                                            |
+| `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, terminal font, and prompt settings |
+| `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d feature & problem friction telemetry                     |
 
-- Node (v22.14.0) and NPM (10.9.2) (can be installed using `nvm install 22`. see [nvm](https://github.com/nvm-sh/nvm))
-- Go (1.23.6)
-- Docker
+---
 
-### Local Docker setup
+## Problem Library
 
-The quickest way to run the application stack locally is through Docker Compose.
+All problems, series, and wiki content live in [`packages/problems/`](packages/problems/README.md):
 
-1. Install dependencies.
+- **133 problems** (58 Easy, 59 Medium, 16 Hard):
+  - **89 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`script` grading)
+  - **44 Stage-A LFCS `linux-container` labs** — unprivileged Ubuntu 24.04 containers (`live_verify` grading)
+- **10 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, and _LFCS Hands-On Labs_.
+- **23 canonical tags** (`packages/problems/schema.ts`, 1–4 tags per problem): `shell-basics`, `scripting`, `files`, `text-processing`, `regex`, `json`, `csv`, `logs`, `archives`, `encoding`, `http`, `networking`, `storage`, `permissions`, `users`, `processes`, `services`, `scheduling`, `operations`, `security`, `troubleshooting`, `git`, `lfcs`.
+- **138 Wiki pages** (`packages/problems/data/wiki/`): 133 problem editorials plus **5 LFCS domain study guides**.
+
+### Problem Layout
+
+Each problem lives under `packages/problems/data/problems/<slug>/`:
+
+- `config.ts` — Problem metadata, `runtime`, `terminal_mode`, `grading_mode`, optional `resource_limits`, `testcases`, and `tests` (validated against `packages/problems/schema.ts`).
+- `page.md` — Problem statement (`# Problem Statement` and `# Instructions`).
+- `hints/1.md` … `hints/N.md` — Optional sequential progressive hints.
+- `testcases/<id>/` — Fixture files copied into the container for each testcase (at least one public testcase).
+- `verify.sh` / `Dockerfile.extra` — Optional verifier script (piped over stdin for `live_verify` labs) and extra image layers.
+
+See [`packages/problems/README.md`](packages/problems/README.md) for authoring rules and local build/test workflows.
+
+---
+
+## Architecture
+
+EasyShell splits its web UI, control plane, and container execution engine across dedicated services communicating over typed tRPC APIs and authenticated WebSocket tunnels.
+
+```mermaid
+flowchart LR
+  Browser["Browser (Next.js UI + xterm.js PTY)"]
+  Website["Website\napps/website (:3000)\n+ optional /metrics"]
+  Coordinator["Coordinator\napps/coordinator (:4100)\ntRPC + /ws/terminal"]
+  PG[("PostgreSQL\nDrizzle ORM")]
+  Runner["Runner Pool\napps/runner (:4200)\nSQLite + Docker socket"]
+  Containers["Sandboxed Problem Containers\napps/entrypoint (Go PTY + line sockets)"]
+
+  Browser <-->|HTTP / WS /ws/terminal| Website
+  Website <-->|tRPC + WS Proxy| Coordinator
+  Website <--> PG
+  Coordinator <--> PG
+  Coordinator <-->|tRPC + WS Bridge| Runner
+  Runner <-->|Docker API + pty.sock| Containers
+```
+
+### Monorepo Layout
+
+#### Apps (`apps/`)
+
+| App                | Role                                                                                                                                                                    | Docs                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `apps/website`     | Next.js 16 frontend, Better Auth, standalone server with `/ws/terminal` WebSocket proxy and optional Prometheus `/metrics` server                                       | [`apps/website/README.md`](apps/website/README.md)         |
+| `apps/coordinator` | Central tRPC HTTP control plane (`:4100`), submission queue poller, runtime-aware runner picker, WebSocket PTY gateway, watchdogs, and sweepers                         | [`apps/coordinator/README.md`](apps/coordinator/README.md) |
+| `apps/runner`      | Docker execution engine (`:4200`), owns `/var/run/docker.sock`, embedded SQLite job state (`better-sqlite3`), PTY WebSocket bridge, and per-container resource clamping | [`apps/runner/README.md`](apps/runner/README.md)           |
+| `apps/entrypoint`  | Go (`1.23.6`) entrypoint compiled into every testcase image, serving raw PTY (`pty.sock` via `creack/pty`) and line-mode (`main.sock`) Unix sockets                     | [`apps/entrypoint/README.md`](apps/entrypoint/README.md)   |
+| `apps/migrator`    | One-shot container that runs `drizzle-kit migrate` before application services start                                                                                    | [`apps/migrator/Dockerfile`](apps/migrator/Dockerfile)     |
+| `apps/e2e`         | Vitest + Testcontainers end-to-end suite booting real PostgreSQL, Coordinator, and Runner processes                                                                     | [`TESTING.md`](TESTING.md)                                 |
+
+#### Packages (`packages/`)
+
+| Package             | Role                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities |
+| `packages/problems` | 133 problems, 10 series, 138 wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
+| `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                 |
+| `packages/utils`    | Shared build and process execution helpers (`@easyshell/utils`)                                     |
+
+For protocol details, failure handling, and multi-runtime pool configuration (`alpine-shell`, `linux-container`, `linux-systemd`, `docker-dind`, `k8s-cluster`), see [`docs/protocol/coordinator-runner.md`](docs/protocol/coordinator-runner.md) and [`docs/multi-runtime-runners.md`](docs/multi-runtime-runners.md).
+
+---
+
+## Local Development
+
+### Prerequisites
+
+- **Node.js** `22.14.0` (e.g. `nvm install 22.14.0`)
+- **pnpm** `10.33.0` (managed via `corepack enable`)
+- **Docker** (with Docker Compose v2)
+- **Go** `1.23.6` (only required for editing `apps/entrypoint` or running `gofmt` via `format:check`)
+- **Infisical CLI** (used by root `dev:*`, `db:migrate`, and `docker:*` scripts; alternatively export the required environment variables directly)
+
+### Quick Start with Docker Compose
+
+1. Enable Corepack and install workspace dependencies:
 
    ```sh
    corepack enable
    pnpm install
    ```
 
-2. Create the external network used by the app and the session containers.
+2. Create the external Docker network shared by the Compose stack and sandbox containers:
 
    ```sh
    docker network create easyshell
    ```
 
-   If the network already exists, Docker will report that and you can continue.
+3. Make sure your `dev` secrets are available via Infisical (or environment variables). At minimum, Compose needs `DATABASE_URL` plus auth configuration (`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and at least one sign-in method for non-guest logins).
 
-3. Make sure your dev secrets are available through Infisical. At minimum, the Compose stack needs `DATABASE_URL`; the website also needs `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and at least one sign-in method (see below).
-
-4. Build and run the stack.
+4. Build and start the stack:
 
    ```sh
    pnpm run docker:build
    pnpm run docker:up
    ```
 
-The `docker:up` command boots the base services (migrator, coordinator, and website). Runners are profile-gated and do not start by default. For full local development including runners, use:
+   `docker:up` boots the base services:
+   - `migrator` — runs `drizzle-kit migrate` and exits; application services wait for it.
+   - `coordinator` — HTTP control plane on `http://localhost:4100`.
+   - `website` — Next.js app on `http://localhost:3000`.
 
-```sh
-pnpm run docker:up:full
-```
+5. Runners are behind the `runners` Compose profile and do not start by default. To boot the full local stack including two pre-seeded runners (`runner` on `:4200` and `runner-2`):
 
-> **Warning**: Starting runners without seeding first causes a 60s auth-backoff. Always run `pnpm run dev:seed-runners` before starting runners.
+   ```sh
+   pnpm run docker:up:full
+   ```
 
-The base `docker:up` stack starts these services:
+   > **Warning:** Starting runners without seeding their database rows first causes a 60s auth-backoff loop. Always run `pnpm run dev:seed-runners` (automatically included in `docker:up:full`) before starting runners directly.
 
-- `migrator` - runs `drizzle-kit migrate` and exits. Application services wait for it to finish successfully.
-- `coordinator` - HTTP control plane on <http://localhost:4100>. Accepts session/submission requests from the website and polls the submission queue.
-- `website` - serves the Next.js app on <http://localhost:3000>.
-
-Run migrations without starting the full stack with:
+To run only database migrations via Docker:
 
 ```sh
 pnpm run docker:migrate
 ```
 
-For non-Docker development, run migrations directly before starting the app processes:
+### Running Services Directly (Non-Docker)
 
 ```sh
-pnpm run db:migrate
-pnpm run dev:website
+pnpm run cache            # generate website problem cache
+pnpm run db:migrate       # apply Drizzle migrations
+pnpm run dev:website      # start Next.js dev server on :3000
 ```
 
-Run the coordinator and runner directly via Go / pnpm in their respective `apps/coordinator` and `apps/runner` directories (see each app's README for the exact commands).
-
-### Environment Variables
-
-The following environment variables might be required
-
-- [`APP`](#app)
-- [`PROJECT_ROOT`](#project_root)
-- [`WORKING_DIR`](#working_dir)
-- [`DOCKER_REGISTRY`](#docker_registry)
-- [`DATABASE_URL`](#database_url)
-- [`COORDINATOR_URL`](#coordinator_url)
-- [`WEBSITE_TOKEN`](#website_token)
-- [`ADMIN_EMAILS`](#admin_emails)
-- [`BETTER_AUTH_SECRET`](#better_auth_secret)
-- [`BETTER_AUTH_URL`](#better_auth_url)
-- [`EMAIL_FROM`](#email_from)
-- [`DISCORD_CLIENT_ID`](#discord_client_id)
-- [`DISCORD_CLIENT_SECRET`](#discord_client_secret)
-- [`GITHUB_CLIENT_ID`](#github_client_id)
-- [`GITHUB_CLIENT_SECRET`](#github_client_secret)
-- [`GOOGLE_CLIENT_ID`](#google_client_id)
-- [`GOOGLE_CLIENT_SECRET`](#google_client_secret)
-
-#### `APP`
-
-This is a helper variable that is used to determine which environment variables to load and verify.
-Possible values are - `website` and `script`.
-
-#### `PROJECT_ROOT`
-
-To run certain scripts, the _project root_ is automatically determined using `git rev-parse --show-toplevel` when within a git context. If running outside of one, please set the `PROJECT_ROOT` environment variable manually.
-
-#### `WORKING_DIR`
-
-Directory for temporary files. If not specified, `/tmp/easyshell` is used.
-
-#### `DOCKER_REGISTRY`
-
-Registry the runner pulls problem images from, e.g. `cr.guneet.dev`. If unset, the runner uses local images. Images are published only by [releases](docs/releases.md).
-
-#### `DATABASE_URL`
-
-Database connection string.
-
-### `DRIZZLE_PROXY_URL`
-
-URL of the drizzle proxy.
-
-### `DRIZZLE_PROXY_TOKEN`
-
-Token for the drizzle proxy.
-
-#### `COORDINATOR_URL`
-
-URL of the coordinator HTTP API. Used by the website to request interactive terminal sessions and to dispatch submission grading. For cloudflare deployment, this cannot be a fixed IP address.
-
-#### `WEBSITE_TOKEN`
-
-Bearer token used by the website when calling the coordinator API.
-
-#### `ADMIN_EMAILS`
-
-Comma-separated list of email addresses with admin access to the website admin dashboard.
-
-#### `BETTER_AUTH_SECRET`
-
-#### `BETTER_AUTH_URL`
-
-[better-auth](https://www.better-auth.com) secret (at least 32 characters) and the public website URL. These are **required** for running the Next.js application.
-
-#### `EMAIL_FROM`
-
-Sender address for email (magic link) sign-in, sent through the Amazon SES API using the standard AWS credential variables plus optional `AWS_REGION` and `SES_CONFIGURATION_SET`. Email sign-in is enabled only when this is set.
-
-#### `DISCORD_CLIENT_ID`
-
-#### `DISCORD_CLIENT_SECRET`
-
-#### `GITHUB_CLIENT_ID`
-
-#### `GITHUB_CLIENT_SECRET`
-
-#### `GOOGLE_CLIENT_ID`
-
-#### `GOOGLE_CLIENT_SECRET`
-
-OAuth sign-in credentials. Each provider is optional and is offered only when both its client ID and secret are set.
-
-### Scripts
-
-Many scripts have been defined in the [package.json](package.json).
-This section will go over these scripts and the additional steps or environment variables required for their execution.
-
-Also see [Next.js Scripts](apps/website/README.md#scripts) and [Script Scripts](apps/script/README.md#scripts) for more information.
-
-- [`lint:tsc`](#linttsc)
-- [`lint:next`](#lintnext)
-- [`db:migrate`](#dbmigrate)
-- [`docker:build`](#dockerbuild)
-- [`docker:migrate`](#dockermigrate)
-- [`docker:up`](#dockerup)
-- [`docker:up:full`](#dockerupfull)
-- [`dev:seed-runners`](#devseed-runners)
-- [`format:check`](#formatcheck)
-- [`format:write`](#formatwrite)
-- [`problems:new`](#problemsnew)
-- [`problems:lint`](#problemslint)
-- [`problems:build`](#problemsbuild)
-- [`problems:build-pkg`](#problemsbuild-pkg)
-
-#### `lint:tsc`
-
-Lint the entire TS/JS codebase using `tsc`.
-
-#### `lint:next`
-
-Lint the Next.js codebase using `next lint`.
-
-#### `db:migrate`
-
-Runs the Drizzle migrations in [`drizzle`](./drizzle) against `DATABASE_URL` using Infisical's `dev` environment.
-
-#### `docker:build`
-
-Builds the Docker Compose services for local development.
-
-#### `docker:migrate`
-
-Runs the `migrator` Compose service once and removes the container after it exits. Use this when you only need to apply database migrations.
-
-#### `docker:up`
-
-Starts the local Docker Compose stack in the background. The `migrator` service runs first; `coordinator` and `website` start only after migrations complete successfully. Runners are not started (profile-gated).
-
-#### `docker:up:full`
-
-Starts the full Docker Compose stack including runners. Equivalent to running `docker:up`, then `dev:seed-runners`, then `docker compose --profile runners up -d runner runner-2`.
-
-#### `dev:seed-runners`
-
-Seeds the database with pre-created runner records. Runs `tsx scripts/dev-seed-runner.ts`. Must be executed before starting runners to avoid 60s auth-backoff.
-
-#### `format:check`
-
-Check formatting for the entire codebase using `prettier` and `gofmt`.
-
-#### `format:write`
-
-Format the entire codebase using `prettier` and `gofmt`.
-
-#### `problems:new`
-
-Create a new problem.
-
-Might require the following environment variables.
-
-- `APP=script`
-- `PROJECT_ROOT` might need to be defined if the script is not run from within the git repository.
-
-#### `problems:lint`
-
-Lint the problem configuration files.
-
-Might require the following environment variables.
-
-- `APP` - This is required and should be set to `script`. Already set in [package.json](package.json).
-- `PROJECT_ROOT` might need to be defined if the script is not run from within the git repository.
-
-#### `problems:test`
-
-Test the problem images using tests defined in the problem configs.
-
-Might require the following environment variables.
-
-- `PROJECT_ROOT` might need to be defined if the script is not run from within the git repository.
-
-#### `problems:build`
-
-Build the problem images locally. Releases publish them; see [Releases](docs/releases.md#problem-images).
-
-Might require the following environment variables.
-
-- `APP` - This is required and should be set to `script`. Already set in [package.json](package.json).
-- `PROJECT_ROOT` - required if the script is not run from within the git repository.
-- `WORKING_DIR` - optional, defaults to `/tmp/easyshell`.
-
-#### `problems:cache:website`
-
-Calls [`problems:cache`](./apps/website/README.md#problemscache) in [website](./apps/website/README.md) app.
-
-#### `problems:cache`
-
-Alias for [`problems:cache:website`](#problemscachewebsite).
-
-### Problems
-
-All problems for easyshell are stored in the [problems/](problems) directory. They have a strict structure, which dictates the problem's behaviour and affects its build process.
-
-#### Problem Structure
-
-- [`page.md`](#pagemd)
-- [`hints/`](#hints)
-- [`hints/<hint-id>.md`](#hintshint-idmd)
-- [`testcases/`](#testcases)
-- [`testcases/<testcase-id>/`](#testcasestestcase-id)
-- [`config.ts`](#configts)
-
-##### `page.md`
-
-Explanation of the problem. For consistency, it should contain only two top-level headings - `Problem Statement` and `Instructions`.
-This file is **required**.
-
-##### `hints/`
-
-Folder containing hints for the problem.
-This folder is **optional**.
-
-##### `hints/<hint-id>.md`
-
-Hint for the problem. `<hint-id>` must begin from `1` and can only increase sequentially from there on.
-
-##### `testcases/`
-
-Folder containing testcases for the problem.
-This folder is **required**.
-
-##### `testcases/<testcase-id>/`
-
-Folder containing the files for the testcase. `<testcase-id>` must begin from `1` and can only increase sequentially from there on.
-
-At least one public testcase is required.
-
-##### `config.ts`
-
-This file contains the configuration for the problem. It is **required**.
+Build and start Coordinator and Runner directly from their packages:
+
+```sh
+pnpm --filter @easyshell/problems run cache:coordinator
+pnpm --filter @easyshell/coordinator run dev
+pnpm --filter @easyshell/runner run dev
+```
+
+---
+
+## Environment Variables
+
+All service environment variables are validated with `@t3-oss/env-core` and Zod. See [`docs/deployment.md#runtime-environment`](docs/deployment.md#runtime-environment) for production rollout examples.
+
+### Website (`apps/website/src/env.ts` & `apps/website/src/server/standalone.ts`)
+
+| Variable                                      | Required | Description                                                                                                  |
+| --------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                                | Yes      | PostgreSQL connection string                                                                                 |
+| `BETTER_AUTH_SECRET`                          | Yes      | Better Auth signing secret (at least 32 characters)                                                          |
+| `BETTER_AUTH_URL`                             | Yes      | Public website URL for auth callbacks and magic-link URLs                                                    |
+| `COORDINATOR_URL`                             | Yes      | Coordinator HTTP API URL reachable from the website server                                                   |
+| `WEBSITE_TOKEN`                               | Yes      | Shared bearer token for website → coordinator RPCs (must match coordinator)                                  |
+| `ADMIN_EMAILS`                                | Yes      | Comma-separated email addresses granted `/admin/*` access                                                    |
+| `COORDINATOR_PUBLIC_URL`                      | No       | Public URL for browser PTY WebSockets (defaults to same-origin `/ws/terminal` proxy)                         |
+| `TRUSTED_PROXIES`                             | No       | Comma-separated reverse-proxy IPs or CIDRs trusted for `X-Forwarded-For` IP resolution in auth rate limiting |
+| `EMAIL_FROM`                                  | No       | Amazon SES sender address; enables magic-link email sign-in when set (uses standard `AWS_*` credentials)     |
+| `AWS_REGION`                                  | No       | Amazon SES region (default: `us-east-1`)                                                                     |
+| `SES_CONFIGURATION_SET`                       | No       | Optional Amazon SES configuration set for sign-in emails                                                     |
+| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | No       | Optional Discord OAuth credentials (enabled when both are set)                                               |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`   | No       | Optional GitHub OAuth credentials (enabled when both are set)                                                |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`   | No       | Optional Google OAuth credentials (enabled when both are set)                                                |
+| `POSTHOG_HOST` / `NEXT_PUBLIC_POSTHOG_KEY`    | No       | Optional PostHog analytics host (`/ph` proxy) and public key                                                 |
+| `NEXT_PUBLIC_APP_URL`                         | No       | Optional public app URL exposed to client components                                                         |
+| `METRICS_PORT`                                | No       | Port for the internal Prometheus `/metrics` HTTP server in the standalone server (disabled when unset)       |
+| `SKIP_ENV_VALIDATION`                         | No       | Set to `1` or `true` to bypass env checks during Docker image builds                                         |
+
+### Coordinator (`apps/coordinator/src/env.ts`)
+
+| Variable                 | Required    | Description                                                                  |
+| ------------------------ | ----------- | ---------------------------------------------------------------------------- |
+| `DATABASE_URL`           | Yes         | PostgreSQL connection string                                                 |
+| `WEBSITE_TOKEN`          | Yes         | Bearer token matching website `WEBSITE_TOKEN`                                |
+| `COORDINATOR_SECRET_KEY` | Recommended | 64-character hex key (32 bytes) for AES-256-GCM encryption of runner secrets |
+| `COORDINATOR_PORT`       | No          | Listen port (default: `4100`)                                                |
+| `MAX_ATTEMPTS`           | No          | Maximum dispatch retry attempts per testcase (default: `3`)                  |
+| `LOG_LEVEL`              | No          | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)      |
+| `NODE_ENV`               | No          | `development`, `production`, or `test` (default: `development`)              |
+
+### Runner (`apps/runner/src/env.ts`)
+
+| Variable                           | Required | Description                                                                                               |
+| ---------------------------------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `RUNNER_ID`                        | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                     |
+| `RUNNER_TOKEN`                     | Yes      | Server-issued bearer token (shown once on creation or rotation)                                           |
+| `RUNNER_NAME`                      | Yes      | Human-readable runner label                                                                               |
+| `RUNNER_PUBLIC_URL`                | Yes      | URL the coordinator uses to call this runner                                                              |
+| `COORDINATOR_URL`                  | Yes      | Coordinator HTTP API URL                                                                                  |
+| `RUNNER_PORT`                      | No       | Listen port (default: `4200`)                                                                             |
+| `RUNNER_REGION`                    | No       | Optional region tag reported to the coordinator                                                           |
+| `RUNNER_LABELS`                    | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                        |
+| `RUNNER_RUNTIME_LABELS`            | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`) |
+| `RUNNER_MAX_MEMORY_MB`             | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                               |
+| `RUNNER_MAX_CPUS`                  | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                          |
+| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | No       | Max submission timeout in ms (default: `120000`)                                                          |
+| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | No       | Max terminal exec timeout in ms (default: `30000`)                                                        |
+| `RUNNER_ALLOW_BRIDGE_NETWORK`      | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                   |
+| `DOCKER_REGISTRY`                  | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                |
+| `WORKING_DIR`                      | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                    |
+| `SUBMISSION_MAX_CONCURRENCY`       | No       | Max concurrent submission containers (default: `4`)                                                       |
+| `SESSION_MAX_CONCURRENCY`          | No       | Max concurrent terminal session containers (default: `64`)                                                |
+| `SESSION_IDLE_TIMEOUT_MS`          | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                         |
+| `RUNNER_DB_PATH`                   | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                     |
+| `LOG_LEVEL`                        | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                   |
+| `NODE_ENV`                         | No       | `development`, `production`, or `test` (default: `development`)                                           |
+
+### Problems CLI (`packages/problems/env.ts`)
+
+| Variable                | Required | Description                                                                               |
+| ----------------------- | -------- | ----------------------------------------------------------------------------------------- |
+| `WORKING_DIR`           | No       | Scratch directory for image builds/tests (default: `/tmp/easyshell`)                      |
+| `PARALLEL_LIMIT`        | No       | Max parallel Docker builds/tests (default: `5`)                                           |
+| `SKIP_SUBMISSION_TESTS` | No       | When set, `test` validates problem configs, series, and wiki without running Docker tests |
+
+---
+
+## Scripts & Testing
+
+### Root Workspace Scripts (`package.json`)
+
+| Command                     | Description                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `pnpm run cache`            | Regenerate the website problem cache (`@easyshell/problems` `cache:website`) |
+| `pnpm run db:migrate`       | Run Drizzle migrations in `drizzle/` via Infisical `dev`                     |
+| `pnpm run dev:seed-runners` | Seed local dev runner rows (`scripts/dev-seed-runner.ts`)                    |
+| `pnpm run dev:website`      | Start the Next.js dev server via Infisical `dev`                             |
+| `pnpm run docker:build`     | Build local Docker Compose images                                            |
+| `pnpm run docker:migrate`   | Run the one-off `migrator` Compose service                                   |
+| `pnpm run docker:up`        | Start `migrator`, `coordinator`, and `website` in Docker Compose             |
+| `pnpm run docker:up:full`   | Start the base stack, seed dev runners, and start `runner` + `runner-2`      |
+| `pnpm run format:check`     | Check Prettier and `gofmt -l -s .` formatting                                |
+| `pnpm run format:write`     | Format the entire repository with Prettier and `gofmt -w -s .`               |
+| `pnpm run lint`             | Run TypeScript (`lint:tsc`) and Website ESLint (`lint:next`) checks          |
+| `pnpm test`                 | Run all Vitest unit tests (`coordinator`, `runner`, `logger`, `website`)     |
+| `pnpm run test:coverage`    | Run unit tests with coverage gates on `coordinator` and `runner`             |
+| `pnpm run test:e2e`         | Run the Testcontainers E2E suite in `apps/e2e` (requires Docker)             |
+| `pnpm run test:watch`       | Run Vitest in watch mode for `coordinator` and `runner`                      |
+
+### Problem Authoring Scripts (`packages/problems/package.json`)
+
+Run with `pnpm --filter @easyshell/problems run <script>`:
+
+| Command                     | Description                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `new`                       | Scaffold a new problem directory under `packages/problems/data/problems/`        |
+| `build <slug...\|all>`      | Build local testcase Docker images (`--contexts-only` writes buildx contexts)    |
+| `test <slug...\|all\|base>` | Validate configs/series/wiki (`base`) and run problem tests against built images |
+| `changed`                   | List problems whose image inputs changed since a base commit or previous release |
+| `cache:website`             | Generate the autogenerated problem bundle for `apps/website`                     |
+| `cache:coordinator`         | Generate the autogenerated problem bundle for `apps/coordinator`                 |
+
+See [`TESTING.md`](TESTING.md) for unit, SQLite integration, coverage gate, and E2E test conventions, and [`docs/releases.md#ci`](docs/releases.md#ci) for the full CI pipeline.
+
+---
+
+## Documentation
+
+| Document                                                                     | Topic                                                                                                                                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`TESTING.md`](TESTING.md)                                                   | Layered Vitest unit, SQLite integration, coverage gates, and Testcontainers E2E conventions                                                                  |
+| [`docs/deployment.md`](docs/deployment.md)                                   | Production deployment, runner provisioning, sandbox hardening, token rotation, and troubleshooting                                                           |
+| [`docs/releases.md`](docs/releases.md)                                       | `release-please` workflow, multi-arch image publishing, and incremental problem image rebuilds                                                               |
+| [`docs/multi-runtime-runners.md`](docs/multi-runtime-runners.md)             | Multi-runtime routing (`alpine-shell`, `linux-container`, `linux-systemd`, `docker-dind`, `k8s-cluster`), PTY transport, and `live_verify` verifier contract |
+| [`docs/protocol/coordinator-runner.md`](docs/protocol/coordinator-runner.md) | Coordinator/Runner tRPC schemas, PostgreSQL & SQLite tables, WebSocket PTY frames, and failure-handling matrix                                               |
+| [`packages/problems/README.md`](packages/problems/README.md)                 | Problem authoring rules, testcase structure, and local Docker verification                                                                                   |

@@ -87,7 +87,14 @@ export function Submission({ submissionId }: { submissionId: number }) {
 
   async function handleRetryTestcase(testcaseId: number) {
     try {
-      await retryFailedTestcase({ submissionId, testcaseId })
+      const result = await retryFailedTestcase({ submissionId, testcaseId })
+      if (!result) {
+        toast.error("Could not retry testcase", {
+          description:
+            "Queue limit reached or session expired. Wait for pending testcases to finish and try again.",
+        })
+        return
+      }
       toast.success("Testcase requeued for re-run")
       refetchSubmissionInfo()
     } catch (error) {
@@ -103,7 +110,19 @@ export function Submission({ submissionId }: { submissionId: number }) {
 
   async function handleRetryAllFailedTestcases() {
     try {
-      await retryAllFailedTestcases({ submissionId })
+      const result = await retryAllFailedTestcases({ submissionId })
+      if (!result) {
+        toast.error("Could not retry failed testcases", {
+          description:
+            "Requeuing all failed testcases would exceed your pending queue limit. Wait for pending testcases to finish and try again.",
+        })
+        return
+      }
+      if (result.requeued_count === 0) {
+        toast.info("No failed testcases to retry")
+        refetchSubmissionInfo()
+        return
+      }
       toast.success("Failed testcases requeued for re-run")
       refetchSubmissionInfo()
     } catch (error) {

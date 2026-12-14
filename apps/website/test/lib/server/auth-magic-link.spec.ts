@@ -56,6 +56,8 @@ vi.mock("@/db", () => ({
 vi.mock("@easyshell/db/schema", () => ({
   accounts: {},
   bookmarks: {},
+  examAttempts: {},
+  images: {},
   lower: vi.fn(),
   sessions: {},
   submissions: {},

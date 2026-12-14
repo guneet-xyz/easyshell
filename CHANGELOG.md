@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.10.0](https://github.com/guneet-xyz/easyshell/compare/v0.9.0...v0.10.0) (2026-12-14)
+
+
+### Features
+
+* **runner,website,coordinator:** probe Docker and dependent services at startup for fail-fast misconfiguration detection ([#554](https://github.com/guneet-xyz/easyshell/issues/554)) ([9aa4029](https://github.com/guneet-xyz/easyshell/commit/9aa40293c26b2dbf8c36aedc8bfa114f4234c9fe))
+* **website,problems:** improve problem tag spoiler UX and document grep -P portability in wiki ([#542](https://github.com/guneet-xyz/easyshell/issues/542)) ([5777602](https://github.com/guneet-xyz/easyshell/commit/5777602a78744194d8faa87d9ba90930d5b51f33))
+* **website:** add earned series completion badges on /profile and /series ([#550](https://github.com/guneet-xyz/easyshell/issues/550)) ([4f7eacd](https://github.com/guneet-xyz/easyshell/commit/4f7eacd3c9b017df98427203a5c480dd8d64e2e3))
+* **website:** add funnel telemetry events and /admin/telemetry conversion & lab-friction views ([#552](https://github.com/guneet-xyz/easyshell/issues/552)) ([3f3771f](https://github.com/guneet-xyz/easyshell/commit/3f3771f06ae216d475ff7894ba618ea0a6b278e8))
+* **website:** add graceful capacity-reached UX with auto-retry backoff when sandboxes are busy ([#546](https://github.com/guneet-xyz/easyshell/issues/546)) ([9323105](https://github.com/guneet-xyz/easyshell/commit/93231056393cafee367ae829e10a4c46c58609b7))
+* **website:** add MDX syntax highlighting across Light, Dark, and Gruvbox themes ([#548](https://github.com/guneet-xyz/easyshell/issues/548)) ([f3cddb9](https://github.com/guneet-xyz/easyshell/commit/f3cddb9e1957d8ead475406da0ea46ac561cbd4e))
+* **website:** add recommended prerequisites and related problems on problem pages ([#551](https://github.com/guneet-xyz/easyshell/issues/551)) ([6fccff5](https://github.com/guneet-xyz/easyshell/commit/6fccff53abfd7dcccf6769a4e5c1cee0328c8bfd))
+* **website:** overhaul Light theme hierarchy, contrast, Light PTY palette, and fix clipped theme descriptions ([#556](https://github.com/guneet-xyz/easyshell/issues/556)) ([2caada3](https://github.com/guneet-xyz/easyshell/commit/2caada353ff2ba6e06837a31c1bc10ffe67079a6))
+* **website:** polish homepage activation with instant live sandbox, Daily Challenge, and Mock Exam entry points ([#543](https://github.com/guneet-xyz/easyshell/issues/543)) ([d491e85](https://github.com/guneet-xyz/easyshell/commit/d491e853f972f50ea2355b10184b2331d67bc322))
+
+
+### Bug Fixes
+
+* **coordinator,runner:** lock runner deps, bound queue dispatches, add runner client timeouts, and handle OOM as user failure ([#545](https://github.com/guneet-xyz/easyshell/issues/545)) ([99a1eb6](https://github.com/guneet-xyz/easyshell/commit/99a1eb689fa7b90f87ae7844ff0e9677270a5d4a))
+* **migrator,coordinator:** replace unlocked npm install with frozen pnpm lockfile ([#553](https://github.com/guneet-xyz/easyshell/issues/553)) ([d3df9fe](https://github.com/guneet-xyz/easyshell/commit/d3df9fe5806feea81d11452779241e51727a61a2))
+* **website:** restrict Better Auth avatar URLs and enforce retry queue caps atomically ([#547](https://github.com/guneet-xyz/easyshell/issues/547)) ([db921b1](https://github.com/guneet-xyz/easyshell/commit/db921b1276ab0472f2cfac1c8c9eb08f2cee41b8))
+
 ## [0.9.0](https://github.com/guneet-xyz/easyshell/compare/v0.8.0...v0.9.0) (2026-12-14)
 
 

@@ -41,7 +41,7 @@ export async function Problem({
           isDailyChallenge={isDailyChallenge}
         />
         <ProblemEditorial slug={slug} isSolved={isSolved} />
-        <ProblemAbout slug={slug} />
+        <ProblemAbout slug={slug} isSolved={isSolved} />
         <ProblemRelatedWiki slug={slug} isSolved={isSolved} />
       </div>
     </div>

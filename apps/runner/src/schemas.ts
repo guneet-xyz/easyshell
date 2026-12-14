@@ -21,6 +21,11 @@ export const RunnerResourceLimitsInputSchema = z.object({
   timeout_ms: z.number().int().positive().optional(),
 })
 
+/** Exit code for SIGKILL / Linux OOM killer (128 + 9). */
+export const OOM_EXIT_CODE = 137
+/** Clear stderr note recorded when a submission container is OOM-killed. */
+export const OOM_STDERR_MESSAGE = "Process killed: out of memory (exit 137)"
+
 // ─── jobs.* (Coordinator → Runner dispatch) ───────────────────────────────────
 
 export const AcceptJobInputSchema = z.object({
@@ -48,6 +53,7 @@ export const GetJobOutputSchema = z.discriminatedUnion("status", [
     stdout: z.string(),
     stderr: z.string(),
     exit_code: z.number().int(),
+    oom_killed: z.boolean().optional(),
     fs: z.record(z.string(), z.string()).default({}),
     started_at: z.string(),
     finished_at: z.string(),

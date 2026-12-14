@@ -11,6 +11,7 @@ import type {
 import { sleep } from "@easyshell/utils"
 
 import { db } from "../db"
+import { env } from "../env"
 import { dispatch } from "../services/dispatcher"
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob, UNASSIGNED_RUNNER_ID } from "../services/jobs"
@@ -263,6 +264,16 @@ export async function processClaimedItem(
 const RETRY_DELAY_MIN_MS = 1000
 const RETRY_DELAY_MAX_MS = 5000
 
+/** Default upper bound on concurrent in-flight `processClaimedItem` dispatches. */
+export const DEFAULT_MAX_IN_FLIGHT_DISPATCHES = 16
+
+export type QueuePollerOptions = {
+  /** Override `env.MAX_IN_FLIGHT_DISPATCHES` (clamped to >= 1). */
+  maxInFlight?: number
+  /** Abort signal to stop claiming new work and drain in-flight dispatches. */
+  signal?: AbortSignal
+}
+
 /**
  * Pause before the next claim after `failures` consecutive items were not
  * accepted (no runner, runner at capacity, insert or dispatch error). Those
@@ -274,50 +285,124 @@ export function retryDelayMs(failures: number): number {
   return Math.min(RETRY_DELAY_MAX_MS, RETRY_DELAY_MIN_MS * 2 ** (failures - 1))
 }
 
+async function sleepOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    await sleep(ms)
+    return
+  }
+  if (signal.aborted) return
+  let onAbort: (() => void) | undefined
+  try {
+    await Promise.race([
+      sleep(ms),
+      new Promise<void>((resolve) => {
+        onAbort = () => resolve()
+        signal.addEventListener("abort", onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort)
+  }
+}
+
+async function waitForSlotOrAbort(
+  inFlight: ReadonlySet<Promise<void>>,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!signal) {
+    await Promise.race(inFlight)
+    return
+  }
+  if (signal.aborted) return
+  let onAbort: (() => void) | undefined
+  try {
+    await Promise.race([
+      ...inFlight,
+      new Promise<void>((resolve) => {
+        onAbort = () => resolve()
+        signal.addEventListener("abort", onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort)
+  }
+}
+
 /**
  * Main poll loop. Mirrors `submission-manager/index.ts:116-140`: claim →
- * dispatch (async) → immediately re-poll. Sleeps 1s when the queue was
- * empty or the claim itself threw, and backs off (see `retryDelayMs`) while
- * claimed items are not being accepted.
- *
- * Returns `Promise<never>`; the caller is expected to keep the process
- * alive (this is invoked from a long-running coordinator worker, not a
- * request handler).
+ * dispatch (async, bounded by `maxInFlight`) → immediately re-poll while
+ * dispatch slots remain free. Sleeps 1s when the queue was empty or the claim
+ * itself threw, backs off (see `retryDelayMs`) while claimed items are not
+ * being accepted, pauses claiming when `inFlight.size >= maxInFlight`, and
+ * drains all in-flight dispatches before resolving when `signal` aborts.
  */
-export async function startQueuePoller(): Promise<never> {
-  log.info("queue-poller starting")
+export async function startQueuePoller(
+  options?: QueuePollerOptions,
+): Promise<void> {
+  const configuredMax =
+    options?.maxInFlight ??
+    env.MAX_IN_FLIGHT_DISPATCHES ??
+    DEFAULT_MAX_IN_FLIGHT_DISPATCHES
+  const maxInFlight = Math.max(1, configuredMax)
+  const signal = options?.signal
+  const inFlight = new Set<Promise<void>>()
+
+  log.info({ max_in_flight: maxInFlight }, "queue-poller starting")
   let consecutiveFailures = 0
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
+
+  while (!signal?.aborted) {
+    // Pause claiming when at cap until at least one in-flight dispatch settles
+    // (or shutdown is signalled).
+    if (inFlight.size >= maxInFlight) {
+      await waitForSlotOrAbort(inFlight, signal)
+      if (signal?.aborted) break
+      continue
+    }
+
     const delay = retryDelayMs(consecutiveFailures)
-    if (delay > 0) await sleep(delay)
+    if (delay > 0) {
+      await sleepOrAbort(delay, signal)
+      if (signal?.aborted) break
+    }
+
     try {
       const item = await claimNextQueueItem()
       if (!item) {
-        await sleep(1000)
+        await sleepOrAbort(1000, signal)
         continue
       }
-      // Fire-and-forget: re-poll immediately so a single slow job does
-      // not stall queue throughput.
-      processClaimedItem(item).then(
-        (accepted) => {
-          consecutiveFailures = accepted ? 0 : consecutiveFailures + 1
-        },
-        (err: unknown) => {
-          consecutiveFailures++
-          log.error(
-            {
-              error: err instanceof Error ? err.message : String(err),
-              job_id: item.jobId,
-            },
-            "queue.poller.unexpected-error",
-          )
-        },
-      )
+      // Bounded concurrent dispatch: re-poll immediately while slots remain
+      // free so a single slow job does not stall queue throughput.
+      const task: Promise<void> = processClaimedItem(item)
+        .then(
+          (accepted) => {
+            consecutiveFailures = accepted ? 0 : consecutiveFailures + 1
+          },
+          (err: unknown) => {
+            consecutiveFailures++
+            log.error(
+              {
+                error: err instanceof Error ? err.message : String(err),
+                job_id: item.jobId,
+              },
+              "queue.poller.unexpected-error",
+            )
+          },
+        )
+        .finally(() => {
+          inFlight.delete(task)
+        })
+      inFlight.add(task)
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       log.error({ error: message }, "queue.poller.claim-error")
-      await sleep(1000)
+      await sleepOrAbort(1000, signal)
     }
   }
+
+  if (inFlight.size > 0) {
+    log.info({ in_flight: inFlight.size }, "queue-poller draining")
+    await Promise.allSettled(inFlight)
+  }
+  log.info("queue-poller stopped")
 }

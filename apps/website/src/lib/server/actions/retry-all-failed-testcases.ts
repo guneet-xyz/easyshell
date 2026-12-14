@@ -1,12 +1,14 @@
 "use server"
 
-import { createCoordinatorClient } from "@easyshell/coordinator/client"
+import { and, eq, inArray } from "drizzle-orm"
 
-import { env } from "@/env"
+import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
+
 import { auth } from "@/lib/server/auth"
 import {
   countPendingTestcases,
   getMaxPendingTestcases,
+  withUserLock,
 } from "@/lib/server/user-limits"
 
 export async function retryAllFailedTestcases({
@@ -16,20 +18,70 @@ export async function retryAllFailedTestcases({
 }) {
   const user = (await auth())?.user
   if (!user) return null
+  if (!Number.isInteger(submissionId) || submissionId <= 0) {
+    throw new Error("submission not found")
+  }
+
   const maxPendingTestcases = getMaxPendingTestcases(Boolean(user.isAnonymous))
-  // Retries requeue testcases, so they respect the same per-user cap.
-  if ((await countPendingTestcases(user.id)) >= maxPendingTestcases) return null
 
-  const client = createCoordinatorClient({
-    url: env.COORDINATOR_URL,
-    token: env.WEBSITE_TOKEN,
+  // Count existing pending work and the exact failed testcases to requeue
+  // atomically under the same per-user "queue" lock as newSubmission so retries
+  // cannot overshoot maxPendingTestcases.
+  const result = await withUserLock(user.id, "queue", async (tx) => {
+    const submission = (
+      await tx
+        .select({ userId: submissions.userId })
+        .from(submissions)
+        .where(eq(submissions.id, submissionId))
+        .limit(1)
+    )[0]
+
+    if (!submission) return { status: "not_found" as const }
+    if (submission.userId !== user.id) return { status: "forbidden" as const }
+
+    const failedRows = await tx
+      .select({ testcaseId: submissionTestcaseQueue.testcaseId })
+      .from(submissionTestcaseQueue)
+      .where(
+        and(
+          eq(submissionTestcaseQueue.submissionId, submissionId),
+          eq(submissionTestcaseQueue.status, "failed"),
+        ),
+      )
+
+    if (failedRows.length === 0) {
+      return { status: "queued" as const, requeued_count: 0 }
+    }
+
+    const pending = await countPendingTestcases(user.id, tx)
+    if (pending + failedRows.length > maxPendingTestcases) {
+      return { status: "queue_cap_exceeded" as const }
+    }
+
+    const failedTestcaseIds = failedRows.map((row) => row.testcaseId)
+    const updated = await tx
+      .update(submissionTestcaseQueue)
+      .set({
+        status: "pending",
+        attempts: 0,
+        lastError: null,
+        claimedAt: null,
+        claimedBy: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(submissionTestcaseQueue.submissionId, submissionId),
+          inArray(submissionTestcaseQueue.testcaseId, failedTestcaseIds),
+          eq(submissionTestcaseQueue.status, "failed"),
+        ),
+      )
+      .returning({ testcaseId: submissionTestcaseQueue.testcaseId })
+
+    return { status: "queued" as const, requeued_count: updated.length }
   })
 
-  const result = await client.submissions.retryAllFailedForSubmission.mutate({
-    acting_user_id: user.id,
-    submission_id: submissionId,
-  })
-
+  if (result.status === "queue_cap_exceeded") return null
   if (result.status === "forbidden") throw new Error("forbidden")
   if (result.status === "not_found") throw new Error("submission not found")
 

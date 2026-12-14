@@ -25,6 +25,7 @@ import { createLogger } from "@easyshell/logger"
 
 import { getDb } from "../db/sqlite"
 import { env } from "../env"
+import { OOM_EXIT_CODE, OOM_STDERR_MESSAGE } from "../schemas"
 import {
   emitBlockedStillLog,
   getBackoffMs,
@@ -46,6 +47,7 @@ type ReportResultPayload =
       stdout: string
       stderr: string
       exit_code: number
+      oom_killed?: boolean
       fs: Record<string, string>
       started_at: string
       finished_at: string
@@ -115,11 +117,15 @@ function rowToPayload(row: PendingRow): ReportResultPayload {
       ? new Date(row.finished_at).toISOString()
       : new Date().toISOString()
     const fsMap = row.fs ? (JSON.parse(row.fs) as Record<string, string>) : {}
+    const exitCode = row.exit_code ?? 0
+    const stderr = row.stderr ?? ""
+    const isOom = exitCode === OOM_EXIT_CODE && stderr === OOM_STDERR_MESSAGE
     return {
       status: "succeeded",
       stdout: row.stdout ?? "",
-      stderr: row.stderr ?? "",
-      exit_code: row.exit_code ?? 0,
+      stderr,
+      exit_code: exitCode,
+      ...(isOom ? { oom_killed: true } : {}),
       fs: fsMap,
       started_at: startedIso,
       finished_at: finishedIso,

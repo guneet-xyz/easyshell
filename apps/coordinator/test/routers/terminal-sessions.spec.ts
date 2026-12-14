@@ -84,7 +84,14 @@ const findProblemEntryByIdSpy = vi.fn().mockResolvedValue(null)
 vi.mock("../../src/services/runner-picker", () => ({
   pickRunnerWithReason: pickRunnerWithReasonSpy,
 }))
+// Note (#345): terminalSessions.{create,exec,evaluate} pass explicit longer
+// per-client timeouts via createRunnerClientFromDb so image pulls (120s) and
+// live-verify / exec (30s+) are never aborted by the 5s jobs.accept default.
 vi.mock("../../src/services/runner-client", () => ({
+  RUNNER_CREATE_TIMEOUT_MS: 130_000,
+  RUNNER_EXEC_TIMEOUT_MS: 35_000,
+  runnerExecTimeoutMs: (execTimeoutMs?: number) =>
+    Math.max(35_000, (execTimeoutMs ?? 30_000) + 5_000),
   createRunnerClientFromCreds: createRunnerClientFromCredsSpy,
   createRunnerClientFromDb: createRunnerClientFromDbSpy,
 }))
@@ -282,7 +289,11 @@ describe("terminalSessions.create", () => {
       runner_id: "r-1",
     })
 
-    // The runner client was asked to spin up the session container.
+    // The runner client was asked to spin up the session container with a
+    // create-sized HTTP timeout (covers 120s image pull + docker run).
+    expect(createRunnerClientFromDbSpy).toHaveBeenCalledWith("r-1", {
+      timeoutMs: 130_000,
+    })
     expect(runnerClientCreateMutate).toHaveBeenCalledTimes(1)
     // insertExecutionJob ran inside a transaction with mode=session.
     expect(transactionSpy).toHaveBeenCalledTimes(1)
@@ -797,6 +808,9 @@ describe("terminalSessions.evaluate", () => {
       result: verifyResult,
     })
 
+    expect(createRunnerClientFromDbSpy).toHaveBeenCalledWith("r-1", {
+      timeoutMs: 35_000,
+    })
     expect(runnerClientVerifyMutate).toHaveBeenCalledWith({
       container_name: "easyshell-test-uuid",
       verify_command: "/verify.sh",

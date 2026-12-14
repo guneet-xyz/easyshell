@@ -191,6 +191,9 @@ importers:
       pino:
         specifier: ^9.0.0
         version: 9.14.0
+      pino-pretty:
+        specifier: ^11.0.0
+        version: 11.3.0
       ws:
         specifier: ^8.23.2
         version: 8.23.2
@@ -213,9 +216,6 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
-      pino-pretty:
-        specifier: ^11.0.0
-        version: 11.3.0
       tsx:
         specifier: ^4.19.3
         version: 4.19.4

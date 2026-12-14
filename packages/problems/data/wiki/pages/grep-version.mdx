@@ -75,9 +75,15 @@ So the final regex we use is `\d+\.\d+\.\d+`
 We will also make use of the following options for `grep`:
 
 - `-o` show only the matching string (it would show the entire line otherwise)
-- `-P` use Perl-compatible regex (PCRE) which allows us to use the `\d` shorthand for digits. (You will almost always require this flag when dealing with even slightly complex regex patterns)
+- `-P` use Perl-compatible regex (PCRE), which allows us to use the `\d` shorthand for digits
 
-Hence the `grep` command would look something like this
+> **Portability note (`grep -P`):** `-P` (PCRE) is a GNU `grep` extension and is not available on macOS/BSD `grep` or BusyBox/Alpine's default `grep` (and some GNU `grep` builds are compiled without PCRE support). When working in Alpine containers, macOS, or portable scripts, use POSIX Extended Regular Expressions (`-E`) with `[0-9]` (or `[[:digit:]]`) instead of `\d`:
+>
+> ```bash
+> grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
+> ```
+
+Hence the GNU `grep` command would look something like this:
 
 ```bash
 grep -oP '\d+\.\d+\.\d+'
@@ -87,8 +93,14 @@ You would use this in conjunction with the previous commands.
 
 ### Final Command
 
-The final command would look something like this
+Using GNU `grep` (`-P`):
 
 ```bash
-find . -name __about__.py | grep -oP '\d+\.\d+\.\d+'
+grep -oP '\d+\.\d+\.\d+' "$(find . -name __about__.py)"
+```
+
+Portable POSIX ERE version (works on GNU, macOS/BSD, and BusyBox/Alpine `grep`):
+
+```bash
+grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$(find . -name __about__.py)"
 ```

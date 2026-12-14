@@ -51,6 +51,8 @@ import {
 import { signClientPtyTicket } from "../services/pty-ticket"
 import {
   createRunnerClientFromDb,
+  RUNNER_CREATE_TIMEOUT_MS,
+  runnerExecTimeoutMs,
   type ExecSessionOutput,
 } from "../services/runner-client"
 import { pickRunnerWithReason } from "../services/runner-picker"
@@ -174,7 +176,9 @@ export const terminalSessionsRouter = router({
       })
 
       try {
-        const runnerClient = await createRunnerClientFromDb(runner.id)
+        const runnerClient = await createRunnerClientFromDb(runner.id, {
+          timeoutMs: RUNNER_CREATE_TIMEOUT_MS,
+        })
         await runnerClient.terminalSessions.create.mutate({
           container_name: containerName,
           image: input.image,
@@ -307,7 +311,9 @@ export const terminalSessionsRouter = router({
       }
 
       try {
-        const runnerClient = await createRunnerClientFromDb(route.runnerId)
+        const runnerClient = await createRunnerClientFromDb(route.runnerId, {
+          timeoutMs: runnerExecTimeoutMs(input.timeout_ms),
+        })
         const runnerResult = await runnerClient.terminalSessions.exec.mutate({
           container_name: route.containerName,
           command: input.command,
@@ -627,7 +633,9 @@ export const terminalSessionsRouter = router({
 
       let verifyResp
       try {
-        const runnerClient = await createRunnerClientFromDb(route.runnerId)
+        const runnerClient = await createRunnerClientFromDb(route.runnerId, {
+          timeoutMs: runnerExecTimeoutMs(timeoutMs),
+        })
         verifyResp = await runnerClient.terminalSessions.verify.mutate({
           container_name: route.containerName,
           ...(verifyScript

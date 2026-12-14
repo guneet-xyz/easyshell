@@ -30,12 +30,29 @@ async function main(): Promise<void> {
 
   startWatchdog()
 
-  startQueuePoller().catch((err: unknown) => {
+  const pollerController = new AbortController()
+  const pollerDone = startQueuePoller({
+    signal: pollerController.signal,
+  }).catch((err: unknown) => {
     log.error(
       { err: err instanceof Error ? err.message : String(err) },
       "queue-poller crashed",
     )
   })
+
+  let shuttingDown = false
+  const shutdown = (sig: NodeJS.Signals): void => {
+    if (shuttingDown) return
+    shuttingDown = true
+    log.info({ signal: sig }, "coordinator shutting down")
+    pollerController.abort()
+    server.close()
+    void pollerDone.finally(() => {
+      process.exit(0)
+    })
+  }
+  process.on("SIGTERM", () => shutdown("SIGTERM"))
+  process.on("SIGINT", () => shutdown("SIGINT"))
 
   server.listen(env.COORDINATOR_PORT, () => {
     log.info({ port: env.COORDINATOR_PORT }, "coordinator listening")

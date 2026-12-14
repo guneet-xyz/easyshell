@@ -8,14 +8,23 @@ Use GNU `grep` with `-oP` (print only matching substrings, Perl-compatible regex
 grep -oP '[^@\s]+@[^@\s]+' email.txt | sort -u
 ```
 
+## Portable Alternative (Without `grep -P`)
+
+`-P` (PCRE) is a GNU `grep` extension and is unavailable on macOS/BSD `grep` and BusyBox/Alpine's default `grep` (and some GNU `grep` builds omit PCRE support). Replace `-P` and `\s` with POSIX Extended Regular Expressions (`-E`) and the POSIX character class `[[:space:]]`:
+
+```bash
+grep -oE '[^@[:space:]]+@[^@[:space:]]+' email.txt | sort -u
+```
+
 ## Step-by-Step Breakdown
 
 - `-o` outputs each matched email on its own line instead of printing the whole surrounding line.
-- `-P` enables PCRE syntax so `\s` matches any whitespace character.
-- `[^@\s]+@[^@\s]+` matches non-whitespace, non-`@` characters on both sides of an `@` sign.
+- `-P` enables PCRE syntax so `\s` matches any whitespace character (or use `-E` with `[[:space:]]` for portability across GNU, macOS/BSD, and BusyBox/Alpine `grep`).
+- `[^@\s]+@[^@\s]+` (or `[^@[:space:]]+@[^@[:space:]]+`) matches non-whitespace, non-`@` characters on both sides of an `@` sign.
 - `| sort -u` sorts the extracted email addresses alphabetically and removes duplicates in a single pass.
 
 ## Common Pitfalls
 
+- **Assuming `grep -P` is always available**: On Alpine/BusyBox containers or macOS/BSD, `grep -P` fails with an unsupported option error; use `grep -oE '[^@[:space:]]+@[^@[:space:]]+'` instead.
 - **Forgetting `-o`**: Without `-o`, `grep` outputs entire lines containing emails rather than just the addresses.
 - **Using `uniq` without `sort`**: `uniq` only removes _adjacent_ duplicate lines; `sort -u` (or `sort | uniq`) handles duplicates anywhere in the file.

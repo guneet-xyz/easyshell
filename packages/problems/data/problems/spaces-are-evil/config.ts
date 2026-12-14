@@ -34,6 +34,12 @@ const config: ProblemConfig = {
 done`,
     },
     {
+      // Regression: interactive PTY sessions with HOME=/home write /home/.ash_history
+      testcase: "all",
+      pass: true,
+      input: `printf 'ls\\n' > /home/.ash_history && for f in *\\ *; do [ -f "$f" ] && mv -- "$f" "$(printf '%s' "$f" | tr ' ' '_')"; done`,
+    },
+    {
       // Trap: word splitting from unquoted $(ls)
       testcase: "all",
       pass: false,

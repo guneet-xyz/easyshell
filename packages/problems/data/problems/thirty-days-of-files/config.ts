@@ -36,6 +36,12 @@ done`,
       input: `mkdir -p journal\nawk -v n="$(cat days.txt)" 'BEGIN { for (i = 1; i <= n; i++) { f = sprintf("journal/day-%02d.txt", i); printf "Day %d: TODO\\n", i > f; close(f) } }'`,
     },
     {
+      // Regression: interactive PTY sessions with HOME=/home write /home/.ash_history
+      testcase: "all",
+      pass: true,
+      input: `printf 'ls\\n' > /home/.ash_history && mkdir -p journal && for i in $(seq 1 "$(cat days.txt)"); do printf 'Day %d: TODO\\n' "$i" > "$(printf 'journal/day-%02d.txt' "$i")"; done`,
+    },
+    {
       // Trap: unpadded filenames (day-1.txt instead of day-01.txt)
       testcase: "all",
       pass: false,

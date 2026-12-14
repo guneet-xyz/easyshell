@@ -100,7 +100,7 @@ add_check "No spaced regular files remain directly in /home" "$c2_pass" 20 "$c2_
 # Check 3 (25 pts): Unspaced top-level files untouched and exact top-level file count (17)
 c3_pass=false
 top_bad=$(check_manifest "$untouched_top_manifest")
-top_count=$(find /home -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
+top_count=$(find /home -maxdepth 1 -type f ! -name '.ash_history' ! -name '.sh_history' ! -name '.bash_history' 2>/dev/null | wc -l | tr -d ' ')
 if [ "$top_bad" -eq 0 ] && [ "$top_count" -eq 17 ]; then
   c3_pass=true
   c3_msg="All 4 unspaced top-level files remain intact with exact top-level count (17)."

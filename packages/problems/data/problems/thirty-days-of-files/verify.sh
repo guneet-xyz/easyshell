@@ -119,7 +119,7 @@ add_check "day-10.txt..day-28.txt exist with exact 'Day N: TODO' contents" "$c3_
 
 # Check 4 (20 pts): /home/days.txt and /home/diary.txt remain untouched with no stray top-level files
 c4_pass=false
-top_count=$(find /home -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
+top_count=$(find /home -maxdepth 1 -type f ! -name '.ash_history' ! -name '.sh_history' ! -name '.bash_history' 2>/dev/null | wc -l | tr -d ' ')
 if [ -f /home/days.txt ] && [ "$(hash_of /home/days.txt)" = "$days_hash" ] && \
    [ -f /home/diary.txt ] && [ "$(hash_of /home/diary.txt)" = "$diary_hash" ] && \
    [ "$top_count" -eq 2 ]; then

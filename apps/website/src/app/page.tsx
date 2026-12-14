@@ -31,6 +31,7 @@ import { computeTrackProgress, getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { TerminalPreview } from "./_components/landing/terminal-preview"
+import { TrackedCtaLink } from "./_components/landing/tracked-cta-link"
 
 export const dynamic = "force-dynamic"
 
@@ -116,7 +117,9 @@ export default async function HomePage() {
             </p>
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Link
+              <TrackedCtaLink
+                cta="hero_live_sandbox"
+                problemSlug={heroCta.starterSlug}
                 href={heroCta.starterHref}
                 prefetch={true}
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 sm:px-5 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
@@ -124,15 +127,16 @@ export default async function HomePage() {
                 <Terminal aria-hidden="true" className="size-4 shrink-0" />
                 Try a Live Terminal — No Sign-Up
                 <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-              </Link>
-              <Link
+              </TrackedCtaLink>
+              <TrackedCtaLink
+                cta="hero_browse"
                 href={heroCta.browseHref}
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 py-3 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
                 {heroCta.browseLabel}
                 <ChevronRight aria-hidden="true" className="size-4" />
-              </Link>
+              </TrackedCtaLink>
             </div>
 
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-neutral-600 dark:text-neutral-300">
@@ -149,7 +153,8 @@ export default async function HomePage() {
               >
                 ·
               </span>
-              <Link
+              <TrackedCtaLink
+                cta="hero_lfcs"
                 href={heroCta.lfcsHref}
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 underline-offset-4 transition-colors hover:text-emerald-800 hover:underline dark:text-emerald-300 dark:hover:text-emerald-200"
@@ -157,7 +162,7 @@ export default async function HomePage() {
                 <Award aria-hidden="true" className="size-3.5" />
                 {heroCta.lfcsLabel}
                 <ArrowRight aria-hidden="true" className="size-3.5" />
-              </Link>
+              </TrackedCtaLink>
             </div>
 
             <dl className="mt-8 grid w-full max-w-md grid-cols-3 gap-4 border-t border-neutral-200 pt-6 dark:border-neutral-800">
@@ -263,21 +268,24 @@ export default async function HomePage() {
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-neutral-200/80 pt-4 dark:border-neutral-800">
-              <Link
+              <TrackedCtaLink
+                cta="daily_solve"
+                problemSlug={dailyHighlight?.slug ?? null}
                 href={dailyHighlight?.problemHref ?? "/daily"}
                 prefetch={true}
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
               >
                 Solve Today&apos;s Challenge
                 <ArrowRight aria-hidden="true" className="size-4" />
-              </Link>
-              <Link
+              </TrackedCtaLink>
+              <TrackedCtaLink
+                cta="daily_hub"
                 href="/daily"
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
                 Daily Hub &amp; Streak
-              </Link>
+              </TrackedCtaLink>
             </div>
           </article>
 
@@ -321,21 +329,23 @@ export default async function HomePage() {
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-neutral-200/80 pt-4 dark:border-neutral-800">
-              <Link
+              <TrackedCtaLink
+                cta="exam_start"
                 href="/exams"
                 prefetch={true}
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
               >
                 Start a Mock Exam
                 <ArrowRight aria-hidden="true" className="size-4" />
-              </Link>
-              <Link
+              </TrackedCtaLink>
+              <TrackedCtaLink
+                cta="lfcs_track_start"
                 href="/tracks/lfcs"
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
                 LFCS Syllabus
-              </Link>
+              </TrackedCtaLink>
             </div>
           </article>
         </div>
@@ -422,14 +432,15 @@ export default async function HomePage() {
                     {lfcsTrack.exam.duration} · {lfcsTrack.exam.passingScore}%
                     to pass · {lfcsProgress?.total ?? 0} live labs
                   </div>
-                  <Link
+                  <TrackedCtaLink
+                    cta="lfcs_track_start"
                     href="/tracks/lfcs"
                     prefetch={true}
                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
                   >
                     Start LFCS Track
                     <ArrowRight aria-hidden="true" className="size-4" />
-                  </Link>
+                  </TrackedCtaLink>
                 </div>
               </div>
             </div>
@@ -539,21 +550,24 @@ export default async function HomePage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Link
+            <TrackedCtaLink
+              cta="bottom_live_sandbox"
+              problemSlug={heroCta.starterSlug}
               href={heroCta.starterHref}
               prefetch={true}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-5 py-3 text-sm font-semibold text-neutral-950 transition-colors hover:bg-emerald-400"
             >
               Try a Live Terminal
               <ArrowRight aria-hidden="true" className="size-4" />
-            </Link>
-            <Link
+            </TrackedCtaLink>
+            <TrackedCtaLink
+              cta="bottom_browse"
               href={heroCta.browseHref}
               prefetch={true}
               className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 px-5 py-3 text-sm font-semibold text-neutral-100 transition-colors hover:border-neutral-500 hover:text-white"
             >
               {heroCta.browseLabel}
-            </Link>
+            </TrackedCtaLink>
             <Link
               href={GITHUB_REPO_URL}
               target="_blank"

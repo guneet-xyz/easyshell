@@ -1,11 +1,15 @@
 import type http from "node:http"
 import postgres from "postgres"
 
+import { TELEMETRY_EVENT_NAMES } from "../lib/telemetry"
+
 export const PROMETHEUS_CONTENT_TYPE =
   "text/plain; version=0.0.4; charset=utf-8"
 
 export const DEFAULT_METRICS_CACHE_TTL_MS = 15_000
 export const MAX_PROBLEM_TELEMETRY_SERIES = 100
+
+const ALLOWLISTED_TELEMETRY_EVENTS = new Set<string>(TELEMETRY_EVENT_NAMES)
 
 export interface MetricsSnapshot {
   telemetryEvents: Array<{ event: string; count: number }>
@@ -56,27 +60,41 @@ function safeMetricNumber(value: number): number {
 export function formatPrometheusMetrics(snapshot: MetricsSnapshot): string {
   const lines: string[] = []
 
-  // 1. easyshell_telemetry_events_total
+  // 1. easyshell_telemetry_events_total (strictly bounded to allowlisted events)
   lines.push(
     "# HELP easyshell_telemetry_events_total Total recorded feature and friction telemetry events.",
   )
   lines.push("# TYPE easyshell_telemetry_events_total counter")
-  const sortedTelemetry = [...snapshot.telemetryEvents].sort((a, b) =>
-    a.event.localeCompare(b.event),
+  const telemetryCounts = new Map<string, number>()
+  for (const allowedEvent of TELEMETRY_EVENT_NAMES) {
+    telemetryCounts.set(allowedEvent, 0)
+  }
+  for (const row of snapshot.telemetryEvents) {
+    if (!ALLOWLISTED_TELEMETRY_EVENTS.has(row.event)) continue
+    telemetryCounts.set(
+      row.event,
+      (telemetryCounts.get(row.event) ?? 0) + safeMetricNumber(row.count),
+    )
+  }
+  const sortedTelemetryEvents = Array.from(telemetryCounts.keys()).sort(
+    (a, b) => a.localeCompare(b),
   )
-  for (const row of sortedTelemetry) {
+  for (const eventName of sortedTelemetryEvents) {
     lines.push(
-      `easyshell_telemetry_events_total${formatLabels({ event: row.event })} ${safeMetricNumber(row.count)}`,
+      `easyshell_telemetry_events_total${formatLabels({ event: eventName })} ${telemetryCounts.get(eventName) ?? 0}`,
     )
   }
 
-  // 2. easyshell_problem_telemetry_events_total (bounded to top 100 pairs)
+  // 2. easyshell_problem_telemetry_events_total (allowlisted events, bounded to top 100 pairs)
   lines.push(
     "# HELP easyshell_problem_telemetry_events_total Top 100 problem/event telemetry counters.",
   )
   lines.push("# TYPE easyshell_problem_telemetry_events_total counter")
   const boundedProblemTelemetry = [...snapshot.problemTelemetryEvents]
-    .filter((row) => row.problem.length > 0 && row.event.length > 0)
+    .filter(
+      (row) =>
+        row.problem.length > 0 && ALLOWLISTED_TELEMETRY_EVENTS.has(row.event),
+    )
     .sort((a, b) => {
       if (b.count !== a.count) return b.count - a.count
       const byProblem = a.problem.localeCompare(b.problem)
@@ -152,6 +170,7 @@ function toCount(raw: unknown): number {
 export async function queryMetricsSnapshotFromPostgres(
   sql: postgres.Sql,
 ): Promise<MetricsSnapshot> {
+  const allowlistedEvents = [...TELEMETRY_EVENT_NAMES]
   const [
     telemetryRows,
     problemTelemetryRows,
@@ -163,12 +182,15 @@ export async function queryMetricsSnapshotFromPostgres(
     sql<{ event_name: string; count: string }[]>`
       SELECT event_name, COUNT(*)::bigint AS count
       FROM easyshell_telemetry_event
+      WHERE event_name = ANY(${allowlistedEvents})
       GROUP BY event_name
     `,
     sql<{ problem_slug: string; event_name: string; count: string }[]>`
       SELECT problem_slug, event_name, COUNT(*)::bigint AS count
       FROM easyshell_telemetry_event
-      WHERE problem_slug IS NOT NULL AND problem_slug <> ''
+      WHERE problem_slug IS NOT NULL
+        AND problem_slug <> ''
+        AND event_name = ANY(${allowlistedEvents})
       GROUP BY problem_slug, event_name
       ORDER BY count DESC, problem_slug ASC, event_name ASC
       LIMIT ${MAX_PROBLEM_TELEMETRY_SERIES}

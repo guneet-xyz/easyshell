@@ -235,7 +235,11 @@ export default async function DailyPage() {
           </Card>
         </div>
 
-        <ShareResultCard shareText={shareText} solved={solved} />
+        <ShareResultCard
+          shareText={shareText}
+          solved={solved}
+          problemSlug={problem.slug}
+        />
 
         <div className="flex flex-col gap-3">
           <h3 className="font-clash-display text-xl font-semibold">

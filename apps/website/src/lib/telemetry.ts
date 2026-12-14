@@ -1,6 +1,8 @@
 import { z } from "zod"
 
 export const TELEMETRY_EVENT_NAMES = [
+  "landing.cta_click",
+  "problem.view",
   "terminal.launch",
   "terminal.reset",
   "terminal.error",
@@ -11,10 +13,49 @@ export const TELEMETRY_EVENT_NAMES = [
   "exam.start",
   "exam.complete",
   "track.view",
+  "daily.share",
+  "auth.signup",
+  "auth.guest_to_registered",
   "bug_report.open",
 ] as const
 
 export type TelemetryEventName = (typeof TELEMETRY_EVENT_NAMES)[number]
+
+export const SERVER_ONLY_TELEMETRY_EVENT_NAMES = [
+  "auth.signup",
+  "auth.guest_to_registered",
+] as const
+
+export type ServerOnlyTelemetryEventName =
+  (typeof SERVER_ONLY_TELEMETRY_EVENT_NAMES)[number]
+
+const SERVER_ONLY_EVENT_SET = new Set<string>(SERVER_ONLY_TELEMETRY_EVENT_NAMES)
+
+export function isServerOnlyTelemetryEvent(eventName: string): boolean {
+  return SERVER_ONLY_EVENT_SET.has(eventName)
+}
+
+export const LANDING_CTA_VALUES = [
+  "hero_live_sandbox",
+  "hero_browse",
+  "hero_lfcs",
+  "preview_try_lab",
+  "daily_solve",
+  "daily_hub",
+  "exam_start",
+  "lfcs_track_start",
+  "bottom_live_sandbox",
+  "bottom_browse",
+] as const
+
+export type LandingCta = (typeof LANDING_CTA_VALUES)[number]
+export const landingCtaSchema = z.enum(LANDING_CTA_VALUES)
+
+const LANDING_CTA_SET = new Set<string>(LANDING_CTA_VALUES)
+
+export function isValidLandingCta(value: unknown): value is LandingCta {
+  return typeof value === "string" && LANDING_CTA_SET.has(value)
+}
 
 export const MAX_TELEMETRY_BATCH_SIZE = 20
 export const MAX_TELEMETRY_PROPERTIES_BYTES = 2048 // 2 KiB
@@ -98,25 +139,40 @@ export const telemetryPropertiesSchema = z
     },
   )
 
-export const telemetryEventInputSchema = z.object({
-  eventName: telemetryEventNameSchema,
-  route: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_TELEMETRY_ROUTE_LENGTH)
-    .transform((r) => (r.startsWith("/") ? r : `/${r}`)),
-  problemSlug: z
-    .string()
-    .trim()
-    .max(MAX_TELEMETRY_PROBLEM_SLUG_LENGTH)
-    .nullish()
-    .transform((val) => (val && val.length > 0 ? val : null)),
-  properties: z
-    .record(z.string(), z.unknown())
-    .nullish()
-    .transform((raw) => sanitizeTelemetryProperties(raw)),
-})
+export const telemetryEventInputSchema = z
+  .object({
+    eventName: telemetryEventNameSchema,
+    route: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_TELEMETRY_ROUTE_LENGTH)
+      .transform((r) => (r.startsWith("/") ? r : `/${r}`)),
+    problemSlug: z
+      .string()
+      .trim()
+      .max(MAX_TELEMETRY_PROBLEM_SLUG_LENGTH)
+      .nullish()
+      .transform((val) => (val && val.length > 0 ? val : null)),
+    properties: z
+      .record(z.string(), z.unknown())
+      .nullish()
+      .transform((raw) => sanitizeTelemetryProperties(raw)),
+  })
+  .superRefine((event, ctx) => {
+    if (
+      event.eventName === "landing.cta_click" &&
+      event.properties &&
+      "cta" in event.properties &&
+      !isValidLandingCta(event.properties.cta)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["properties", "cta"],
+        message: "Invalid landing CTA identifier.",
+      })
+    }
+  })
 
 export type TelemetryEventInput = z.infer<typeof telemetryEventInputSchema>
 

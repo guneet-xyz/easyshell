@@ -123,6 +123,42 @@ describe("Prometheus metrics exposition formatter", () => {
     expect(seriesLines[0]).toContain('problem="problem-139"')
     expect(output).not.toContain('problem="problem-000"')
   })
+
+  it("exposes all allowlisted funnel events with bounded cardinality and drops non-allowlisted event names", () => {
+    const snapshot = makeSampleSnapshot()
+    snapshot.telemetryEvents.push(
+      { event: "landing.cta_click", count: 42 },
+      { event: "problem.view", count: 31 },
+      { event: "daily.share", count: 6 },
+      { event: "auth.signup", count: 9 },
+      { event: "auth.guest_to_registered", count: 4 },
+      { event: "unbounded.custom_attack_label", count: 999 },
+    )
+    snapshot.problemTelemetryEvents.push({
+      problem: "say-hello",
+      event: "unbounded.custom_attack_label",
+      count: 999,
+    })
+
+    const output = formatPrometheusMetrics(snapshot)
+
+    expect(output).toContain(
+      'easyshell_telemetry_events_total{event="landing.cta_click"} 42',
+    )
+    expect(output).toContain(
+      'easyshell_telemetry_events_total{event="problem.view"} 31',
+    )
+    expect(output).toContain(
+      'easyshell_telemetry_events_total{event="daily.share"} 6',
+    )
+    expect(output).toContain(
+      'easyshell_telemetry_events_total{event="auth.signup"} 9',
+    )
+    expect(output).toContain(
+      'easyshell_telemetry_events_total{event="auth.guest_to_registered"} 4',
+    )
+    expect(output).not.toContain("unbounded.custom_attack_label")
+  })
 })
 
 describe("createMetricsCollector caching", () => {

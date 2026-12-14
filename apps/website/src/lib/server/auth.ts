@@ -31,6 +31,7 @@ import {
   parseTrustedProxies,
   resolveClientIp,
 } from "@/lib/server/rate-limit"
+import { recordServerTelemetryEvent } from "@/lib/server/telemetry"
 
 // =============================== Helper Utilities ===============================
 
@@ -539,6 +540,15 @@ export function createAuthServer() {
             anonymousUserId: anonymousUser.user.id,
             newUserId: newUser.user.id,
           })
+          try {
+            await recordServerTelemetryEvent({
+              userId: newUser.user.id,
+              eventName: "auth.guest_to_registered",
+              route: "/login",
+            })
+          } catch {
+            // Non-fatal: telemetry errors must never break authentication.
+          }
         },
       }),
       ...(env.EMAIL_FROM
@@ -592,7 +602,18 @@ export function createAuthServer() {
           },
           // Give new users a valid display name and unique username.
           after: async (user) => {
-            await fixUser(user.id)
+            const fixedUser = await fixUser(user.id)
+            if (!fixedUser.isAnonymous) {
+              try {
+                await recordServerTelemetryEvent({
+                  userId: fixedUser.id,
+                  eventName: "auth.signup",
+                  route: "/login",
+                })
+              } catch {
+                // Non-fatal: telemetry errors must never break authentication.
+              }
+            }
           },
         },
         update: {

@@ -15,6 +15,7 @@ import {
   UNKNOWN_CLIENT_IP,
 } from "@/lib/server/rate-limit"
 import {
+  isServerOnlyTelemetryEvent,
   MAX_TELEMETRY_BODY_BYTES,
   telemetryPayloadSchema,
   utf8ByteLength,
@@ -75,6 +76,15 @@ export async function POST(request: Request) {
       {
         error: parsed.error.issues[0]?.message ?? "Invalid telemetry payload.",
       },
+      { status: 400 },
+    )
+  }
+
+  if (
+    parsed.data.some((event) => isServerOnlyTelemetryEvent(event.eventName))
+  ) {
+    return NextResponse.json(
+      { error: "Server-only telemetry events cannot be submitted by clients." },
       { status: 400 },
     )
   }

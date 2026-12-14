@@ -1,26 +1,44 @@
 "use server"
 
-import { and, count, desc, gte, inArray, isNotNull, or, sql } from "drizzle-orm"
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  or,
+  sql,
+} from "drizzle-orm"
 
 import {
+  submissions,
+  submissionTestcases,
   telemetryEvents,
   type TelemetryPropertiesRecord,
 } from "@easyshell/db/schema"
 
 import { db } from "@/db"
 import { requireAdmin } from "@/lib/server/admin"
+import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
+import {
+  computeActivationFunnel,
+  computeHighFrictionLabs,
+  DEFAULT_HIGH_FRICTION_LABS_LIMIT,
+  type ActivationFunnelSummary,
+  type HighFrictionLabRow,
+} from "@/lib/telemetry-diagnostics"
+
+const MAX_FEATURE_COUNT_ROWS = 50
+const MAX_LANDING_CTA_ROWS = 25
+const MAX_PROBLEM_SIGNAL_ROWS = 200
+const MAX_SUBMISSION_OUTCOME_ROWS = 200
+const MAX_RECENT_ERROR_ROWS = 50
 
 export interface TelemetryFeatureCount {
   eventName: string
   count: number
-}
-
-export interface TelemetryProblemFrictionRow {
-  problemSlug: string
-  terminalErrors: number
-  terminalResets: number
-  bugReportOpens: number
-  totalFriction: number
 }
 
 export interface TelemetryRecentErrorEvent {
@@ -37,8 +55,21 @@ export interface AdminTelemetryOverview {
   totalEvents: number
   bugReportOpensCount: number
   featureCounts: TelemetryFeatureCount[]
-  topFrictionProblems: TelemetryProblemFrictionRow[]
+  activationFunnel: ActivationFunnelSummary
+  highFrictionLabs: HighFrictionLabRow[]
   recentErrorEvents: TelemetryRecentErrorEvent[]
+}
+
+async function buildProblemIdToSlugMap(): Promise<Map<number, string>> {
+  const slugs = await getProblems()
+  const infos = await Promise.all(
+    slugs.map((slug) => getPublicProblemInfo(slug)),
+  )
+  const map = new Map<number, string>()
+  for (const info of infos) {
+    map.set(info.id, info.slug)
+  }
+  return map
 }
 
 export async function getAdminTelemetryOverview(
@@ -48,7 +79,30 @@ export async function getAdminTelemetryOverview(
 
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
 
-  const [featureRows, problemSignalRows, recentErrorRows] = await Promise.all([
+  const gradedSubmissions = db
+    .select({
+      problemId: submissions.problemId,
+      passed: sql<boolean>`BOOL_AND(${submissionTestcases.passed})`.as(
+        "passed",
+      ),
+    })
+    .from(submissions)
+    .innerJoin(
+      submissionTestcases,
+      eq(submissionTestcases.submissionId, submissions.id),
+    )
+    .where(gte(submissions.submittedAt, since))
+    .groupBy(submissions.id, submissions.problemId)
+    .as("graded_submissions")
+
+  const [
+    featureRows,
+    landingCtaRows,
+    problemSignalRows,
+    submissionOutcomeRows,
+    recentErrorRows,
+    problemIdToSlug,
+  ] = await Promise.all([
     db
       .select({
         eventName: telemetryEvents.eventName,
@@ -57,12 +111,33 @@ export async function getAdminTelemetryOverview(
       .from(telemetryEvents)
       .where(gte(telemetryEvents.createdAt, since))
       .groupBy(telemetryEvents.eventName)
-      .orderBy(desc(count())),
+      .orderBy(desc(count()))
+      .limit(MAX_FEATURE_COUNT_ROWS),
+    db
+      .select({
+        cta: sql<string>`${telemetryEvents.properties}->>'cta'`,
+        total: count(),
+      })
+      .from(telemetryEvents)
+      .where(
+        and(
+          eq(telemetryEvents.eventName, "landing.cta_click"),
+          gte(telemetryEvents.createdAt, since),
+          sql`${telemetryEvents.properties}->>'cta' IS NOT NULL`,
+        ),
+      )
+      .groupBy(sql`${telemetryEvents.properties}->>'cta'`)
+      .orderBy(desc(count()))
+      .limit(MAX_LANDING_CTA_ROWS),
     db
       .select({
         problemSlug: telemetryEvents.problemSlug,
-        eventName: telemetryEvents.eventName,
-        total: count(),
+        problemViews: sql<number>`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} = 'problem.view')::int`,
+        terminalLaunches: sql<number>`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} = 'terminal.launch')::int`,
+        terminalResets: sql<number>`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} = 'terminal.reset')::int`,
+        terminalErrors: sql<number>`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} = 'terminal.error')::int`,
+        hintReveals: sql<number>`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} = 'hint.reveal')::int`,
+        bugReportOpens: sql<number>`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} = 'bug_report.open')::int`,
       })
       .from(telemetryEvents)
       .where(
@@ -70,13 +145,35 @@ export async function getAdminTelemetryOverview(
           gte(telemetryEvents.createdAt, since),
           isNotNull(telemetryEvents.problemSlug),
           inArray(telemetryEvents.eventName, [
-            "terminal.error",
+            "problem.view",
+            "terminal.launch",
             "terminal.reset",
+            "terminal.error",
+            "hint.reveal",
             "bug_report.open",
           ]),
         ),
       )
-      .groupBy(telemetryEvents.problemSlug, telemetryEvents.eventName),
+      .groupBy(telemetryEvents.problemSlug)
+      .orderBy(
+        desc(
+          sql`COUNT(*) FILTER (WHERE ${telemetryEvents.eventName} IN ('terminal.error', 'terminal.reset', 'bug_report.open', 'hint.reveal'))`,
+        ),
+        desc(count()),
+      )
+      .limit(MAX_PROBLEM_SIGNAL_ROWS),
+    db
+      .select({
+        problemId: gradedSubmissions.problemId,
+        passedSubmissions: sql<number>`COUNT(*) FILTER (WHERE ${gradedSubmissions.passed} = true)::int`,
+        failedSubmissions: sql<number>`COUNT(*) FILTER (WHERE ${gradedSubmissions.passed} = false)::int`,
+      })
+      .from(gradedSubmissions)
+      .groupBy(gradedSubmissions.problemId)
+      .orderBy(
+        desc(sql`COUNT(*) FILTER (WHERE ${gradedSubmissions.passed} = false)`),
+      )
+      .limit(MAX_SUBMISSION_OUTCOME_ROWS),
     db
       .select({
         id: telemetryEvents.id,
@@ -103,7 +200,8 @@ export async function getAdminTelemetryOverview(
         ),
       )
       .orderBy(desc(telemetryEvents.createdAt))
-      .limit(50),
+      .limit(MAX_RECENT_ERROR_ROWS),
+    buildProblemIdToSlugMap(),
   ])
 
   const featureCounts: TelemetryFeatureCount[] = featureRows.map((row) => ({
@@ -115,50 +213,47 @@ export async function getAdminTelemetryOverview(
   const bugReportOpensCount =
     featureCounts.find((row) => row.eventName === "bug_report.open")?.count ?? 0
 
-  const frictionByProblem = new Map<
-    string,
-    { terminalErrors: number; terminalResets: number; bugReportOpens: number }
-  >()
-
-  for (const row of problemSignalRows) {
-    if (!row.problemSlug) continue
-    const entry = frictionByProblem.get(row.problemSlug) ?? {
-      terminalErrors: 0,
-      terminalResets: 0,
-      bugReportOpens: 0,
-    }
-    const n = Number(row.total ?? 0)
-    if (row.eventName === "terminal.error") entry.terminalErrors += n
-    if (row.eventName === "terminal.reset") entry.terminalResets += n
-    if (row.eventName === "bug_report.open") entry.bugReportOpens += n
-    frictionByProblem.set(row.problemSlug, entry)
-  }
-
-  const topFrictionProblems: TelemetryProblemFrictionRow[] = Array.from(
-    frictionByProblem.entries(),
+  const activationFunnel = computeActivationFunnel(
+    featureCounts,
+    landingCtaRows.map((row) => ({
+      cta: row.cta,
+      count: Number(row.total ?? 0),
+    })),
   )
-    .map(([problemSlug, counts]) => ({
-      problemSlug,
-      terminalErrors: counts.terminalErrors,
-      terminalResets: counts.terminalResets,
-      bugReportOpens: counts.bugReportOpens,
-      totalFriction:
-        counts.terminalErrors + counts.terminalResets + counts.bugReportOpens,
-    }))
-    .sort((a, b) => {
-      if (b.totalFriction !== a.totalFriction) {
-        return b.totalFriction - a.totalFriction
+
+  const mappedSubmissionOutcomes = submissionOutcomeRows
+    .map((row) => {
+      const slug = problemIdToSlug.get(Number(row.problemId))
+      if (!slug) return null
+      return {
+        problemSlug: slug,
+        passedSubmissions: Number(row.passedSubmissions ?? 0),
+        failedSubmissions: Number(row.failedSubmissions ?? 0),
       }
-      return a.problemSlug.localeCompare(b.problemSlug)
     })
-    .slice(0, 20)
+    .filter((row): row is NonNullable<typeof row> => row !== null)
+
+  const highFrictionLabs = computeHighFrictionLabs(
+    problemSignalRows.map((row) => ({
+      problemSlug: row.problemSlug,
+      problemViews: Number(row.problemViews ?? 0),
+      terminalLaunches: Number(row.terminalLaunches ?? 0),
+      terminalResets: Number(row.terminalResets ?? 0),
+      terminalErrors: Number(row.terminalErrors ?? 0),
+      hintReveals: Number(row.hintReveals ?? 0),
+      bugReportOpens: Number(row.bugReportOpens ?? 0),
+    })),
+    mappedSubmissionOutcomes,
+    { limit: DEFAULT_HIGH_FRICTION_LABS_LIMIT },
+  )
 
   return {
     days,
     totalEvents,
     bugReportOpensCount,
     featureCounts,
-    topFrictionProblems,
+    activationFunnel,
+    highFrictionLabs,
     recentErrorEvents: recentErrorRows.map((row) => ({
       id: row.id,
       eventName: row.eventName,

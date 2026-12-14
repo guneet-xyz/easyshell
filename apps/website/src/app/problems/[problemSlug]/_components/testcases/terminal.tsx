@@ -2,20 +2,17 @@
 
 import {
   BookOpen,
-  CheckCircle2,
   Clock,
   Pause,
   Play,
-  Power,
   RefreshCw,
   Terminal as TerminalIcon,
   X,
 } from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { BsGearWideConnected } from "react-icons/bs"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
@@ -26,35 +23,15 @@ import type {
 } from "@easyshell/problems/schema"
 
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import { Slider } from "@/components/ui/slider"
-import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
-import { celebrateSubmissionIfEligible } from "@/lib/client/celebration"
-import {
-  recordDiagnosticError,
-  setDiagnosticContext,
-} from "@/lib/client/diagnostics"
+import { recordDiagnosticError } from "@/lib/client/diagnostics"
 import { trackEvent } from "@/lib/client/telemetry"
-import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import {
   getActiveTerminalSessions,
   type ActiveTerminalSessionSummary,
 } from "@/lib/server/actions/get-active-terminal-sessions"
 import { getTerminalSession } from "@/lib/server/actions/get-terminal-session"
-import { isSessionAlive } from "@/lib/server/actions/is-session-alive"
 import { killTerminalSession } from "@/lib/server/actions/kill-terminal-session"
-import { killTerminalSessions } from "@/lib/server/actions/kill-terminal-sessions"
-import { submitTerminalSessionCommand } from "@/lib/server/actions/submit-terminal-session-command"
 import {
   createCapacityRetryState,
   isAutoRetryExhausted,
@@ -66,7 +43,6 @@ import {
 } from "@/lib/terminal-capacity"
 import { cn } from "@/lib/utils"
 
-import { LiveVerifyResults } from "../submissions/live-verify-results"
 import { PtyTerminal } from "./pty-terminal"
 
 type TerminalSession = Extract<
@@ -90,8 +66,7 @@ export function TestcaseTerminal({
   problemId,
   problemSlug,
   testcase,
-  terminalMode = "pty",
-  gradingMode = "script",
+  gradingMode = "live_verify",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
@@ -121,7 +96,6 @@ export function TestcaseTerminal({
     state: { status: "loading" },
   })
   const [launching, setLaunching] = useState(false)
-  const [restarting, setRestarting] = useState(false)
   const [closing, setClosing] = useState(false)
   const requestIdRef = useRef(0)
   const capacityRetryInFlightRef = useRef(false)
@@ -366,16 +340,6 @@ export function TestcaseTerminal({
     }
   }, [launching, onAnonymousSessionStarted, targetKey])
 
-  const handleRestartTerminal = useCallback(async () => {
-    setRestarting(true)
-    try {
-      await killTerminalSessions({ problemId, testcaseId: testcase })
-      await reloadSession()
-    } finally {
-      setRestarting(false)
-    }
-  }, [problemId, testcase, reloadSession])
-
   const handleCloseTerminal = useCallback(
     async (sessionId: number) => {
       setClosing(true)
@@ -425,7 +389,7 @@ export function TestcaseTerminal({
       <LoadingTestcaseTerminal
         problemSlug={problemSlug}
         testcase={testcase}
-        restarting={restarting}
+        restarting={false}
       />
     )
   }
@@ -481,47 +445,22 @@ export function TestcaseTerminal({
     )
   }
 
-  if (terminalMode === "pty") {
-    return (
-      <PtyTerminal
-        key={`${problemId}:${testcase}`}
-        problemId={problemId}
-        problemSlug={problemSlug}
-        testcase={testcase}
-        session={state.session}
-        gradingMode={gradingMode}
-        restarting={restarting}
-        closing={closing}
-        onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
-        onCapacityReached={handleCapacityReachedFromPty}
-        onEvaluated={onEvaluated}
-        hideSubmissionLink={hideSubmissionLink}
-        disableCelebration={disableCelebration}
-        handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
-      />
-    )
-  }
-
   return (
-    <LoadedTestcaseTerminal
-      key={state.session.id}
+    <PtyTerminal
+      key={`${problemId}:${testcase}`}
       problemId={problemId}
       problemSlug={problemSlug}
       testcase={testcase}
-      gradingMode={gradingMode}
-      maxActiveSessions={maxActiveSessions}
       session={state.session}
-      updateSession={updateSession}
-      restarting={restarting}
+      gradingMode={gradingMode}
+      restarting={false}
       closing={closing}
+      onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
+      onCapacityReached={handleCapacityReachedFromPty}
       onEvaluated={onEvaluated}
       hideSubmissionLink={hideSubmissionLink}
       disableCelebration={disableCelebration}
-      handleRestartTerminal={handleRestartTerminal}
       handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
-      onCurrentSessionClosed={() =>
-        setEntry({ key: targetKey, state: { status: "closed" } })
-      }
     />
   )
 }
@@ -980,607 +919,6 @@ function TerminalLimitReached({
             Open Terminal
           </Button>
         </div>
-      </div>
-    </div>
-  )
-}
-
-function LoadedTestcaseTerminal({
-  problemSlug,
-  testcase,
-  gradingMode = "script",
-  maxActiveSessions,
-  session,
-  updateSession,
-  restarting,
-  closing,
-  onEvaluated,
-  hideSubmissionLink = false,
-  disableCelebration = false,
-  handleRestartTerminal,
-  handleCloseTerminal,
-  onCurrentSessionClosed,
-}: {
-  problemId: number
-  problemSlug: string
-  testcase: number
-  gradingMode?: GradingMode
-  maxActiveSessions: number
-  session: TerminalSession
-  updateSession: (updater: (prev: TerminalSession) => TerminalSession) => void
-  restarting: boolean
-  closing: boolean
-  onEvaluated?: (payload: {
-    submissionId: number
-    result: LiveVerifyResult
-  }) => void | Promise<void>
-  hideSubmissionLink?: boolean
-  disableCelebration?: boolean
-  handleRestartTerminal: () => void
-  handleCloseTerminal: () => void
-  onCurrentSessionClosed: () => void
-}) {
-  const router = useRouter()
-  const celebrationCleanupRef = useRef<(() => void) | null>(null)
-  const [running, setRunning] = useState(false)
-  const [evaluating, setEvaluating] = useState(false)
-  const [evaluation, setEvaluation] = useState<{
-    submissionId: number
-    result: LiveVerifyResult
-  } | null>(null)
-  const [promptHistory, setPromptHistory] = useState<string[]>([
-    ...session.logs.map((log) => log.stdin),
-    "",
-  ])
-  const [promptHistoryIndex, setPromptHistoryIndex] = useState<number>(
-    session.logs.length,
-  )
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [activeSessions, setActiveSessions] = useState<
-    ActiveTerminalSessionSummary[]
-  >([])
-  const [loadingActiveSessions, setLoadingActiveSessions] = useState(false)
-  const [closingSessionId, setClosingSessionId] = useState<number | null>(null)
-  const [onlineStatus, setOnlineStatus] = useState<{
-    isOnline: boolean
-    lastChecked: Date
-  }>({ isOnline: true, lastChecked: new Date() })
-
-  const inputRef = useRef<HTMLInputElement>(null)
-  const terminalRef = useRef<HTMLDivElement>(null)
-
-  const [options, setOptions] = useState<{
-    fontSize: number
-    showTimes: boolean
-  }>({
-    fontSize: 1,
-    showTimes: true,
-  })
-
-  async function handleSubmit() {
-    const command = promptHistory[promptHistoryIndex]
-    if (!command) return
-    setRunning(true)
-    const submissionResponse = await submitTerminalSessionCommand({
-      sessionId: session.id,
-      command,
-    })
-    if (submissionResponse.status === "success") {
-      const log = submissionResponse.log
-      const nextHistory = [...session.logs.map((l) => l.stdin), log.stdin, ""]
-      updateSession((prev) => ({
-        ...prev,
-        logs: [...prev.logs, log],
-      }))
-      setPromptHistory(nextHistory)
-      setPromptHistoryIndex(nextHistory.length - 1)
-    } else if (submissionResponse.type === "rate_limited") {
-      toast.error("Slow down", {
-        description: submissionResponse.message,
-      })
-    } else {
-      setOnlineStatus({
-        isOnline: false,
-        lastChecked: new Date(),
-      })
-      if (submissionResponse.type === "took_too_long") {
-        toast.error("Aborted", {
-          description: submissionResponse.message,
-        })
-      } else if (submissionResponse.type === "session_not_running")
-        toast.error("Failed", {
-          description: submissionResponse.message,
-        })
-      else if (submissionResponse.type === "session_error")
-        toast.error("Failed", {
-          description: submissionResponse.message,
-        })
-      else if (submissionResponse.type === "critical_server_error")
-        toast.error("Critical Error", {
-          description: submissionResponse.message,
-        })
-    }
-    setRunning(false)
-  }
-
-  function handlePromptUpArrow() {
-    if (promptHistoryIndex > 0) {
-      setPromptHistoryIndex((prev) => prev - 1)
-    }
-  }
-
-  function handlePromptDownArrow() {
-    if (promptHistoryIndex < promptHistory.length - 1) {
-      setPromptHistoryIndex((prev) => prev + 1)
-    }
-  }
-
-  useEffect(() => {
-    if (!running) {
-      inputRef.current?.focus()
-    }
-  }, [running])
-
-  useEffect(() => {
-    terminalRef.current?.scrollTo({
-      top: terminalRef.current.scrollHeight,
-      behavior: "smooth",
-    })
-  }, [session.logs.length])
-
-  const sessionId = session.id
-
-  useEffect(() => {
-    setDiagnosticContext({
-      problemSlug,
-      terminalSessionId: sessionId,
-    })
-  }, [problemSlug, sessionId])
-
-  useEffect(() => {
-    let cancelled = false
-
-    const interval = setInterval(() => {
-      void (async () => {
-        try {
-          const alive = await isSessionAlive(sessionId)
-          if (!cancelled) {
-            setOnlineStatus({
-              isOnline: alive,
-              lastChecked: new Date(),
-            })
-          }
-        } catch {
-          if (!cancelled) {
-            setOnlineStatus({
-              isOnline: false,
-              lastChecked: new Date(),
-            })
-          }
-        }
-      })()
-    }, 60_000)
-
-    return () => {
-      cancelled = true
-      clearInterval(interval)
-    }
-  }, [sessionId])
-
-  const settingsRequestIdRef = useRef(0)
-
-  function handleSettingsOpenChange(open: boolean) {
-    setSettingsOpen(open)
-    if (!open) {
-      settingsRequestIdRef.current += 1
-      return
-    }
-    const requestId = ++settingsRequestIdRef.current
-    setLoadingActiveSessions(true)
-    void (async () => {
-      try {
-        const list = await getActiveTerminalSessions()
-        if (settingsRequestIdRef.current === requestId) {
-          setActiveSessions(list ?? [])
-        }
-      } catch {
-        if (settingsRequestIdRef.current === requestId) {
-          toast.error("Failed to load active terminal sessions")
-        }
-      } finally {
-        if (settingsRequestIdRef.current === requestId) {
-          setLoadingActiveSessions(false)
-        }
-      }
-    })()
-  }
-
-  async function handleKillListedSession(targetSessionId: number) {
-    setClosingSessionId(targetSessionId)
-    try {
-      const result = await killTerminalSession({ sessionId: targetSessionId })
-      if (result?.deleted) {
-        setActiveSessions((prev) =>
-          prev.filter((s) => s.id !== targetSessionId),
-        )
-        toast.success("Terminal closed")
-        if (targetSessionId === session.id) {
-          setSettingsOpen(false)
-          onCurrentSessionClosed()
-        }
-      } else {
-        toast.error("Could not close terminal")
-      }
-    } catch {
-      toast.error("Could not close terminal")
-    } finally {
-      setClosingSessionId(null)
-    }
-  }
-
-  useEffect(() => {
-    return () => {
-      celebrationCleanupRef.current?.()
-      celebrationCleanupRef.current = null
-    }
-  }, [])
-
-  async function handleEvaluateEnvironment() {
-    if (evaluating) return
-    setEvaluating(true)
-    try {
-      const resp = await evaluateLiveSession({ sessionId: session.id })
-      if (resp.status === "error") {
-        if (resp.type === "rate_limited") {
-          toast.error("Slow down", { description: resp.message })
-        } else if (resp.type === "evaluation_in_progress") {
-          toast.warning("Evaluation already running", {
-            description: resp.message,
-          })
-        } else {
-          toast.error("Evaluation failed", { description: resp.message })
-        }
-        return
-      }
-      setEvaluation({
-        submissionId: resp.submissionId,
-        result: resp.result,
-      })
-      setDiagnosticContext({
-        problemSlug,
-        terminalSessionId: session.id,
-        lastSubmissionId: resp.submissionId,
-      })
-      if (resp.result.passed) {
-        const cleanup = celebrateSubmissionIfEligible({
-          submissionId: resp.submissionId,
-          passed: resp.result.passed,
-          disableCelebration: disableCelebration || hideSubmissionLink,
-        })
-        if (cleanup) {
-          celebrationCleanupRef.current?.()
-          celebrationCleanupRef.current = cleanup
-        }
-      }
-      if (onEvaluated) {
-        await onEvaluated({
-          submissionId: resp.submissionId,
-          result: resp.result,
-        })
-      } else {
-        if (resp.result.passed) {
-          toast.success("All environment checks passed!")
-        } else {
-          toast.warning(
-            `Passed ${resp.result.score} / ${resp.result.max_score} points`,
-          )
-        }
-        router.refresh()
-      }
-    } catch {
-      toast.error("Evaluation failed", {
-        description: "Could not reach the verification service.",
-      })
-    } finally {
-      setEvaluating(false)
-    }
-  }
-
-  return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
-        <div
-          className="flex min-h-0 flex-1 flex-col overflow-x-auto overflow-y-auto bg-[#fafafa] px-2 py-1 dark:bg-black"
-          ref={terminalRef}
-          style={{
-            fontSize: `${options.fontSize}rem`,
-          }}
-        >
-          {session.logs.map((log) => (
-            <div
-              key={log.id}
-              className="mt-2 border-t border-neutral-200 dark:border-neutral-700"
-            >
-              <div
-                className={cn(
-                  "flex justify-between text-sm text-neutral-500 dark:text-neutral-600",
-                  {
-                    hidden: !options.showTimes,
-                  },
-                )}
-              >
-                <div>
-                  took{" "}
-                  {moment(log.finishedAt).diff(log.startedAt, "milliseconds")}
-                  ms
-                </div>
-                <div>{moment(log.startedAt).format("HH:mm:ss")}</div>
-              </div>
-              <p className="mt-1 whitespace-pre text-neutral-900 dark:text-white">{`${log.stdin}`}</p>
-              {log.stdout.length > 0 && (
-                <p className="whitespace-pre text-neutral-700 dark:text-neutral-400">
-                  {log.stdout}
-                </p>
-              )}
-              {log.stderr.length > 0 && (
-                <p className="whitespace-pre text-red-700 dark:text-red-600">
-                  {log.stderr}
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
-        <div className="flex shrink-0 border-t border-neutral-200 dark:rounded-md dark:border-t-2 dark:border-neutral-700">
-          <div className="flex grow bg-white text-neutral-900 dark:bg-neutral-600 dark:text-white">
-            <input
-              ref={inputRef}
-              value={promptHistory[promptHistoryIndex] ?? ""}
-              placeholder="Enter command"
-              onChange={(e) => {
-                setPromptHistory((prev) => {
-                  const newPromptHistory = [...prev]
-                  newPromptHistory[promptHistoryIndex] = e.target.value
-                  return newPromptHistory
-                })
-              }}
-              disabled={running}
-              className={cn(
-                "grow bg-white px-2 py-1 text-neutral-900 outline-hidden dark:bg-neutral-900 dark:text-white",
-                {
-                  "text-neutral-500 dark:text-neutral-400": running,
-                },
-              )}
-              autoFocus
-              onKeyDown={async (e) => {
-                if (e.key === "Enter") {
-                  await handleSubmit()
-                }
-                if (e.key === "ArrowUp") {
-                  e.preventDefault()
-                  handlePromptUpArrow()
-                }
-                if (e.key === "ArrowDown") {
-                  e.preventDefault()
-                  handlePromptDownArrow()
-                }
-              }}
-            />
-          </div>
-          <button
-            onClick={handleSubmit}
-            disabled={running}
-            className="w-20 cursor-pointer border-l border-neutral-200 bg-neutral-900 px-2 font-clash-display text-white transition-colors select-none hover:bg-neutral-800 dark:border-l-0 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
-          >
-            {running ? (
-              <ImSpinner3 className="m-auto animate-spin" />
-            ) : (
-              "submit"
-            )}
-          </button>
-        </div>
-      </div>
-      {gradingMode === "live_verify" ? (
-        <div className="flex shrink-0 flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
-            <p className="text-xs text-neutral-600 dark:text-neutral-300">
-              Complete the task in this live container, then run environment
-              checks.
-            </p>
-            <Button
-              data-testid="evaluate-environment-btn"
-              size="sm"
-              disabled={evaluating || restarting || closing}
-              onClick={() => void handleEvaluateEnvironment()}
-              className="gap-1.5 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
-            >
-              {evaluating ? (
-                <>
-                  <ImSpinner3 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Evaluating...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Evaluate Environment</span>
-                </>
-              )}
-            </Button>
-          </div>
-          {evaluation ? (
-            <LiveVerifyResults
-              result={evaluation.result}
-              submissionId={
-                hideSubmissionLink ? undefined : evaluation.submissionId
-              }
-              problemSlug={hideSubmissionLink ? undefined : problemSlug}
-              className="max-h-48 overflow-y-auto"
-            />
-          ) : null}
-        </div>
-      ) : null}
-      <div className="flex shrink-0 items-center gap-2">
-        <div className="flex h-9 min-w-0 grow items-center justify-between gap-2 rounded-lg border border-border bg-card/60 px-3 text-xs">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              title={`${problemSlug}-${testcase}-session-${session.id}`}
-              className="truncate font-geist-mono font-medium text-foreground"
-            >
-              Session #{session.id}
-            </span>
-            <span className="hidden truncate text-muted-foreground sm:inline">
-              · {moment(session.createdAt).fromNow()}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden text-muted-foreground md:inline">
-              checked {moment(onlineStatus.lastChecked).fromNow()}
-            </span>
-            <div
-              className={cn(
-                "flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                onlineStatus.isOnline
-                  ? "border-emerald-200 bg-emerald-100 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                  : "border-red-200 bg-red-100 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300",
-              )}
-            >
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  onlineStatus.isOnline ? "bg-emerald-500" : "bg-red-500",
-                )}
-              />
-              <span>{onlineStatus.isOnline ? "online" : "offline"}</span>
-            </div>
-          </div>
-        </div>
-        <EasyTooltip tip="Close Terminal">
-          <button
-            type="button"
-            aria-label="Close terminal"
-            disabled={closing || restarting}
-            onClick={handleCloseTerminal}
-            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card/60 text-muted-foreground transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-          >
-            {closing ? (
-              <ImSpinner3 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Power className="h-4 w-4" />
-            )}
-          </button>
-        </EasyTooltip>
-        <Dialog open={settingsOpen} onOpenChange={handleSettingsOpenChange}>
-          <EasyTooltip tip="Terminal Settings">
-            <DialogTrigger asChild>
-              <button
-                type="button"
-                aria-label="Terminal settings"
-                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card/60 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <BsGearWideConnected className="size-4" />
-              </button>
-            </DialogTrigger>
-          </EasyTooltip>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Terminal Settings</DialogTitle>
-              <DialogDescription>
-                Customize your terminal experience and manage active sessions.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="flex flex-col gap-4 *:rounded-md *:p-4 *:shadow-sm">
-              <Card className="space-y-2">
-                <label htmlFor="font-size" className="font-semibold">
-                  Font Size
-                </label>
-                <Slider
-                  name="font-size"
-                  value={options.fontSize}
-                  max={2}
-                  step={0.1}
-                  onValueChange={(val) => {
-                    setOptions((prev) => ({
-                      ...prev,
-                      fontSize: val,
-                    }))
-                  }}
-                />
-              </Card>
-              <Card className="flex items-center gap-2">
-                <Checkbox
-                  checked={options.showTimes}
-                  onClick={() => {
-                    setOptions((prev) => ({
-                      ...prev,
-                      showTimes: !prev.showTimes,
-                    }))
-                  }}
-                />
-                <p>Show Times</p>
-              </Card>
-              <Card className="flex flex-col gap-2">
-                <Button
-                  className="w-full bg-green-800 text-neutral-200 hover:bg-green-700"
-                  onClick={handleRestartTerminal}
-                  disabled={restarting || closing}
-                >
-                  {restarting ? "Restarting ..." : "Restart Terminal"}
-                </Button>
-                <Button
-                  variant="destructive"
-                  className="w-full"
-                  onClick={() => {
-                    setSettingsOpen(false)
-                    handleCloseTerminal()
-                  }}
-                  disabled={closing || restarting}
-                >
-                  {closing ? "Closing ..." : "Close Terminal"}
-                </Button>
-              </Card>
-              <Card className="space-y-2">
-                <p className="font-semibold">
-                  Active Terminals ({activeSessions.length}/{maxActiveSessions})
-                </p>
-                {loadingActiveSessions ? (
-                  <p className="text-sm text-neutral-500">Loading...</p>
-                ) : activeSessions.length === 0 ? (
-                  <p className="text-sm text-neutral-500">
-                    No active terminal sessions.
-                  </p>
-                ) : (
-                  <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
-                    {activeSessions.map((s) => (
-                      <div
-                        key={s.id}
-                        className="flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-sm"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium">
-                            {s.problemTitle} · TC {s.testcaseId}
-                            {s.id === session.id ? " (current)" : ""}
-                          </p>
-                          <p className="truncate text-xs text-neutral-500">
-                            created {moment(s.createdAt).fromNow()}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={closingSessionId === s.id}
-                          onClick={() => void handleKillListedSession(s.id)}
-                          className="h-7 shrink-0 px-2 text-xs"
-                        >
-                          {closingSessionId === s.id ? "Closing..." : "Close"}
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-            </div>
-          </DialogContent>
-        </Dialog>
       </div>
     </div>
   )

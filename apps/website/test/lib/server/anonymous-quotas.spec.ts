@@ -132,13 +132,10 @@ vi.mock("@/db", () => ({
 
 const {
   ANONYMOUS_MAX_ACTIVE_SESSIONS,
-  ANONYMOUS_MAX_PENDING_TESTCASES,
   ANONYMOUS_TERMINAL_SESSION_TTL_MS,
   MAX_ACTIVE_SESSIONS,
-  MAX_PENDING_TESTCASES,
   TERMINAL_SESSION_TTL_MS,
   getMaxActiveSessions,
-  getMaxPendingTestcases,
   getTerminalSessionTtlMs,
 } = await import("@/lib/server/user-limits")
 
@@ -183,11 +180,6 @@ describe("anonymous vs. registered user quotas", () => {
     expect(getMaxActiveSessions(true)).toBe(ANONYMOUS_MAX_ACTIVE_SESSIONS)
     expect(ANONYMOUS_MAX_ACTIVE_SESSIONS).toBe(1)
     expect(MAX_ACTIVE_SESSIONS).toBe(5)
-
-    expect(getMaxPendingTestcases(false)).toBe(MAX_PENDING_TESTCASES)
-    expect(getMaxPendingTestcases(true)).toBe(ANONYMOUS_MAX_PENDING_TESTCASES)
-    expect(ANONYMOUS_MAX_PENDING_TESTCASES).toBe(5)
-    expect(MAX_PENDING_TESTCASES).toBe(20)
 
     expect(getTerminalSessionTtlMs(false)).toBe(TERMINAL_SESSION_TTL_MS)
     expect(getTerminalSessionTtlMs(true)).toBe(

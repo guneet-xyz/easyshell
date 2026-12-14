@@ -8,10 +8,6 @@ import { getPathname } from "@/lib/server/utils"
 
 import { SettingsNameImage } from "./_components/name-image"
 import {
-  PromptSettings,
-  PromptSettingsContextProvider,
-} from "./_components/prompt-settings"
-import {
   DiscordCard,
   GithubCard,
   GoogleCard,
@@ -74,9 +70,6 @@ export default async function Page() {
               </div>
               <TerminalFontSelector />
             </div>
-            <PromptSettingsContextProvider>
-              <PromptSettings />
-            </PromptSettingsContextProvider>
           </CardContent>
         </Card>
 

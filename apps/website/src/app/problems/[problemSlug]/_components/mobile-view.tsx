@@ -18,7 +18,7 @@ export function MobileView({
   testcaseIds,
   submissions,
   terminalMode = "pty",
-  gradingMode = "script",
+  gradingMode = "live_verify",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,

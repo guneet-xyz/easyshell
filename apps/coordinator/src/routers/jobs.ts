@@ -3,10 +3,9 @@
 //
 // Procedures (all auth'd as a registered runner via x-runner-id + secret):
 //
-//   reportResult   — terminal-status push. For submissions, runs the
-//                    passed-check, writes submission_testcase, flips the
-//                    queue row to finished/failed, marks execution_job
-//                    succeeded/failed/cancelled. Idempotent on the
+//   reportResult   — terminal-status push for session execution jobs. Marks
+//                    execution_job succeeded/failed/cancelled and soft-deletes
+//                    the associated terminal_session row. Idempotent on the
 //                    execution_job side: subsequent calls for an already-
 //                    terminal job no-op with `acked: true`.
 //
@@ -18,27 +17,17 @@
 import { initTRPC, TRPCError } from "@trpc/server"
 import { and, eq, inArray, isNull } from "drizzle-orm"
 
-import { recordSubmissionDailySolveIfPassed } from "@easyshell/db/daily-activity"
-import {
-  executionJobs,
-  submissions,
-  submissionTestcaseQueue,
-  submissionTestcases,
-  terminalSessions,
-} from "@easyshell/db/schema"
+import { executionJobs, terminalSessions } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 
 import { type Context } from "../context"
 import { db } from "../db"
-import { env } from "../env"
-import { computePassed } from "../grading/passed-check"
 import {
   ReportProgressInputSchema,
   ReportProgressOutputSchema,
   ReportResultInputSchema,
   ReportResultOutputSchema,
 } from "../schemas"
-import { getProblemInfo, getProblemSlugFromId } from "../services/problems"
 
 const log = createLogger("coordinator:jobs")
 
@@ -60,47 +49,6 @@ const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
 // ─── shared helpers ────────────────────────────────────────────────────────
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">
-
-async function fetchAttempts(
-  exec: DbExecutor,
-  submissionId: number,
-  testcaseId: number,
-): Promise<number> {
-  const row = await exec
-    .select({ attempts: submissionTestcaseQueue.attempts })
-    .from(submissionTestcaseQueue)
-    .where(
-      and(
-        eq(submissionTestcaseQueue.submissionId, submissionId),
-        eq(submissionTestcaseQueue.testcaseId, testcaseId),
-      ),
-    )
-    .limit(1)
-    .then((r) => r[0])
-  return row?.attempts ?? 0
-}
-
-async function writeSyntheticFail(
-  exec: DbExecutor,
-  submissionId: number,
-  testcaseId: number,
-  message: string,
-): Promise<void> {
-  const now = new Date()
-  await exec
-    .insert(submissionTestcases)
-    .values({
-      submissionId,
-      testcaseId,
-      stdout: "",
-      stderr: message,
-      exitCode: -1,
-      startedAt: now,
-      finishedAt: now,
-      passed: false,
-    })
-    .onConflictDoNothing()
-}
 
 async function handleZeroRowsUpdated(
   tx: DbExecutor,
@@ -133,6 +81,23 @@ async function handleZeroRowsUpdated(
     { job_id: jobId, current_status: current?.status ?? "missing" },
     "reportResult.concurrent-skip",
   )
+}
+
+async function markTerminalSessionEnded(
+  tx: DbExecutor,
+  job: { mode: string; terminalSessionId: number | null },
+): Promise<void> {
+  if (job.mode === "session" && job.terminalSessionId != null) {
+    await tx
+      .update(terminalSessions)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(terminalSessions.id, job.terminalSessionId),
+          isNull(terminalSessions.deletedAt),
+        ),
+      )
+  }
 }
 
 // ─── router ────────────────────────────────────────────────────────────────
@@ -181,64 +146,6 @@ export const jobsRouter = router({
       const outcome = input.outcome
 
       if (outcome.status === "succeeded") {
-        // Perform read-only grading preparation before opening the transaction
-        // so problem lookups never hold a DB transaction open.
-        const isSubmissionJob =
-          job.mode === "submission" &&
-          job.submissionId != null &&
-          job.testcaseId != null
-        let passed = false
-        let submissionMeta: {
-          problemId: number
-          userId: string
-          submittedAt: Date
-        } | null = null
-        if (isSubmissionJob) {
-          const submissionRow = await db
-            .select({
-              problemId: submissions.problemId,
-              userId: submissions.userId,
-              submittedAt: submissions.submittedAt,
-            })
-            .from(submissions)
-            .where(eq(submissions.id, job.submissionId!))
-            .limit(1)
-            .then((r) => r[0])
-
-          if (submissionRow) {
-            submissionMeta = submissionRow
-            const problemSlug = await getProblemSlugFromId(
-              submissionRow.problemId,
-            )
-            const problem = await getProblemInfo(problemSlug)
-            const testcase = problem.testcases.find(
-              (tc) => tc.id === job.testcaseId,
-            )
-            // A negative exit code means the run timed out or was killed by
-            // a signal; exit 137 / oom_killed means the container was killed
-            // by the OOM killer. Neither ever passes, whatever the expectations.
-            const oomKilled =
-              outcome.oom_killed === true || outcome.exit_code === 137
-            if (testcase && outcome.exit_code >= 0 && !oomKilled) {
-              passed = computePassed(
-                {
-                  stdout: outcome.stdout,
-                  stderr: outcome.stderr,
-                  exit_code: outcome.exit_code,
-                  fs: outcome.fs,
-                },
-                {
-                  expected_stdout: testcase.expected_stdout,
-                  expected_stderr: testcase.expected_stderr,
-                  expected_exit_code: testcase.expected_exit_code,
-                  expected_fs: testcase.expected_fs,
-                },
-              )
-            }
-          }
-        }
-
-        let transitioned = false
         await db.transaction(async (tx) => {
           const updated = await tx
             .update(executionJobs)
@@ -262,80 +169,9 @@ export const jobsRouter = router({
             return
           }
 
-          transitioned = true
-
-          if (
-            job.mode === "submission" &&
-            job.submissionId != null &&
-            job.testcaseId != null
-          ) {
-            await tx
-              .insert(submissionTestcases)
-              .values({
-                submissionId: job.submissionId,
-                testcaseId: job.testcaseId,
-                stdout: outcome.stdout,
-                stderr: outcome.stderr,
-                exitCode: outcome.exit_code,
-                fs: outcome.fs,
-                startedAt: new Date(outcome.started_at),
-                finishedAt: new Date(outcome.finished_at),
-                passed,
-              })
-              .onConflictDoNothing()
-
-            await tx
-              .update(submissionTestcaseQueue)
-              .set({ status: "finished", updatedAt: new Date() })
-              .where(
-                and(
-                  eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                  eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-                ),
-              )
-
-            log.info(
-              {
-                job_id: input.job_id,
-                submission_id: job.submissionId,
-                testcase_id: job.testcaseId,
-                passed,
-              },
-              "reportResult.succeeded",
-            )
-          }
+          await markTerminalSessionEnded(tx, job)
+          log.info({ job_id: input.job_id }, "reportResult.succeeded")
         })
-
-        // Post-commit daily-activity upsert: running outside the transaction
-        // keeps grading atomic/short and ensures concurrent multi-testcase
-        // completions see each other's committed queue/testcase rows under
-        // READ COMMITTED isolation.
-        if (
-          transitioned &&
-          passed &&
-          isSubmissionJob &&
-          submissionMeta?.userId &&
-          submissionMeta.submittedAt
-        ) {
-          try {
-            await recordSubmissionDailySolveIfPassed(
-              db,
-              job.submissionId!,
-              submissionMeta.userId,
-              submissionMeta.submittedAt,
-            )
-          } catch (err) {
-            log.warn(
-              {
-                job_id: input.job_id,
-                submission_id: job.submissionId,
-                user_id: submissionMeta.userId,
-                err: err instanceof Error ? err.message : String(err),
-              },
-              "reportResult.daily-activity-failed",
-            )
-          }
-        }
       } else if (outcome.status === "failed") {
         await db.transaction(async (tx) => {
           const updated = await tx
@@ -360,81 +196,11 @@ export const jobsRouter = router({
             return
           }
 
-          if (job.submissionId != null && job.testcaseId != null) {
-            const attempts = await fetchAttempts(
-              tx,
-              job.submissionId,
-              job.testcaseId,
-            )
-
-            if (attempts >= env.MAX_ATTEMPTS) {
-              await writeSyntheticFail(
-                tx,
-                job.submissionId,
-                job.testcaseId,
-                `coordinator: max attempts exceeded (${attempts}): ${outcome.error}`,
-              )
-              await tx
-                .update(submissionTestcaseQueue)
-                .set({
-                  status: "failed",
-                  lastError: outcome.error,
-                  updatedAt: new Date(),
-                })
-                .where(
-                  and(
-                    eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                    eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-                  ),
-                )
-              log.warn(
-                {
-                  job_id: input.job_id,
-                  submission_id: job.submissionId,
-                  testcase_id: job.testcaseId,
-                  attempts,
-                },
-                "reportResult.failed.max-attempts",
-              )
-            } else {
-              await tx
-                .update(submissionTestcaseQueue)
-                .set({
-                  status: "pending",
-                  claimedAt: null,
-                  claimedBy: null,
-                  lastError: outcome.error,
-                  updatedAt: new Date(),
-                })
-                .where(
-                  and(
-                    eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                    eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-                  ),
-                )
-              log.info(
-                {
-                  job_id: input.job_id,
-                  submission_id: job.submissionId,
-                  testcase_id: job.testcaseId,
-                  attempts,
-                },
-                "reportResult.failed.requeued",
-              )
-            }
-          }
-
-          if (job.mode === "session" && job.terminalSessionId != null) {
-            await tx
-              .update(terminalSessions)
-              .set({ deletedAt: new Date() })
-              .where(
-                and(
-                  eq(terminalSessions.id, job.terminalSessionId),
-                  isNull(terminalSessions.deletedAt),
-                ),
-              )
-          }
+          await markTerminalSessionEnded(tx, job)
+          log.warn(
+            { job_id: input.job_id, error: outcome.error },
+            "reportResult.failed",
+          )
         })
       } else {
         // cancelled
@@ -460,17 +226,7 @@ export const jobsRouter = router({
             return
           }
 
-          if (job.mode === "session" && job.terminalSessionId != null) {
-            await tx
-              .update(terminalSessions)
-              .set({ deletedAt: new Date() })
-              .where(
-                and(
-                  eq(terminalSessions.id, job.terminalSessionId),
-                  isNull(terminalSessions.deletedAt),
-                ),
-              )
-          }
+          await markTerminalSessionEnded(tx, job)
           log.info({ job_id: input.job_id }, "reportResult.cancelled")
         })
       }

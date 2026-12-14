@@ -3,7 +3,6 @@
 import {
   CheckCircle2,
   ChevronRight,
-  ClipboardList,
   Terminal as TerminalIcon,
   XCircle,
 } from "lucide-react"
@@ -13,8 +12,6 @@ import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
-
-import type { GradingMode } from "@easyshell/problems/schema"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -36,12 +33,10 @@ export function PastSubmissions({
   problemId,
   problemSlug,
   pastSubmissions,
-  gradingMode = "script",
 }: {
   problemId: number
   problemSlug: string
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
-  gradingMode?: GradingMode
 }) {
   const router = useRouter()
   const activeKey = getPaginationKey(problemId, pastSubmissions.totalCount)
@@ -154,19 +149,14 @@ export function PastSubmissions({
     return (
       <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card/30 px-6 py-10 text-center">
         <div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground">
-          {gradingMode === "live_verify" ? (
-            <TerminalIcon className="size-5" />
-          ) : (
-            <ClipboardList className="size-5" />
-          )}
+          <TerminalIcon className="size-5" />
         </div>
         <p className="mt-3 text-sm font-semibold text-foreground">
           No submissions yet
         </p>
         <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-          {gradingMode === "live_verify"
-            ? "Complete the task in the live terminal and click Evaluate Environment to record your first verification."
-            : "Run a shell command in the prompt above to grade it against the testcases."}
+          Complete the task in the live terminal and click Evaluate Environment
+          to record your first verification.
         </p>
       </div>
     )

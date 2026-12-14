@@ -26,14 +26,14 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
     testcases: [{ id: 1, public: true }],
   }
 
-  it("applies default pty terminal_mode and backward-compatible runtime/grading defaults for existing problem configs", () => {
+  it("applies default pty terminal_mode, alpine-shell runtime, and live_verify grading_mode", () => {
     const parsedConfig = ProblemConfigSchema.parse(baseProblem)
     expect(parsedConfig.runtime).toBe(DEFAULT_PROBLEM_RUNTIME)
     expect(parsedConfig.runtime).toBe("alpine-shell")
     expect(parsedConfig.terminal_mode).toBe(DEFAULT_TERMINAL_MODE)
     expect(parsedConfig.terminal_mode).toBe("pty")
     expect(parsedConfig.grading_mode).toBe(DEFAULT_GRADING_MODE)
-    expect(parsedConfig.grading_mode).toBe("script")
+    expect(parsedConfig.grading_mode).toBe("live_verify")
     expect(parsedConfig.verify_command).toBeUndefined()
     expect(resolveVerifyCommand(parsedConfig.verify_command)).toBe(
       DEFAULT_VERIFY_COMMAND,
@@ -42,7 +42,7 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
     const parsedInfo = ProblemInfoSchema.parse(baseProblem)
     expect(parsedInfo.runtime).toBe("alpine-shell")
     expect(parsedInfo.terminal_mode).toBe("pty")
-    expect(parsedInfo.grading_mode).toBe("script")
+    expect(parsedInfo.grading_mode).toBe("live_verify")
     expect(parsedInfo.verify_command).toBeUndefined()
   })
 
@@ -123,6 +123,13 @@ describe("problem schema extensions (terminal_mode, grading_mode, verify_command
       ProblemConfigSchema.safeParse({
         ...baseProblem,
         grading_mode: "manual",
+      }).success,
+    ).toBe(false)
+
+    expect(
+      ProblemConfigSchema.safeParse({
+        ...baseProblem,
+        grading_mode: "script",
       }).success,
     ).toBe(false)
   })

@@ -1,4 +1,4 @@
-import type { GradingMode, LiveVerifyResult } from "@easyshell/problems/schema"
+import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
 export const LIVE_VERIFY_INPUT_PREFIX = "[live verification"
 
@@ -39,8 +39,4 @@ export function formatSubmissionCommandPreview(
   if (!input || isLiveVerifyInput(input)) return null
   const normalized = input.replace(/\s+/g, " ").trim()
   return normalized.length > 0 ? normalized : null
-}
-
-export function canRetrySubmission(gradingMode: GradingMode): boolean {
-  return gradingMode !== "live_verify"
 }

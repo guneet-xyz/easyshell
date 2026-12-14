@@ -859,7 +859,7 @@ export async function getExamAttempt({
           difficulty: "medium" as const,
           runtime: "alpine-shell" as const,
           terminalMode: "pty" as const,
-          gradingMode: "script" as const,
+          gradingMode: "live_verify" as const,
           publicTestcaseIds: [1],
           hasEditorial: false,
         }

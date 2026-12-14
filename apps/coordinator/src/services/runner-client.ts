@@ -5,7 +5,7 @@
 // The runner's full AppRouter type is NOT imported here. coordinator and
 // runner have a mutual type dependency (runner imports coordinator's
 // AppRouter for jobs.reportResult, coordinator imports runner's
-// AppRouter for jobs.accept/get/cancel). Importing both would create a
+// AppRouter for jobs.get and terminalSessions.*). Importing both would create a
 // circular type graph that breaks `tsc --noEmit` for both packages.
 //
 // We follow the same pattern used by `apps/runner/src/workers/push-retry.ts`:
@@ -36,19 +36,6 @@ export type RunnerResourceLimitsPayload = {
   network_mode?: NetworkMode
   timeout_ms?: number
 }
-
-export type AcceptJobInput = {
-  job_id: string
-  container_name: string
-  mode: "session" | "submission"
-  image: string
-  input?: string
-  runtime?: ProblemRuntime
-  resource_limits?: RunnerResourceLimitsPayload
-}
-
-export type AcceptJobOutput =
-  { status: "accepted" } | { status: "at_capacity" } | { status: "duplicate" }
 
 export type GetJobOutput =
   | { status: "unknown" }
@@ -127,13 +114,7 @@ export type VerifySessionOutput =
 
 export type RunnerJobsClient = {
   jobs: {
-    accept: { mutate: (input: AcceptJobInput) => Promise<AcceptJobOutput> }
     get: { query: (input: { job_id: string }) => Promise<GetJobOutput> }
-    cancel: {
-      mutate: (input: {
-        job_id: string
-      }) => Promise<{ ok: true; was_running: boolean }>
-    }
   }
   terminalSessions: {
     create: {
@@ -151,12 +132,11 @@ export type RunnerJobsClient = {
 // ─── HTTP timeouts ──────────────────────────────────────────────────────────
 
 /**
- * Default HTTP timeout for fast control-plane calls (`jobs.accept`, `jobs.get`,
- * `jobs.cancel`, `terminalSessions.isRunning`, `terminalSessions.kill`).
+ * Default HTTP timeout for fast control-plane calls (`jobs.get`,
+ * `terminalSessions.isRunning`, `terminalSessions.kill`).
  *
  * Strictly shorter than watchdog's `JOB_STALE_AFTER_MS` (10_000 ms) so a slow
- * or hung `jobs.accept` aborts and reverts before the watchdog can requeue the
- * job and risk executing it twice.
+ * or hung control-plane call aborts promptly.
  */
 export const RUNNER_CONTROL_TIMEOUT_MS = 5_000
 

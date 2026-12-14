@@ -24,7 +24,7 @@ export interface TerminalScenario {
   problemSlug: string
   difficulty: HomepageDifficulty
   runtimeLabel: string
-  gradingMode: "script" | "live_verify"
+  gradingMode: "live_verify"
   cwd: string
   command: string
   output: ReadonlyArray<string>

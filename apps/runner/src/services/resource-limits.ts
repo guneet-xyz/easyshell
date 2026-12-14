@@ -36,12 +36,10 @@ export const MIN_TIMEOUT_MS = 1_000
 export const DEFAULT_MEMORY_MB = 64
 export const DEFAULT_CPUS = 0.1
 export const DEFAULT_NETWORK_MODE: NetworkMode = "none"
-export const DEFAULT_SUBMISSION_TIMEOUT_MS = 30_000
 export const DEFAULT_EXEC_TIMEOUT_MS = 5_000
 
 const DEFAULT_MAX_MEMORY_MB = 256
 const DEFAULT_MAX_CPUS = 0.5
-const DEFAULT_MAX_SUBMISSION_TIMEOUT_MS = 120_000
 const DEFAULT_MAX_EXEC_TIMEOUT_MS = 30_000
 
 export class ResourceLimitError extends Error {
@@ -105,17 +103,13 @@ export function parseCpus(cpus: number | string | undefined): number {
 }
 
 export function getRunnerCeilings(
-  mode: "submission" | "session",
+  _mode: "session" = "session",
 ): RunnerResourceCeilings {
   return {
     maxMemoryMb: env.RUNNER_MAX_MEMORY_MB ?? DEFAULT_MAX_MEMORY_MB,
     maxCpus: env.RUNNER_MAX_CPUS ?? DEFAULT_MAX_CPUS,
     allowBridgeNetwork: env.RUNNER_ALLOW_BRIDGE_NETWORK ?? false,
-    maxTimeoutMs:
-      mode === "session"
-        ? (env.RUNNER_MAX_EXEC_TIMEOUT_MS ?? DEFAULT_MAX_EXEC_TIMEOUT_MS)
-        : (env.RUNNER_MAX_SUBMISSION_TIMEOUT_MS ??
-          DEFAULT_MAX_SUBMISSION_TIMEOUT_MS),
+    maxTimeoutMs: env.RUNNER_MAX_EXEC_TIMEOUT_MS ?? DEFAULT_MAX_EXEC_TIMEOUT_MS,
   }
 }
 
@@ -124,13 +118,13 @@ export function getRunnerCeilings(
  * safety ceilings.
  *
  * - Never trusts the coordinator to exceed `RUNNER_MAX_MEMORY_MB`,
- *   `RUNNER_MAX_CPUS`, or `RUNNER_MAX_*_TIMEOUT_MS`.
+ *   `RUNNER_MAX_CPUS`, or `RUNNER_MAX_EXEC_TIMEOUT_MS`.
  * - Rejects `network_mode: "bridge"` with `ResourceLimitError` unless
  *   `RUNNER_ALLOW_BRIDGE_NETWORK=true`.
  */
 export function validateAndClampResourceLimits(
   requested: RequestedResourceLimits | undefined,
-  mode: "submission" | "session",
+  mode: "session" = "session",
   ceilings: RunnerResourceCeilings = getRunnerCeilings(mode),
 ): ValidatedResourceLimits {
   const networkMode: NetworkMode =
@@ -148,9 +142,7 @@ export function validateAndClampResourceLimits(
 
   const rawMemoryMb = parseMemoryMb(requested)
   const rawCpus = parseCpus(requested?.cpus)
-  const defaultTimeoutMs =
-    mode === "session" ? DEFAULT_EXEC_TIMEOUT_MS : DEFAULT_SUBMISSION_TIMEOUT_MS
-  const rawTimeoutMs = requested?.timeout_ms ?? defaultTimeoutMs
+  const rawTimeoutMs = requested?.timeout_ms ?? DEFAULT_EXEC_TIMEOUT_MS
   if (!Number.isFinite(rawTimeoutMs) || rawTimeoutMs <= 0) {
     throw new ResourceLimitError(
       `invalid timeout_ms limit: ${String(rawTimeoutMs)}`,

@@ -1,27 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { PROBLEMS_DIR } from "@easyshell/utils/build"
 
 const SLUG = "move-and-rename"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}) {
-  return {
-    id: id,
-    public: isPublic,
-    expected_fs: {
-      "index.html": (
-        await readFile(`${PROBLEMS_DIR}/${SLUG}/testcases/${id}/index.htlm`)
-      ).toString(),
-    },
-  }
-}
 
 const config: ProblemConfig = {
   id: 5,
@@ -30,8 +9,34 @@ const config: ProblemConfig = {
   description: `Sometimes, files end up in the wrong place with the wrong name.`,
   difficulty: "easy",
   tags: ["files"],
-  testcases: [await testcaseConfig({ id: 1, isPublic: true })],
-  tests: [{ testcase: 1, pass: true, input: "mv index.htlm index.html" }],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
+  tests: [
+    {
+      testcase: "all",
+      pass: true,
+      input: `mv index.htlm index.html`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `mv /home/index.htlm /home/index.html`,
+    },
+    {
+      // Trap: cp leaves index.htlm behind
+      testcase: "all",
+      pass: false,
+      input: `cp index.htlm index.html`,
+    },
+    {
+      // Trap: deleting and touching loses original HTML content
+      testcase: "all",
+      pass: false,
+      input: `rm index.htlm && touch index.html`,
+    },
+  ],
 }
 
 export default config

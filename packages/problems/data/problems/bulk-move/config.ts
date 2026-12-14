@@ -1,32 +1,6 @@
-import type { FsType, ProblemConfig } from "@easyshell/problems/schema"
-import { getFs, PROBLEMS_DIR } from "@easyshell/utils/build"
+import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "bulk-move"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}) {
-  const originalFs = await getFs(`${PROBLEMS_DIR}/${SLUG}/testcases/${id}`)
-  const newFs: FsType = {}
-  for (const file in originalFs) {
-    if (file.endsWith(".log")) {
-      const basename = file.split("/").pop()!
-      newFs[`logs/${basename}`] = originalFs[file]!
-    } else {
-      newFs[file] = originalFs[file]!
-    }
-  }
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_fs: newFs,
-  }
-}
 
 const config: ProblemConfig = {
   id: 6,
@@ -35,12 +9,40 @@ const config: ProblemConfig = {
   description: `A scattered mess of log files? Gather them all into one place while leaving everything else untouched! 📂`,
   difficulty: "easy",
   tags: ["files"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
+  tests: [
+    {
+      testcase: "all",
+      pass: true,
+      input: `mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' -exec mv {} logs/ \\;`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' | while IFS= read -r f; do mv "$f" logs/; done`,
+    },
+    {
+      // Trap: top-level glob misses all nested .log files
+      testcase: "all",
+      pass: false,
+      input: `mkdir -p logs && mv *.log logs/`,
+    },
+    {
+      // Trap: unquoted command substitution splits filenames with spaces ("auth debug.log")
+      testcase: "all",
+      pass: false,
+      input: `mkdir -p logs && mv $(find . -type f -name '*.log' ! -path './logs/*') logs/`,
+    },
+    {
+      // Trap: copying leaves original .log files behind
+      testcase: "all",
+      pass: false,
+      input: `mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' -exec cp {} logs/ \\;`,
+    },
   ],
-  tests: [],
 }
 
 export default config

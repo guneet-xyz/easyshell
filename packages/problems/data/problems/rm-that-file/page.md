@@ -1,8 +1,16 @@
 # Problem Statement
 
-Some logs have been **mistakenly placed** in the system, and it needs to be **removed immediately**. Your task is to **delete** it while leaving everything else untouched.
+Some logs have been **mistakenly placed** in `/home/logs.txt` and need to be **removed immediately**. Your task is to **delete only `logs.txt`** while leaving every other file in `/home` untouched.
 
-## Instructions
+Run your command in the live terminal, then click **Evaluate Environment** to grade your work.
 
-1. Locate the file **`logs.txt`**.
-2. **Permanently remove** it from the system.
+# Instructions
+
+1. Permanently delete `/home/logs.txt`.
+2. Leave all other files (`/home/readme.txt`, `/home/logs-backup.txt`, `/home/config.yaml`) completely untouched.
+
+# Verification Checklist
+
+Before clicking **Evaluate Environment**, inspect `/home`:
+
+- `ls -la /home`

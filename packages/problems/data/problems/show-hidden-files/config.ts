@@ -1,52 +1,46 @@
-import { execa } from "execa"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "show-hidden-files"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const testcase_dir = testcaseDir(SLUG, id)
-  const expected_output = (
-    await execa("sh", ["-c", `find . -path '*/.*' | LC_ALL=C sort`], {
-      cwd: testcase_dir,
-    })
-  ).stdout.trim()
-  return { id: id, public: isPublic, expected_stdout: expected_output }
-}
 
 const config: ProblemConfig = {
   id: 23,
   slug: SLUG,
   title: "Show Hidden Files",
-  description: `Reveal all the sneaky hidden files and folders in your current directory.`,
+  description: `Reveal all the sneaky hidden files and folders inside workspace/ and save their sorted paths.`,
   difficulty: "easy",
   tags: ["files"],
-  testcases: [
-    await testcaseConfig({
-      id: 1,
-      isPublic: true,
-    }),
-    await testcaseConfig({
-      id: 2,
-      isPublic: true,
-    }),
-    await testcaseConfig({
-      id: 3,
-      isPublic: false,
-    }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `find . -path '*/.*' | sort`,
+      input: `find workspace -path '*/.*' | sort > hidden-files.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `find /home/workspace -path '*/.*' | LC_ALL=C sort > /home/hidden-files.txt`,
+    },
+    {
+      // Trap: -name '.*' misses non-dot files inside hidden directories (e.g. .hidden_folder/data.txt)
+      testcase: "all",
+      pass: false,
+      input: `find workspace -name '.*' | sort > hidden-files.txt`,
+    },
+    {
+      // Trap: ls -a includes ., .., and visible files, and is not recursive
+      testcase: "all",
+      pass: false,
+      input: `ls -a workspace | sort > hidden-files.txt`,
+    },
+    {
+      // Trap: unsorted (reversed) output
+      testcase: "all",
+      pass: false,
+      input: `find workspace -path '*/.*' | sort -r > hidden-files.txt`,
     },
   ],
 }

@@ -1,18 +1,18 @@
 ## Approach
 
-In Unix, renaming a file is just moving it to a new path in the same directory with `mv`.
+In Unix, renaming a file is simply moving it to a new name in the same directory with `mv`.
 
 ## Verified Solution
 
-```bash
+```sh
 mv index.htlm index.html
 ```
 
 ## Step-by-Step Breakdown
 
-- `mv <source> <destination>` renames `index.htlm` to `index.html` in place without copying data or leaving the old file behind.
+- `mv <source> <destination>` renames `/home/index.htlm` to `/home/index.html` in place, preserving its contents and leaving sibling files (`about.html`, `styles.css`) untouched.
 
 ## Common Pitfalls
 
-- **Using `cp` instead of `mv`**: `cp index.htlm index.html` leaves the mistyped `index.htlm` file in the directory, which fails the filesystem check.
-- **Swapping argument order**: The source file always comes first, followed by the new name.
+- **Using `cp` instead of `mv`**: `cp index.htlm index.html` leaves the mistyped `index.htlm` behind in `/home`.
+- **Swapping argument order**: The existing source file always comes first, followed by the desired new name.

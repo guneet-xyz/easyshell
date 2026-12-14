@@ -1,20 +1,26 @@
 ## Approach
 
-Use `find` to recursively locate every file matching `*.log` across all subdirectories and remove them without disturbing any other files or folders.
+Use `find` to recursively locate every regular file matching `*.log` across all subdirectories under `/home` (including hidden `.log` files and filenames containing spaces) and remove them safely with `-exec rm {} +` or `-delete`.
 
 ## Verified Solution
 
-```bash
+```sh
 find . -type f -name '*.log' -exec rm {} +
+```
+
+An equivalent BusyBox `find` one-liner:
+
+```sh
+find . -type f -name '*.log' -delete
 ```
 
 ## Step-by-Step Breakdown
 
-- `find . -type f -name '*.log'` finds every regular file ending in `.log` at any depth.
-- `-exec rm {} +` batches the matched file paths into `rm` invocations safely, even if paths contain spaces.
-- In Alpine BusyBox `find`, `find . -type f -name '*.log' -delete` is another concise equivalent.
+- `find . -type f -name '*.log'` finds every regular file ending in `.log` at any depth, including dotfiles like `user/.hidden-debug.log` and spaced names like `logs/2024/crash report.log`, while skipping non-`.log` files such as `logs/log-config.yaml`.
+- `-exec rm {} +` passes each exact path directly to `rm` without shell word-splitting, keeping spaced filenames safe.
 
 ## Common Pitfalls
 
-- **Using `rm **/_.log`**: BusyBox `sh`does not enable recursive`**`globbing;`rm **/_.log`only matches one directory level deep and fails when`.log` files live in the current directory or deeper subdirectories.
-- **Forgetting quotes around `'*.log'`**: Always quote the pattern so `find` receives `*.log` rather than an expanded list of files from the current folder.
+- **Using `rm **/_.log`**: BusyBox `sh`does not enable recursive`**`globbing;`**/_.log`only matches one directory level deep and misses top-level, deeply nested, and hidden`.log` files.
+- **Using `rm $(find ...)`**: Unquoted command substitution splits `logs/2024/crash report.log` into two arguments and fails to remove it.
+- **Forgetting quotes around `'*.log'`**: Always quote the pattern so `find` receives `*.log` rather than a shell-expanded list from `/home`.

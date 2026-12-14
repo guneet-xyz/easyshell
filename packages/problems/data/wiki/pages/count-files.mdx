@@ -1,20 +1,28 @@
 ## Approach
 
-Use `find . -type f` to list every regular file recursively (including hidden files, because `find` does not skip dotfiles), then pipe the list to `wc -l` to count the lines.
+Use `find workspace -type f` to list every regular file under `/home/workspace` recursively (including hidden files and files inside hidden folders, because `find` does not skip dotfiles), pipe the list to `wc -l` to count the lines, and save the total to `/home/file-count.txt`.
 
 ## Verified Solution
 
-```bash
-find . -type f | wc -l
+```sh
+find workspace -type f | wc -l > file-count.txt
+```
+
+An equivalent command using absolute paths:
+
+```sh
+find /home/workspace -type f | wc -l > /home/file-count.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `find .` traverses the current directory and all subdirectories, including hidden files and hidden directories.
-- `-type f` restricts matches to regular files so directories are excluded.
-- `| wc -l` counts how many lines `find` printed—one per file—and outputs only the number (no filename, because input comes from stdin).
+- `find workspace` traverses `/home/workspace` and all nested subdirectories, including hidden files and hidden directories.
+- `-type f` restricts matches to regular files so directories themselves are excluded.
+- `| wc -l` counts how many lines `find` emitted—one per file—and outputs only the number (no filename, because input comes from stdin).
+- `> file-count.txt` writes that number to `/home/file-count.txt` (keeping the output file outside `workspace/` so the redirect doesn't count itself).
 
 ## Common Pitfalls
 
-- **Using `ls -R`**: `ls` omits hidden files by default, includes directory headers and blank lines, and prints multiple names per line in some modes.
-- **Omitting `-type f`**: Without `-type f`, `find .` also counts `.` and every subdirectory.
+- **Omitting `-type f`**: Without `-type f`, `find workspace` also counts `workspace` itself and every subdirectory.
+- **Using `ls -R` or `ls -1`**: `ls` omits hidden files by default, prints directory headers and blank lines, and is not recursive without `-R`.
+- **Writing the output file inside `workspace/`**: Creating the output file inside the directory being counted causes `find` to include the output file itself in the total.

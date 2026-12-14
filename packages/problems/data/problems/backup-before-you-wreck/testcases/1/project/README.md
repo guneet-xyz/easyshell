@@ -1,3 +1,3 @@
-# Totally Stable Project
+# Secret Project
 
-It works on my machine.
+The real code is in the hidden files.

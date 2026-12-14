@@ -1,2 +1,24 @@
-Hello world
-This is a test file.
+Shell scripting is fun!
+Let's count some words in a real engineering notebook instead of a three-line toy file.
+
+The quick brown fox jumps over the lazy dog.
+One
+two
+three
+
+Morning standup notes:
+We shipped the interactive terminal upgrade on Tuesday morning and watched latency drop across every region.
+Users immediately started piping grep, awk, sed, and sort together without leaving their browser.
+Even the intern stopped opening a spreadsheet just to count rows.
+
+Afternoon debugging log:
+Found a sneaky whitespace bug where multiple   spaces   and	tabs	separated tokens on the same line.
+Remember that wc -w counts any non-empty run of non-whitespace characters as a word.
+So hyphenated-words, numbers like 2026, and punctuation like "hello!" each count as one word.
+
+Action items before Friday:
+1. Verify container limits on alpine-shell runners.
+2. Double-check that input files stay untouched after running analysis commands.
+3. Celebrate with coffee once all checks pass.
+
+End of notes.

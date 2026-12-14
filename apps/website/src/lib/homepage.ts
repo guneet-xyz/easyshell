@@ -124,19 +124,20 @@ export const TERMINAL_PREVIEW_SCENARIOS: ReadonlyArray<TerminalScenario> = [
     problemSlug: "top-of-the-pops",
     difficulty: "medium",
     runtimeLabel: "alpine-shell",
-    gradingMode: "script",
-    cwd: "~/music",
+    gradingMode: "live_verify",
+    cwd: "/home",
     command:
-      "sort plays.log | uniq -c | sort -k1,1nr -k2 | head -n 3 | sed 's/^ *//'",
-    output: [
-      "94 Daft Punk - Digital Love",
-      "81 Radiohead - Reckoner",
-      "67 Boards of Canada - Roygbiv",
-    ],
+      "sort plays.log | uniq -c | sort -k1,1nr -k2 | head -n 3 | sed 's/^ *//' > top-songs.txt && cat top-songs.txt",
+    output: ["18 Reptilia", "14 7 Rings", "14 Bohemian Rhapsody"],
     passedCount: 4,
     totalCount: 4,
-    gradingSummaryLabel: "Passed 4/4 container testcases",
-    checks: ["stdout exact match", "tie-break sorted", "exit code 0"],
+    gradingSummaryLabel: "Passed 4/4 live container checks",
+    checks: [
+      "top-songs.txt created",
+      "3 lines formatted",
+      "tie-break exact",
+      "plays.log intact",
+    ],
   },
 ] as const
 

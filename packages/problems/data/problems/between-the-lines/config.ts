@@ -1,34 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "between-the-lines"
-
-const BEGIN = "-----BEGIN SECRET-----"
-const END = "-----END SECRET-----"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const text = await readFile(`${testcaseDir(SLUG, id)}/vault.txt`, "utf-8")
-  const secrets: Array<string> = []
-  let inside = false
-  for (const line of text.split("\n").slice(0, -1)) {
-    if (line === BEGIN) inside = true
-    else if (line === END) inside = false
-    else if (inside) secrets.push(line)
-  }
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: secrets.map((line) => `${line}\n`).join(""),
-  }
-}
 
 const config: ProblemConfig = {
   id: 45,
@@ -37,47 +9,49 @@ const config: ProblemConfig = {
   description: `The good stuff is always between BEGIN and END. Skip the bread, keep the filling. 🥪`,
   difficulty: "medium",
   tags: ["text-processing", "regex"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `awk '/^-----END SECRET-----$/ { f = 0 } f; /^-----BEGIN SECRET-----$/ { f = 1 }' vault.txt`,
+      input: `awk '/^-----END SECRET-----$/ { f = 0 } f; /^-----BEGIN SECRET-----$/ { f = 1 }' vault.txt > secrets.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `sed -n '/^-----BEGIN SECRET-----$/,/^-----END SECRET-----$/p' vault.txt | sed -e '/^-----BEGIN SECRET-----$/d' -e '/^-----END SECRET-----$/d'`,
+      input: `sed -n '/^-----BEGIN SECRET-----$/,/^-----END SECRET-----$/p' vault.txt | sed -e '/^-----BEGIN SECRET-----$/d' -e '/^-----END SECRET-----$/d' > secrets.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '$0 == "-----BEGIN SECRET-----" { inside = 1; next } $0 == "-----END SECRET-----" { inside = 0; next } inside { print }' vault.txt`,
+      input: `awk '$0 == "-----BEGIN SECRET-----" { inside = 1; next } $0 == "-----END SECRET-----" { inside = 0; next } inside { print }' vault.txt > secrets.txt`,
     },
     {
+      // Trap: unanchored sed range includes marker lines and matches decoy prose
       testcase: "all",
       pass: false,
-      input: `sed -n '/BEGIN SECRET/,/END SECRET/p' vault.txt`,
+      input: `sed -n '/BEGIN SECRET/,/END SECRET/p' vault.txt > secrets.txt`,
     },
     {
-      testcase: 4,
+      // Trap: unanchored awk regex triggers on decoy disclaimers
+      testcase: "all",
       pass: false,
-      input: `awk '/END SECRET/ { f = 0 } f; /BEGIN SECRET/ { f = 1 }' vault.txt`,
+      input: `awk '/END SECRET/ { f = 0 } f; /BEGIN SECRET/ { f = 1 }' vault.txt > secrets.txt`,
     },
     {
-      testcase: 4,
+      // Trap: start-anchored without end anchor ($) triggers on "-----BEGIN SECRET----- is how a block starts..."
+      testcase: "all",
       pass: false,
-      input: `awk '/^-----END SECRET-----/ { f = 0 } f; /^-----BEGIN SECRET-----/ { f = 1 }' vault.txt`,
+      input: `awk '/^-----END SECRET-----/ { f = 0 } f; /^-----BEGIN SECRET-----/ { f = 1 }' vault.txt > secrets.txt`,
     },
     {
-      testcase: 3,
+      // Trap: grep -v -e '-----' -e '^$' strips legitimate blank lines and dashes inside secret blocks
+      testcase: "all",
       pass: false,
-      input: `sed -n '/^-----BEGIN SECRET-----$/,/^-----END SECRET-----$/p' vault.txt | grep -v -e '-----' -e '^$'`,
+      input: `sed -n '/^-----BEGIN SECRET-----$/,/^-----END SECRET-----$/p' vault.txt | grep -v -e '-----' -e '^$' > secrets.txt`,
     },
   ],
 }

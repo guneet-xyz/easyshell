@@ -1,10 +1,10 @@
 ## Approach
 
-Perform both cleanups in order on `notes.md` and replace the file in place: first strip all trailing spaces and tabs from every line, then collapse any run of two or more consecutive empty lines into a single empty line (including at the start and end of the file).
+Perform both cleanups in order on `/home/notes.md` and replace the file in place: first strip all trailing spaces and tabs from every line, then collapse any run of two or more consecutive empty lines into a single empty line (including at the start and end of the file), while keeping `/home/README.md` untouched and leaving no temporary files behind.
 
 ## Verified Solution
 
-```bash
+```sh
 awk '
   { sub(/[ \t]+$/, "") }
   !(/^$/ && prev_blank) { print }
@@ -14,20 +14,21 @@ awk '
 
 An equivalent two-step `sed -i` solution:
 
-```bash
+```sh
 sed -i 's/[[:blank:]]*$//' notes.md
 sed -i '/^$/N;/^\n$/D' notes.md
 ```
 
 ## Step-by-Step Breakdown
 
-- `sub(/[ \t]+$/, "")` strips all trailing spaces and tabs from `$0` _first_, so whitespace-only lines become truly empty (`^$`).
+- `sub(/[ \t]+$/, "")` strips all trailing spaces and tabs from `$0` _first_, so whitespace-only lines become truly empty (`^$`), while leaving leading indentation and internal spaces/tabs untouched.
 - `prev_blank` tracks whether the immediately preceding line was blank.
-- `!(/^$/ && prev_blank) { print }` prints every line except a blank line that directly follows another blank line—preserving single blank lines everywhere (including a single leading or trailing blank line if one existed).
-- Redirecting to a temp file and running `mv notes.tmp notes.md` replaces `notes.md` cleanly with no leftover files.
+- `!(/^$/ && prev_blank) { print }` prints every line except a blank line that directly follows another blank line—shrinking leading and trailing blank-line runs to a single blank line instead of deleting them.
+- Redirecting to `notes.tmp` and running `mv notes.tmp notes.md` replaces `/home/notes.md` cleanly with no leftover files and without modifying `/home/README.md`.
 
 ## Common Pitfalls
 
-- **Collapsing blank lines before stripping trailing whitespace**: Whitespace-only lines (like a line containing only tabs) will not match `^$` until trailing whitespace is stripped first!
-- **Deleting leading or trailing blank lines entirely**: Runs of blank lines at the start or end of the file must be shrunk to _one_ blank line, not removed completely.
-- **Leaving a temp file behind**: Always remove or `mv` any temporary file so `notes.md` is the only file in the directory.
+- **Collapsing blank lines before stripping trailing whitespace**: Whitespace-only lines (like a line containing only tabs) will not match `^$` until trailing whitespace is stripped first.
+- **Deleting leading or trailing blank lines entirely**: Runs of blank lines at the start or end of `/home/notes.md` must be shrunk to _one_ blank line, not removed completely.
+- **Leaving a temp file behind**: Always `mv` (not `cp`) any temporary file over `notes.md` so no stray files remain in `/home`.
+- **Redirecting directly into `notes.md`**: `awk ... notes.md > notes.md` truncates the file before `awk` reads it.

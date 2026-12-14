@@ -68,8 +68,12 @@ vi.mock("../../src/db", () => {
 })
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
-const { extractRunnerRuntimes, pickRunner, runnerMatchesRuntime } =
-  await import("../../src/services/runner-picker")
+const {
+  extractRunnerRuntimes,
+  pickRunner,
+  pickRunnerWithReason,
+  runnerMatchesRuntime,
+} = await import("../../src/services/runner-picker")
 
 beforeEach(() => {
   selectColumnsSpy.mockReset()
@@ -408,5 +412,72 @@ describe("pickRunner", () => {
     expect(chunks).toContain(runnerHeartbeats.sessionConcurrencyMax)
     expect(chunks).not.toContain(runnerHeartbeats.submissionConcurrencyUsed)
     expect(chunks).not.toContain(runnerHeartbeats.submissionConcurrencyMax)
+  })
+})
+
+describe("pickRunnerWithReason", () => {
+  it("returns picked with runner details when a compatible runner has spare capacity", async () => {
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "musashi",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c",
+        secretNonce: "n",
+        labels: { runtime: "alpine-shell,linux-container" },
+        spareCapacity: 4,
+      },
+    ])
+
+    await expect(
+      pickRunnerWithReason("session", "linux-container"),
+    ).resolves.toEqual({
+      status: "picked",
+      runner: {
+        id: "musashi",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c",
+        secretNonce: "n",
+      },
+    })
+  })
+
+  it("returns no_capacity when compatible active runners exist but all have zero spare capacity", async () => {
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "musashi",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c",
+        secretNonce: "n",
+        labels: { runtime: "alpine-shell" },
+        spareCapacity: 0,
+      },
+    ])
+
+    await expect(
+      pickRunnerWithReason("session", "alpine-shell"),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+  })
+
+  it("returns no_matching_runtime when no active runner supports the requested runtime", async () => {
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "musashi",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "c",
+        secretNonce: "n",
+        labels: { runtime: "alpine-shell" },
+        spareCapacity: 12,
+      },
+    ])
+
+    await expect(
+      pickRunnerWithReason("session", "k8s-cluster"),
+    ).resolves.toEqual({
+      status: "no_matching_runtime",
+      totalActiveRunners: 1,
+    })
   })
 })

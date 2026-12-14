@@ -22,6 +22,11 @@ export type PickedRunner = {
   secretNonce: string
 }
 
+export type PickRunnerResult =
+  | { status: "picked"; runner: PickedRunner }
+  | { status: "no_capacity"; compatibleRunners: number }
+  | { status: "no_matching_runtime"; totalActiveRunners: number }
+
 function parseRuntimeValues(raw: unknown): string[] {
   if (typeof raw === "string") {
     return raw
@@ -75,10 +80,10 @@ export function runnerMatchesRuntime(
   return declared.includes(requiredRuntime)
 }
 
-export async function pickRunner(
+export async function pickRunnerWithReason(
   mode: "session" | "submission",
   requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
-): Promise<PickedRunner | null> {
+): Promise<PickRunnerResult> {
   // Per-mode spare capacity from the latest heartbeat. COALESCE handles
   // runners that registered the capability but have not yet posted a
   // heartbeat — they are treated as zero-capacity until they do.
@@ -118,6 +123,21 @@ export async function pickRunner(
     runnerMatchesRuntime(row.labels, requiredRuntime),
   )
   const best = compatible[0]
+  if (compatible.length === 0) {
+    log.warn(
+      {
+        mode,
+        runtime: requiredRuntime,
+        compatible_runners: 0,
+        total_active_runners: results.length,
+      },
+      "runner-picker.no-matching-runtime",
+    )
+    return {
+      status: "no_matching_runtime",
+      totalActiveRunners: results.length,
+    }
+  }
   if (!best || best.spareCapacity <= 0) {
     log.warn(
       {
@@ -126,17 +146,29 @@ export async function pickRunner(
         compatible_runners: compatible.length,
         total_active_runners: results.length,
       },
-      compatible.length === 0
-        ? "runner-picker.no-matching-runtime"
-        : "runner-picker.no-capacity",
+      "runner-picker.no-capacity",
     )
-    return null
+    return {
+      status: "no_capacity",
+      compatibleRunners: compatible.length,
+    }
   }
 
   return {
-    id: best.id,
-    publicUrl: best.publicUrl,
-    secretCiphertext: best.secretCiphertext,
-    secretNonce: best.secretNonce,
+    status: "picked",
+    runner: {
+      id: best.id,
+      publicUrl: best.publicUrl,
+      secretCiphertext: best.secretCiphertext,
+      secretNonce: best.secretNonce,
+    },
   }
+}
+
+export async function pickRunner(
+  mode: "session" | "submission",
+  requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
+): Promise<PickedRunner | null> {
+  const result = await pickRunnerWithReason(mode, requiredRuntime)
+  return result.status === "picked" ? result.runner : null
 }

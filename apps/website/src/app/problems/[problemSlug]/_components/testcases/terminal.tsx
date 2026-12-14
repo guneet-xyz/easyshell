@@ -1,6 +1,16 @@
 "use client"
 
-import { CheckCircle2, Power, Terminal as TerminalIcon, X } from "lucide-react"
+import {
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Pause,
+  Play,
+  Power,
+  RefreshCw,
+  Terminal as TerminalIcon,
+  X,
+} from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -45,6 +55,15 @@ import { isSessionAlive } from "@/lib/server/actions/is-session-alive"
 import { killTerminalSession } from "@/lib/server/actions/kill-terminal-session"
 import { killTerminalSessions } from "@/lib/server/actions/kill-terminal-sessions"
 import { submitTerminalSessionCommand } from "@/lib/server/actions/submit-terminal-session-command"
+import {
+  createCapacityRetryState,
+  isAutoRetryExhausted,
+  recordCapacityRetryFailed,
+  startManualCapacityRetry,
+  tickCapacityRetryState,
+  toggleCapacityRetryPaused,
+  type CapacityRetryState,
+} from "@/lib/terminal-capacity"
 import { cn } from "@/lib/utils"
 
 import { LiveVerifyResults } from "../submissions/live-verify-results"
@@ -60,6 +79,11 @@ type TerminalState =
   | { status: "ready"; session: TerminalSession }
   | { status: "closed" }
   | { status: "limit_reached" }
+  | {
+      status: "capacity_reached"
+      message: string
+      retry: CapacityRetryState
+    }
   | { status: "error"; message: string }
 
 export function TestcaseTerminal({
@@ -100,57 +124,80 @@ export function TestcaseTerminal({
   const [restarting, setRestarting] = useState(false)
   const [closing, setClosing] = useState(false)
   const requestIdRef = useRef(0)
+  const capacityRetryInFlightRef = useRef(false)
 
   const state: TerminalState =
     entry.key === targetKey ? entry.state : { status: "loading" }
 
-  const fetchSessionState = useCallback(async (): Promise<TerminalState> => {
-    try {
-      const session = await getTerminalSession({
-        problemId,
-        testcaseId: testcase,
-      })
-      if (!session) {
-        toast.error("Could not open a terminal", {
-          description: isAnonymous
-            ? "Guest sessions can have 1 open terminal at a time. Close it or sign in for up to 5."
-            : "You can have up to 5 open terminals. Close one and try again.",
+  const fetchSessionState = useCallback(
+    async (options?: { isCapacityRetry?: boolean }): Promise<TerminalState> => {
+      try {
+        const session = await getTerminalSession({
+          problemId,
+          testcaseId: testcase,
         })
-        return { status: "limit_reached" }
-      }
-      if ("error" in session) {
+        if (!session) {
+          toast.error("Could not open a terminal", {
+            description: isAnonymous
+              ? "Guest sessions can have 1 open terminal at a time. Close it or sign in for up to 5."
+              : "You can have up to 5 open terminals. Close one and try again.",
+          })
+          return { status: "limit_reached" }
+        }
+        if ("error" in session) {
+          if (session.error === "capacity_reached") {
+            if (!options?.isCapacityRetry) {
+              recordDiagnosticError(
+                "terminal",
+                `Terminal sandboxes at capacity: ${session.message}`,
+              )
+              trackEvent("terminal.error", {
+                problemSlug,
+                properties: { testcase, reason: "capacity_reached" },
+              })
+            }
+            return {
+              status: "capacity_reached",
+              message: session.message,
+              retry: createCapacityRetryState(),
+            }
+          }
+          recordDiagnosticError(
+            "terminal",
+            `Terminal session rate limited: ${session.message}`,
+          )
+          trackEvent("terminal.error", {
+            problemSlug,
+            properties: { testcase, reason: "rate_limited" },
+          })
+          toast.error("Rate limit reached", {
+            description: session.message,
+          })
+          return { status: "error", message: session.message }
+        }
+        return { status: "ready", session }
+      } catch {
+        const message =
+          "The terminal service is unavailable. Try again shortly."
         recordDiagnosticError(
           "terminal",
-          `Terminal session rate limited: ${session.message}`,
+          `Terminal session creation failed: ${message}`,
         )
         trackEvent("terminal.error", {
           problemSlug,
-          properties: { testcase, reason: "rate_limited" },
+          properties: { testcase, reason: "service_unavailable" },
         })
-        toast.error("Rate limit reached", {
-          description: session.message,
+        toast.error("Could not open a terminal", {
+          description: message,
         })
-        return { status: "error", message: session.message }
+        return { status: "error", message }
       }
-      return { status: "ready", session }
-    } catch {
-      const message = "The terminal service is unavailable. Try again shortly."
-      recordDiagnosticError(
-        "terminal",
-        `Terminal session creation failed: ${message}`,
-      )
-      trackEvent("terminal.error", {
-        problemSlug,
-        properties: { testcase, reason: "service_unavailable" },
-      })
-      toast.error("Could not open a terminal", {
-        description: message,
-      })
-      return { status: "error", message }
-    }
-  }, [problemId, problemSlug, testcase, isAnonymous])
+    },
+    [problemId, problemSlug, testcase, isAnonymous],
+  )
 
   const reloadSession = useCallback(async () => {
+    capacityRetryInFlightRef.current = false
     const requestId = ++requestIdRef.current
     setEntry({ key: targetKey, state: { status: "loading" } })
     const nextState = await fetchSessionState()
@@ -158,8 +205,94 @@ export function TestcaseTerminal({
     setEntry({ key: targetKey, state: nextState })
   }, [fetchSessionState, targetKey])
 
+  const runCapacityRetry = useCallback(
+    async (kind: "auto" | "manual") => {
+      if (capacityRetryInFlightRef.current) return
+      capacityRetryInFlightRef.current = true
+      const requestId = ++requestIdRef.current
+
+      if (kind === "manual") {
+        setEntry((prev) => {
+          if (
+            prev.key !== targetKey ||
+            prev.state.status !== "capacity_reached"
+          ) {
+            return prev
+          }
+          return {
+            key: prev.key,
+            state: {
+              ...prev.state,
+              retry: startManualCapacityRetry(prev.state.retry),
+            },
+          }
+        })
+      }
+
+      try {
+        const nextState = await fetchSessionState({ isCapacityRetry: true })
+        if (requestIdRef.current !== requestId) return
+        setEntry((prev) => {
+          if (prev.key !== targetKey) return prev
+          if (nextState.status === "capacity_reached") {
+            const baseRetry =
+              prev.state.status === "capacity_reached"
+                ? prev.state.retry
+                : createCapacityRetryState()
+            return {
+              key: prev.key,
+              state: {
+                status: "capacity_reached",
+                message: nextState.message,
+                retry: recordCapacityRetryFailed(baseRetry, kind),
+              },
+            }
+          }
+          return { key: prev.key, state: nextState }
+        })
+      } finally {
+        if (requestIdRef.current === requestId) {
+          capacityRetryInFlightRef.current = false
+        }
+      }
+    },
+    [fetchSessionState, targetKey],
+  )
+
+  const handleToggleCapacityPause = useCallback(() => {
+    setEntry((prev) => {
+      if (prev.key !== targetKey || prev.state.status !== "capacity_reached") {
+        return prev
+      }
+      return {
+        key: prev.key,
+        state: {
+          ...prev.state,
+          retry: toggleCapacityRetryPaused(prev.state.retry),
+        },
+      }
+    })
+  }, [targetKey])
+
+  const handleCapacityReachedFromPty = useCallback(
+    (message: string) => {
+      capacityRetryInFlightRef.current = false
+      requestIdRef.current += 1
+      setEntry({
+        key: targetKey,
+        state: {
+          status: "capacity_reached",
+          message,
+          retry: createCapacityRetryState(),
+        },
+      })
+    },
+    [targetKey],
+  )
+
   useEffect(() => {
     if (!isAuthenticated) return
+    capacityRetryInFlightRef.current = false
     const requestId = ++requestIdRef.current
     void (async () => {
       const nextState = await fetchSessionState()
@@ -168,8 +301,47 @@ export function TestcaseTerminal({
     })()
     return () => {
       requestIdRef.current += 1
+      capacityRetryInFlightRef.current = false
     }
   }, [isAuthenticated, fetchSessionState, targetKey])
+
+  const capacityRetry = state.status === "capacity_reached" ? state.retry : null
+
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !capacityRetry ||
+      capacityRetry.paused ||
+      capacityRetry.retrying ||
+      capacityRetry.secondsRemaining === null
+    ) {
+      return
+    }
+    const { nextState, shouldRetryNow } = tickCapacityRetryState(capacityRetry)
+    const timer = setTimeout(() => {
+      setEntry((prev) => {
+        if (
+          prev.key !== targetKey ||
+          prev.state.status !== "capacity_reached" ||
+          prev.state.retry.paused ||
+          prev.state.retry.retrying
+        ) {
+          return prev
+        }
+        return {
+          key: prev.key,
+          state: { ...prev.state, retry: nextState },
+        }
+      })
+      if (shouldRetryNow) {
+        void runCapacityRetry("auto")
+      }
+    }, 1000)
+
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [isAuthenticated, capacityRetry, targetKey, runCapacityRetry])
 
   const handleLaunchGuestTerminal = useCallback(async () => {
     if (launching) return
@@ -284,6 +456,19 @@ export function TestcaseTerminal({
     )
   }
 
+  if (state.status === "capacity_reached") {
+    return (
+      <TerminalCapacityReached
+        problemSlug={problemSlug}
+        testcase={testcase}
+        retry={state.retry}
+        isExamMode={hideSubmissionLink}
+        onTryNow={() => void runCapacityRetry("manual")}
+        onTogglePause={handleToggleCapacityPause}
+      />
+    )
+  }
+
   if (state.status === "limit_reached") {
     return (
       <TerminalLimitReached
@@ -308,6 +493,7 @@ export function TestcaseTerminal({
         restarting={restarting}
         closing={closing}
         onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
+        onCapacityReached={handleCapacityReachedFromPty}
         onEvaluated={onEvaluated}
         hideSubmissionLink={hideSubmissionLink}
         disableCelebration={disableCelebration}
@@ -468,6 +654,195 @@ function TerminalPlaceholder({
         <Button onClick={onAction} className="mt-2 font-sans">
           {actionLabel}
         </Button>
+      </div>
+    </div>
+  )
+}
+
+function TerminalCapacityReached({
+  problemSlug,
+  testcase,
+  retry,
+  isExamMode,
+  onTryNow,
+  onTogglePause,
+}: {
+  problemSlug: string
+  testcase: number
+  retry: CapacityRetryState
+  isExamMode: boolean
+  onTryNow: () => void
+  onTogglePause: () => void
+}) {
+  const autoExhausted = isAutoRetryExhausted(retry)
+  const nextAttemptNumber = Math.min(
+    retry.autoRetriesUsed + 1,
+    retry.maxAutoRetries,
+  )
+
+  const liveAnnouncement = retry.retrying
+    ? "Checking for an open sandbox."
+    : autoExhausted
+      ? `Automatic checks stopped after ${retry.maxAutoRetries} attempts. Select Try now whenever you are ready.`
+      : retry.paused
+        ? "Auto-retry paused."
+        : `All live sandboxes are currently busy. Automatic retry ${nextAttemptNumber} of ${retry.maxAutoRetries} is scheduled.`
+
+  return (
+    <div
+      role="region"
+      aria-label="Sandbox capacity status"
+      data-testid="terminal-capacity-reached"
+      className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black font-geist-mono shadow-xs"
+    >
+      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-4 overflow-y-auto px-6 py-8 text-center">
+        <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-800 bg-neutral-900 px-3 py-0.5 text-center text-xs font-medium text-neutral-300 select-none">
+          {problemSlug}-{testcase}
+        </p>
+
+        <div className="mt-3 flex size-11 items-center justify-center rounded-full border border-amber-700/80 bg-amber-950/70 text-amber-300">
+          <Clock className="size-5" aria-hidden="true" />
+        </div>
+
+        <div className="space-y-1.5 font-sans">
+          <h2 className="text-lg font-semibold text-white">
+            All live sandboxes are currently busy
+          </h2>
+          <p className="max-w-md text-sm text-neutral-300">
+            We&apos;re seeing high demand right now. Sessions free up
+            automatically as other learners finish — nothing is broken.
+          </p>
+        </div>
+
+        {/* Screen-reader milestone announcement without per-second tick spam */}
+        <p
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {liveAnnouncement}
+        </p>
+
+        <div
+          data-testid="capacity-retry-status"
+          className="inline-flex items-center gap-2 rounded-full border border-amber-800/80 bg-amber-950/60 px-3.5 py-1.5 font-sans text-xs font-medium text-amber-200"
+        >
+          {retry.retrying ? (
+            <>
+              <ImSpinner3
+                className="size-3.5 animate-spin"
+                aria-hidden="true"
+              />
+              <span>Checking for an open sandbox...</span>
+            </>
+          ) : autoExhausted ? (
+            <span>
+              Auto-retry stopped after {retry.maxAutoRetries} attempts — try
+              again anytime.
+            </span>
+          ) : retry.paused ? (
+            <>
+              <Pause className="size-3.5" aria-hidden="true" />
+              <span>
+                Auto-retry paused (
+                <span className="font-geist-mono tabular-nums">
+                  {retry.secondsRemaining}s
+                </span>{" "}
+                remaining)
+              </span>
+            </>
+          ) : (
+            <>
+              <span
+                aria-hidden="true"
+                className="size-2 animate-pulse rounded-full bg-amber-400"
+              />
+              <span>
+                Retrying in{" "}
+                <span className="font-geist-mono font-semibold tabular-nums">
+                  {retry.secondsRemaining}s
+                </span>{" "}
+                · attempt {nextAttemptNumber} of {retry.maxAutoRetries}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2.5 font-sans">
+          <Button
+            type="button"
+            data-testid="capacity-try-now-btn"
+            disabled={retry.retrying}
+            onClick={onTryNow}
+            className="gap-1.5 bg-white font-semibold text-black hover:bg-neutral-200 focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+          >
+            {retry.retrying ? (
+              <>
+                <ImSpinner3
+                  className="size-4 animate-spin"
+                  aria-hidden="true"
+                />
+                <span>Checking...</span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="size-4" aria-hidden="true" />
+                <span>Try now</span>
+              </>
+            )}
+          </Button>
+
+          {!autoExhausted ? (
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="capacity-pause-toggle-btn"
+              aria-pressed={retry.paused}
+              disabled={retry.retrying}
+              onClick={onTogglePause}
+              className="gap-1.5 border-neutral-600 bg-neutral-900 text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 hover:text-white focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+            >
+              {retry.paused ? (
+                <>
+                  <Play className="size-3.5" aria-hidden="true" />
+                  <span>Resume auto-retry</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="size-3.5" aria-hidden="true" />
+                  <span>Pause auto-retry</span>
+                </>
+              )}
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="mt-1 flex w-full max-w-md items-start gap-2.5 rounded-md border border-neutral-800 bg-neutral-900 px-3.5 py-2.5 text-left font-sans text-xs leading-relaxed text-neutral-300">
+          <BookOpen
+            className="mt-0.5 size-4 shrink-0 text-amber-300"
+            aria-hidden="true"
+          />
+          {isExamMode ? (
+            <p>
+              While you wait, review the task requirements on the left, plan
+              your commands, or switch to another task — your exam progress
+              stays saved.
+            </p>
+          ) : (
+            <p>
+              While you wait, read through the problem statement and hints on
+              the left, or browse our{" "}
+              <Link
+                href="/wiki"
+                className="font-medium text-amber-300 underline decoration-amber-300/60 underline-offset-2 hover:text-amber-200 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:outline-hidden"
+              >
+                Study Guides
+              </Link>{" "}
+              to brush up on commands.
+            </p>
+          )}
+        </div>
       </div>
     </div>
   )

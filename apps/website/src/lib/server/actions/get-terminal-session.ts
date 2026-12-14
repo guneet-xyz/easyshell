@@ -13,6 +13,7 @@ import {
   parseTrustedProxies,
   resolveClientIp,
 } from "@/lib/server/rate-limit"
+import { classifyTerminalSessionError } from "@/lib/terminal-capacity"
 
 export async function getTerminalSession({
   problemId,
@@ -53,11 +54,19 @@ export async function getTerminalSession({
     }
   }
 
-  const session = await _getTerminalSession({
-    userId: user.id,
-    problemId,
-    testcaseId,
-    isAnonymous,
-  })
-  return session
+  try {
+    const session = await _getTerminalSession({
+      userId: user.id,
+      problemId,
+      testcaseId,
+      isAnonymous,
+    })
+    return session
+  } catch (err) {
+    const capacityError = classifyTerminalSessionError(err)
+    if (capacityError) {
+      return capacityError
+    }
+    throw err
+  }
 }

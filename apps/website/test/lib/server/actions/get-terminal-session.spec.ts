@@ -262,4 +262,44 @@ describe("getTerminalSession", () => {
     })
     expect(coordinatorGetTerminalSessionMock).not.toHaveBeenCalled()
   })
+
+  it("returns a structured capacity_reached error when coordinator reports TOO_MANY_REQUESTS", async () => {
+    const capacityErr = Object.assign(
+      new Error(
+        'all session-capable runners are at capacity for runtime "alpine-shell"',
+      ),
+      { data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 } },
+    )
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(capacityErr)
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "capacity_reached",
+      message:
+        "All live sandboxes are currently busy. Slots free up automatically as learners finish.",
+    })
+  })
+
+  it("returns capacity_reached when runner reports session capacity exhaustion", async () => {
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(
+      new Error("runner at session capacity"),
+    )
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toMatchObject({
+      error: "capacity_reached",
+    })
+  })
+
+  it("rethrows non-capacity coordinator errors so genuine outages remain distinct", async () => {
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(
+      new Error("ECONNREFUSED"),
+    )
+
+    await expect(
+      getTerminalSession({ problemId: 1, testcaseId: 1 }),
+    ).rejects.toThrow("ECONNREFUSED")
+  })
 })

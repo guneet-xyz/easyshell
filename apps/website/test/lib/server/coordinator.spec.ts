@@ -54,6 +54,7 @@ const selectLimitSpy = vi.fn().mockResolvedValue([
 const selectOrderBySpy = vi.fn().mockResolvedValue([])
 const updateSetSpy = vi.fn()
 const updateWhereSpy = vi.fn().mockResolvedValue([])
+const deleteWhereSpy = vi.fn().mockResolvedValue([])
 const insertReturningSpy = vi.fn().mockResolvedValue([{ id: 99 }])
 
 vi.mock("@/db", () => ({
@@ -71,6 +72,9 @@ vi.mock("@/db", () => ({
         updateSetSpy(v)
         return { where: updateWhereSpy }
       },
+    }),
+    delete: vi.fn().mockReturnValue({
+      where: deleteWhereSpy,
     }),
     insert: vi.fn().mockReturnValue({
       values: vi.fn().mockReturnValue({
@@ -119,6 +123,7 @@ beforeEach(() => {
     stderr: "",
   })
   updateWhereSpy.mockResolvedValue([])
+  deleteWhereSpy.mockResolvedValue([])
 })
 
 describe("coordinatorCreate", () => {
@@ -228,6 +233,20 @@ describe("startTerminalSession", () => {
     ).rejects.toThrow("no runner")
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.deletedAt).toBeInstanceOf(Date)
+    expect(deleteWhereSpy).not.toHaveBeenCalled()
+  })
+
+  it("deletes the never-started row on runner capacity exhaustion so retries do not consume rate-limit quota", async () => {
+    const capacityErr = Object.assign(
+      new Error("all session-capable runners are at capacity"),
+      { data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 } },
+    )
+    terminalsCreateMutate.mockRejectedValueOnce(capacityErr)
+    await expect(
+      startTerminalSession({ problemId: 1, testcaseId: 1, sessionId: 10 }),
+    ).rejects.toThrow("all session-capable runners are at capacity")
+    expect(deleteWhereSpy).toHaveBeenCalledTimes(1)
+    expect(updateSetSpy).not.toHaveBeenCalled()
   })
 })
 

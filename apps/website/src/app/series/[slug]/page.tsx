@@ -13,6 +13,7 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 
 import { Progress } from "@/components/ui/progress"
+import { buildProblemHref } from "@/lib/problem-navigation"
 import { buildSeriesMetadata, stripInlineMarkdown } from "@/lib/seo"
 import {
   computeSectionProgress,
@@ -269,7 +270,9 @@ export default async function Page({
                     <DifficultyBadge difficulty={nextProblem.difficulty} />
                   </div>
                   <Link
-                    href={`/problems/${nextProblem.slug}`}
+                    href={buildProblemHref(nextProblem.slug, {
+                      series: series.slug,
+                    })}
                     prefetch={true}
                     className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
                   >
@@ -287,7 +290,9 @@ export default async function Page({
                   </div>
                   {firstProblem ? (
                     <Link
-                      href={`/problems/${firstProblem.slug}`}
+                      href={buildProblemHref(firstProblem.slug, {
+                        series: series.slug,
+                      })}
                       prefetch={true}
                       className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm font-semibold text-neutral-800 transition-colors hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
                     >
@@ -437,6 +442,7 @@ export default async function Page({
                       <ProblemRow
                         key={problem.slug}
                         problem={problem}
+                        seriesSlug={series.slug}
                         status={submissionStats?.problems[problem.slug]}
                       />
                     ))}
@@ -493,9 +499,11 @@ function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
 
 function ProblemRow({
   problem,
+  seriesSlug,
   status,
 }: {
   problem: SeriesProblemMeta
+  seriesSlug: string
   status?: ProblemSolveStatus
 }) {
   const isSolved = status === "solved"
@@ -503,7 +511,7 @@ function ProblemRow({
 
   return (
     <Link
-      href={`/problems/${problem.slug}`}
+      href={buildProblemHref(problem.slug, { series: seriesSlug })}
       prefetch={true}
       className="group flex flex-col justify-between gap-3 bg-white px-4 py-3.5 transition-colors hover:bg-neutral-50 sm:flex-row sm:items-center dark:bg-neutral-950/40 dark:hover:bg-neutral-900/70"
     >

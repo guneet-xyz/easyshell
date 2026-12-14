@@ -1,87 +1,242 @@
+import {
+  Bookmark,
+  CheckCircle2,
+  Circle,
+  CircleDot,
+  RotateCcw,
+  SearchX,
+} from "lucide-react"
 import Link from "next/link"
 
-import type { getPublicProblemInfo } from "@/lib/server/problems"
+import {
+  getRuntimeLabel,
+  type BrowseDifficulty,
+  type BrowseProblemItem,
+} from "@/lib/browse-filters"
+import { buildProblemHref } from "@/lib/problem-navigation"
+import { cn } from "@/lib/utils"
 
-import { AlternativeProblemStatus, ProblemDifficulty } from "./problem-status"
 import { Badge } from "./ui/badge"
+import { Button } from "./ui/button"
+import { EasyTooltip } from "./ui/tooltip"
+
+function difficultyPillClass(difficulty: BrowseDifficulty): string {
+  switch (difficulty) {
+    case "easy":
+      return "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+    case "medium":
+      return "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+    case "hard":
+      return "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+  }
+}
 
 export function Problems({
   problems,
-  showTags,
+  showTags = false,
+  linkContext,
+  hasActiveFilters = false,
+  onResetFilters,
 }: {
-  problems: Array<
-    Awaited<ReturnType<typeof getPublicProblemInfo>> & {
-      status?: "attempted" | "solved"
-    }
-  >
+  problems: ReadonlyArray<BrowseProblemItem>
   showTags?: boolean
+  linkContext?: { series?: string | null; track?: string | null }
+  hasActiveFilters?: boolean
+  onResetFilters?: () => void
 }) {
   return (
-    <div className="flex h-fit w-full flex-col divide-y overflow-hidden rounded-xl border border-neutral-400 dark:divide-neutral-800 dark:border-neutral-800">
-      <div className="flex divide-x divide-neutral-300 border-b border-b-neutral-400 bg-gray-50 font-semibold *:p-2 dark:divide-neutral-800 dark:border-b-neutral-800 dark:bg-neutral-900">
-        <div className="w-10 text-center lg:w-20">#</div>
-        <div className="flex grow items-center justify-between">
-          <p className="grow">Title</p>
+    <div className="flex h-fit w-full flex-col overflow-hidden rounded-2xl border border-neutral-200/80 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-950/75">
+      <div className="flex items-center border-b border-neutral-200/80 bg-neutral-50/90 text-xs font-semibold tracking-wide text-neutral-500 uppercase dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-400">
+        <div className="w-12 shrink-0 px-2 py-2.5 text-center sm:w-16">#</div>
+        <div className="min-w-0 flex-1 px-3 py-2.5">Problem</div>
+        <div className="w-20 shrink-0 px-2 py-2.5 text-center sm:w-24">
+          Difficulty
         </div>
-        <div className="hidden w-20 text-center lg:block">Status</div>
+        <div className="w-14 shrink-0 px-2 py-2.5 text-center sm:w-20">
+          Status
+        </div>
       </div>
-      <div className="divide-y">
-        {problems.length > 0 ? (
-          problems.map((problem) => (
-            <Problem key={problem.id} info={problem} showTags={!!showTags} />
-          ))
-        ) : (
-          <div className="flex h-40 w-full items-center justify-center text-xl text-neutral-400">
-            What are you looking for?
+
+      {problems.length > 0 ? (
+        <div className="divide-y divide-neutral-200/70 dark:divide-neutral-800/80">
+          {problems.map((problem) => (
+            <ProblemRow
+              key={problem.id}
+              info={problem}
+              showTags={showTags}
+              linkContext={linkContext}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+          <div className="flex size-11 items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-400 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-500">
+            <SearchX className="size-5" aria-hidden="true" />
           </div>
-        )}
-      </div>
+          <p className="mt-3 font-clash-display text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+            No problems match your filters
+          </p>
+          <p className="mt-1 max-w-md text-xs text-neutral-500 sm:text-sm dark:text-neutral-400">
+            Try clearing a tag, broadening difficulty or status, or searching by
+            problem number or command name.
+          </p>
+          {hasActiveFilters && onResetFilters ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onResetFilters}
+              className="mt-4 gap-1.5"
+            >
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              Reset filters
+            </Button>
+          ) : null}
+        </div>
+      )}
     </div>
   )
 }
 
-function Problem({
+function ProblemRow({
   info,
   showTags,
+  linkContext,
 }: {
-  info: Awaited<ReturnType<typeof getPublicProblemInfo>> & {
-    status?: "attempted" | "solved"
-  }
+  info: BrowseProblemItem
   showTags: boolean
+  linkContext?: { series?: string | null; track?: string | null }
 }) {
+  const primarySeriesName = info.seriesNames?.[0] ?? null
+  const isLfcs = Boolean(info.trackSlugs?.includes("lfcs"))
+  const isLfcsDedicated =
+    isLfcs && Boolean(info.seriesSlugs?.includes("lfcs-labs"))
+  const isLiveVerify = info.grading_mode === "live_verify"
+  const isUbuntu = info.runtime === "linux-container"
+
   return (
     <Link
-      href={`/problems/${info.slug}`}
-      className="group flex cursor-pointer divide-x text-xs transition-all *:p-2 hover:bg-gray-100 lg:text-base dark:bg-neutral-950 dark:opacity-75 dark:hover:bg-black dark:hover:opacity-100"
+      href={buildProblemHref(info.slug, linkContext)}
+      className="group flex items-center text-sm transition-colors hover:bg-neutral-50/90 focus-visible:ring-2 focus-visible:ring-emerald-500/60 focus-visible:outline-none focus-visible:ring-inset dark:hover:bg-neutral-900/70"
       prefetch={true}
     >
-      <div className="flex min-w-10 items-center justify-center font-geist-mono lg:w-20">
+      {/* Problem ID */}
+      <div className="flex w-12 shrink-0 items-center justify-center px-2 py-3 font-geist-mono text-xs text-neutral-500 tabular-nums sm:w-16 dark:text-neutral-400">
         {info.id}
       </div>
-      <div className="flex grow flex-col overflow-hidden">
-        <div className="flex items-center justify-between">
-          <div className="min-w-0 flex-1 truncate">{info.title}</div>
-          <ProblemDifficulty difficulty={info.difficulty} />
-        </div>
-        {showTags && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1">
-            <div className="text-xs text-neutral-400">{info.slug}</div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {info.tags.map((t) => (
-                <Badge
-                  className="px-2 py-0 text-xs dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
-                  key={t}
-                >
-                  {t}
-                </Badge>
-              ))}
-            </div>
+
+      {/* Title, Context Badges & Optional Tags */}
+      <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 truncate font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
+            {info.title}
+          </span>
+
+          {/* Track / Series & Mode indicators */}
+          <div className="flex flex-wrap items-center gap-1">
+            {isLfcsDedicated ? (
+              <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-semibold text-emerald-700 dark:text-emerald-300">
+                LFCS
+              </span>
+            ) : (
+              <>
+                {primarySeriesName ? (
+                  <span className="hidden items-center rounded-md border border-neutral-200/90 bg-neutral-100/80 px-1.5 py-0.5 text-[10px] leading-none font-medium text-neutral-600 sm:inline-flex dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+                    {primarySeriesName}
+                  </span>
+                ) : null}
+                {isLfcs ? (
+                  <span className="hidden items-center rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-emerald-700 md:inline-flex dark:text-emerald-300">
+                    LFCS
+                  </span>
+                ) : null}
+              </>
+            )}
+
+            {isLiveVerify ? (
+              <span className="hidden items-center rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-violet-700 md:inline-flex dark:text-violet-300">
+                Live Verify
+              </span>
+            ) : null}
+
+            {isUbuntu ? (
+              <span className="hidden items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-amber-700 lg:inline-flex dark:text-amber-300">
+                {getRuntimeLabel(info.runtime)}
+              </span>
+            ) : null}
           </div>
-        )}
+        </div>
+
+        {showTags ? (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="font-geist-mono text-[11px] text-neutral-400 dark:text-neutral-500">
+              {info.slug}
+            </span>
+            {info.tags.map((t) => (
+              <Badge
+                key={t}
+                className="rounded-md bg-neutral-100 px-1.5 py-0 text-[10px] font-medium text-neutral-600 hover:bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                {t}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
       </div>
-      <div className="hidden w-20 items-center justify-center lg:flex">
-        <AlternativeProblemStatus status={info.status} showTooltip />
+
+      {/* Difficulty */}
+      <div className="flex w-20 shrink-0 items-center justify-center px-2 py-3 sm:w-24">
+        <span
+          className={cn(
+            "inline-flex items-center rounded-md border px-2 py-0.5 font-geist-mono text-[11px] font-medium capitalize",
+            difficultyPillClass(info.difficulty),
+          )}
+        >
+          {info.difficulty}
+        </span>
+      </div>
+
+      {/* Status + Bookmark */}
+      <div className="flex w-14 shrink-0 items-center justify-center gap-1.5 px-2 py-3 sm:w-20">
+        {info.bookmarked ? (
+          <EasyTooltip tip="Bookmarked">
+            <span className="inline-flex" aria-label="Bookmarked">
+              <Bookmark className="size-3.5 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
+            </span>
+          </EasyTooltip>
+        ) : null}
+        <RowStatusIcon status={info.status} />
       </div>
     </Link>
+  )
+}
+
+function RowStatusIcon({ status }: { status?: "attempted" | "solved" }) {
+  if (status === "solved") {
+    return (
+      <EasyTooltip tip="Solved">
+        <span className="inline-flex" aria-label="Solved">
+          <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+        </span>
+      </EasyTooltip>
+    )
+  }
+
+  if (status === "attempted") {
+    return (
+      <EasyTooltip tip="Attempted">
+        <span className="inline-flex" aria-label="Attempted">
+          <CircleDot className="size-4 text-amber-600 dark:text-amber-400" />
+        </span>
+      </EasyTooltip>
+    )
+  }
+
+  return (
+    <EasyTooltip tip="Unsolved">
+      <span className="inline-flex" aria-label="Unsolved">
+        <Circle className="size-4 text-neutral-300 dark:text-neutral-700" />
+      </span>
+    </EasyTooltip>
   )
 }

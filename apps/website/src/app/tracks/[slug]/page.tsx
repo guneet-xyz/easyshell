@@ -25,6 +25,7 @@ import type {
 
 import { Footer } from "@/components/footer"
 import { Progress } from "@/components/ui/progress"
+import { buildProblemHref } from "@/lib/problem-navigation"
 import { buildTrackMetadata, stripInlineMarkdown } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import { getProblemInfo, getProblems } from "@/lib/server/problems"
@@ -211,7 +212,7 @@ export default async function TrackDetailPage({
                     #{nextLab.id} {nextLab.title}
                   </div>
                   <Link
-                    href={`/problems/${nextLab.slug}`}
+                    href={buildProblemHref(nextLab.slug, { track: track.slug })}
                     prefetch={true}
                     className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
                   >
@@ -361,7 +362,12 @@ export default async function TrackDetailPage({
                       {availableLabs.map((lab) => {
                         const status = submissionStats?.problems[lab.slug]
                         return (
-                          <LabRow key={lab.slug} lab={lab} status={status} />
+                          <LabRow
+                            key={lab.slug}
+                            lab={lab}
+                            trackSlug={track.slug}
+                            status={status}
+                          />
                         )
                       })}
                     </div>
@@ -409,9 +415,11 @@ export default async function TrackDetailPage({
 
 function LabRow({
   lab,
+  trackSlug,
   status,
 }: {
   lab: LabMeta
+  trackSlug: string
   status?: "solved" | "attempted"
 }) {
   const isSolved = status === "solved"
@@ -419,7 +427,7 @@ function LabRow({
 
   return (
     <Link
-      href={`/problems/${lab.slug}`}
+      href={buildProblemHref(lab.slug, { track: trackSlug })}
       prefetch={true}
       className="group flex flex-col justify-between gap-3 bg-white px-4 py-3.5 transition-colors hover:bg-neutral-50 sm:flex-row sm:items-center dark:bg-neutral-950/40 dark:hover:bg-neutral-900/70"
     >

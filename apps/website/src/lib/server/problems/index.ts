@@ -101,6 +101,8 @@ export async function getPublicProblemInfo(slug: string) {
     description: info.description,
     difficulty: info.difficulty,
     tags: info.tags,
+    runtime: info.runtime,
+    grading_mode: info.grading_mode,
   }
 }
 

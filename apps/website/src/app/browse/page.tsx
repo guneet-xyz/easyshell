@@ -1,9 +1,11 @@
-import { getTagCounts } from "@/lib/browse-filters"
+import { Suspense } from "react"
+
+import { getTagCounts, type BrowseProblemItem } from "@/lib/browse-filters"
 import {
   buildBrowseHubModel,
   type BrowseProblemSummary,
 } from "@/lib/browse-hub"
-import type { ProblemSolveStatus } from "@/lib/series"
+import { getUniqueSeriesProblems, type ProblemSolveStatus } from "@/lib/series"
 import { auth } from "@/lib/server/auth"
 import { getUserBrowseProgress } from "@/lib/server/browse-hub"
 import {
@@ -12,10 +14,10 @@ import {
 } from "@/lib/server/daily-challenge"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getAllSeries } from "@/lib/server/series"
-import { getTrackBySlug } from "@/lib/tracks"
+import { getAllTracks, getTrackBySlug } from "@/lib/tracks"
 
 import { DailyChallengeCard } from "./_components/daily-challenge-card"
-import { ProblemList } from "./_components/problems"
+import { ProblemList, ProblemListSkeleton } from "./_components/problems"
 import { ProgressHub } from "./_components/progress-hub"
 import { StarterHub } from "./_components/starter-hub"
 import { UpNextStrip } from "./_components/up-next"
@@ -35,15 +37,66 @@ export default async function Page() {
     user ? getUserBrowseProgress(user.id, today) : Promise.resolve(null),
   ])
 
+  const allTracks = getAllTracks()
+
   const rawProblems = (
     await Promise.all(problemSlugs.map((slug) => getPublicProblemInfo(slug)))
   ).sort((a, b) => a.id - b.id)
 
+  const availableSlugSet = new Set(rawProblems.map((p) => p.slug))
+
+  const seriesSlugsByProblem = new Map<string, Array<string>>()
+  const seriesNamesByProblem = new Map<string, Array<string>>()
+  const seriesOptions = allSeries
+    .map((series) => {
+      const uniqueSlugs = getUniqueSeriesProblems(series).filter((slug) =>
+        availableSlugSet.has(slug),
+      )
+      for (const slug of uniqueSlugs) {
+        const slugs = seriesSlugsByProblem.get(slug) ?? []
+        slugs.push(series.slug)
+        seriesSlugsByProblem.set(slug, slugs)
+
+        const names = seriesNamesByProblem.get(slug) ?? []
+        names.push(series.name)
+        seriesNamesByProblem.set(slug, names)
+      }
+      return {
+        slug: series.slug,
+        name: series.name,
+        count: uniqueSlugs.length,
+      }
+    })
+    .filter((option) => option.count > 0)
+
+  const trackSlugsByProblem = new Map<string, Array<string>>()
+  const trackOptions = allTracks
+    .map((track) => {
+      const uniqueSlugs = Array.from(
+        new Set(track.domains.flatMap((d) => d.problemSlugs)),
+      ).filter((slug) => availableSlugSet.has(slug))
+
+      for (const slug of uniqueSlugs) {
+        const tracksForSlug = trackSlugsByProblem.get(slug) ?? []
+        tracksForSlug.push(track.slug)
+        trackSlugsByProblem.set(slug, tracksForSlug)
+      }
+
+      return {
+        slug: track.slug,
+        code: track.code,
+        name: track.shortTitle,
+        count: uniqueSlugs.length,
+      }
+    })
+    .filter((option) => option.count > 0)
+
+  const bookmarkedIdSet = new Set(userProgress?.bookmarkedProblemIds ?? [])
   const problemStatuses: Record<string, ProblemSolveStatus> = {}
   const lastActivityBySlug = new Map<string, number>()
   const problemById = new Map<number, BrowseProblemSummary>()
 
-  const problems = rawProblems.map((info) => {
+  const problems: Array<BrowseProblemItem> = rawProblems.map((info) => {
     const status = userProgress?.statusesByProblemId[info.id]
     if (status) {
       problemStatuses[info.slug] = status
@@ -52,16 +105,20 @@ export default async function Page() {
     if (lastMs) {
       lastActivityBySlug.set(info.slug, lastMs)
     }
-    const item = {
+    const item: BrowseProblemItem = {
       ...info,
       status,
+      bookmarked: bookmarkedIdSet.has(info.id),
+      seriesSlugs: seriesSlugsByProblem.get(info.slug) ?? [],
+      seriesNames: seriesNamesByProblem.get(info.slug) ?? [],
+      trackSlugs: trackSlugsByProblem.get(info.slug) ?? [],
     }
     problemById.set(info.id, item)
     return item
   })
 
   const tags = getTagCounts(problems).map(({ tag }) => tag)
-  const dailyProblem = selectDailyChallenge(problems, today)
+  const dailyProblem = selectDailyChallenge(rawProblems, today)
   const dailySolved = problemStatuses[dailyProblem.slug] === "solved"
 
   const hub = buildBrowseHubModel({
@@ -126,8 +183,16 @@ export default async function Page() {
         totalProblems={hub.difficulty.totalProblems}
       />
 
-      <div className="mt-4">
-        <ProblemList problems={problems} tags={tags} />
+      <div className="mt-6">
+        <Suspense fallback={<ProblemListSkeleton />}>
+          <ProblemList
+            problems={problems}
+            tags={tags}
+            seriesOptions={seriesOptions}
+            trackOptions={trackOptions}
+            hasSession={Boolean(user)}
+          />
+        </Suspense>
       </div>
     </div>
   )

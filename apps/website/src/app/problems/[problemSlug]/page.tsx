@@ -1,5 +1,9 @@
 import type { Metadata } from "next"
 
+import {
+  extractSingleSearchParam,
+  resolveProblemNavigation,
+} from "@/lib/problem-navigation"
 import { buildProblemMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import {
@@ -9,6 +13,8 @@ import {
   getPublicTestcaseInfo,
 } from "@/lib/server/problems"
 import { getUserSubmissions } from "@/lib/server/queries"
+import { getAllSeries } from "@/lib/server/series"
+import { getAllTracks } from "@/lib/tracks"
 
 import { ProblemNotFound } from "./_components/not-found-page"
 import { Problem } from "./_components/problem"
@@ -30,12 +36,21 @@ export async function generateMetadata({
 
 export default async function Page({
   params,
+  searchParams,
 }: {
   params: Promise<{ problemSlug: string }>
+  searchParams: Promise<{
+    series?: string | string[]
+    track?: string | string[]
+  }>
 }) {
-  const { problemSlug } = await params
+  const [{ problemSlug }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams,
+  ])
 
-  const valid = (await getProblems()).includes(problemSlug)
+  const allSlugs = await getProblems()
+  const valid = allSlugs.includes(problemSlug)
 
   if (!valid) {
     return <ProblemNotFound />
@@ -45,11 +60,24 @@ export default async function Page({
     { id: problemId, terminal_mode: terminalMode, grading_mode: gradingMode },
     session,
     testcases,
+    allSeries,
+    allProblemInfos,
   ] = await Promise.all([
     getProblemInfo(problemSlug),
     auth(),
     getPublicTestcaseInfo(problemSlug),
+    getAllSeries(),
+    Promise.all(allSlugs.map((slug) => getPublicProblemInfo(slug))),
   ])
+
+  const navigation = resolveProblemNavigation({
+    currentSlug: problemSlug,
+    problems: allProblemInfos,
+    seriesList: allSeries,
+    tracks: getAllTracks(),
+    requestedSeriesSlug: extractSingleSearchParam(resolvedSearchParams.series),
+    requestedTrackSlug: extractSingleSearchParam(resolvedSearchParams.track),
+  })
 
   const user = session?.user
   const testcaseIds = testcases.map((testcase) => testcase.id)
@@ -61,7 +89,7 @@ export default async function Page({
     <WorkspaceView
       problemId={problemId}
       problemSlug={problemSlug}
-      problemContent={<Problem slug={problemSlug} />}
+      problemContent={<Problem slug={problemSlug} navigation={navigation} />}
       testcaseIds={testcaseIds}
       submissions={submissions}
       terminalMode={terminalMode}

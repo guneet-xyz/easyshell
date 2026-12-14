@@ -10,6 +10,7 @@ export const env = createEnv({
     WEBSITE_TOKEN: z.string().min(1),
     COORDINATOR_PORT: z.coerce.number().int().positive().default(4100),
     MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+    MAX_IN_FLIGHT_DISPATCHES: z.coerce.number().int().positive().default(16),
     LOG_LEVEL: z
       .enum(["trace", "debug", "info", "warn", "error", "fatal"])
       .default("info"),

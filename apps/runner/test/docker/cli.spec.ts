@@ -555,6 +555,29 @@ describe("docker CLI adapter", () => {
         "easyshell-x",
       ])
     })
+
+    it("flags oomKilled when docker run exits with code 137", async () => {
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("Command failed"), {
+          stdout: "",
+          stderr: "",
+          code: 137,
+        }),
+      )
+
+      const result = await dockerRun({
+        containerName: "easyshell-oom",
+        image: "easyshell-problems/foo-7",
+        mode: "submission",
+      })
+
+      expect(result).toEqual({
+        stdout: "",
+        stderr: "",
+        exitCode: 137,
+        oomKilled: true,
+      })
+    })
   })
 
   describe("dockerExec", () => {

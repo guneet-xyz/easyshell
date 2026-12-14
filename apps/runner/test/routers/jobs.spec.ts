@@ -440,6 +440,91 @@ describe("routers/jobs", () => {
       expect(row.error_message).toContain("image pull failed: not found")
       expect(dockerState.run).not.toHaveBeenCalled()
     })
+
+    it("reports container OOM (exit 137) as a user result, not an infra retry", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "",
+        stderr: "",
+        exitCode: 137,
+        oomKilled: true,
+      })
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-oom-137" }))
+      const row = await settle("j-oom-137")
+      expect(row).toMatchObject({
+        status: "succeeded",
+        exit_code: 137,
+        stdout: "",
+        stderr: "Process killed: out of memory (exit 137)",
+        fs: "{}",
+      })
+    })
+
+    it("reports oomKilled: true as a user result even without exitCode 137", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "",
+        stderr: "killed",
+        exitCode: 1,
+        oomKilled: true,
+      })
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-oom-flag" }))
+      const row = await settle("j-oom-flag")
+      expect(row).toMatchObject({
+        status: "succeeded",
+        exit_code: 137,
+        stderr: "Process killed: out of memory (exit 137)",
+      })
+    })
+
+    it("keeps status='cancelled' when jobs.cancel kills a running job with exit 137", async () => {
+      let resolveRun!: (v: {
+        stdout: string
+        stderr: string
+        exitCode: number
+        oomKilled?: boolean
+      }) => void
+      dockerState.run.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveRun = resolve
+          }),
+      )
+      dockerState.kill.mockImplementation(async () => {
+        // Simulate docker container kill causing docker run to exit 137.
+        resolveRun({ stdout: "", stderr: "", exitCode: 137, oomKilled: true })
+        return { ok: true }
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-cancel-137" }))
+      await flushMicrotasks()
+
+      const cancelRes = await caller.cancel({ job_id: "j-cancel-137" })
+      expect(cancelRes).toEqual({ ok: true, was_running: true })
+      await flushMicrotasks()
+
+      const row = dbHolder
+        .db!.prepare(
+          "SELECT status, exit_code FROM accepted_job WHERE job_id=?",
+        )
+        .get("j-cancel-137") as { status: string; exit_code: number | null }
+      expect(row.status).toBe("cancelled")
+      expect(row.exit_code).toBeNull()
+    })
+
+    it("still marks non-OOM docker run failures (e.g. exit 125) as failed for infra retry", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "",
+        stderr: "daemon error",
+        exitCode: 125,
+      })
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-infra-125" }))
+      const row = await settle("j-infra-125")
+      expect(row.status).toBe("failed")
+      expect(row.error_message).toContain("docker run failed (exit 125)")
+    })
   })
 
   describe("get", () => {
@@ -503,6 +588,44 @@ describe("routers/jobs", () => {
         stderr: "stderr-bytes",
         exit_code: 0,
         fs: { "/tmp/foo": "bar" },
+        started_at: new Date(startedAt).toISOString(),
+        finished_at: new Date(finishedAt).toISOString(),
+      })
+    })
+
+    it("includes oom_killed: true for an OOM-killed succeeded row", async () => {
+      const startedAt = 1_700_000_000_000
+      const finishedAt = 1_700_000_001_000
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO accepted_job
+             (job_id, container_name, image, mode, status, accepted_at,
+              started_at, finished_at, exit_code, stdout, stderr, fs)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          "j-oom-get",
+          "cnt-oom-get",
+          "img",
+          "submission",
+          "succeeded",
+          Date.now(),
+          startedAt,
+          finishedAt,
+          137,
+          "",
+          "Process killed: out of memory (exit 137)",
+          "{}",
+        )
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      const result = await caller.get({ job_id: "j-oom-get" })
+      expect(result).toEqual({
+        status: "succeeded",
+        stdout: "",
+        stderr: "Process killed: out of memory (exit 137)",
+        exit_code: 137,
+        oom_killed: true,
+        fs: {},
         started_at: new Date(startedAt).toISOString(),
         finished_at: new Date(finishedAt).toISOString(),
       })

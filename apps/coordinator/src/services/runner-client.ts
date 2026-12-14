@@ -59,6 +59,7 @@ export type GetJobOutput =
       stdout: string
       stderr: string
       exit_code: number
+      oom_killed?: boolean
       fs: Record<string, string>
       started_at: string
       finished_at: string
@@ -147,13 +148,84 @@ export type RunnerJobsClient = {
   }
 }
 
+// ─── HTTP timeouts ──────────────────────────────────────────────────────────
+
+/**
+ * Default HTTP timeout for fast control-plane calls (`jobs.accept`, `jobs.get`,
+ * `jobs.cancel`, `terminalSessions.isRunning`, `terminalSessions.kill`).
+ *
+ * Strictly shorter than watchdog's `JOB_STALE_AFTER_MS` (10_000 ms) so a slow
+ * or hung `jobs.accept` aborts and reverts before the watchdog can requeue the
+ * job and risk executing it twice.
+ */
+export const RUNNER_CONTROL_TIMEOUT_MS = 5_000
+
+/**
+ * Minimum HTTP timeout for synchronous exec / live-verify calls
+ * (`terminalSessions.exec`, `terminalSessions.verify`), leaving headroom above
+ * the runner's default 30_000 ms exec ceiling.
+ */
+export const RUNNER_EXEC_TIMEOUT_MS = 35_000
+
+/**
+ * HTTP timeout for `terminalSessions.create`, leaving headroom above the
+ * runner's 120_000 ms image-pull + container-start ceiling.
+ */
+export const RUNNER_CREATE_TIMEOUT_MS = 130_000
+
+const EXEC_TIMEOUT_HEADROOM_MS = 5_000
+const DEFAULT_RUNNER_EXEC_CEILING_MS = 30_000
+
+/**
+ * Computes a bounded HTTP timeout for synchronous runner exec / live-verify
+ * calls so the transport never aborts before the runner's own exec timeout.
+ */
+export function runnerExecTimeoutMs(execTimeoutMs?: number): number {
+  return Math.max(
+    RUNNER_EXEC_TIMEOUT_MS,
+    (execTimeoutMs ?? DEFAULT_RUNNER_EXEC_CEILING_MS) +
+      EXEC_TIMEOUT_HEADROOM_MS,
+  )
+}
+
+export type RunnerClientOptions = {
+  /** Override the per-request HTTP timeout (defaults to `RUNNER_CONTROL_TIMEOUT_MS`). */
+  timeoutMs?: number
+}
+
+type TRPCFetch = NonNullable<Parameters<typeof httpBatchLink>[0]["fetch"]>
+
+/**
+ * Wraps `fetch` with a bounded `AbortSignal.timeout(timeoutMs)`. If the caller
+ * already supplied an `AbortSignal` on `init.signal`, both signals are combined
+ * via `AbortSignal.any` so either cancellation or timeout aborts the request.
+ */
+export function createTimeoutFetch(
+  timeoutMs: number,
+  baseFetch?: typeof fetch,
+): TRPCFetch {
+  return (input, init) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const signal = init?.signal
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : timeoutSignal
+    const fetchFn = baseFetch ?? globalThis.fetch
+    return fetchFn(input as Parameters<typeof fetch>[0], {
+      ...(init as RequestInit | undefined),
+      signal,
+    })
+  }
+}
+
 // ─── Factory ────────────────────────────────────────────────────────────────
 
 export function createRunnerClientFromCreds(
   publicUrl: string,
   secret: string,
   runnerId: string,
+  options?: RunnerClientOptions,
 ): RunnerJobsClient {
+  const timeoutMs = options?.timeoutMs ?? RUNNER_CONTROL_TIMEOUT_MS
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const raw = createTRPCClient<any>({
     links: [
@@ -163,6 +235,7 @@ export function createRunnerClientFromCreds(
           Authorization: `Bearer ${secret}`,
           "x-coordinator-runner-id": runnerId,
         },
+        fetch: createTimeoutFetch(timeoutMs),
       }),
     ],
   })
@@ -175,6 +248,7 @@ export function createRunnerClientFromCreds(
  */
 export async function createRunnerClientFromDb(
   runnerId: string,
+  options?: RunnerClientOptions,
 ): Promise<RunnerJobsClient> {
   const row = await db
     .select({
@@ -190,5 +264,10 @@ export async function createRunnerClientFromDb(
   if (!runner) throw new Error(`Runner ${runnerId} not found`)
   if (runner.revokedAt) throw new Error(`Runner ${runnerId} is revoked`)
   const secret = decryptSecret(runner.secretCiphertext, runner.secretNonce)
-  return createRunnerClientFromCreds(runner.publicUrl, secret, runnerId)
+  return createRunnerClientFromCreds(
+    runner.publicUrl,
+    secret,
+    runnerId,
+    options,
+  )
 }

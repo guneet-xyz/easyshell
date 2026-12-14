@@ -215,8 +215,11 @@ export const jobsRouter = router({
               (tc) => tc.id === job.testcaseId,
             )
             // A negative exit code means the run timed out or was killed by
-            // a signal; it never passes, whatever the expectations.
-            if (testcase && outcome.exit_code >= 0) {
+            // a signal; exit 137 / oom_killed means the container was killed
+            // by the OOM killer. Neither ever passes, whatever the expectations.
+            const oomKilled =
+              outcome.oom_killed === true || outcome.exit_code === 137
+            if (testcase && outcome.exit_code >= 0 && !oomKilled) {
               passed = computePassed(
                 {
                   stdout: outcome.stdout,

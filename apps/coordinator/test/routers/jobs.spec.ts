@@ -457,6 +457,99 @@ describe("jobs.reportResult — timed-out run", () => {
   })
 })
 
+describe("jobs.reportResult — OOM-killed run", () => {
+  it("marks exit_code 137 / oom_killed as a non-passing testcase and finishes the queue row without requeuing", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-oom",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 1,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportResult({
+      job_id: "job-oom",
+      outcome: {
+        ...successOutcome,
+        // Even if stdout matched expected_stdout and expected_exit_code is undefined,
+        // an OOM-killed run must never pass.
+        stdout: "hello\n",
+        stderr: "Process killed: out of memory (exit 137)",
+        exit_code: 137,
+        oom_killed: true,
+      },
+    })
+
+    expect(result).toEqual({ acked: true })
+    expect(transactionSpy).toHaveBeenCalledTimes(1)
+
+    // Records a failed submission_testcase row (no daily activity upsert).
+    expect(insertTableSpy).toHaveBeenCalledTimes(1)
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.exitCode).toBe(137)
+    expect(insertedRow.stderr).toBe("Process killed: out of memory (exit 137)")
+    expect(insertedRow.passed).toBe(false)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+
+    // Execution job succeeded and queue row is finished (NOT requeued to pending).
+    expect(updateTableSpy).toHaveBeenCalledTimes(2)
+    const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(jobSet.status).toBe("succeeded")
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet.status).toBe("finished")
+  })
+
+  it("never passes exit_code 137 even when oom_killed flag is omitted", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-oom-legacy",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 1,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([{ problemId: 5 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-oom-legacy",
+      outcome: {
+        ...successOutcome,
+        stdout: "hello\n",
+        stderr: "Process killed: out of memory (exit 137)",
+        exit_code: 137,
+      },
+    })
+
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.exitCode).toBe(137)
+    expect(insertedRow.passed).toBe(false)
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet.status).toBe("finished")
+  })
+})
+
 describe("jobs.reportResult — failed path", () => {
   it("transitions job → failed first inside a transaction, then requeues queue row when attempts < MAX_ATTEMPTS", async () => {
     selectLimitSpy

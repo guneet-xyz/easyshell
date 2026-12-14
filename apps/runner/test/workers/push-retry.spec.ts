@@ -191,6 +191,38 @@ describe("workers/push-retry", () => {
     expect(row.push_acked).toBe(1)
   })
 
+  it("pushes an OOM-killed succeeded job with exit_code 137 and oom_killed: true", async () => {
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-oom",
+      status: "succeeded",
+      stdout: "",
+      stderr: "Process killed: out of memory (exit 137)",
+      exit_code: 137,
+      fs: {},
+      started_at: 1_700_000_000_000,
+      finished_at: 1_700_000_001_000,
+    })
+    reportResultMock.mockResolvedValue({ acked: true })
+
+    const { pushRetryLoop } = await import("../../src/workers/push-retry")
+    void pushRetryLoop().catch(() => {})
+    await tick(10_001)
+
+    expect(reportResultMock).toHaveBeenCalledWith({
+      job_id: "job-oom",
+      outcome: {
+        status: "succeeded",
+        stdout: "",
+        stderr: "Process killed: out of memory (exit 137)",
+        exit_code: 137,
+        oom_killed: true,
+        fs: {},
+        started_at: new Date(1_700_000_000_000).toISOString(),
+        finished_at: new Date(1_700_000_001_000).toISOString(),
+      },
+    })
+  })
+
   it("pushes a failed job with the error message in the outcome", async () => {
     seedTerminalJob(dbHolder.db!, {
       job_id: "job-fail",

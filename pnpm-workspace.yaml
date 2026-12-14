@@ -3,6 +3,7 @@ packages:
   - "apps/website"
   - "apps/coordinator"
   - "apps/runner"
+  - "apps/migrator"
   - "apps/e2e"
 
 overrides:

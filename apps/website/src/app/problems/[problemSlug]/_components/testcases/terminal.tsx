@@ -835,9 +835,12 @@ function TerminalCapacityReached({
               the left, or browse our{" "}
               <Link
                 href="/wiki"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="font-medium text-amber-300 underline decoration-amber-300/60 underline-offset-2 hover:text-amber-200 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:outline-hidden"
               >
                 Study Guides
+                <span className="sr-only"> (opens in a new tab)</span>
               </Link>{" "}
               to brush up on commands.
             </p>

@@ -11,7 +11,7 @@ function ProblemSolvedWithTooltip() {
   return (
     <EasyTooltip tip="Solved">
       <div>
-        <FaCircleCheck className="text-green-500" />
+        <FaCircleCheck className="text-emerald-600 dark:text-green-500" />
       </div>
     </EasyTooltip>
   )
@@ -21,18 +21,20 @@ function ProblemAttemptedWithTooltip() {
   return (
     <EasyTooltip tip="Attempted">
       <div>
-        <GrInProgress className="text-yellow-500" />
+        <GrInProgress className="text-amber-600 dark:text-yellow-500" />
       </div>
     </EasyTooltip>
   )
 }
 
 function ProblemSolvedWithoutTooltip() {
-  return <FaCircleCheck className="inline text-green-500" />
+  return (
+    <FaCircleCheck className="inline text-emerald-600 dark:text-green-500" />
+  )
 }
 
 function ProblemAttemptedWithoutTooltip() {
-  return <GrInProgress className="inline text-yellow-500" />
+  return <GrInProgress className="inline text-amber-600 dark:text-yellow-500" />
 }
 
 export function ProblemStatus({
@@ -61,11 +63,11 @@ export function ProblemDifficulty({
   return (
     <span
       className={cn("text-xs lg:text-sm", {
-        "text-green-400 dark:text-green-600 gruvbox:text-green-400":
+        "text-emerald-700 dark:text-green-500 gruvbox:text-emerald-400":
           difficulty === "easy",
-        "text-yellow-400 dark:text-yellow-600 gruvbox:text-yellow-400":
+        "text-amber-700 dark:text-yellow-500 gruvbox:text-amber-400":
           difficulty === "medium",
-        "text-red-400 dark:text-red-600 gruvbox:text-red-400":
+        "text-rose-700 dark:text-red-500 gruvbox:text-rose-400":
           difficulty === "hard",
       })}
     >

@@ -89,7 +89,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="flex h-screen flex-col font-geist dark:bg-neutral-900">
+      <body className="flex h-screen flex-col bg-background font-geist dark:bg-neutral-900">
         <ClientSideProviders>
           <ThemeProvider
             attribute="class"

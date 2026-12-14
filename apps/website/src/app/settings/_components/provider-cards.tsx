@@ -44,7 +44,7 @@ export function ProviderCard({ provider, connected }: ProviderCardProps) {
 
   return (
     <div
-      className="flex cursor-pointer items-center gap-2 rounded-full border bg-neutral-50 py-2 pr-6 pl-4 shadow transition-colors hover:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800"
+      className="flex cursor-pointer items-center gap-2 rounded-full border bg-card py-2 pr-6 pl-4 shadow transition-colors hover:bg-neutral-100 dark:bg-neutral-900 dark:hover:bg-neutral-800"
       onClick={async () => {
         if (connected) {
           toast.success("Already Connected", {
@@ -59,8 +59,8 @@ export function ProviderCard({ provider, connected }: ProviderCardProps) {
       <div className="flex flex-col items-center">
         <p className="font-semibold">{providerNames[provider]}</p>
         <p
-          className={cn("text-xs text-neutral-400", {
-            "text-emerald-600": connected,
+          className={cn("text-xs text-neutral-600 dark:text-neutral-400", {
+            "text-emerald-700 dark:text-emerald-400": connected,
           })}
         >
           {connected ? "Connected" : "Not connected"}

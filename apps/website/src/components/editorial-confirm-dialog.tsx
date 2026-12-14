@@ -121,7 +121,7 @@ export function EditorialConfirmDialog({
           </Button>
           <Button
             type="button"
-            className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600"
+            className="gap-1.5 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-700 dark:hover:bg-emerald-600"
             onClick={() => {
               confirmedRef.current = true
               onConfirm()

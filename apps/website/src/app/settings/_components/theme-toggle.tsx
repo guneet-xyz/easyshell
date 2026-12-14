@@ -134,7 +134,7 @@ export function ThemeToggle() {
                   />
                   <span>{option.label}</span>
                 </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">
+                <p className="mt-0.5 text-xs leading-snug whitespace-normal text-muted-foreground">
                   {option.description}
                 </p>
               </div>
@@ -142,7 +142,7 @@ export function ThemeToggle() {
                 className={cn(
                   "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
                   isSelected
-                    ? "border-emerald-500 bg-emerald-500 text-neutral-950"
+                    ? "border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-neutral-950"
                     : "border-border",
                 )}
                 aria-hidden="true"

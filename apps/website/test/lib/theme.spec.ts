@@ -17,6 +17,7 @@ const {
   getThemeOption,
   GRUVBOX_PTY_TERMINAL_THEME,
   isAppTheme,
+  LIGHT_PTY_TERMINAL_THEME,
   PTY_TERMINAL_THEMES,
   resolveAppTheme,
   resolvePtyTerminalTheme,
@@ -26,6 +27,22 @@ const {
 } = await import("@/lib/theme")
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((offset) => {
+    const channel = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+    return channel <= 0.03928
+      ? channel / 12.92
+      : Math.pow((channel + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = Math.max(relativeLuminance(hexA), relativeLuminance(hexB))
+  const l2 = Math.min(relativeLuminance(hexA), relativeLuminance(hexB))
+  return (l1 + 0.05) / (l2 + 0.05)
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -155,11 +172,49 @@ describe("resolvePtyTerminalTheme", () => {
     expect(gruvbox.brightMagenta).toBe("#d3869b")
   })
 
-  it("restores the standard terminal palette for light, dark, and unknown fallback themes", () => {
-    expect(resolvePtyTerminalTheme("dark")).toEqual(STANDARD_PTY_TERMINAL_THEME)
-    expect(resolvePtyTerminalTheme("light")).toEqual(
-      STANDARD_PTY_TERMINAL_THEME,
+  // Deliberate behavior upgrade (Issue #555): Light mode now uses its own
+  // dedicated WCAG-tuned LIGHT_PTY_TERMINAL_THEME rather than sharing Dark's
+  // black STANDARD_PTY_TERMINAL_THEME canvas.
+  it("returns dedicated Light 16-color ANSI palette with WCAG AA >= 4.5:1 contrast when light is active", () => {
+    const light = resolvePtyTerminalTheme("light")
+    expect(light).toEqual(LIGHT_PTY_TERMINAL_THEME)
+    expect(light.background).toBe("#fafafa")
+    expect(light.background).not.toBe(STANDARD_PTY_TERMINAL_THEME.background)
+    expect(light.background).not.toBe(GRUVBOX_PTY_TERMINAL_THEME.background)
+    expect(relativeLuminance(light.background)).toBeGreaterThan(0.9)
+    expect(relativeLuminance(light.foreground)).toBeLessThan(0.05)
+
+    // Verify WCAG AA (>= 4.5:1) for foreground, cursor, selection, and all 16 ANSI slots
+    expect(
+      contrastRatio(light.foreground, light.background),
+    ).toBeGreaterThanOrEqual(4.5)
+    expect(
+      contrastRatio(light.cursor, light.background),
+    ).toBeGreaterThanOrEqual(4.5)
+    expect(
+      contrastRatio(light.selectionForeground, light.selectionBackground),
+    ).toBeGreaterThanOrEqual(4.5)
+    expect(
+      contrastRatio(
+        light.selectionForeground,
+        light.selectionInactiveBackground,
+      ),
+    ).toBeGreaterThanOrEqual(4.5)
+
+    for (const key of ANSI_COLOR_KEYS) {
+      expect(
+        contrastRatio(light[key], light.background),
+        `LIGHT_PTY_TERMINAL_THEME.${key} (${light[key]}) on ${light.background}`,
+      ).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it("resolves light, dark, gruvbox, and fallback themes to their expected terminal palettes", () => {
+    expect(resolvePtyTerminalTheme("light")).toEqual(LIGHT_PTY_TERMINAL_THEME)
+    expect(resolvePtyTerminalTheme("system", "light")).toEqual(
+      LIGHT_PTY_TERMINAL_THEME,
     )
+    expect(resolvePtyTerminalTheme("dark")).toEqual(STANDARD_PTY_TERMINAL_THEME)
     expect(resolvePtyTerminalTheme("system", "gruvbox")).toEqual(
       GRUVBOX_PTY_TERMINAL_THEME,
     )
@@ -182,5 +237,9 @@ describe("resolvePtyTerminalTheme", () => {
     const second = resolvePtyTerminalTheme("gruvbox")
     expect(second.background).toBe("#1d2021")
     expect(second.brightGreen).toBe("#b8bb26")
+
+    const firstLight = resolvePtyTerminalTheme("light")
+    firstLight.background = "#000000"
+    expect(resolvePtyTerminalTheme("light").background).toBe("#fafafa")
   })
 })

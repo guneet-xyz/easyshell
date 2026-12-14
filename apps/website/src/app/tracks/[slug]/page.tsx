@@ -214,7 +214,7 @@ export default async function TrackDetailPage({
                   <Link
                     href={buildProblemHref(nextLab.slug, { track: track.slug })}
                     prefetch={true}
-                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
                   >
                     <Play className="size-4 fill-current" />
                     {progress.solved > 0 ? "Continue Lab" : "Start First Lab"}

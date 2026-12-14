@@ -143,7 +143,7 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
           />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-56 p-1.5">
+      <PopoverContent align="end" className="w-64 min-w-64 p-1.5">
         <div className="px-2 py-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
           Theme
         </div>
@@ -188,7 +188,7 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
                   </span>
                   <span
                     className={cn(
-                      "truncate text-[11px]",
+                      "text-[11px] leading-snug whitespace-normal",
                       isSelected
                         ? "text-accent-foreground/80"
                         : "text-muted-foreground",
@@ -211,7 +211,7 @@ export function ThemeToggle({ text = false }: { text?: boolean }) {
                 </span>
                 <Check
                   className={cn(
-                    "size-3.5 shrink-0 text-emerald-500 transition-opacity",
+                    "size-3.5 shrink-0 text-emerald-700 transition-opacity dark:text-emerald-500",
                     isSelected ? "opacity-100" : "opacity-0",
                   )}
                   aria-hidden="true"

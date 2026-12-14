@@ -99,12 +99,17 @@ describe("CodeBlock and customComponents rendering", () => {
     expect(html).toContain('aria-label="Copy code to clipboard"')
     expect(html).toContain("hljs language-json")
     expect(html).toContain("hljs-attr")
+    expect(html).toContain("[&amp;&gt;code]:border-0")
+    expect(html).toContain("dark:[&amp;&gt;code]:border-0")
     expect(html).toContain("dark:[&amp;&gt;code]:bg-transparent")
     expect(html).toContain("dark:[&amp;&gt;code]:text-inherit")
     // Ensure the language badge is placed outside <pre> so selection doesn't copy it
     expect(html.indexOf(">json</span>")).toBeLessThan(html.indexOf("<pre"))
   })
 
+  // Deliberate behavior upgrade (Issue #555): Light inline <code> pills now use
+  // a crisper subtle bordered surface (`border border-neutral-200/90 bg-neutral-100`)
+  // while preserving `dark:bg-neutral-800` and `<pre><code>` specificity resets.
   it("renders inline <code> with pill classes and no language badge or copy button", () => {
     const CodeComponent = customComponents.code as React.ComponentType<{
       className?: string
@@ -114,7 +119,9 @@ describe("CodeBlock and customComponents rendering", () => {
       React.createElement(CodeComponent, null, "ls -la"),
     )
 
-    expect(html).toContain("bg-neutral-200")
+    expect(html).toContain("border-neutral-200/90")
+    expect(html).toContain("bg-neutral-100")
+    expect(html).toContain("dark:border-transparent")
     expect(html).toContain("dark:bg-neutral-800")
     expect(html).toContain("ls -la")
     expect(html).not.toContain("Copy code")

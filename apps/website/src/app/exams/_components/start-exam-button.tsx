@@ -71,7 +71,7 @@ export function StartExamButton({
       className={cn(
         "gap-2 font-semibold",
         variant === "primary"
-          ? "bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+          ? "bg-emerald-700 text-white shadow-sm hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
           : "",
         className,
       )}

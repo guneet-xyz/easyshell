@@ -175,7 +175,7 @@ export function ReportBugButton({
         variant="secondary"
         onClick={handleOpen}
         className={cn(
-          "h-7 gap-1.5 border border-neutral-700 bg-neutral-900 px-2.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-white",
+          "h-7 gap-1.5 border border-neutral-300 bg-white px-2.5 text-xs text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-white",
           className,
         )}
       >

@@ -897,11 +897,11 @@ export function PtyTerminal({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-      <div className="relative flex min-h-80 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-black shadow-xs">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-neutral-800/90 bg-neutral-950 px-2.5 py-1.5 text-xs text-neutral-400">
+      <div className="relative flex min-h-80 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] shadow-xs dark:border-neutral-800 dark:bg-black">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-neutral-200 bg-neutral-100/90 px-2.5 py-1.5 text-xs text-neutral-600 dark:border-neutral-800/90 dark:bg-neutral-950 dark:text-neutral-400">
           <span className="hidden items-center gap-1.5 truncate select-none sm:inline-flex">
             <span className="hidden xl:inline">Copy / Paste</span>
-            <kbd className="rounded border border-neutral-700/80 bg-neutral-900 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-300">
+            <kbd className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-700/80 dark:bg-neutral-900 dark:text-neutral-300">
               {isMac ? "⌘C / ⌘V" : "Ctrl+Shift+C / V"}
             </kbd>
           </span>
@@ -914,7 +914,7 @@ export function PtyTerminal({
             />
 
             <div
-              className="flex items-center overflow-hidden rounded-md border border-neutral-800 bg-neutral-900"
+              className="flex items-center overflow-hidden rounded-md border border-neutral-300 bg-white dark:border-neutral-800 dark:bg-neutral-900"
               role="group"
               aria-label="Terminal font size"
             >
@@ -925,7 +925,7 @@ export function PtyTerminal({
                 disabled={fontSize <= MIN_PTY_FONT_SIZE}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleDecreaseFontSize}
-                className="cursor-pointer px-2 py-0.5 font-geist-mono text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                className="cursor-pointer px-2 py-0.5 font-geist-mono text-[11px] text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-white"
               >
                 A-
               </button>
@@ -937,10 +937,10 @@ export function PtyTerminal({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleResetFontSize}
                 className={cn(
-                  "cursor-pointer border-x border-neutral-800 px-1.5 py-0.5 font-geist-mono text-[11px] transition-colors select-none hover:bg-neutral-800 hover:text-white",
+                  "cursor-pointer border-x border-neutral-200 px-1.5 py-0.5 font-geist-mono text-[11px] transition-colors select-none hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-white",
                   fontSize === DEFAULT_PTY_FONT_SIZE
-                    ? "text-neutral-400"
-                    : "text-emerald-400",
+                    ? "text-neutral-600 dark:text-neutral-400"
+                    : "text-emerald-700 dark:text-emerald-400",
                 )}
               >
                 {fontSize}px
@@ -952,7 +952,7 @@ export function PtyTerminal({
                 disabled={fontSize >= MAX_PTY_FONT_SIZE}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleIncreaseFontSize}
-                className="cursor-pointer px-2 py-0.5 font-geist-mono text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                className="cursor-pointer px-2 py-0.5 font-geist-mono text-[11px] text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-white"
               >
                 A+
               </button>
@@ -965,7 +965,7 @@ export function PtyTerminal({
               variant="secondary"
               disabled={busy}
               onClick={() => void handleResetSandbox()}
-              className="h-7 gap-1.5 border border-neutral-700/80 bg-neutral-900 px-2.5 text-xs whitespace-nowrap text-neutral-200 hover:bg-neutral-800 hover:text-white"
+              className="h-7 gap-1.5 border border-neutral-300 bg-white px-2.5 text-xs whitespace-nowrap text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-700/80 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:hover:text-white"
             >
               {resetting ? (
                 <>
@@ -1001,7 +1001,7 @@ export function PtyTerminal({
         </div>
 
         {canReconnect ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-300">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-neutral-200 bg-neutral-100 px-3 py-2 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300">
             <span className="truncate">
               {errorMessage ??
                 (status === "exited"
@@ -1033,7 +1033,7 @@ export function PtyTerminal({
               size="sm"
               disabled={evaluating || busy}
               onClick={() => void handleEvaluate()}
-              className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+              className="gap-1.5 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
             >
               {evaluating ? (
                 <>

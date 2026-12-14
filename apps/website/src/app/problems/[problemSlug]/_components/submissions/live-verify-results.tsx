@@ -55,13 +55,13 @@ export function LiveVerifyResults({
         </div>
 
         <div className="flex items-center gap-3 text-xs">
-          <span className="font-geist-mono font-semibold">
+          <span className="font-geist-mono font-semibold text-foreground">
             {result.score} / {result.max_score} ({pct}%)
           </span>
           {submissionId && problemSlug ? (
             <Link
               href={`/problems/${problemSlug}?tab=submissions&submission=${submissionId}`}
-              className="inline-flex items-center gap-1 text-neutral-500 underline underline-offset-2 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+              className="inline-flex items-center gap-1 text-neutral-600 underline underline-offset-2 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100"
             >
               <span>Submission #{submissionId}</span>
               <ExternalLink className="h-3 w-3" />
@@ -107,8 +107,8 @@ export function LiveVerifyResults({
                 className={cn(
                   "mt-0.5 shrink-0 font-bold",
                   check.passed
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-red-600 dark:text-red-400",
+                    ? "text-emerald-700 dark:text-emerald-400"
+                    : "text-red-700 dark:text-red-300",
                 )}
               >
                 {check.passed ? "✓" : "✗"}
@@ -119,7 +119,7 @@ export function LiveVerifyResults({
                     {check.name}
                   </span>
                   {check.weight !== undefined ? (
-                    <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                    <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                       {check.weight} pt{check.weight === 1 ? "" : "s"}
                     </span>
                   ) : null}

@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm"
 import { submissions, submissionTestcases } from "@easyshell/db/schema"
 
 import { db } from "@/db"
+import { isLiveVerifyInput } from "@/lib/client/submission-display"
 import { getProblemInfo, getProblemSlugFromId } from "@/lib/server/problems"
 
 import { getSubmissionInfo } from "./get-submission-info"
@@ -56,10 +57,17 @@ export async function getTestcaseInfo({
 
   const problem = await getProblemInfo(problemSlug)
   const testcase = problem.testcases.find((t) => t.id === testcaseId)
-  if (!testcase)
-    throw new Error("CRITITCAL: Testcase not found (This should not happen)")
-
-  const isPublic = testcase.public === true
+  // Historical `script` submissions can reference testcases (#2-#5) that no
+  // longer exist after a problem migrates to single-testcase `live_verify`,
+  // or testcase #1 whose live_verify config no longer carries script
+  // expected_* snapshots. Fail closed on expected outputs while preserving
+  // the user's recorded result.
+  const isArchived =
+    testcase === undefined ||
+    (problem.grading_mode === "live_verify" &&
+      !dataFromDb.verificationResult &&
+      !isLiveVerifyInput(dataFromDb.input))
+  const isPublic = testcase?.public === true
 
   const testcaseInfo = {
     input: dataFromDb.input,
@@ -68,10 +76,11 @@ export async function getTestcaseInfo({
     exitCode: dataFromDb.exitCode,
     fs: dataFromDb.fs,
     passed: dataFromDb.passed,
+    ...(isArchived ? { archived: true as const } : {}),
     ...(dataFromDb.verificationResult
       ? { verificationResult: dataFromDb.verificationResult }
       : {}),
-    ...(isPublic
+    ...(isPublic && !isArchived && testcase
       ? {
           expected_stdout: testcase.expected_stdout,
           expected_stderr: testcase.expected_stderr,

@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm"
 import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
 
 import { auth } from "@/lib/server/auth"
+import { getProblemInfo, getProblemSlugFromId } from "@/lib/server/problems"
 import {
   countPendingTestcases,
   getMaxPendingTestcases,
@@ -36,7 +37,10 @@ export async function retryFailedTestcase({
   const result = await withUserLock(user.id, "queue", async (tx) => {
     const submission = (
       await tx
-        .select({ userId: submissions.userId })
+        .select({
+          userId: submissions.userId,
+          problemId: submissions.problemId,
+        })
         .from(submissions)
         .where(eq(submissions.id, submissionId))
         .limit(1)
@@ -44,6 +48,13 @@ export async function retryFailedTestcase({
 
     if (!submission) return { status: "not_found" as const }
     if (submission.userId !== user.id) return { status: "forbidden" as const }
+
+    const problem = await getProblemInfo(
+      await getProblemSlugFromId(submission.problemId),
+    )
+    if (problem.grading_mode === "live_verify") {
+      return { status: "unsupported_grading_mode" as const }
+    }
 
     const row = (
       await tx
@@ -93,6 +104,8 @@ export async function retryFailedTestcase({
   if (result.status === "queue_cap_exceeded") return null
   if (result.status === "forbidden") throw new Error("forbidden")
   if (result.status === "not_found") throw new Error("submission not found")
+  if (result.status === "unsupported_grading_mode")
+    throw new Error("cannot retry: problem uses live environment verification")
   if (result.status === "not_failed")
     throw new Error("cannot retry: testcase is not in failed state")
 

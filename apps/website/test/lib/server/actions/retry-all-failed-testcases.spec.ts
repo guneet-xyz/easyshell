@@ -4,10 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 // Behavior change (#345 Item #7): retryAllFailedTestcases now counts both
 // existing pending testcases and the exact failed testcase count atomically
 // inside `withUserLock(user.id, "queue", ...)` before resetting those rows.
+// Behavior change (Phase 0 #561): retryAllFailedTestcases now checks the
+// submission's problem grading_mode and rejects retries on `live_verify` problems.
 
 const {
   envState,
   authMock,
+  getProblemSlugFromIdMock,
+  getProblemInfoMock,
   pendingMock,
   submissionSelectLimitSpy,
   failedRowsSelectWhereSpy,
@@ -23,6 +27,8 @@ const {
     NODE_ENV: "test",
   },
   authMock: vi.fn(),
+  getProblemSlugFromIdMock: vi.fn(),
+  getProblemInfoMock: vi.fn(),
   pendingMock: { count: 0 },
   submissionSelectLimitSpy: vi.fn(),
   failedRowsSelectWhereSpy: vi.fn(),
@@ -80,6 +86,11 @@ vi.mock("@/lib/server/auth", () => ({
   auth: authMock,
 }))
 
+vi.mock("@/lib/server/problems", () => ({
+  getProblemSlugFromId: getProblemSlugFromIdMock,
+  getProblemInfo: getProblemInfoMock,
+}))
+
 // ─── SUT import (dynamic, after mocks) ──────────────────────────────────────
 const { retryAllFailedTestcases } =
   await import("@/lib/server/actions/retry-all-failed-testcases")
@@ -88,7 +99,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   pendingMock.count = 0
   authMock.mockResolvedValue({ user: { id: "u-1", isAnonymous: false } })
-  submissionSelectLimitSpy.mockResolvedValue([{ userId: "u-1" }])
+  getProblemSlugFromIdMock.mockResolvedValue("sample-problem")
+  getProblemInfoMock.mockResolvedValue({
+    id: 1,
+    slug: "sample-problem",
+    grading_mode: "script",
+  })
+  submissionSelectLimitSpy.mockResolvedValue([{ userId: "u-1", problemId: 1 }])
   failedRowsSelectWhereSpy.mockResolvedValue([
     { testcaseId: 1 },
     { testcaseId: 2 },
@@ -158,7 +175,9 @@ describe("retryAllFailedTestcases", () => {
     authMock.mockResolvedValueOnce({
       user: { id: "anon-1", isAnonymous: true },
     })
-    submissionSelectLimitSpy.mockResolvedValueOnce([{ userId: "anon-1" }])
+    submissionSelectLimitSpy.mockResolvedValueOnce([
+      { userId: "anon-1", problemId: 1 },
+    ])
     pendingMock.count = 4
     // 4 pending + 2 failed = 6 > 5 (anonymous cap)
 
@@ -213,6 +232,21 @@ describe("retryAllFailedTestcases", () => {
     await expect(retryAllFailedTestcases({ submissionId: -5 })).rejects.toThrow(
       "submission not found",
     )
+    expect(mockTx.update).not.toHaveBeenCalled()
+  })
+
+  it("rejects retries on problems migrated to live_verify without updating the queue", async () => {
+    getProblemInfoMock.mockResolvedValueOnce({
+      id: 1,
+      slug: "sample-problem",
+      grading_mode: "live_verify",
+    })
+
+    await expect(retryAllFailedTestcases({ submissionId: 42 })).rejects.toThrow(
+      "cannot retry: problem uses live environment verification",
+    )
+    expect(failedRowsSelectWhereSpy).not.toHaveBeenCalled()
+    expect(countPendingTestcasesMock).not.toHaveBeenCalled()
     expect(mockTx.update).not.toHaveBeenCalled()
   })
 })

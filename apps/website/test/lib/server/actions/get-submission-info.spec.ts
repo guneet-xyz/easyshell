@@ -154,6 +154,37 @@ describe("getSubmissionInfo", () => {
     expect(recordUserDailySolveMock).not.toHaveBeenCalled()
   })
 
+  it("happy path: returns verificationResult on live_verify testcases for inline rendering", async () => {
+    const submittedAt = new Date("2026-12-14T12:00:00.000Z")
+    const verificationResult = {
+      passed: true,
+      score: 100,
+      max_score: 100,
+      checks: [{ name: "Output file exists", passed: true, weight: 100 }],
+    }
+    selectResultQueue.push(
+      [
+        {
+          id: 105,
+          userId: "user-1",
+          problemId: 7,
+          input: "[live verification — session #9]",
+          submittedAt,
+        },
+      ],
+      [{ attempt: 1 }],
+      [{ id: 1, status: "finished", passed: true, verificationResult }],
+    )
+
+    const result = await getSubmissionInfo({ submissionId: 105 })
+
+    expect(result.testcases).toEqual([
+      { id: 1, status: "finished", passed: true, verificationResult },
+    ])
+    expect(selectSpy).toHaveBeenCalledTimes(3)
+    expect(insertSpy).not.toHaveBeenCalled()
+  })
+
   it("failure path: throws when the submission does not exist", async () => {
     selectResultQueue.push([])
 

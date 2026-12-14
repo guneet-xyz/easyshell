@@ -467,7 +467,25 @@ async function _runSubmission(
 
 const MAX_FALLBACK_MESSAGE_CHARS = 2_000
 const LIVE_VERIFY_READY_TIMEOUT_MS = 10_000
+const LIVE_VERIFY_DAEMON_READY_TIMEOUT_MS = 5_000
+const LIVE_VERIFY_DAEMON_PORT = 4000
+const LIVE_VERIFY_DAEMON_PORT_HEX = LIVE_VERIFY_DAEMON_PORT.toString(16)
+  .toUpperCase()
+  .padStart(4, "0")
 const LIVE_VERIFY_POLL_INTERVAL_MS = 100
+
+/**
+ * Shell probe for `/daemon` readiness inside a session container:
+ *   - exit 2: container has no executable `/daemon` (no wait needed)
+ *   - exit 0: `/daemon` exists and is listening on port 4000
+ *   - exit 1: `/daemon` exists but port 4000 is not yet accepting connections
+ */
+export const DAEMON_READINESS_PROBE_SCRIPT = [
+  "if [ ! -x /daemon ]; then exit 2; fi",
+  `if nc -z 127.0.0.1 ${LIVE_VERIFY_DAEMON_PORT} 2>/dev/null; then exit 0; fi`,
+  `if grep -qE ':${LIVE_VERIFY_DAEMON_PORT_HEX}[[:space:]]+[0-9A-Fa-f]+:[0-9A-Fa-f]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then exit 0; fi`,
+  "exit 1",
+].join("; ")
 
 function tryParseLiveVerifyJson(raw: string): LiveVerifyResult | null {
   try {
@@ -569,13 +587,86 @@ async function _waitForSessionReady(
   )
 }
 
+export type WaitForDaemonReadyDeps = {
+  probe?: (containerName: string) => Promise<number>
+  isContainerRunning?: (containerName: string) => Promise<boolean>
+  getLogs?: (containerName: string) => Promise<string>
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+  timeoutMs?: number
+  pollIntervalMs?: number
+}
+
+async function defaultProbeDaemon(containerName: string): Promise<number> {
+  const res = await $({
+    reject: false,
+    timeout: LIVE_VERIFY_DAEMON_READY_TIMEOUT_MS,
+  })`docker exec ${containerName} sh -c ${DAEMON_READINESS_PROBE_SCRIPT}`
+  return res.exitCode ?? 1
+}
+
+async function defaultIsContainerRunning(
+  containerName: string,
+): Promise<boolean> {
+  const inspect = await $({
+    reject: false,
+  })`docker inspect -f {{.State.Running}} ${containerName}`
+  return !(inspect.exitCode === 0 && inspect.stdout.trim() !== "true")
+}
+
+async function defaultGetContainerLogs(containerName: string): Promise<string> {
+  const logs = await $({ reject: false })`docker logs ${containerName}`
+  return (logs.stderr || logs.stdout).trim() || "no output"
+}
+
+/**
+ * Waits for `/daemon` to listen on port 4000 inside a session container.
+ * Non-daemon containers (where `/daemon` does not exist or is not executable)
+ * return immediately after a single probe with zero sleep.
+ */
+export async function waitForDaemonReady(
+  containerName: string,
+  deps: WaitForDaemonReadyDeps = {},
+): Promise<void> {
+  const probe = deps.probe ?? defaultProbeDaemon
+  const isContainerRunning =
+    deps.isContainerRunning ?? defaultIsContainerRunning
+  const getLogs = deps.getLogs ?? defaultGetContainerLogs
+  const wait = deps.sleep ?? sleep
+  const now = deps.now ?? Date.now
+  const timeoutMs = deps.timeoutMs ?? LIVE_VERIFY_DAEMON_READY_TIMEOUT_MS
+  const pollIntervalMs = deps.pollIntervalMs ?? LIVE_VERIFY_POLL_INTERVAL_MS
+
+  const deadline = now() + timeoutMs
+  while (true) {
+    const code = await probe(containerName)
+    if (code === 2 || code === 0) {
+      return
+    }
+    if (!(await isContainerRunning(containerName))) {
+      const logs = await getLogs(containerName)
+      throw new Error(
+        `session container ${containerName} exited before /daemon became ready: ${logs}`,
+      )
+    }
+    if (now() >= deadline) {
+      break
+    }
+    await wait(pollIntervalMs)
+  }
+  throw new Error(
+    `/daemon in container ${containerName} did not start listening on port ${LIVE_VERIFY_DAEMON_PORT} within ${timeoutMs}ms`,
+  )
+}
+
 /**
  * Runs a `grading_mode: "live_verify"` test end-to-end:
  *   1. Starts the testcase container in session mode,
- *   2. Executes `input` inside the container via `docker exec -i`,
- *   3. Pipes `packages/problems/data/problems/<slug>/verify.sh` into
+ *   2. Waits for the session sockets and (if present) `/daemon` on port 4000,
+ *   3. Executes `input` inside the container via `docker exec -i`,
+ *   4. Pipes `packages/problems/data/problems/<slug>/verify.sh` into
  *      `docker exec -i <container> sh -s`,
- *   4. Parses stdout as `LiveVerifyResultSchema` (with exit-code fallback) and
+ *   5. Parses stdout as `LiveVerifyResultSchema` (with exit-code fallback) and
  *      asserts `result.passed === pass`.
  */
 async function _runLiveVerifyTest(
@@ -625,6 +716,7 @@ async function _runLiveVerifyTest(
     })`docker run -d --pull=never --name ${containerName} --network ${resolvedLimits.network_mode} --pids-limit 256 --ulimit core=0 -m ${`${memoryMb}m`} --cpus ${String(cpus)} -v ${socketDir}:/tmp/easyshell ${image} -mode session`
 
     await _waitForSessionReady(containerName, socketDir)
+    await waitForDaemonReady(containerName)
 
     if (input.length > 0) {
       const execRes = await $({

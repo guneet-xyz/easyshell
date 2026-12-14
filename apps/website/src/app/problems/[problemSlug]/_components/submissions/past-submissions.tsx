@@ -27,13 +27,10 @@ import {
   reconcilePaginationState,
   type PastSubmissionsPaginationState,
 } from "@/lib/client/past-submissions-pagination"
+import { formatSubmissionCommandPreview } from "@/lib/client/submission-display"
 import { getMoreUserSubmissions } from "@/lib/server/actions/get-user-submissions"
 import type { getUserSubmissions } from "@/lib/server/queries"
 import { cn } from "@/lib/utils"
-
-function formatCommandPreview(input: string): string {
-  return input.replace(/\s+/g, " ").trim()
-}
 
 export function PastSubmissions({
   problemId,
@@ -190,10 +187,7 @@ export function PastSubmissions({
 
       <div className="flex flex-col gap-2">
         {allSubmissions.map((submission) => {
-          const preview =
-            gradingMode === "script" && submission.input
-              ? formatCommandPreview(submission.input)
-              : null
+          const preview = formatSubmissionCommandPreview(submission.input)
           const hasScoreSummary =
             submission.score !== null && submission.maxScore !== null
           const hasTestcaseSummary = submission.totalCount > 0

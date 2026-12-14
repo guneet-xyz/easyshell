@@ -15,6 +15,8 @@ import { useEffect, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
+import type { GradingMode } from "@easyshell/problems/schema"
+
 import { Back } from "@/components/back"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,6 +24,11 @@ import {
   isSubmissionInProgress,
 } from "@/lib/client/celebration"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
+import {
+  canRetrySubmission,
+  getInlineVerificationResult,
+  isLiveVerifySubmission,
+} from "@/lib/client/submission-display"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
 import { getTestcaseInfo } from "@/lib/server/actions/get-testcase-info"
 import { retryAllFailedTestcases } from "@/lib/server/actions/retry-all-failed-testcases"
@@ -31,7 +38,13 @@ import { cn, sleep } from "@/lib/utils"
 import { FsDiff } from "./fs-diff"
 import { LiveVerifyResults } from "./live-verify-results"
 
-export function Submission({ submissionId }: { submissionId: number }) {
+export function Submission({
+  submissionId,
+  gradingMode = "script",
+}: {
+  submissionId: number
+  gradingMode?: GradingMode
+}) {
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -202,29 +215,49 @@ export function Submission({ submissionId }: { submissionId: number }) {
   const allPassed = !isRunning && totalCount > 0 && passedCount === totalCount
   const testcaseUnit = totalCount === 1 ? "testcase" : "testcases"
 
+  const inlineVerificationResult = getInlineVerificationResult(info.testcases)
+  const isLiveVerify = isLiveVerifySubmission({
+    input: info.submission.input,
+    testcases: info.testcases,
+  })
+  const allowRetry = canRetrySubmission(gradingMode)
+  const showTestcasesGrid =
+    !isLiveVerify || !inlineVerificationResult || info.testcases.length > 1
+
+  const liveCheckSummary = inlineVerificationResult
+    ? inlineVerificationResult.checks.length > 0
+      ? `${inlineVerificationResult.checks.filter((check) => check.passed).length}/${inlineVerificationResult.checks.length} ${inlineVerificationResult.checks.length === 1 ? "check" : "checks"}`
+      : `${inlineVerificationResult.score}/${inlineVerificationResult.max_score} pts`
+    : null
+
+  const verdictSummary =
+    liveCheckSummary ?? `${passedCount}/${totalCount} ${testcaseUnit}`
+
   const verdictMeta = isRunning
     ? {
-        title: `Running · ${passedCount}/${totalCount} ${testcaseUnit} passed`,
+        title: isLiveVerify
+          ? "Running · Verifying environment"
+          : `Running · ${passedCount}/${totalCount} ${testcaseUnit} passed`,
         containerClass:
           "border-amber-200/80 bg-amber-50/50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300",
         icon: <ImSpinner3 className="size-4 shrink-0 animate-spin" />,
       }
     : allPassed
       ? {
-          title: `Passed · ${passedCount}/${totalCount} ${testcaseUnit}`,
+          title: `Passed · ${verdictSummary}`,
           containerClass:
             "border-emerald-200/80 bg-emerald-50/50 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/25 dark:text-emerald-300",
           icon: <CheckCircle2 className="size-4 shrink-0" />,
         }
       : hasFailedTestcase
         ? {
-            title: `Execution Error · ${passedCount}/${totalCount} ${testcaseUnit}`,
+            title: `Execution Error · ${verdictSummary}`,
             containerClass:
               "border-orange-200/80 bg-orange-50/50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/25 dark:text-orange-300",
             icon: <AlertTriangle className="size-4 shrink-0" />,
           }
         : {
-            title: `Failed · ${passedCount}/${totalCount} ${testcaseUnit}`,
+            title: `Failed · ${verdictSummary}`,
             containerClass:
               "border-red-200/80 bg-red-50/50 text-red-800 dark:border-red-900/70 dark:bg-red-950/25 dark:text-red-300",
             icon: <XCircle className="size-4 shrink-0" />,
@@ -254,157 +287,164 @@ export function Submission({ submissionId }: { submissionId: number }) {
           {verdictMeta.icon}
           <span>{verdictMeta.title}</span>
         </div>
-        <span className="font-geist-mono text-xs opacity-80">
-          #{info.submission.id}
-        </span>
+        <span className="font-geist-mono text-xs">#{info.submission.id}</span>
       </div>
 
-      <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">
-            Submitted Command
-          </h3>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label="Copy submitted command"
-            onClick={() => void handleCopyInput(info.submission.input)}
-            className="h-7 gap-1.5 px-2.5 text-xs"
-          >
-            {copiedInput ? (
-              <>
-                <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="size-3.5" />
-                <span>Copy</span>
-              </>
-            )}
-          </Button>
-        </div>
-        <pre className="overflow-x-auto rounded-lg border border-border bg-muted/60 px-3.5 py-2.5 text-left font-geist-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-foreground sm:text-sm">
-          <code>{info.submission.input}</code>
-        </pre>
-      </div>
-
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">Testcases</h3>
-          {hasFailedTestcase ? (
+      {!isLiveVerify ? (
+        <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground">
+              Submitted Command
+            </h3>
             <Button
-              data-testid="retry-all-failed-btn"
+              type="button"
               variant="outline"
               size="sm"
-              className="h-7 gap-1.5 border-orange-300 px-2.5 text-xs text-orange-600 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-400 dark:hover:bg-orange-950/30"
-              onClick={() => void handleRetryAllFailedTestcases()}
+              aria-label="Copy submitted command"
+              onClick={() => void handleCopyInput(info.submission.input)}
+              className="h-7 gap-1.5 px-2.5 text-xs"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Retry failed testcases
+              {copiedInput ? (
+                <>
+                  <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3.5" />
+                  <span>Copy</span>
+                </>
+              )}
             </Button>
-          ) : null}
+          </div>
+          <pre className="overflow-x-auto rounded-lg border border-border bg-muted/60 px-3.5 py-2.5 text-left font-geist-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-foreground sm:text-sm">
+            <code>{info.submission.input}</code>
+          </pre>
         </div>
+      ) : null}
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {info.testcases.map((testcase) => {
-            const isTcPassed =
-              testcase.status === "finished" && testcase.passed === true
-            const isTcWrong = testcase.status === "finished" && !testcase.passed
-            const isTcError = testcase.status === "failed"
-            const isTcRunning =
-              testcase.status === "pending" || testcase.status === "running"
+      {isLiveVerify && inlineVerificationResult ? (
+        <LiveVerifyResults result={inlineVerificationResult} />
+      ) : null}
 
-            const statusLabel =
-              testcase.status === "pending"
-                ? "Pending"
-                : testcase.status === "running"
-                  ? "Running"
-                  : testcase.status === "failed"
-                    ? "Failed to execute"
-                    : testcase.status === "cancelled"
-                      ? "Cancelled"
-                      : testcase.passed
-                        ? "Passed"
-                        : "Wrong answer"
-
-            return (
-              <div
-                key={testcase.id}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault()
-                    setSelectedTestcaseId(testcase.id)
-                  }
-                }}
-                className={cn(
-                  "group flex cursor-pointer flex-col justify-between gap-2 rounded-lg border p-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
-                  isTcPassed
-                    ? "border-emerald-200/90 bg-emerald-50/40 hover:bg-emerald-50/80 dark:border-emerald-800/70 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35"
-                    : isTcWrong
-                      ? "border-red-200/90 bg-red-50/40 hover:bg-red-50/80 dark:border-red-900/70 dark:bg-red-950/20 dark:hover:bg-red-950/35"
-                      : isTcError
-                        ? "border-orange-200/90 bg-orange-50/40 hover:bg-orange-50/80 dark:border-orange-800/70 dark:bg-orange-950/20 dark:hover:bg-orange-950/35"
-                        : "border-border bg-background/70 hover:bg-accent/50",
-                )}
-                onClick={() => setSelectedTestcaseId(testcase.id)}
+      {showTestcasesGrid ? (
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground">Testcases</h3>
+            {allowRetry && hasFailedTestcase ? (
+              <Button
+                data-testid="retry-all-failed-btn"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 border-orange-300 px-2.5 text-xs text-orange-700 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-300 dark:hover:bg-orange-950/30"
+                onClick={() => void handleRetryAllFailedTestcases()}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-foreground">
-                    Testcase #{testcase.id}
-                  </span>
-                  <ChevronRight className="size-3.5 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
-                </div>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Retry failed testcases
+              </Button>
+            ) : null}
+          </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 text-xs font-medium",
-                      isTcPassed
-                        ? "text-emerald-700 dark:text-emerald-300"
-                        : isTcWrong
-                          ? "text-red-700 dark:text-red-300"
-                          : isTcError
-                            ? "text-orange-700 dark:text-orange-300"
-                            : "text-muted-foreground",
-                    )}
-                  >
-                    {isTcPassed ? (
-                      <CheckCircle2 className="size-3.5" />
-                    ) : isTcWrong ? (
-                      <XCircle className="size-3.5" />
-                    ) : isTcError ? (
-                      <AlertTriangle className="size-3.5" />
-                    ) : isTcRunning ? (
-                      <ImSpinner3 className="size-3.5 animate-spin" />
-                    ) : null}
-                    <span>{statusLabel}</span>
-                  </span>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {info.testcases.map((testcase) => {
+              const isTcPassed =
+                testcase.status === "finished" && testcase.passed === true
+              const isTcWrong =
+                testcase.status === "finished" && !testcase.passed
+              const isTcError = testcase.status === "failed"
+              const isTcRunning =
+                testcase.status === "pending" || testcase.status === "running"
 
-                  {isTcError ? (
-                    <Button
-                      data-testid={`retry-testcase-btn-${testcase.id}`}
-                      variant="outline"
-                      size="sm"
-                      className="h-6 gap-1 border-orange-300 px-2 text-xs text-orange-600 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-400 dark:hover:bg-orange-950/30"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        void handleRetryTestcase(testcase.id)
-                      }}
+              const statusLabel =
+                testcase.status === "pending"
+                  ? "Pending"
+                  : testcase.status === "running"
+                    ? "Running"
+                    : testcase.status === "failed"
+                      ? "Failed to execute"
+                      : testcase.status === "cancelled"
+                        ? "Cancelled"
+                        : testcase.passed
+                          ? "Passed"
+                          : "Wrong answer"
+
+              return (
+                <div
+                  key={testcase.id}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      setSelectedTestcaseId(testcase.id)
+                    }
+                  }}
+                  className={cn(
+                    "group flex cursor-pointer flex-col justify-between gap-2 rounded-lg border p-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
+                    isTcPassed
+                      ? "border-emerald-200/90 bg-emerald-50/40 hover:bg-emerald-50/80 dark:border-emerald-800/70 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35"
+                      : isTcWrong
+                        ? "border-red-200/90 bg-red-50/40 hover:bg-red-50/80 dark:border-red-900/70 dark:bg-red-950/20 dark:hover:bg-red-950/35"
+                        : isTcError
+                          ? "border-orange-200/90 bg-orange-50/40 hover:bg-orange-50/80 dark:border-orange-800/70 dark:bg-orange-950/20 dark:hover:bg-orange-950/35"
+                          : "border-border bg-background/70 hover:bg-accent/50",
+                  )}
+                  onClick={() => setSelectedTestcaseId(testcase.id)}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-foreground">
+                      Testcase #{testcase.id}
+                    </span>
+                    <ChevronRight className="size-3.5 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 text-xs font-medium",
+                        isTcPassed
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : isTcWrong
+                            ? "text-red-700 dark:text-red-300"
+                            : isTcError
+                              ? "text-orange-700 dark:text-orange-300"
+                              : "text-muted-foreground",
+                      )}
                     >
-                      <RotateCcw className="h-3 w-3" />
-                      Retry
-                    </Button>
-                  ) : null}
+                      {isTcPassed ? (
+                        <CheckCircle2 className="size-3.5" />
+                      ) : isTcWrong ? (
+                        <XCircle className="size-3.5" />
+                      ) : isTcError ? (
+                        <AlertTriangle className="size-3.5" />
+                      ) : isTcRunning ? (
+                        <ImSpinner3 className="size-3.5 animate-spin" />
+                      ) : null}
+                      <span>{statusLabel}</span>
+                    </span>
+
+                    {allowRetry && isTcError ? (
+                      <Button
+                        data-testid={`retry-testcase-btn-${testcase.id}`}
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 border-orange-300 px-2 text-xs text-orange-700 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-300 dark:hover:bg-orange-950/30"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void handleRetryTestcase(testcase.id)
+                        }}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
         </div>
-      </div>
+      ) : null}
     </div>
   )
 }
@@ -437,6 +477,7 @@ function Testcase({
 
   if (!info) return <TestcaseSkeleton />
 
+  const isArchived = "archived" in info && info.archived === true
   const showExitCode =
     !info.passed || info.expected_exit_code !== undefined || info.exitCode !== 0
   const exitCodeMismatch =
@@ -447,9 +488,16 @@ function Testcase({
   return (
     <div className="flex h-full flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card/50 px-4 py-3">
-        <h1 className="text-base font-semibold text-foreground">
-          Testcase #{testcaseId}
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-base font-semibold text-foreground">
+            Testcase #{testcaseId}
+          </h1>
+          {isArchived ? (
+            <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+              Archived
+            </span>
+          ) : null}
+        </div>
         <span
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
@@ -466,6 +514,16 @@ function Testcase({
           <span>{info.passed ? "Passed" : "Failed"}</span>
         </span>
       </div>
+
+      {isArchived ? (
+        <div
+          data-testid="archived-testcase-notice"
+          className="rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-xs text-neutral-700 dark:text-neutral-300"
+        >
+          This testcase is from an earlier version of the problem. Only your
+          recorded result is shown.
+        </div>
+      ) : null}
 
       {"verificationResult" in info && info.verificationResult ? (
         <LiveVerifyResults result={info.verificationResult} />
@@ -493,7 +551,7 @@ function Testcase({
                 className={cn(
                   "rounded-md border px-2 py-0.5",
                   exitCodeMismatch
-                    ? "border-red-200 bg-red-100 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-400"
+                    ? "border-red-200 bg-red-100 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
                     : "border-border bg-muted",
                 )}
               >
@@ -506,11 +564,22 @@ function Testcase({
 
       {info.expected_stderr === undefined && info.stderr.length > 0 ? (
         <div className="flex flex-col gap-2 rounded-xl border border-red-300/80 bg-card/50 p-4 shadow-xs dark:border-red-900/70">
-          <div className="text-sm font-semibold text-red-600 dark:text-red-400">
+          <div className="text-sm font-semibold text-red-700 dark:text-red-300">
             Stderr
           </div>
           <pre className="overflow-x-auto rounded-lg bg-red-50 p-3 font-geist-mono text-xs whitespace-pre text-red-700 sm:text-sm dark:bg-red-950/40 dark:text-red-300">
             {info.stderr}
+          </pre>
+        </div>
+      ) : null}
+
+      {isArchived &&
+      info.expected_stdout === undefined &&
+      info.stdout.length > 0 ? (
+        <div className="flex flex-col gap-2 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
+          <div className="text-sm font-semibold text-foreground">Stdout</div>
+          <pre className="overflow-x-auto rounded-lg border border-border bg-muted/60 p-3 font-geist-mono text-xs whitespace-pre text-foreground sm:text-sm">
+            {info.stdout}
           </pre>
         </div>
       ) : null}
@@ -532,6 +601,54 @@ function Testcase({
       {info.expected_fs !== undefined ? (
         <FsDiff expected={info.expected_fs} actual={info.fs ?? {}} />
       ) : null}
+
+      {isArchived &&
+      info.expected_fs === undefined &&
+      info.fs &&
+      Object.keys(info.fs).length > 0 ? (
+        <ArchivedFs fs={info.fs} />
+      ) : null}
+    </div>
+  )
+}
+
+function ArchivedFs({ fs }: { fs: Record<string, string> }) {
+  const paths = Object.keys(fs).sort()
+  return (
+    <div
+      data-testid="archived-fs-card"
+      className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-semibold text-foreground">File System</div>
+        <span className="font-geist-mono text-xs text-muted-foreground">
+          {paths.length} {paths.length === 1 ? "file" : "files"}
+        </span>
+      </div>
+      <div className="flex flex-col gap-2">
+        {paths.map((filePath) => {
+          const content = fs[filePath] ?? ""
+          return (
+            <div
+              key={filePath}
+              className="overflow-hidden rounded-lg border border-border bg-background/70"
+            >
+              <div className="border-b border-border bg-muted/60 px-3 py-1.5 font-geist-mono text-xs font-medium text-foreground">
+                {filePath}
+              </div>
+              {content.length > 0 ? (
+                <pre className="overflow-x-auto p-3 font-geist-mono text-xs whitespace-pre text-foreground sm:text-sm">
+                  {content}
+                </pre>
+              ) : (
+                <div className="px-3 py-2 text-xs text-muted-foreground italic">
+                  (empty file)
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

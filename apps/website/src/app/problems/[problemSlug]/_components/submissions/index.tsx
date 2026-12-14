@@ -93,7 +93,7 @@ export function Submissions({
   return (
     <Suspense fallback={<div>Loading</div>}>
       <div className="px-1 pt-1 pb-4">
-        <Submission submissionId={submission} />
+        <Submission submissionId={submission} gradingMode={gradingMode} />
       </div>
     </Suspense>
   )

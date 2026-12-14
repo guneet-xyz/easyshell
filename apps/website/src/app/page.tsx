@@ -96,9 +96,9 @@ export default async function HomePage() {
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200">
               <span
                 aria-hidden="true"
-                className="size-2 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                className="size-2 shrink-0 rounded-full bg-emerald-600 dark:bg-emerald-400"
               />
-              Real Linux Containers · No Sign-Up Required
+              Real Linux Containers · No Sign-Up
             </div>
 
             <h1 className="mt-5 font-clash-display text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl lg:text-6xl dark:text-white">
@@ -119,11 +119,11 @@ export default async function HomePage() {
               <Link
                 href={heroCta.starterHref}
                 prefetch={true}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 sm:px-5 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
               >
-                <Terminal aria-hidden="true" className="size-4" />
+                <Terminal aria-hidden="true" className="size-4 shrink-0" />
                 Try a Live Terminal — No Sign-Up
-                <ArrowRight aria-hidden="true" className="size-4" />
+                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
               </Link>
               <Link
                 href={heroCta.browseHref}

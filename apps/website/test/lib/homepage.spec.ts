@@ -31,6 +31,7 @@ const {
   resolveActiveTerminalScenario,
   resolveHeroCtaConfig,
   resolveTerminalPreviewScenarios,
+  resolveTerminalTabIndex,
 } = await import("@/lib/homepage")
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..")
@@ -260,5 +261,22 @@ describe("resolveTerminalPreviewScenarios & resolveActiveTerminalScenario", () =
     expect(() => resolveActiveTerminalScenario([], "log-forensics")).toThrow(
       /at least one scenario/,
     )
+  })
+})
+
+describe("resolveTerminalTabIndex", () => {
+  it("happy path: navigates ArrowRight, ArrowLeft, Home, and End with wrap-around", () => {
+    expect(resolveTerminalTabIndex("ArrowRight", 0, 3)).toBe(1)
+    expect(resolveTerminalTabIndex("ArrowRight", 2, 3)).toBe(0)
+    expect(resolveTerminalTabIndex("ArrowLeft", 0, 3)).toBe(2)
+    expect(resolveTerminalTabIndex("ArrowLeft", 2, 3)).toBe(1)
+    expect(resolveTerminalTabIndex("Home", 2, 3)).toBe(0)
+    expect(resolveTerminalTabIndex("End", 0, 3)).toBe(2)
+  })
+
+  it("edge/failure path: returns null for unhandled keys or empty tab lists", () => {
+    expect(resolveTerminalTabIndex("Enter", 0, 3)).toBeNull()
+    expect(resolveTerminalTabIndex("Tab", 1, 3)).toBeNull()
+    expect(resolveTerminalTabIndex("ArrowRight", 0, 0)).toBeNull()
   })
 })

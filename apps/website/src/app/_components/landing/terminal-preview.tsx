@@ -2,10 +2,11 @@
 
 import { ArrowRight, CheckCircle2, Terminal } from "lucide-react"
 import Link from "next/link"
-import { useState, type KeyboardEvent } from "react"
+import { useRef, useState, type KeyboardEvent } from "react"
 
 import {
   resolveActiveTerminalScenario,
+  resolveTerminalTabIndex,
   TERMINAL_PREVIEW_SCENARIOS,
   type TerminalScenario,
 } from "@/lib/homepage"
@@ -19,20 +20,24 @@ export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
   const activeScenarios =
     scenarios && scenarios.length > 0 ? scenarios : TERMINAL_PREVIEW_SCENARIOS
   const [activeId, setActiveId] = useState<string>(activeScenarios[0]!.id)
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const scenario = resolveActiveTerminalScenario(activeScenarios, activeId)
 
   const handleTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
     index: number,
   ) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return
+    const nextIndex = resolveTerminalTabIndex(
+      event.key,
+      index,
+      activeScenarios.length,
+    )
+    if (nextIndex === null) return
     event.preventDefault()
-    const delta = event.key === "ArrowRight" ? 1 : -1
-    const nextIndex =
-      (index + delta + activeScenarios.length) % activeScenarios.length
     const nextScenario = activeScenarios[nextIndex]
     if (nextScenario) {
       setActiveId(nextScenario.id)
+      tabRefs.current[nextIndex]?.focus()
     }
   }
 
@@ -77,9 +82,13 @@ export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                tabRefs.current[index] = el
+              }}
               id={`terminal-preview-tab-${item.id}`}
               type="button"
               role="tab"
+              tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
               aria-controls={`terminal-preview-panel-${item.id}`}
               onClick={() => setActiveId(item.id)}
@@ -140,8 +149,8 @@ export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
             <code className="text-white">{scenario.command}</code>
           </div>
           <div className="space-y-0.5 overflow-x-auto pt-1 text-neutral-200">
-            {scenario.output.map((line) => (
-              <div key={line} className="whitespace-pre">
+            {scenario.output.map((line, index) => (
+              <div key={`${scenario.id}-${index}`} className="whitespace-pre">
                 {line}
               </div>
             ))}
@@ -160,7 +169,7 @@ export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
             </span>
             <span className="text-emerald-300">
               {scenario.gradingMode === "live_verify"
-                ? "live_verify"
+                ? "live container verify"
                 : "container graded"}
             </span>
           </div>

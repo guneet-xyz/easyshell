@@ -1,4 +1,5 @@
 import { getAllExamTemplates, type ExamTemplate } from "@/lib/exams"
+import { stripInlineMarkdown } from "@/lib/seo"
 import { selectDailyChallenge } from "@/lib/server/daily-challenge"
 
 export const PREFERRED_STARTER_SANDBOX_SLUG = "say-hello"
@@ -139,13 +140,6 @@ export const TERMINAL_PREVIEW_SCENARIOS: ReadonlyArray<TerminalScenario> = [
   },
 ] as const
 
-function cleanInlineMarkdown(text: string): string {
-  return text
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim()
-}
-
 /**
  * Returns every problem slug directly referenced by static homepage entry points
  * (starter sandbox CTA and terminal preview scenarios) for catalog integrity checks.
@@ -215,7 +209,7 @@ export function buildHomepageDailyHighlight(
       id: selected.id,
       slug: selected.slug,
       title: selected.title,
-      description: cleanInlineMarkdown(selected.description),
+      description: stripInlineMarkdown(selected.description),
       difficulty: selected.difficulty,
       problemHref: `/problems/${selected.slug}`,
       dailyHref: "/daily",
@@ -272,4 +266,29 @@ export function resolveActiveTerminalScenario(
     throw new Error("TerminalPreview requires at least one scenario")
   }
   return scenarios.find((item) => item.id === activeId) ?? scenarios[0]!
+}
+
+/**
+ * Resolves the next roving-tabindex tab position for keyboard navigation
+ * (`ArrowRight`, `ArrowLeft`, `Home`, `End`). Returns `null` for unhandled keys
+ * or an empty tab list.
+ */
+export function resolveTerminalTabIndex(
+  key: string,
+  currentIndex: number,
+  count: number,
+): number | null {
+  if (count <= 0) return null
+  switch (key) {
+    case "ArrowRight":
+      return (currentIndex + 1) % count
+    case "ArrowLeft":
+      return (currentIndex - 1 + count) % count
+    case "Home":
+      return 0
+    case "End":
+      return count - 1
+    default:
+      return null
+  }
 }

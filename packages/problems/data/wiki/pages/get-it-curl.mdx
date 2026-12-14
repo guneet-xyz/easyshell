@@ -1,19 +1,20 @@
 ## Approach
 
-Fetch the JSON payload from `http://localhost:4000/most-recent-post` using `curl -s` (silent mode), then extract the `content` string without JSON quotes using `jq -r`.
+Fetch the JSON payload from `http://localhost:4000/most-recent-post` using `curl -s` (silent mode), extract the `content` string without JSON quotes using `jq -r`, and redirect the result into `/home/post.txt`.
 
 ## Verified Solution
 
 ```bash
-curl -s http://localhost:4000/most-recent-post | jq -r .content
+curl -s http://localhost:4000/most-recent-post | jq -r .content > /home/post.txt
 ```
 
 ## Step-by-Step Breakdown
 
 - `curl -s` sends an HTTP `GET` request and suppresses the progress meter so only the response body is piped forward.
-- `jq -r .content` selects the `content` field from the JSON object and outputs it as raw text (`-r`) without surrounding double quotes.
+- `jq -r .content` selects the `content` field from the JSON object, strips surrounding quotes, and turns JSON `\n` escapes into real newlines.
+- `> /home/post.txt` saves the extracted post text to `/home/post.txt`.
 
 ## Common Pitfalls
 
-- **Omitting `-r` in `jq`**: Plain `jq .content` prints `"The weather is great today!"` with literal quotes around the text.
-- **Omitting `-s` in `curl`**: Without `-s`, `curl` may write progress info to stderr.
+- **Omitting `-r` in `jq`**: Plain `jq .content` writes literal double quotes and `\n` escape sequences instead of decoded raw text.
+- **Saving the entire JSON object**: Redirecting `curl` directly to `/home/post.txt` saves `{ "id": ..., "content": ..., "author": ... }` instead of just the post's content.

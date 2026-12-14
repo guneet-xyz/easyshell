@@ -4,46 +4,15 @@ import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "try-try-again"
 
-const SLEEPY_ERRORS = [
-  "503 Service Unavailable: the server is still asleep. Zzz...\n",
-  "503 Service Unavailable: the server hit snooze.\n",
-  "503 Service Unavailable: the server is looking for its glasses.\n",
+const ERRORS = [
+  "Your fortune: a 503 is in your future.\n",
+  "Your fortune: you will try again. And again.\n",
+  "Your fortune: patience is a virtue. Also, this is an error.\n",
 ]
 
-async function testcaseConfig({
-  id,
-  isPublic,
-  failures,
-  errors = SLEEPY_ERRORS,
-  fortune,
-}: {
-  id: number
-  isPublic: boolean
-  failures: number
-  errors?: Array<string>
-  fortune: string
-}): Promise<ProblemConfig["testcases"][number]> {
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: fortune,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
-      await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
-        recursive: true,
-      })
-      await writeFile(
-        `${image_dir}/daemon/data.json`,
-        JSON.stringify({ failures, errors, fortune }),
-      )
-
-      return `
-RUN apk add go
-COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+const FORTUNE = `Your fortune: Melon Usk will follow you back. Run.
+(Persistence pays off, unlike the free tier.)
 `
-    },
-  }
-}
 
 const config: ProblemConfig = {
   id: 82,
@@ -52,75 +21,69 @@ const config: ProblemConfig = {
   description: `The fortune server is having a bad day. Keep asking nicely until it answers. 🔁`,
   difficulty: "medium",
   tags: ["http", "scripting"],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
   testcases: [
-    await testcaseConfig({
+    {
       id: 1,
-      isPublic: true,
-      failures: 2,
-      fortune: "A bug you fixed today will come back on Friday at 4:59 p.m.\n",
-    }),
-    await testcaseConfig({
-      id: 2,
-      isPublic: true,
-      failures: 0,
-      fortune: "You will finally understand regular expressions. Not today.\n",
-    }),
-    await testcaseConfig({
-      id: 3,
-      isPublic: false,
-      failures: 5,
-      fortune: `Persistence pays off.
-(Unlike the free tier, which doesn't pay at all.)
-`,
-    }),
-    await testcaseConfig({
-      id: 4,
-      isPublic: false,
-      failures: 3,
-      errors: [
-        "Your fortune: a 503 is in your future.\n",
-        "Your fortune: you will try again. And again.\n",
-        "Your fortune: patience is a virtue. Also, this is an error.\n",
-      ],
-      fortune: "Your fortune: Melon Usk will follow you back. Run.\n",
-    }),
+      public: true,
+      daemonSetup: async ({ image_dir, problem_dir }) => {
+        await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
+          recursive: true,
+        })
+        await writeFile(
+          `${image_dir}/daemon/data.json`,
+          JSON.stringify({ failures: 3, errors: ERRORS, fortune: FORTUNE }),
+        )
+
+        return `
+RUN apk add go
+COPY daemon /src/daemon
+RUN go build -C /src/daemon -o /daemon && go clean -cache
+`
+      },
+    },
   ],
   tests: [
     {
       testcase: "all",
       pass: true,
       input: `until out=$(curl -sf http://localhost:4000/fortune); do :; done
-echo "$out"`,
+printf '%s\\n' "$out" > /home/fortune.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -sf --retry 10 --retry-delay 1 http://localhost:4000/fortune`,
+      input: `curl -sf --retry 10 --retry-delay 1 http://localhost:4000/fortune > fortune.txt`,
     },
     {
       testcase: "all",
       pass: true,
       input: `while true; do
-  code=$(curl -s -o body.txt -w '%{http_code}' localhost:4000/fortune)
+  code=$(curl -s -o /tmp/body.txt -w '%{http_code}' localhost:4000/fortune)
   [ "$code" = 200 ] && break
 done
-cat body.txt`,
+cp /tmp/body.txt /home/fortune.txt`,
     },
     {
-      testcase: [1, 3, 4],
+      // Trap: single request without retrying saves the first 503 error body
+      testcase: "all",
       pass: false,
-      input: `curl -s http://localhost:4000/fortune`,
+      input: `curl -s http://localhost:4000/fortune > fortune.txt`,
     },
     {
-      testcase: [1, 3, 4],
+      // Trap: --retry without -f leaks 503 bodies into stdout
+      testcase: "all",
       pass: false,
-      input: `curl -s --retry 10 --retry-delay 1 http://localhost:4000/fortune`,
+      input: `curl -s --retry 10 --retry-delay 1 http://localhost:4000/fortune > fortune.txt`,
     },
     {
-      testcase: [4],
+      // Trap: grepping for "fortune" in the body gets fooled by decoy 503 error text
+      testcase: "all",
       pass: false,
       input: `until out=$(curl -s http://localhost:4000/fortune | grep 'fortune'); do :; done
-echo "$out"`,
+printf '%s\\n' "$out" > fortune.txt`,
     },
   ],
 }

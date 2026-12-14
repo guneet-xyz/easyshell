@@ -1,39 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { PROBLEMS_DIR } from "@easyshell/utils/build"
 
 const SLUG = "grep-mail"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const text = await readFile(
-    `${PROBLEMS_DIR}/${SLUG}/testcases/${id}/email.txt`,
-  )
-
-  const matches = Array.from(
-    text.toString().matchAll(/([^@\s]+@[^@\s]+)/g),
-  ).map((match) => match[0]!.toString())
-
-  const emails = new Set<string>()
-
-  for (const match of matches) {
-    emails.add(match)
-  }
-
-  const stdout = Array.from(emails).toSorted().join("\n")
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: stdout,
-  }
-}
 
 const config: ProblemConfig = {
   id: 13,
@@ -42,35 +9,38 @@ const config: ProblemConfig = {
   description: `Your boss needs email addresses from a file to "gently encourage" potential investors and clients.`,
   difficulty: "easy",
   tags: ["regex", "text-processing"],
-  testcases: [
-    await testcaseConfig({
-      id: 1,
-      isPublic: true,
-    }),
-    await testcaseConfig({
-      id: 2,
-      isPublic: true,
-    }),
-    await testcaseConfig({
-      id: 3,
-      isPublic: false,
-    }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `grep -oP '[^@\\s]+@[^@\\s]+' email.txt | sort | uniq`,
+      input: `grep -oP '[^@\\s]+@[^@\\s]+' email.txt | sort -u > emails.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `grep -oP '[^@\\s]+@[^@\\s]+' email.txt | sort -u`,
+      input: `grep -oE '[^@[:space:]]+@[^@[:space:]]+' /home/email.txt | sort | uniq > /home/emails.txt`,
     },
     {
+      // Trap: forgetting sort -u leaves duplicates and unsorted order
       testcase: "all",
-      pass: true,
-      input: `cat email.txt | grep -oP '[^@\\s]+@[^@\\s]+' | sort -u`,
+      pass: false,
+      input: `grep -oE '[^@[:space:]]+@[^@[:space:]]+' email.txt > emails.txt`,
+    },
+    {
+      // Trap: uniq without sort misses non-adjacent duplicates
+      testcase: "all",
+      pass: false,
+      input: `grep -oE '[^@[:space:]]+@[^@[:space:]]+' email.txt | uniq > emails.txt`,
+    },
+    {
+      // Trap: forgetting -o includes entire lines ("Email: ...")
+      testcase: "all",
+      pass: false,
+      input: `grep '@' email.txt | sort -u > emails.txt`,
     },
   ],
 }

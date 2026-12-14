@@ -7,15 +7,15 @@ You squint at your terminal with one eye open. You could load the health page in
 - `200` means everything is fine, and you go back to sleep.
 - Anything else means coffee. Lots of coffee.
 
-The health endpoint is at `http://localhost:4000/health`. Its body is an HTML page that rambles on about hamsters and may even contain other numbers. Ignore it. Only the status code matters.
+The health endpoint is at `http://localhost:4000/health`. Its body is an HTML page that rambles on about hamsters and contains decoy numbers. Ignore the body. Only the HTTP status code matters.
 
 # Instructions
 
 1. Send a `GET` (or `HEAD`) request to `http://localhost:4000/health`.
-2. Print **only** the HTTP status code of the response, as a 3-digit number (for example `200`). A trailing newline is fine.
-3. Don't print the response body or any headers.
+2. Save **only** the HTTP status code of the response, as a 3-digit number (for example `503`), to `/home/status.txt`.
+3. Do not include the response body or any headers in `/home/status.txt`.
 
-> **Note:** The status code is not always `200`. The body can contain numbers that look like status codes, so read the code from the response itself, not from the page.
+> **Note:** The status code is not necessarily `200`, and the HTML body contains decoy 3-digit numbers. Read the status code from the HTTP response itself, not from the page body.
 
 # Example
 
@@ -28,7 +28,7 @@ Content-Type: text/html; charset=utf-8
 <h1>The hamster is taking a nap</h1>
 ```
 
-you should print:
+then `/home/status.txt` should contain:
 
 ```
 503

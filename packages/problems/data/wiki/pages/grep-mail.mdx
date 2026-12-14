@@ -1,11 +1,11 @@
 ## Approach
 
-Use GNU `grep` with `-oP` (print only matching substrings, Perl-compatible regex) to pull every email address out of `email.txt`, then pipe to `sort -u` to sort and deduplicate the list.
+Use GNU `grep` with `-oP` (print only matching substrings, Perl-compatible regex) to pull every email address out of `/home/email.txt`, pipe to `sort -u` to sort and deduplicate the list, and redirect the result to `/home/emails.txt`.
 
 ## Verified Solution
 
 ```bash
-grep -oP '[^@\s]+@[^@\s]+' email.txt | sort -u
+grep -oP '[^@\s]+@[^@\s]+' /home/email.txt | sort -u > /home/emails.txt
 ```
 
 ## Portable Alternative (Without `grep -P`)
@@ -13,7 +13,7 @@ grep -oP '[^@\s]+@[^@\s]+' email.txt | sort -u
 `-P` (PCRE) is a GNU `grep` extension and is unavailable on macOS/BSD `grep` and BusyBox/Alpine's default `grep` (and some GNU `grep` builds omit PCRE support). Replace `-P` and `\s` with POSIX Extended Regular Expressions (`-E`) and the POSIX character class `[[:space:]]`:
 
 ```bash
-grep -oE '[^@[:space:]]+@[^@[:space:]]+' email.txt | sort -u
+grep -oE '[^@[:space:]]+@[^@[:space:]]+' /home/email.txt | sort -u > /home/emails.txt
 ```
 
 ## Step-by-Step Breakdown
@@ -22,6 +22,7 @@ grep -oE '[^@[:space:]]+@[^@[:space:]]+' email.txt | sort -u
 - `-P` enables PCRE syntax so `\s` matches any whitespace character (or use `-E` with `[[:space:]]` for portability across GNU, macOS/BSD, and BusyBox/Alpine `grep`).
 - `[^@\s]+@[^@\s]+` (or `[^@[:space:]]+@[^@[:space:]]+`) matches non-whitespace, non-`@` characters on both sides of an `@` sign.
 - `| sort -u` sorts the extracted email addresses alphabetically and removes duplicates in a single pass.
+- `> /home/emails.txt` writes the sorted, deduplicated email list to `/home/emails.txt`.
 
 ## Common Pitfalls
 

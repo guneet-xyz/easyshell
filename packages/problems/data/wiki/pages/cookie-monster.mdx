@@ -1,27 +1,26 @@
 ## Approach
 
-Use `curl`'s built-in cookie jar flags: log in with `-c jar.txt` (save received `Set-Cookie` headers to `jar.txt`) while form-encoding both `username` and `password` via `--data-urlencode`, then request `/dashboard` with `-b jar.txt` (send stored cookies) and extract `.welcome` via `jq -r`.
+Use `curl`'s built-in cookie jar flags: log in with `-c /tmp/jar.txt` (save received `Set-Cookie` headers) while form-encoding both `username` and `password` via `--data-urlencode`, then request `/dashboard` with `-b /tmp/jar.txt` (send stored cookies), extract `.welcome` via `jq -r`, and save it to `/home/welcome.txt`.
 
 ## Verified Solution
 
 ```bash
-curl -s -c jar.txt \
-  --data-urlencode "username=$(sed -n '1p' login.txt)" \
-  --data-urlencode "password=$(sed -n '2p' login.txt)" \
+curl -s -c /tmp/jar.txt \
+  --data-urlencode "username=$(sed -n '1p' /home/login.txt)" \
+  --data-urlencode "password=$(sed -n '2p' /home/login.txt)" \
   http://localhost:4000/login > /dev/null
 
-curl -s -b jar.txt http://localhost:4000/dashboard | jq -r .welcome
+curl -s -b /tmp/jar.txt http://localhost:4000/dashboard | jq -r .welcome > /home/welcome.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `sed -n '1p' login.txt` and `sed -n '2p' login.txt` read the username (line 1) and password (line 2) cleanly.
+- `sed -n '1p' /home/login.txt` and `sed -n '2p' /home/login.txt` read the username (line 1) and password (line 2) cleanly.
 - `--data-urlencode` sends a `POST` with `application/x-www-form-urlencoded` body and safely encodes passwords containing `&`, `=`, `+`, `%`, or spaces.
-- `-c jar.txt` writes the `session` cookie returned by `/login` into `jar.txt`, and `> /dev/null` hides the login response body.
-- `-b jar.txt` attaches the saved cookie to `GET /dashboard`, and `jq -r .welcome` prints the welcome message without quotes.
+- `-c /tmp/jar.txt` writes the `session` cookie returned by `/login` into `/tmp/jar.txt`.
+- `-b /tmp/jar.txt` attaches the saved cookie to `GET /dashboard`, and `jq -r .welcome > /home/welcome.txt` saves the welcome message without quotes.
 
 ## Common Pitfalls
 
-- **Using `-d "username=...&password=..."` without `--data-urlencode`**: Any `&`, `=`, or `+` in the password corrupts the form parameters and causes login to fail with `401`.
+- **Using `-d "username=...&password=..."` without `--data-urlencode`**: Any `&`, `=`, `+`, or `%` in the password corrupts the form parameters and causes login to fail with `401`.
 - **Forgetting `-c` / `-b`**: `curl` does not persist cookies across separate invocations unless you explicitly save (`-c`) and load (`-b`) them.
-- **Not discarding `/login` output**: Printing the login JSON before the welcome string breaks exact stdout matching.

@@ -4,6 +4,6 @@ Your boss just handed you a mysterious file with a grin on his face. Apparently,
 
 # Instructions
 
-1. The file is named `email.txt`.
-2. Read the file's contents and extract all email addresses.
-3. Remove any duplicates and print the emails in a sorted order.
+1. Read `/home/email.txt` and extract every email address embedded in the text (only the email addresses themselves—no surrounding words or labels).
+2. Remove any duplicate email addresses and sort the list in ascending alphabetical order.
+3. Save the resulting list (one email address per line) to `/home/emails.txt`, leaving `/home/email.txt` untouched.

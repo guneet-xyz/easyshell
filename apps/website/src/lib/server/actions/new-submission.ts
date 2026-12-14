@@ -35,6 +35,13 @@ export async function newSubmission({
     return null
 
   const problem = await getProblemInfo(await getProblemSlugFromId(problemId))
+  if (problem.grading_mode === "live_verify") {
+    return {
+      error: "unsupported_grading_mode" as const,
+      message:
+        "This problem uses live environment verification. Open the terminal and click Evaluate Environment instead.",
+    }
+  }
   const isAnonymous = Boolean(user.isAnonymous)
   const maxPendingTestcases = getMaxPendingTestcases(isAnonymous)
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   ALPINE_BASE_STAGE,
@@ -7,7 +7,11 @@ import {
   LFCS_APT_PACKAGES,
   UBUNTU_BASE_STAGE,
 } from "../../../../packages/problems/scripts/build"
-import { parseLiveVerifyOutput } from "../../../../packages/problems/scripts/test"
+import {
+  DAEMON_READINESS_PROBE_SCRIPT,
+  parseLiveVerifyOutput,
+  waitForDaemonReady,
+} from "../../../../packages/problems/scripts/test"
 
 describe("problem image Dockerfile generation (build.ts)", () => {
   it("compiles /entrypoint statically with CGO_ENABLED=0", () => {
@@ -235,5 +239,113 @@ describe("parseLiveVerifyOutput (test.ts)", () => {
     expect(failedRes.passed).toBe(false)
     expect(failedRes.score).toBe(0)
     expect(failedRes.checks[0]?.message).toBe("nginx config test failed")
+  })
+})
+
+describe("waitForDaemonReady (test.ts)", () => {
+  it("probes /daemon existence and port 4000 readiness without HTTP side effects", () => {
+    expect(DAEMON_READINESS_PROBE_SCRIPT).toContain("if [ ! -x /daemon ]")
+    expect(DAEMON_READINESS_PROBE_SCRIPT).toContain("nc -z 127.0.0.1 4000")
+    expect(DAEMON_READINESS_PROBE_SCRIPT).toContain(":0FA0")
+    expect(DAEMON_READINESS_PROBE_SCRIPT).not.toContain("curl")
+  })
+
+  it("incurs zero sleep when the container has no /daemon (probe exit 2)", async () => {
+    const probe = vi.fn().mockResolvedValue(2)
+    const sleepFn = vi.fn().mockResolvedValue(undefined)
+    const isContainerRunning = vi.fn().mockResolvedValue(true)
+
+    await waitForDaemonReady("test-container", {
+      probe,
+      sleep: sleepFn,
+      isContainerRunning,
+    })
+
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(sleepFn).not.toHaveBeenCalled()
+    expect(isContainerRunning).not.toHaveBeenCalled()
+  })
+
+  it("returns immediately with zero sleep when /daemon is already listening (probe exit 0)", async () => {
+    const probe = vi.fn().mockResolvedValue(0)
+    const sleepFn = vi.fn().mockResolvedValue(undefined)
+
+    await waitForDaemonReady("test-container", {
+      probe,
+      sleep: sleepFn,
+    })
+
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(sleepFn).not.toHaveBeenCalled()
+  })
+
+  it("polls until /daemon starts listening on port 4000", async () => {
+    let clock = 0
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0)
+    const sleepFn = vi.fn(async (ms: number) => {
+      clock += ms
+    })
+    const isContainerRunning = vi.fn().mockResolvedValue(true)
+
+    await waitForDaemonReady("test-container", {
+      probe,
+      sleep: sleepFn,
+      isContainerRunning,
+      now: () => clock,
+      timeoutMs: 5_000,
+      pollIntervalMs: 100,
+    })
+
+    expect(probe).toHaveBeenCalledTimes(3)
+    expect(sleepFn).toHaveBeenCalledTimes(2)
+    expect(sleepFn).toHaveBeenCalledWith(100)
+  })
+
+  it("fails fast with container logs if the container exits before /daemon is ready", async () => {
+    const probe = vi.fn().mockResolvedValue(1)
+    const sleepFn = vi.fn().mockResolvedValue(undefined)
+    const isContainerRunning = vi.fn().mockResolvedValue(false)
+    const getLogs = vi
+      .fn()
+      .mockResolvedValue("panic: Error starting daemon : bind failed")
+
+    await expect(
+      waitForDaemonReady("test-container", {
+        probe,
+        sleep: sleepFn,
+        isContainerRunning,
+        getLogs,
+      }),
+    ).rejects.toThrow(
+      "session container test-container exited before /daemon became ready: panic: Error starting daemon : bind failed",
+    )
+    expect(sleepFn).not.toHaveBeenCalled()
+  })
+
+  it("throws a bounded timeout error when /daemon never binds port 4000", async () => {
+    let clock = 0
+    const probe = vi.fn().mockResolvedValue(1)
+    const sleepFn = vi.fn(async (ms: number) => {
+      clock += ms
+    })
+    const isContainerRunning = vi.fn().mockResolvedValue(true)
+
+    await expect(
+      waitForDaemonReady("test-container", {
+        probe,
+        sleep: sleepFn,
+        isContainerRunning,
+        now: () => clock,
+        timeoutMs: 300,
+        pollIntervalMs: 100,
+      }),
+    ).rejects.toThrow(
+      "/daemon in container test-container did not start listening on port 4000 within 300ms",
+    )
+    expect(sleepFn).toHaveBeenCalledTimes(3)
   })
 })

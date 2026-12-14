@@ -56,10 +56,11 @@ export async function getTestcaseInfo({
 
   const problem = await getProblemInfo(problemSlug)
   const testcase = problem.testcases.find((t) => t.id === testcaseId)
-  if (!testcase)
-    throw new Error("CRITITCAL: Testcase not found (This should not happen)")
-
-  const isPublic = testcase.public === true
+  // Historical `script` submissions can reference testcases (e.g. #2-#5) that
+  // no longer exist after a problem migrates to single-testcase `live_verify`.
+  // Fail closed on expected outputs while preserving the user's recorded result.
+  const isArchived = testcase === undefined
+  const isPublic = testcase?.public === true
 
   const testcaseInfo = {
     input: dataFromDb.input,
@@ -68,10 +69,11 @@ export async function getTestcaseInfo({
     exitCode: dataFromDb.exitCode,
     fs: dataFromDb.fs,
     passed: dataFromDb.passed,
+    ...(isArchived ? { archived: true as const } : {}),
     ...(dataFromDb.verificationResult
       ? { verificationResult: dataFromDb.verificationResult }
       : {}),
-    ...(isPublic
+    ...(isPublic && testcase
       ? {
           expected_stdout: testcase.expected_stdout,
           expected_stderr: testcase.expected_stderr,

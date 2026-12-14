@@ -49,6 +49,7 @@ export async function getSubmissionInfo({
       id: submissionTestcaseQueue.testcaseId,
       status: submissionTestcaseQueue.status,
       passed: submissionTestcases.passed,
+      verificationResult: submissionTestcases.verificationResult,
     })
     .from(submissionTestcaseQueue)
     .leftJoin(

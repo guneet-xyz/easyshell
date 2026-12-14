@@ -154,4 +154,24 @@ describe("newSubmission", () => {
     expect(await newSubmission({ problemId: 1, input: "   " })).toBeNull()
     expect(checkSubmissionRateLimitMock).not.toHaveBeenCalled()
   })
+
+  it("rejects live_verify problems cleanly without locking or enqueuing batch jobs", async () => {
+    getProblemInfoMock.mockResolvedValueOnce({
+      id: 1,
+      slug: "sample-problem",
+      grading_mode: "live_verify",
+      testcases: [{ id: 1 }],
+    })
+
+    const res = await newSubmission({ problemId: 1, input: "ls -la" })
+
+    expect(res).toEqual({
+      error: "unsupported_grading_mode",
+      message:
+        "This problem uses live environment verification. Open the terminal and click Evaluate Environment instead.",
+    })
+    expect(checkSubmissionRateLimitMock).not.toHaveBeenCalled()
+    expect(countPendingTestcasesMock).not.toHaveBeenCalled()
+    expect(mockTx.insert).not.toHaveBeenCalled()
+  })
 })

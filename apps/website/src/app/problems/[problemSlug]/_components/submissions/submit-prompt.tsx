@@ -105,9 +105,14 @@ export function SubmitPrompt({
         return
       }
       if ("error" in resp) {
-        toast.error("Rate limit reached", {
-          description: resp.message,
-        })
+        toast.error(
+          resp.error === "rate_limited"
+            ? "Rate limit reached"
+            : "Submission not supported",
+          {
+            description: resp.message,
+          },
+        )
         return
       }
       setDiagnosticContext({

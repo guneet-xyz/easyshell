@@ -78,9 +78,14 @@ export function ExamScriptSubmitBox({
         return
       }
       if ("error" in created) {
-        toast.error("Rate limit reached", {
-          description: created.message,
-        })
+        toast.error(
+          created.error === "rate_limited"
+            ? "Rate limit reached"
+            : "Submission not supported",
+          {
+            description: created.message,
+          },
+        )
         setPhase("idle")
         return
       }

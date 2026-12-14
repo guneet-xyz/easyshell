@@ -205,4 +205,40 @@ describe("getTestcaseInfo", () => {
     const result = await getTestcaseInfo({ submissionId: 100, testcaseId: 1 })
     expect(result.verificationResult).toEqual(verificationResult)
   })
+
+  it("returns archived historical testcase data cleanly instead of throwing when testcaseId is absent from current problem config", async () => {
+    // Problem migrated to single-testcase live_verify; user opens historical script testcase #3.
+    getProblemInfoMock.mockResolvedValueOnce({
+      ...defaultProblem,
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
+    })
+    innerJoinSpy.mockResolvedValueOnce([
+      {
+        ...defaultDbRow,
+        input: "grep -i error /home/app.log",
+        stdout: "ERROR: disk full\n",
+        stderr: "",
+        exitCode: 0,
+        fs: { "/home/out.txt": "ERROR: disk full\n" },
+        passed: false,
+      },
+    ])
+
+    const result = await getTestcaseInfo({ submissionId: 100, testcaseId: 3 })
+
+    expect(result).toEqual({
+      input: "grep -i error /home/app.log",
+      stdout: "ERROR: disk full\n",
+      stderr: "",
+      exitCode: 0,
+      fs: { "/home/out.txt": "ERROR: disk full\n" },
+      passed: false,
+      archived: true,
+    })
+    expect("expected_stdout" in result).toBe(false)
+    expect("expected_stderr" in result).toBe(false)
+    expect("expected_exit_code" in result).toBe(false)
+    expect("expected_fs" in result).toBe(false)
+  })
 })

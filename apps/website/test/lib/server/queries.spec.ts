@@ -1,6 +1,9 @@
 import type { SQL } from "drizzle-orm"
 import { PgDialect } from "drizzle-orm/pg-core"
+import { drizzle } from "drizzle-orm/postgres-js"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import * as schema from "@easyshell/db/schema"
 
 // ─── Mocks must be registered before importing the SUT ──────────────────────
 
@@ -25,6 +28,8 @@ const outerSelectSpy = vi.fn()
 const outerOrderBySpy = vi.fn()
 const withSpy = vi.fn()
 const dollarWithSpy = vi.fn()
+const statusWhereSpy = vi.fn()
+const statusGroupBySpy = vi.fn()
 
 vi.mock("@/db", () => ({
   db: {
@@ -57,6 +62,14 @@ vi.mock("@/db", () => ({
               }),
             })),
           })),
+          leftJoin: vi.fn(() => ({
+            where: vi.fn((expr: unknown) => {
+              statusWhereSpy(expr)
+              return {
+                groupBy: statusGroupBySpy,
+              }
+            }),
+          })),
         })),
       }
     }),
@@ -87,10 +100,13 @@ const {
   DEFAULT_USER_SUBMISSIONS_LIMIT,
   MAX_USER_SUBMISSIONS_LIMIT,
   SUBMISSION_INPUT_PREVIEW_LENGTH,
+  buildUserProblemStatusesQuery,
+  getUserProblemStatuses,
   getUserSubmissions,
 } = await import("@/lib/server/queries")
 
 const pgDialect = new PgDialect()
+const mockPgDb = drizzle.mock({ schema })
 
 function renderSql(expr: unknown): { sql: string; params: unknown[] } {
   const unwrapped =
@@ -104,6 +120,7 @@ function renderSql(expr: unknown): { sql: string; params: unknown[] } {
 beforeEach(() => {
   vi.clearAllMocks()
   outerOrderBySpy.mockResolvedValue([])
+  statusGroupBySpy.mockResolvedValue([])
 })
 
 describe("getUserSubmissions", () => {
@@ -330,5 +347,81 @@ describe("getUserSubmissions", () => {
     await expect(
       getUserSubmissions({ problemId: 7, userId: "user-1" }),
     ).rejects.toThrow("connection reset")
+  })
+})
+
+describe("getUserProblemStatuses", () => {
+  it("compiles a bounded SQL query with inArray(problem_id, ...) pushdown (.toSQL())", () => {
+    const compiled = buildUserProblemStatusesQuery(
+      "user-42",
+      [1, 15, 16],
+      mockPgDb as never,
+    ).toSQL()
+
+    const sqlLower = compiled.sql.toLowerCase()
+    expect(sqlLower).toContain('from "easyshell_submissions"')
+    expect(sqlLower).toContain('left join "easyshell_submission_testcase"')
+    expect(sqlLower).toContain(
+      'where ("easyshell_submissions"."user_id" = $1 and "easyshell_submissions"."problem_id" in ($2, $3, $4))',
+    )
+    expect(sqlLower).toContain("count(")
+    expect(sqlLower).toContain("coalesce(bool_and(")
+    expect(sqlLower).toContain(
+      'group by "easyshell_submissions"."problem_id", "easyshell_submissions"."id"',
+    )
+    expect(compiled.params).toEqual(["user-42", 1, 15, 16])
+  })
+
+  it("short-circuits without querying the database when userId or problemIds is empty", async () => {
+    expect(await getUserProblemStatuses("user-1", [])).toEqual({})
+    expect(await getUserProblemStatuses("", [1, 2])).toEqual({})
+    expect(await getUserProblemStatuses("user-1", [Number.NaN, 1.5])).toEqual(
+      {},
+    )
+
+    expect(cteSelectSpy).not.toHaveBeenCalled()
+    expect(statusGroupBySpy).not.toHaveBeenCalled()
+  })
+
+  it("deduplicates problemIds and computes solved vs attempted accurately across partial fails, passes, and 0-testcase submissions", async () => {
+    statusGroupBySpy.mockResolvedValueOnce([
+      // Problem 1: multi-testcase partial fail -> attempted
+      { problemId: 1, submissionId: 101, totalTestcases: 3, allPassed: false },
+      // Problem 2: all testcases passed -> solved (even if an earlier submission failed)
+      { problemId: 2, submissionId: 201, totalTestcases: 2, allPassed: true },
+      { problemId: 2, submissionId: 200, totalTestcases: 2, allPassed: false },
+      // Problem 3: earlier fail followed by later full pass -> solved
+      { problemId: 3, submissionId: 300, totalTestcases: 2, allPassed: false },
+      { problemId: 3, submissionId: 301, totalTestcases: 2, allPassed: true },
+      // Problem 4: 0-testcase submission -> attempted (never solved)
+      { problemId: 4, submissionId: 400, totalTestcases: 0, allPassed: false },
+      // Problem 5: defensive 0-testcase with truthy allPassed -> still attempted
+      { problemId: 5, submissionId: 500, totalTestcases: 0, allPassed: true },
+    ])
+
+    const statuses = await getUserProblemStatuses(
+      "user-1",
+      [1, 2, 2, 3, 4, 5, 1],
+    )
+
+    // Deduplicated IDs pushed into WHERE IN (...)
+    const whereSql = renderSql(statusWhereSpy.mock.calls[0]?.[0])
+    expect(whereSql.params).toEqual(["user-1", 1, 2, 3, 4, 5])
+
+    expect(statuses).toEqual({
+      1: "attempted",
+      2: "solved",
+      3: "solved",
+      4: "attempted",
+      5: "attempted",
+    })
+  })
+
+  it("propagates database errors on failure", async () => {
+    statusGroupBySpy.mockRejectedValueOnce(new Error("db timeout"))
+
+    await expect(getUserProblemStatuses("user-1", [1, 2])).rejects.toThrow(
+      "db timeout",
+    )
   })
 })

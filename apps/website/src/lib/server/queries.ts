@@ -1,6 +1,6 @@
 // DEPRECATED
 // TODO: Remove this file
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, sql } from "drizzle-orm"
 
 import {
   accounts,
@@ -201,6 +201,69 @@ export async function getUserProviders(userId: string) {
   }
 
   return providers
+}
+
+export function buildUserProblemStatusesQuery(
+  userId: string,
+  uniqueProblemIds: ReadonlyArray<number>,
+  database: typeof db = db,
+) {
+  return database
+    .select({
+      problemId: submissions.problemId,
+      submissionId: submissions.id,
+      totalTestcases:
+        sql<number>`count(${submissionTestcases.testcaseId})::int`.as(
+          "total_testcases",
+        ),
+      allPassed:
+        sql<boolean>`coalesce(bool_and(${submissionTestcases.passed}), false)`.as(
+          "all_passed",
+        ),
+    })
+    .from(submissions)
+    .leftJoin(
+      submissionTestcases,
+      eq(submissions.id, submissionTestcases.submissionId),
+    )
+    .where(
+      and(
+        eq(submissions.userId, userId),
+        inArray(submissions.problemId, [...uniqueProblemIds]),
+      ),
+    )
+    .groupBy(submissions.problemId, submissions.id)
+}
+
+/**
+ * Bounded per-problem solve status lookup for a specific set of problem IDs.
+ * Hits the `(user_id, problem_id, submitted_at)` composite index instead of
+ * scanning full submission history across the entire catalog.
+ */
+export async function getUserProblemStatuses(
+  userId: string,
+  problemIds: ReadonlyArray<number>,
+): Promise<Record<number, "solved" | "attempted">> {
+  if (!userId) return {}
+
+  const uniqueProblemIds = Array.from(
+    new Set(problemIds.filter((id) => Number.isInteger(id))),
+  )
+  if (uniqueProblemIds.length === 0) return {}
+
+  const rows = await buildUserProblemStatusesQuery(userId, uniqueProblemIds)
+
+  const statuses: Record<number, "solved" | "attempted"> = {}
+  for (const row of rows) {
+    const solved = Number(row.totalTestcases) > 0 && Boolean(row.allPassed)
+    if (solved) {
+      statuses[row.problemId] = "solved"
+    } else if (statuses[row.problemId] !== "solved") {
+      statuses[row.problemId] = "attempted"
+    }
+  }
+
+  return statuses
 }
 
 export async function getUserSubmissionStats(

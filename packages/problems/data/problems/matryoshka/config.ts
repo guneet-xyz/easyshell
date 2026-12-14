@@ -1,29 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { PROBLEMS_DIR } from "@easyshell/utils/build"
 
 const SLUG = "matryoshka"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  // doll.tar.gz is fixtures/<id>/secret.txt in several layers (generate.sh).
-  const secret = await readFile(
-    `${PROBLEMS_DIR}/${SLUG}/fixtures/${id}/secret.txt`,
-    "utf-8",
-  )
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: secret,
-  }
-}
 
 const peelInPlace = `while [ ! -f secret.txt ]; do
   f=$(ls)
@@ -37,8 +14,7 @@ const peelInPlace = `while [ ! -f secret.txt ]; do
     *.bz2) bunzip2 "$f" ;;
     *.xz) unxz "$f" ;;
   esac
-done
-cat secret.txt`
+done`
 
 const config: ProblemConfig = {
   id: 61,
@@ -47,12 +23,10 @@ const config: ProblemConfig = {
   description: `Your spy friend wrapped the intel in "a few" layers of security. It's archives all the way down. 🪆`,
   difficulty: "hard",
   tags: ["archives", "scripting"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
@@ -74,29 +48,27 @@ while [ "$f" != secret.txt ]; do
   esac
   f=$next
 done
-cat "$f"`,
+cp "$f" /home/secret.txt`,
     },
     {
-      testcase: 1,
-      pass: true,
-      input: `tar -xzf doll.tar.gz && unzip -q tiny-doll.zip && gunzip secret.txt.gz && cat secret.txt`,
-    },
-    {
-      testcase: [2, 3, 4],
-      pass: false,
-      input: `tar -xzf doll.tar.gz && unzip -q tiny-doll.zip && gunzip secret.txt.gz && cat secret.txt`,
-    },
-    {
+      // Trap: only peels 6 layers (fails to reach secret.txt)
       testcase: "all",
-      pass: false,
-      input: peelInPlace.replace("unzip -q", "unzip"),
-    },
-    {
-      testcase: [3, 4],
       pass: false,
       input: peelInPlace
         .replace("while [ ! -f secret.txt ]", "for i in 1 2 3 4 5 6")
         .replace(/^done$/m, `  [ -f secret.txt ] && break\ndone`),
+    },
+    {
+      // Trap: forgets to handle .xz / .bz2 extensions cleanly
+      testcase: "all",
+      pass: false,
+      input: `tar -xzf doll.tar.gz`,
+    },
+    {
+      // Trap: leaves intermediate archives behind in /home while extracting into /home
+      testcase: "all",
+      pass: false,
+      input: `tar -xzf doll.tar.gz && tar -xjf shred-me.tar.bz2`,
     },
   ],
 }

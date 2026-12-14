@@ -1,27 +1,6 @@
-import type { FsType, ProblemConfig } from "@easyshell/problems/schema"
-import { getFs, PROBLEMS_DIR } from "@easyshell/utils/build"
+import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "ghost-files"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const originalFs = await getFs(`${PROBLEMS_DIR}/${SLUG}/testcases/${id}`)
-  const newFs: FsType = {}
-  for (const [path, content] of Object.entries(originalFs)) {
-    if (content !== "") newFs[path] = content
-  }
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_fs: newFs,
-  }
-}
 
 const config: ProblemConfig = {
   id: 63,
@@ -30,47 +9,55 @@ const config: ProblemConfig = {
   description: `Your project is haunted by files with nothing inside. Who you gonna call? 👻`,
   difficulty: "easy",
   tags: ["files", "storage"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `find . -type f -empty -delete`,
+      input: `find project -type f -empty -delete`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `find . -type f -size 0 -exec rm {} +`,
+      input: `find /home/project -type f -size 0 -exec rm {} +`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `find . -type f | while IFS= read -r f; do [ -s "$f" ] || rm "$f"; done`,
+      input: `find project -type f | while IFS= read -r f; do [ -s "$f" ] || rm "$f"; done`,
     },
     {
-      testcase: [3, 4],
+      // Trap: omitting -type f also deletes empty directories
+      testcase: "all",
       pass: false,
-      input: `rm $(find . -empty)`,
+      input: `find project -empty -delete`,
     },
     {
-      testcase: [2, 3, 4],
+      // Trap: unquoted command substitution breaks on filenames with spaces
+      testcase: "all",
       pass: false,
-      input: `for f in *; do [ -s "$f" ] || rm "$f"; done`,
+      input: `rm $(find project -type f -empty) 2>/dev/null || true`,
     },
     {
-      testcase: [3, 4],
+      // Trap: top-level glob skips subdirectories and hidden files
+      testcase: "all",
       pass: false,
-      input: `find . -type f -size -2c -delete`,
+      input: `for f in project/*; do [ -f "$f" ] && [ ! -s "$f" ] && rm "$f"; done`,
     },
     {
-      testcase: [3, 4],
+      // Trap: -size -2c deletes 1-byte files (boo.txt, invisible-ink.txt, scratch/newline.txt)
+      testcase: "all",
       pass: false,
-      input: `find . -type f -empty | xargs rm`,
+      input: `find project -type f -size -2c -delete`,
+    },
+    {
+      // Trap: plain xargs rm splits filenames containing spaces
+      testcase: "all",
+      pass: false,
+      input: `find project -type f -empty | xargs rm 2>/dev/null || true`,
     },
   ],
 }

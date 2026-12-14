@@ -1,37 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "strings-attached"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  // The fixtures are binary: see generate-fixtures.ts.
-  const binary = (await readFile(`${testcaseDir(SLUG, id)}/app.bin`)).toString(
-    "latin1",
-  )
-
-  // A printable string that starts with PASSWORD= (not preceded by another
-  // printable character), like `strings | grep '^PASSWORD='` finds it.
-  const matches = Array.from(
-    binary.matchAll(/(?<![\t\x20-\x7e])PASSWORD=([\x20-\x7e]*)/g),
-  )
-  if (matches.length !== 1) {
-    throw new Error(`${SLUG} ${id}: expected exactly one password string`)
-  }
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: matches[0]![1]!,
-  }
-}
 
 const config: ProblemConfig = {
   id: 86,
@@ -40,47 +9,49 @@ const config: ProblemConfig = {
   description: `The admin password is somewhere inside this binary. Probably. 🧵`,
   difficulty: "easy",
   tags: ["encoding", "regex", "security"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `strings app.bin | grep '^PASSWORD=' | cut -d= -f2-`,
+      input: `strings app.bin | grep '^PASSWORD=' | cut -d= -f2- > password.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `strings app.bin | sed -n 's/^PASSWORD=//p'`,
+      input: `strings app.bin | sed -n 's/^PASSWORD=//p' > /home/password.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `grep -a -o '[[:print:]]*PASSWORD=[[:print:]]*' app.bin | grep '^PASSWORD=' | cut -c10-`,
+      input: `grep -a -o '[[:print:]]*PASSWORD=[[:print:]]*' app.bin | grep '^PASSWORD=' | cut -c10- > password.txt`,
     },
     {
+      // Trap: unanchored grep PASSWORD returns decoys + PASSWORD= prefix
       testcase: "all",
       pass: false,
-      input: `strings app.bin | grep PASSWORD`,
+      input: `strings app.bin | grep PASSWORD > password.txt`,
     },
     {
-      testcase: [3, 4],
+      // Trap: grep -a -o 'PASSWORD=...' matches decoys like OLD_PASSWORD=... and error: set PASSWORD=...
+      testcase: "all",
       pass: false,
-      input: `grep -a -o 'PASSWORD=[[:print:]]*' app.bin | cut -d= -f2-`,
+      input: `grep -a -o 'PASSWORD=[[:print:]]*' app.bin | cut -d= -f2- > password.txt`,
     },
     {
-      testcase: 4,
+      // Trap: cut -d= -f2 without trailing '-' truncates password containing '=' to just 'x'
+      testcase: "all",
       pass: false,
-      input: `strings app.bin | grep '^PASSWORD=' | cut -d= -f2`,
+      input: `strings app.bin | grep '^PASSWORD=' | cut -d= -f2 > password.txt`,
     },
     {
-      testcase: [3, 4],
+      // Trap: unanchored grep 'PASSWORD=' | tail -n 1 picks a decoy string instead of ^PASSWORD=
+      testcase: "all",
       pass: false,
-      input: `strings app.bin | grep 'PASSWORD=' | tail -n 1 | cut -d= -f2-`,
+      input: `strings app.bin | grep 'PASSWORD=' | tail -n 1 | cut -d= -f2- > password.txt`,
     },
   ],
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/guneet-xyz/easyshell/compare/v0.10.0...v0.11.0) (2026-12-14)
+
+
+### Features
+
+* **website,problems:** Phase 0 platform prep for migrating all problems to live_verify ([#562](https://github.com/guneet-xyz/easyshell/issues/562)) ([64d6370](https://github.com/guneet-xyz/easyshell/commit/64d6370132df632d5c24cfcb2895ebe20248a708))
+
+
+### Bug Fixes
+
+* **website:** lock problem terminal pane to viewport height without outer scrolling ([#558](https://github.com/guneet-xyz/easyshell/issues/558)) ([0470350](https://github.com/guneet-xyz/easyshell/commit/0470350ef7a0a0e9d58fab1e67bb633e2a29e7bd))
+
 ## [0.10.0](https://github.com/guneet-xyz/easyshell/compare/v0.9.0...v0.10.0) (2026-12-14)
 
 

@@ -100,4 +100,33 @@ describe("getProfileSubmissions", () => {
       status: "passed",
     })
   })
+
+  it("normalizes unknown status values to 'all' and propagates page errors", async () => {
+    getUserByUsernameMock.mockResolvedValue({
+      id: "user-1",
+      username: "alice",
+      isAnonymous: false,
+    })
+    getProfileSubmissionsPageMock.mockResolvedValueOnce({
+      items: [],
+      hasMore: false,
+    })
+
+    const res = await getProfileSubmissions({
+      username: "alice",
+      status: "unexpected" as never,
+    })
+    expect(res).toEqual({ success: true, items: [], hasMore: false })
+    expect(getProfileSubmissionsPageMock).toHaveBeenCalledWith({
+      userId: "user-1",
+      offset: 0,
+      limit: 20,
+      status: "all",
+    })
+
+    getProfileSubmissionsPageMock.mockRejectedValueOnce(new Error("db down"))
+    await expect(
+      getProfileSubmissions({ username: "alice", status: "failed" }),
+    ).rejects.toThrow("db down")
+  })
 })

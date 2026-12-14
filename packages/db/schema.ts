@@ -173,7 +173,12 @@ export const terminalSessions = createTable(
     }).notNull(),
     deletedAt: timestamp("deleted_at", { mode: "date", withTimezone: true }),
   },
-  (ts) => [index("terminal_session_user_id_idx").on(ts.userId)],
+  (ts) => [
+    index("terminal_session_user_id_idx").on(ts.userId),
+    index("terminal_session_active_expires_at_idx")
+      .on(ts.expiresAt)
+      .where(sql`${ts.deletedAt} IS NULL`),
+  ],
 )
 
 export const terminalSessionLogs = createTable(
@@ -221,6 +226,11 @@ export const submissions = createTable(
       t.userId,
       t.problemId,
       t.submittedAt.desc().nullsFirst(),
+    ),
+    index("submissions_user_submitted_at_id_idx").on(
+      t.userId,
+      t.submittedAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst(),
     ),
   ],
 )
@@ -301,6 +311,9 @@ export const submissionTestcaseQueue = createTable(
       foreignColumns: [submissions.id],
     }),
     primaryKey({ columns: [item.submissionId, item.testcaseId] }),
+    index("submission_testcase_queue_status_updated_at_idx")
+      .on(item.status, item.updatedAt)
+      .where(sql`${item.status} IN ('pending', 'running')`),
   ],
 )
 

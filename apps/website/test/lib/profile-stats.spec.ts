@@ -5,6 +5,7 @@ import {
   computeDifficultyBreakdown,
   computeSeriesProgress,
   getActivityLevel,
+  mergeAggregatedDailyActivityCounts,
   mergeDailyActivityCounts,
   summarizeExamAttempts,
 } from "@/lib/profile-stats"
@@ -116,6 +117,46 @@ describe("mergeDailyActivityCounts", () => {
       total: 1,
     })
     expect(solveDates).toEqual(["2026-12-08", "2026-12-09"])
+  })
+})
+
+describe("mergeAggregatedDailyActivityCounts", () => {
+  it("merges persisted daily solves with SQL-aggregated per-UTC-date counts", () => {
+    const { byDate, solveDates } = mergeAggregatedDailyActivityCounts(
+      [
+        { activityDate: "2026-12-08", solvesCount: 2 },
+        { activityDate: "invalid-date", solvesCount: 5 },
+      ],
+      [
+        { activityDate: "2026-12-09", submissionsCount: 3, solvesCount: 1 },
+        { activityDate: "2026-12-10", submissionsCount: 1, solvesCount: 0 },
+        // Historical solve older than 52-week heatmap window: 0 recent submissions, 1 solve
+        { activityDate: "2024-06-01", submissionsCount: 0, solvesCount: 1 },
+        { activityDate: "not-a-date", submissionsCount: 4, solvesCount: 2 },
+      ],
+    )
+
+    expect(byDate.get("2026-12-08")).toEqual({
+      submissions: 0,
+      solves: 2,
+      total: 2,
+    })
+    expect(byDate.get("2026-12-09")).toEqual({
+      submissions: 3,
+      solves: 1,
+      total: 3,
+    })
+    expect(byDate.get("2026-12-10")).toEqual({
+      submissions: 1,
+      solves: 0,
+      total: 1,
+    })
+    expect(byDate.get("2024-06-01")).toEqual({
+      submissions: 0,
+      solves: 1,
+      total: 1,
+    })
+    expect(solveDates).toEqual(["2024-06-01", "2026-12-08", "2026-12-09"])
   })
 })
 

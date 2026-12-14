@@ -92,6 +92,13 @@
       "when": 1797066676846,
       "tag": "0012_submissions_user_problem_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797218171687,
+      "tag": "0013_hot_path_partial_and_profile_indexes",
+      "breakpoints": true
     }
   ]
 }

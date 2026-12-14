@@ -34,6 +34,7 @@ const config: ProblemConfig = {
   description: \`description\`,
   difficulty: "easy",
   tags: ["shell-basics"],
+  grading_mode: "live_verify",
   testcases: [
     await testcaseConfig({
       id: 1,

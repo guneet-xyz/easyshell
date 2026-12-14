@@ -1,13 +1,5 @@
 import { randomBytes } from "crypto"
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "fs/promises"
 import { resolve } from "path"
 import { pathToFileURL } from "url"
 import { $ } from "execa"
@@ -23,11 +15,6 @@ import {
 import { neverThrow, sleep } from "@easyshell/utils"
 import { PROBLEMS_DIR, WIKI_DIR } from "@easyshell/utils/build"
 
-// The grading rule the coordinator applies to every submission.
-import {
-  computePassed,
-  type ContainerOutput,
-} from "../../../apps/coordinator/src/grading/passed-check"
 import { SeriesList } from "../data/series"
 import { wiki_pages } from "../data/wiki"
 import { env } from "../env"
@@ -336,17 +323,15 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
           if (!process.env.SKIP_SUBMISSION_TESTS) {
             const problemInfo = await getProblemInfo(slug)
 
-            if (problemInfo.grading_mode === "live_verify") {
-              tests.push({
-                name: `(${slug}) assert verify.sh exists`,
-                callable: async () => {
-                  const { error } = await neverThrow(
-                    assertFileExists(`${PROBLEM_DIR}/verify.sh`),
-                  )
-                  if (error) return error.message
-                },
-              })
-            }
+            tests.push({
+              name: `(${slug}) assert verify.sh exists`,
+              callable: async () => {
+                const { error } = await neverThrow(
+                  assertFileExists(`${PROBLEM_DIR}/verify.sh`),
+                )
+                if (error) return error.message
+              },
+            })
 
             // Every problem must also reject an empty submission.
             const submissionTests = [
@@ -368,15 +353,13 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
                 tests.push({
                   name: `(${slug}) test-${index}-testcase-${testcaseId}`,
                   callable: () =>
-                    problemInfo.grading_mode === "live_verify"
-                      ? _runLiveVerifyTest(
-                          slug,
-                          problemInfo,
-                          testcaseId,
-                          input,
-                          pass,
-                        )
-                      : _runSubmissionTest(slug, testcaseId, input, pass),
+                    _runLiveVerifyTest(
+                      slug,
+                      problemInfo,
+                      testcaseId,
+                      input,
+                      pass,
+                    ),
                 })
               }
             }
@@ -391,79 +374,8 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
   return TestTreeToTests(tree)
 }
 
-/** Resource limits the coordinator gives every submission container. */
-const SUBMISSION_MEMORY = "64m"
-const SUBMISSION_CPUS = "0.1"
-/** Twice the runner's limit, so that slow CI machines don't fail tests. */
-const SUBMISSION_TIMEOUT_MS = 60_000
-
-/**
- * Runs a submission against the locally available testcase image the way the
- * runner does (see apps/runner/src/routers/jobs.ts), and checks that the
- * coordinator's grading gives the expected result.
- */
-async function _runSubmissionTest(
-  slug: string,
-  testcaseId: number,
-  input: string,
-  pass: boolean,
-): Promise<string | undefined> {
-  const testcase = (await getProblemInfo(slug)).testcases.find(
-    (t) => t.id === testcaseId,
-  )
-  if (!testcase) return `testcase ${testcaseId} not found`
-
-  const { error, data: output } = await neverThrow(
-    _runSubmission(problemImageName(slug, testcaseId), input),
-  )
-  if (error) return error.message
-  if (!output) return "no output"
-
-  if (computePassed(output, testcase) !== pass) {
-    if (process.env.DEBUG_STDOUT)
-      console.debug(`output (${slug}-${testcaseId} stdout): ${output.stdout}`)
-    if (process.env.DEBUG_FS)
-      console.debug(
-        `output (${slug}-${testcaseId} fs): ${JSON.stringify(output.fs)}`,
-      )
-    return `expected to ${pass ? "pass" : "fail"} with input: ${input}`
-  }
-}
-
-async function _runSubmission(
-  image: string,
-  input: string,
-): Promise<ContainerOutput> {
-  await mkdir(env.WORKING_DIR, { recursive: true })
-  const dir = await mkdtemp(`${env.WORKING_DIR}/test-`)
-  const inputPath = `${dir}/input.sh`
-  const outputPath = `${dir}/output.json`
-  const containerName = `easyshell-test-${randomBytes(8).toString("hex")}`
-  try {
-    await writeFile(inputPath, input)
-    await writeFile(outputPath, "{}")
-    await chmod(inputPath, 0o644)
-    await chmod(outputPath, 0o666)
-
-    // Tests use the image as built or pulled, never a registry copy.
-    await $({
-      timeout: SUBMISSION_TIMEOUT_MS,
-    })`docker run --rm --pull=never --name ${containerName} --network none --pids-limit 256 --ulimit core=0 -m ${SUBMISSION_MEMORY} --cpus ${SUBMISSION_CPUS} -v ${inputPath}:/input.sh -v ${outputPath}:/output.json ${image} -mode submission`
-
-    const output = JSON.parse(
-      await readFile(outputPath, "utf8"),
-    ) as Partial<ContainerOutput>
-    return {
-      stdout: output.stdout ?? "",
-      stderr: output.stderr ?? "",
-      exit_code: output.exit_code ?? 0,
-      fs: output.fs ?? {},
-    }
-  } finally {
-    await $({ reject: false })`docker rm --force ${containerName}`
-    await rm(dir, { recursive: true, force: true })
-  }
-}
+/** Twice the runner's default limit, so that slow CI machines don't fail tests. */
+const LIVE_VERIFY_TIMEOUT_MS = 60_000
 
 const MAX_FALLBACK_MESSAGE_CHARS = 2_000
 const LIVE_VERIFY_READY_TIMEOUT_MS = 10_000
@@ -700,7 +612,7 @@ async function _runLiveVerifyTest(
     resolvedLimits.cpus,
     problemInfo.runtime === "linux-container" ? 0.5 : 0.1,
   )
-  const timeoutMs = Math.max(resolvedLimits.timeout_ms, SUBMISSION_TIMEOUT_MS)
+  const timeoutMs = Math.max(resolvedLimits.timeout_ms, LIVE_VERIFY_TIMEOUT_MS)
   const solutionShell =
     problemInfo.runtime === "linux-container" ? "bash" : "sh"
 

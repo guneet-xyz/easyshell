@@ -6,16 +6,12 @@ vi.mock("../../src/env", () => ({
     DATABASE_URL: "postgres://test",
     WEBSITE_TOKEN: "test-website-token",
     COORDINATOR_PORT: 4100,
-    MAX_ATTEMPTS: 3,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     COORDINATOR_SECRET_KEY: undefined,
   },
 }))
 
-// Share a single warn/info spy across the watchdog logger so tests can
-// assert on log side-effects (markStaleRunners only logs when stale rows
-// were found).
 const logInfoSpy = vi.fn()
 const logWarnSpy = vi.fn()
 const logErrorSpy = vi.fn()
@@ -50,13 +46,8 @@ type AnyFn = (...args: unknown[]) => unknown
 
 const selectColumnsSpy = vi.fn<AnyFn>()
 const selectFromSpy = vi.fn<AnyFn>()
-const innerJoinSpy = vi.fn<AnyFn>()
 const selectWhereSpy = vi.fn<AnyFn>()
 const selectLimitSpy = vi.fn<AnyFn>().mockResolvedValue([])
-
-const insertTableSpy = vi.fn<AnyFn>()
-const insertValuesSpy = vi.fn<AnyFn>()
-const onConflictDoNothingSpy = vi.fn<AnyFn>().mockResolvedValue([])
 
 const updateTableSpy = vi.fn<AnyFn>()
 const updateSetSpy = vi.fn<AnyFn>()
@@ -75,27 +66,12 @@ vi.mock("../../src/db", () => {
       selectFromSpy(table)
       return selectChain
     },
-    innerJoin: (table: unknown, cond: unknown) => {
-      innerJoinSpy(table, cond)
-      return selectChain
-    },
     where: (cond: unknown) => {
       selectWhereSpy(cond)
       return selectChain
     },
     limit: (n: number) => selectLimitSpy(n),
   }
-
-  const makeInsertChain = () => ({
-    values: (vals: unknown) => {
-      insertValuesSpy(vals)
-      const p: Promise<unknown[]> & {
-        onConflictDoNothing?: typeof onConflictDoNothingSpy
-      } = Promise.resolve([])
-      p.onConflictDoNothing = onConflictDoNothingSpy
-      return p
-    },
-  })
 
   const makeUpdateChain = () => ({
     set: (vals: unknown) => {
@@ -123,10 +99,6 @@ vi.mock("../../src/db", () => {
         selectColumnsSpy(cols)
         return selectChain
       },
-      insert: (table: unknown) => {
-        insertTableSpy(table)
-        return makeInsertChain()
-      },
       update: (table: unknown) => {
         updateTableSpy(table)
         return makeUpdateChain()
@@ -149,20 +121,16 @@ vi.mock("@easyshell/db/anonymous-cleanup", () => ({
 const {
   markStaleRunners,
   watchdogJobs,
-  requeueLostJobs,
   expireTerminalSessions,
   cleanupAbandonedAnonymousUsers,
 } = await import("../../src/workers/watchdog")
+const { executionJobs, terminalSessions } = await import("@easyshell/db/schema")
 
 beforeEach(() => {
   selectColumnsSpy.mockReset()
   selectFromSpy.mockReset()
-  innerJoinSpy.mockReset()
   selectWhereSpy.mockReset()
   selectLimitSpy.mockReset().mockResolvedValue([])
-  insertTableSpy.mockReset()
-  insertValuesSpy.mockReset()
-  onConflictDoNothingSpy.mockReset().mockResolvedValue([])
   updateTableSpy.mockReset()
   updateSetSpy.mockReset()
   updateWhereSpy.mockReset()
@@ -188,7 +156,6 @@ describe("watchdog.markStaleRunners", () => {
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("stale")
     expect(updateReturningSpy).toHaveBeenCalledTimes(1)
-    // Log fires only when at least one runner was actually marked stale.
     expect(logWarnSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -203,38 +170,69 @@ describe("watchdog.markStaleRunners", () => {
 })
 
 describe("watchdog.watchdogJobs", () => {
-  it("marks the job lost when the assigned runner is stale", async () => {
-    // 1: stale-jobs select; 2: runner-status select; 3: markJobLost re-reads
-    //    the job; submission/testcase id are null so requeueOrFailQueueRow
-    //    is skipped.
+  it("marks the session job lost and soft-deletes its terminal_session when the assigned runner is stale", async () => {
     selectLimitSpy
       .mockResolvedValueOnce([
         {
           id: "job-1",
           runnerId: "r-1",
-          submissionId: null,
-          testcaseId: null,
+          mode: "session",
+          terminalSessionId: 55,
         },
       ])
-      .mockResolvedValueOnce([{ status: "stale" }])
+      .mockResolvedValueOnce([{ status: "stale", revokedAt: null }])
       .mockResolvedValueOnce([
         {
           id: "job-1",
           runnerId: "r-1",
-          submissionId: null,
-          testcaseId: null,
+          mode: "session",
+          terminalSessionId: 55,
         },
       ])
 
     await watchdogJobs()
 
-    // markJobLost ran → executionJobs.status = "lost".
-    expect(updateTableSpy).toHaveBeenCalledTimes(1)
+    expect(updateTableSpy).toHaveBeenCalledTimes(2)
+    expect(updateTableSpy.mock.calls[0]?.[0]).toBe(executionJobs)
+    expect(updateTableSpy.mock.calls[1]?.[0]).toBe(terminalSessions)
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("lost")
     expect(typeof setArg.errorMessage).toBe("string")
     expect(setArg.finishedAt).toBeInstanceOf(Date)
-    // The runner is stale so we never opened a runner client.
+    const sessionSet = updateSetSpy.mock.calls[1]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(sessionSet.deletedAt).toBeInstanceOf(Date)
+    expect(createRunnerClientFromDbSpy).not.toHaveBeenCalled()
+  })
+
+  it("marks the job lost when the assigned runner is revoked", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-1",
+          runnerId: "r-1",
+          mode: "session",
+          terminalSessionId: null,
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: new Date() }])
+      .mockResolvedValueOnce([
+        {
+          id: "job-1",
+          runnerId: "r-1",
+          mode: "session",
+          terminalSessionId: null,
+        },
+      ])
+
+    await watchdogJobs()
+
+    expect(updateTableSpy).toHaveBeenCalledTimes(1)
+    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(setArg.status).toBe("lost")
+    expect(setArg.errorMessage).toContain("revoked")
     expect(createRunnerClientFromDbSpy).not.toHaveBeenCalled()
   })
 
@@ -244,17 +242,17 @@ describe("watchdog.watchdogJobs", () => {
         {
           id: "job-1",
           runnerId: "r-1",
-          submissionId: null,
-          testcaseId: null,
+          mode: "session",
+          terminalSessionId: null,
         },
       ])
-      .mockResolvedValueOnce([{ status: "active" }])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
       .mockResolvedValueOnce([
         {
           id: "job-1",
           runnerId: "r-1",
-          submissionId: null,
-          testcaseId: null,
+          mode: "session",
+          terminalSessionId: null,
         },
       ])
     runnerClientJobsGetQuery.mockResolvedValueOnce({ status: "unknown" })
@@ -263,10 +261,31 @@ describe("watchdog.watchdogJobs", () => {
 
     expect(createRunnerClientFromDbSpy).toHaveBeenCalledWith("r-1")
     expect(runnerClientJobsGetQuery).toHaveBeenCalledWith({ job_id: "job-1" })
-    // Two updates: lastPollAt bump + markJobLost's status=lost.
     expect(updateTableSpy).toHaveBeenCalledTimes(2)
     const lostSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
     expect(lostSet.status).toBe("lost")
+  })
+
+  it("logs when the runner already has terminal state for a polled job", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-1",
+          runnerId: "r-1",
+          mode: "session",
+          terminalSessionId: 55,
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+    runnerClientJobsGetQuery.mockResolvedValueOnce({ status: "cancelled" })
+
+    await watchdogJobs()
+
+    expect(updateTableSpy).toHaveBeenCalledTimes(1)
+    expect(logInfoSpy).toHaveBeenCalledWith(
+      { job_id: "job-1", runner_status: "cancelled" },
+      "watchdog.runner-has-terminal-state",
+    )
   })
 
   it("does nothing when no stale jobs are found", async () => {
@@ -279,78 +298,12 @@ describe("watchdog.watchdogJobs", () => {
   })
 })
 
-describe("watchdog.requeueLostJobs", () => {
-  it("re-queues orphaned queue rows when attempts < MAX_ATTEMPTS", async () => {
-    selectLimitSpy
-      .mockResolvedValueOnce([
-        {
-          jobId: "job-1",
-          submissionId: 1,
-          testcaseId: 1,
-          errorMessage: "lost — runner crashed",
-        },
-      ])
-      .mockResolvedValueOnce([{ attempts: 1 }])
-
-    await requeueLostJobs()
-
-    // requeueOrFailQueueRow took the pending branch:
-    //   update(submissionTestcaseQueue).set({status:"pending", ...})
-    expect(updateTableSpy).toHaveBeenCalledTimes(1)
-    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(setArg.status).toBe("pending")
-    expect(setArg.claimedAt).toBeNull()
-    expect(setArg.claimedBy).toBeNull()
-    expect(setArg.lastError).toBe("lost — runner crashed")
-    // No synthetic-fail insert when re-queueing.
-    expect(insertTableSpy).not.toHaveBeenCalled()
-  })
-
-  it("inserts a synthetic fail + marks the queue row failed at MAX_ATTEMPTS", async () => {
-    selectLimitSpy
-      .mockResolvedValueOnce([
-        {
-          jobId: "job-1",
-          submissionId: 1,
-          testcaseId: 1,
-          errorMessage: "lost",
-        },
-      ])
-      .mockResolvedValueOnce([{ attempts: 3 }])
-
-    await requeueLostJobs()
-
-    expect(insertTableSpy).toHaveBeenCalledTimes(1)
-    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
-      string,
-      unknown
-    >
-    expect(insertedRow.passed).toBe(false)
-    expect(insertedRow.exitCode).toBe(-1)
-    expect(insertedRow.stderr as string).toContain("max attempts exceeded")
-
-    expect(updateTableSpy).toHaveBeenCalledTimes(1)
-    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(setArg.status).toBe("failed")
-  })
-
-  it("does nothing when no orphans are found", async () => {
-    selectLimitSpy.mockResolvedValueOnce([])
-
-    await requeueLostJobs()
-
-    expect(updateTableSpy).not.toHaveBeenCalled()
-    expect(insertTableSpy).not.toHaveBeenCalled()
-  })
-})
-
 describe("watchdog.expireTerminalSessions", () => {
   it("soft-deletes each expired session by stamping deletedAt", async () => {
     selectLimitSpy.mockResolvedValueOnce([{ id: 1 }, { id: 2 }])
 
     await expireTerminalSessions()
 
-    // One UPDATE per expired session.
     expect(updateTableSpy).toHaveBeenCalledTimes(2)
     for (const call of updateSetSpy.mock.calls) {
       const setArg = call[0] as Record<string, unknown>

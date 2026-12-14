@@ -9,8 +9,6 @@ import type { LiveVerifyResult } from "@easyshell/problems/schema"
 import { db } from "@/db"
 import { auth } from "@/lib/server/auth"
 import { coordinatorEvaluateSession } from "@/lib/server/coordinator"
-import { recordUserDailySolve } from "@/lib/server/daily-activity"
-import { getUtcDateString } from "@/lib/server/daily-challenge"
 import { checkSubmissionRateLimit } from "@/lib/server/rate-limit"
 import { withUserLock } from "@/lib/server/user-limits"
 
@@ -184,14 +182,6 @@ export async function evaluateLiveSession({
       status: "error",
       type: resp.type,
       message: resp.message,
-    }
-  }
-
-  if (resp.result.passed) {
-    try {
-      await recordUserDailySolve(user.id, getUtcDateString())
-    } catch {
-      // Non-fatal: daily activity is also reconciled from passed submissions.
     }
   }
 

@@ -1,5 +1,4 @@
 import {
-  GRADING_MODES,
   PROBLEM_RUNTIMES,
   type GradingMode,
   type ProblemRuntime,
@@ -37,7 +36,6 @@ export type BrowsePageSize = (typeof BROWSE_PAGE_SIZES)[number]
 export const DEFAULT_BROWSE_PAGE_SIZE: BrowsePageSize = 25
 
 export type BrowseRuntimeFilter = "all" | ProblemRuntime
-export type BrowseGradingFilter = "all" | GradingMode
 
 export interface BrowseProblemItem {
   id: number
@@ -47,7 +45,7 @@ export interface BrowseProblemItem {
   difficulty: BrowseDifficulty
   tags: ReadonlyArray<string>
   runtime: ProblemRuntime
-  grading_mode: GradingMode
+  grading_mode?: GradingMode
   status?: "attempted" | "solved"
   bookmarked?: boolean
   seriesSlugs?: ReadonlyArray<string>
@@ -63,7 +61,6 @@ export interface BrowseFilterState {
   series: string | null
   track: string | null
   runtime: BrowseRuntimeFilter
-  grading: BrowseGradingFilter
   sort: BrowseSortOption
   page: number
   pageSize: BrowsePageSize
@@ -96,11 +93,6 @@ export const BROWSE_RUNTIME_LABELS: Record<ProblemRuntime, string> = {
   "k8s-cluster": "Kubernetes",
 }
 
-export const BROWSE_GRADING_LABELS: Record<GradingMode, string> = {
-  script: "Script",
-  live_verify: "Live Verify",
-}
-
 export const BROWSE_STATUS_LABELS: Record<BrowseStatusFilter, string> = {
   all: "All",
   unsolved: "Unsolved",
@@ -113,10 +105,6 @@ export function getRuntimeLabel(runtime: ProblemRuntime): string {
   return BROWSE_RUNTIME_LABELS[runtime] ?? runtime
 }
 
-export function getGradingModeLabel(gradingMode: GradingMode): string {
-  return BROWSE_GRADING_LABELS[gradingMode] ?? gradingMode
-}
-
 export function createDefaultBrowseFilterState(): BrowseFilterState {
   return {
     search: "",
@@ -126,7 +114,6 @@ export function createDefaultBrowseFilterState(): BrowseFilterState {
     series: null,
     track: null,
     runtime: "all",
-    grading: "all",
     sort: "id-asc",
     page: 1,
     pageSize: DEFAULT_BROWSE_PAGE_SIZE,
@@ -328,9 +315,6 @@ export function filterAndSortBrowseProblems<T extends BrowseProblemItem>(
     if (state.runtime !== "all" && problem.runtime !== state.runtime) {
       return false
     }
-    if (state.grading !== "all" && problem.grading_mode !== state.grading) {
-      return false
-    }
     return true
   })
 
@@ -484,10 +468,6 @@ function isProblemRuntime(value: string): value is ProblemRuntime {
   return (PROBLEM_RUNTIMES as ReadonlyArray<string>).includes(value)
 }
 
-function isGradingMode(value: string): value is GradingMode {
-  return (GRADING_MODES as ReadonlyArray<string>).includes(value)
-}
-
 function isBrowsePageSize(value: number): value is BrowsePageSize {
   return (BROWSE_PAGE_SIZES as ReadonlyArray<number>).includes(value)
 }
@@ -553,11 +533,6 @@ export function parseBrowseSearchParams(
   const rawRuntime = readParam(params, "runtime")?.trim().toLowerCase()
   if (rawRuntime && isProblemRuntime(rawRuntime)) {
     state.runtime = rawRuntime
-  }
-
-  const rawGrading = readParam(params, "grading")?.trim().toLowerCase()
-  if (rawGrading && isGradingMode(rawGrading)) {
-    state.grading = rawGrading
   }
 
   const rawSort = readParam(params, "sort")?.trim().toLowerCase()
@@ -630,10 +605,6 @@ export function serializeBrowseSearchParams(
     params.set("runtime", state.runtime)
   }
 
-  if (state.grading !== "all") {
-    params.set("grading", state.grading)
-  }
-
   if (state.sort !== "id-asc") {
     params.set("sort", state.sort)
   }
@@ -671,7 +642,6 @@ export function countActiveBrowseFilters(
   if (state.series !== null) count += 1
   if (state.track !== null) count += 1
   if (state.runtime !== "all") count += 1
-  if (state.grading !== "all") count += 1
   return count
 }
 
@@ -742,24 +712,4 @@ export function getRuntimeCounts(
     label: getRuntimeLabel(runtime),
     count: counts.get(runtime) ?? 0,
   }))
-}
-
-export function getGradingModeCounts(
-  problems: ReadonlyArray<Pick<BrowseProblemItem, "grading_mode">>,
-): Array<{ grading: GradingMode; label: string; count: number }> {
-  const counts = new Map<GradingMode, number>()
-  for (const problem of problems) {
-    counts.set(
-      problem.grading_mode,
-      (counts.get(problem.grading_mode) ?? 0) + 1,
-    )
-  }
-
-  return GRADING_MODES.filter((mode) => (counts.get(mode) ?? 0) > 0).map(
-    (mode) => ({
-      grading: mode,
-      label: getGradingModeLabel(mode),
-      count: counts.get(mode) ?? 0,
-    }),
-  )
 }

@@ -1,16 +1,8 @@
-import { and, count, eq, inArray, sql } from "drizzle-orm"
-
-import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
+import { sql } from "drizzle-orm"
 
 import { db } from "@/db"
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
-
-/** Queued or running testcases one registered user may have at once. */
-export const MAX_PENDING_TESTCASES = 20
-
-/** Queued or running testcases one anonymous guest may have at once. */
-export const ANONYMOUS_MAX_PENDING_TESTCASES = 5
 
 /** Live terminal containers one registered user may have at once. */
 export const MAX_ACTIVE_SESSIONS = 5
@@ -23,10 +15,6 @@ export const TERMINAL_SESSION_TTL_MS = 60 * 60 * 1000
 
 /** Terminal session lifetime for anonymous guests (10 minutes). */
 export const ANONYMOUS_TERMINAL_SESSION_TTL_MS = 10 * 60 * 1000
-
-export function getMaxPendingTestcases(isAnonymous = false): number {
-  return isAnonymous ? ANONYMOUS_MAX_PENDING_TESTCASES : MAX_PENDING_TESTCASES
-}
 
 export function getMaxActiveSessions(isAnonymous = false): number {
   return isAnonymous ? ANONYMOUS_MAX_ACTIVE_SESSIONS : MAX_ACTIVE_SESSIONS
@@ -53,25 +41,4 @@ export async function withUserLock<T>(
     )
     return fn(tx)
   })
-}
-
-export async function countPendingTestcases(
-  userId: string,
-  tx: Tx | typeof db = db,
-): Promise<number> {
-  return (
-    await tx
-      .select({ pending: count() })
-      .from(submissionTestcaseQueue)
-      .innerJoin(
-        submissions,
-        eq(submissions.id, submissionTestcaseQueue.submissionId),
-      )
-      .where(
-        and(
-          eq(submissions.userId, userId),
-          inArray(submissionTestcaseQueue.status, ["pending", "running"]),
-        ),
-      )
-  )[0]!.pending
 }

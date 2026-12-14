@@ -10,7 +10,6 @@ import {
   assertMigrationsApplied,
   StartupProbeError,
 } from "./services/schema-check"
-import { startQueuePoller } from "./workers/queue-poller"
 import { startWatchdog } from "./workers/watchdog"
 
 const log = createLogger("coordinator", { env: env.NODE_ENV })
@@ -45,24 +44,12 @@ async function main(): Promise<void> {
 
   startWatchdog()
 
-  const pollerController = new AbortController()
-  const pollerDone = startQueuePoller({
-    signal: pollerController.signal,
-  }).catch((err: unknown) => {
-    log.error(
-      { err: err instanceof Error ? err.message : String(err) },
-      "queue-poller crashed",
-    )
-  })
-
   let shuttingDown = false
   const shutdown = (sig: NodeJS.Signals): void => {
     if (shuttingDown) return
     shuttingDown = true
     log.info({ signal: sig }, "coordinator shutting down")
-    pollerController.abort()
-    server.close()
-    void pollerDone.finally(() => {
+    server.close(() => {
       process.exit(0)
     })
   }

@@ -20,7 +20,7 @@ export function LaptopView({
   testcaseIds,
   submissions,
   terminalMode = "pty",
-  gradingMode = "script",
+  gradingMode = "live_verify",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,

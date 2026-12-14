@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest"
 import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
 import {
-  canRetrySubmission,
   formatSubmissionCommandPreview,
   getInlineVerificationResult,
   isLiveVerifyInput,
@@ -91,10 +90,5 @@ describe("submission-display helpers", () => {
     expect(formatSubmissionCommandPreview("   \n\t  ")).toBeNull()
     expect(formatSubmissionCommandPreview("")).toBeNull()
     expect(formatSubmissionCommandPreview(null)).toBeNull()
-  })
-
-  it("disables retries for live_verify problems and allows retries for script problems", () => {
-    expect(canRetrySubmission("script")).toBe(true)
-    expect(canRetrySubmission("live_verify")).toBe(false)
   })
 })

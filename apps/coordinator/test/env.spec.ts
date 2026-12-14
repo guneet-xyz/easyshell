@@ -84,23 +84,6 @@ describe("coordinator env — COORDINATOR_SECRET_KEY validation", () => {
   })
 })
 
-describe("coordinator env — MAX_IN_FLIGHT_DISPATCHES validation", () => {
-  it("defaults to 16 when unset and parses positive integers", async () => {
-    const { env: defaultEnv } = await import("../src/env")
-    expect(defaultEnv.MAX_IN_FLIGHT_DISPATCHES).toBe(16)
-
-    vi.resetModules()
-    vi.stubEnv("MAX_IN_FLIGHT_DISPATCHES", "32")
-    const { env: customEnv } = await import("../src/env")
-    expect(customEnv.MAX_IN_FLIGHT_DISPATCHES).toBe(32)
-  })
-
-  it("rejects non-positive MAX_IN_FLIGHT_DISPATCHES values", async () => {
-    vi.stubEnv("MAX_IN_FLIGHT_DISPATCHES", "0")
-    await expect(import("../src/env")).rejects.toThrow()
-  })
-})
-
 describe("coordinator env — startup probe configuration", () => {
   it("defaults STARTUP_PROBE_TIMEOUT_MS to 15000 and SKIP_STARTUP_PROBES to false", async () => {
     const { env } = await import("../src/env")

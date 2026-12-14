@@ -30,15 +30,20 @@ import {
 } from "@/lib/client/diagnostics"
 import {
   clampPtyFontSize,
+  DEFAULT_PTY_FONT_FAMILY,
   DEFAULT_PTY_FONT_SIZE,
   MAX_PTY_FONT_SIZE,
   MIN_PTY_FONT_SIZE,
+  readStoredPtyFontFamily,
   readStoredPtyFontSize,
   resetStoredPtyFontSize,
   resolvePtyFontFamily,
+  subscribePtyFontFamily,
   subscribePtyFontSize,
-  waitForFontsReady,
+  waitForPtyFontLoaded,
+  writeStoredPtyFontFamily,
   writeStoredPtyFontSize,
+  type PtyFontFamilyId,
 } from "@/lib/client/pty-font"
 import { trackEvent } from "@/lib/client/telemetry"
 import { resolveBrowserPtyWsUrl } from "@/lib/pty-ws-url"
@@ -50,6 +55,7 @@ import { resolvePtyTerminalTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
 import { LiveVerifyResults } from "../submissions/live-verify-results"
+import { PtyFontSelector } from "./pty-font-selector"
 
 type ConnectionStatus =
   "connecting" | "connected" | "disconnected" | "exited" | "error"
@@ -139,10 +145,14 @@ export function PtyTerminal({
   const [reconnectSeq, setReconnectSeq] = useState(0)
   const [resetting, setResetting] = useState(false)
 
-  // Always start with DEFAULT_PTY_FONT_SIZE for SSR parity, then lazily hydrate
-  // persisted font size in useEffect so there are zero hydration warnings.
+  // Always start with defaults for SSR parity, then lazily hydrate persisted
+  // font preferences in useEffect so there are zero hydration warnings.
   const [fontSize, setFontSize] = useState<number>(DEFAULT_PTY_FONT_SIZE)
   const fontSizeRef = useRef<number>(DEFAULT_PTY_FONT_SIZE)
+  const [fontFamily, setFontFamily] = useState<PtyFontFamilyId>(
+    DEFAULT_PTY_FONT_FAMILY,
+  )
+  const fontFamilyRef = useRef<PtyFontFamilyId>(DEFAULT_PTY_FONT_FAMILY)
 
   const isMac = useSyncExternalStore(
     subscribeNoop,
@@ -171,16 +181,29 @@ export function PtyTerminal({
     }
   }, [])
 
-  // Hydrate stored font size lazily on client and sync across tabs / instances.
+  // Hydrate stored font preferences lazily on client and sync across tabs / instances.
   useEffect(() => {
-    const stored = readStoredPtyFontSize()
-    fontSizeRef.current = stored
-    setFontSize(stored)
+    const storedSize = readStoredPtyFontSize()
+    fontSizeRef.current = storedSize
+    setFontSize(storedSize)
 
-    return subscribePtyFontSize((nextSize) => {
+    const storedFamily = readStoredPtyFontFamily()
+    fontFamilyRef.current = storedFamily
+    setFontFamily(storedFamily)
+
+    const unsubscribeSize = subscribePtyFontSize((nextSize) => {
       fontSizeRef.current = nextSize
       setFontSize(nextSize)
     })
+    const unsubscribeFamily = subscribePtyFontFamily((nextFamily) => {
+      fontFamilyRef.current = nextFamily
+      setFontFamily(nextFamily)
+    })
+
+    return () => {
+      unsubscribeSize()
+      unsubscribeFamily()
+    }
   }, [])
 
   const cancelPendingFit = useCallback(() => {
@@ -304,6 +327,12 @@ export function PtyTerminal({
     restoreTerminalFocus()
   }, [restoreTerminalFocus])
 
+  const handleSelectFontFamily = useCallback((nextFamily: PtyFontFamilyId) => {
+    fontFamilyRef.current = nextFamily
+    setFontFamily(nextFamily)
+    writeStoredPtyFontFamily(nextFamily)
+  }, [])
+
   useEffect(() => {
     fontSizeRef.current = fontSize
     const term = termRef.current
@@ -313,6 +342,41 @@ export function PtyTerminal({
     }
     scheduleFitAndRefresh()
   }, [fontSize, scheduleFitAndRefresh])
+
+  // Dynamically switch xterm.js fontFamily without recreating the Terminal
+  // instance or dropping the live PTY WebSocket. Waits for webfont load so
+  // canvas character cell metrics never glitch or clip full-screen TUI apps.
+  useEffect(() => {
+    fontFamilyRef.current = fontFamily
+    const term = termRef.current
+    if (!term) return
+
+    let cancelled = false
+    const resolvedFontFamily = resolvePtyFontFamily({ fontId: fontFamily })
+
+    void (async () => {
+      await waitForPtyFontLoaded(resolvedFontFamily, {
+        fontSize: fontSizeRef.current,
+        doc: document,
+      })
+      if (cancelled) return
+      const activeTerm = termRef.current
+      if (!activeTerm || activeTerm !== term) return
+      if (activeTerm.options.fontFamily !== resolvedFontFamily) {
+        activeTerm.options.fontFamily = resolvedFontFamily
+        try {
+          activeTerm.clearTextureAtlas()
+        } catch {
+          // Non-fatal if renderer texture atlas is unavailable.
+        }
+        scheduleFitAndRefresh({ immediateSocket: true })
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [fontFamily, scheduleFitAndRefresh])
 
   // Dynamically sync xterm.js 16-color ANSI palette on theme change without
   // recreating the Terminal instance or dropping the live PTY WebSocket.
@@ -531,12 +595,18 @@ export function PtyTerminal({
         ])
         if (disposed) return
 
-        // Wait for web fonts before measuring xterm canvas glyph cells so the
-        // initial fit computes exact cols/rows without CSS var(--...) drift.
-        await waitForFontsReady(document)
-        if (disposed) return
+        const initialFontFamilyId = fontFamilyRef.current
+        const resolvedFontFamily = resolvePtyFontFamily({
+          fontId: initialFontFamilyId,
+        })
 
-        const resolvedFontFamily = resolvePtyFontFamily()
+        // Wait for the selected web font before measuring xterm canvas glyph
+        // cells so the initial fit computes exact cols/rows without drift.
+        await waitForPtyFontLoaded(resolvedFontFamily, {
+          fontSize: fontSizeRef.current,
+          doc: document,
+        })
+        if (disposed) return
 
         const term = new Terminal({
           cursorBlink: true,
@@ -576,20 +646,38 @@ export function PtyTerminal({
 
         termRef.current = term
         fitAddonRef.current = fitAddon
-
-        // Ensure any font size or theme change that arrived during async init is applied.
-        if (term.options.fontSize !== fontSizeRef.current) {
-          term.options.fontSize = fontSizeRef.current
-        }
-        term.options.theme = { ...terminalThemeRef.current }
-        scheduleFitAndRefresh()
-        term.focus()
-
         disposeTerminal = () => {
           if (termRef.current === term) termRef.current = null
           if (fitAddonRef.current === fitAddon) fitAddonRef.current = null
           term.dispose()
         }
+
+        // Ensure any font size, font family, or theme change that arrived
+        // during async init is applied cleanly.
+        if (term.options.fontSize !== fontSizeRef.current) {
+          term.options.fontSize = fontSizeRef.current
+        }
+        if (fontFamilyRef.current !== initialFontFamilyId) {
+          const latestFontFamily = resolvePtyFontFamily({
+            fontId: fontFamilyRef.current,
+          })
+          await waitForPtyFontLoaded(latestFontFamily, {
+            fontSize: fontSizeRef.current,
+            doc: document,
+          })
+          if (disposed) return
+          if (term.options.fontFamily !== latestFontFamily) {
+            term.options.fontFamily = latestFontFamily
+            try {
+              term.clearTextureAtlas()
+            } catch {
+              // Non-fatal if renderer texture atlas is unavailable.
+            }
+          }
+        }
+        term.options.theme = { ...terminalThemeRef.current }
+        scheduleFitAndRefresh()
+        term.focus()
 
         const dataSub = term.onData((data) => {
           if (ws && ws.readyState === WebSocket.OPEN) {
@@ -787,6 +875,12 @@ export function PtyTerminal({
           </span>
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <PtyFontSelector
+              value={fontFamily}
+              onChange={handleSelectFontFamily}
+              onRestoreFocus={restoreTerminalFocus}
+            />
+
             <div
               className="flex items-center overflow-hidden rounded-md border border-neutral-800 bg-neutral-900"
               role="group"

@@ -16,6 +16,7 @@ import {
   GithubCard,
   GoogleCard,
 } from "./_components/provider-cards"
+import { TerminalFontSelector } from "./_components/terminal-font-selector"
 import { ThemeToggle } from "./_components/theme-toggle"
 
 export const metadata: Metadata = {
@@ -60,6 +61,18 @@ export default async function Page() {
                 </p>
               </div>
               <ThemeToggle />
+            </div>
+            <div className="space-y-3">
+              <div>
+                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Terminal Font
+                </p>
+                <p className="text-sm text-gray-500">
+                  Choose your preferred monospace font for the live PTY
+                  terminal. Saved in this browser and synced across open tabs.
+                </p>
+              </div>
+              <TerminalFontSelector />
             </div>
             <PromptSettingsContextProvider>
               <PromptSettings />

@@ -896,8 +896,8 @@ export function PtyTerminal({
   const rawSessionIdentifier = `${problemSlug}-${testcase}-session-${activeSession.id}`
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-      <div className="relative flex min-h-80 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] shadow-xs dark:border-neutral-800 dark:bg-black">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] shadow-xs dark:border-neutral-800 dark:bg-black">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-neutral-200 bg-neutral-100/90 px-2.5 py-1.5 text-xs text-neutral-600 dark:border-neutral-800/90 dark:bg-neutral-950 dark:text-neutral-400">
           <span className="hidden items-center gap-1.5 truncate select-none sm:inline-flex">
             <span className="hidden xl:inline">Copy / Paste</span>
@@ -990,13 +990,13 @@ export function PtyTerminal({
         </div>
 
         <div
-          className="min-h-0 flex-1 overflow-hidden p-1.5"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5"
           onClick={() => termRef.current?.focus()}
         >
           <div
             ref={containerRef}
             data-testid="pty-terminal-canvas"
-            className="h-full w-full overflow-hidden"
+            className="min-h-0 w-full flex-1 overflow-hidden"
           />
         </div>
 
@@ -1055,6 +1055,7 @@ export function PtyTerminal({
                 hideSubmissionLink ? undefined : evaluation.submissionId
               }
               problemSlug={hideSubmissionLink ? undefined : problemSlug}
+              className="max-h-48 overflow-y-auto"
             />
           ) : null}
         </div>

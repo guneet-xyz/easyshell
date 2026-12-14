@@ -541,49 +541,51 @@ function LaunchLiveTerminal({
   const loginHref = pathname ? `/login?callback=${pathname}` : "/login"
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
-      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-3 px-6 py-8 text-center">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
+      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-8 text-center">
         <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-200 bg-neutral-100 px-3 py-0.5 text-center text-xs font-medium text-neutral-600 select-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
           {problemSlug}-{testcase}
         </p>
-        <div className="flex size-11 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-emerald-400">
-          <TerminalIcon className="size-5" />
-        </div>
-        <p className="font-sans text-lg font-semibold text-neutral-900 dark:text-white">
-          Try it in a live Linux sandbox
-        </p>
-        <p className="max-w-md font-sans text-sm text-neutral-600 dark:text-neutral-400">
-          Launch an isolated container for this testcase and run shell commands
-          right in your browser — no sign-up required.
-        </p>
-        <Button
-          onClick={onLaunch}
-          disabled={launching}
-          className="mt-2 gap-2 font-sans"
-        >
-          {launching ? (
-            <>
-              <ImSpinner3 className="size-4 animate-spin" />
-              <span>Launching...</span>
-            </>
-          ) : (
-            <>
-              <TerminalIcon className="size-4" />
-              <span>Launch Live Terminal</span>
-            </>
-          )}
-        </Button>
-        <p className="mt-1 font-sans text-xs text-neutral-600 dark:text-neutral-500">
-          Have an account?{" "}
-          <Link
-            href={loginHref}
-            prefetch={true}
-            className="text-neutral-800 underline underline-offset-2 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+        <div className="my-auto flex w-full flex-col items-center gap-3 pt-4">
+          <div className="flex size-11 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-emerald-400">
+            <TerminalIcon className="size-5" />
+          </div>
+          <p className="font-sans text-lg font-semibold text-neutral-900 dark:text-white">
+            Try it in a live Linux sandbox
+          </p>
+          <p className="max-w-md font-sans text-sm text-neutral-600 dark:text-neutral-400">
+            Launch an isolated container for this testcase and run shell
+            commands right in your browser — no sign-up required.
+          </p>
+          <Button
+            onClick={onLaunch}
+            disabled={launching}
+            className="mt-2 gap-2 font-sans"
           >
-            Sign in
-          </Link>{" "}
-          to save progress and streaks.
-        </p>
+            {launching ? (
+              <>
+                <ImSpinner3 className="size-4 animate-spin" />
+                <span>Launching...</span>
+              </>
+            ) : (
+              <>
+                <TerminalIcon className="size-4" />
+                <span>Launch Live Terminal</span>
+              </>
+            )}
+          </Button>
+          <p className="mt-1 font-sans text-xs text-neutral-600 dark:text-neutral-500">
+            Have an account?{" "}
+            <Link
+              href={loginHref}
+              prefetch={true}
+              className="text-neutral-800 underline underline-offset-2 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+            >
+              Sign in
+            </Link>{" "}
+            to save progress and streaks.
+          </p>
+        </div>
       </div>
     </div>
   )
@@ -599,8 +601,8 @@ function LoadingTestcaseTerminal({
   restarting: boolean
 }) {
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
-      <div className="relative flex min-h-80 flex-1 flex-col overflow-auto bg-[#fafafa] px-2 py-1 dark:bg-black">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#fafafa] px-2 py-1 dark:bg-black">
         <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-200 bg-neutral-100 px-3 py-0.5 text-center text-xs font-medium text-neutral-600 opacity-100 transition-opacity select-none hover:opacity-0 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
           {problemSlug}-{testcase}
         </p>
@@ -642,20 +644,22 @@ function TerminalPlaceholder({
   onAction: () => void
 }) {
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
-      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-3 px-6 py-8 text-center">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
+      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-8 text-center">
         <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-200 bg-neutral-100 px-3 py-0.5 text-center text-xs font-medium text-neutral-600 select-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
           {problemSlug}-{testcase}
         </p>
-        <p className="font-sans text-lg font-semibold text-neutral-900 dark:text-white">
-          {title}
-        </p>
-        <p className="max-w-md font-sans text-sm text-neutral-600 dark:text-neutral-400">
-          {description}
-        </p>
-        <Button onClick={onAction} className="mt-2 font-sans">
-          {actionLabel}
-        </Button>
+        <div className="my-auto flex w-full flex-col items-center gap-3 pt-4">
+          <p className="font-sans text-lg font-semibold text-neutral-900 dark:text-white">
+            {title}
+          </p>
+          <p className="max-w-md font-sans text-sm text-neutral-600 dark:text-neutral-400">
+            {description}
+          </p>
+          <Button onClick={onAction} className="mt-2 font-sans">
+            {actionLabel}
+          </Button>
+        </div>
       </div>
     </div>
   )
@@ -695,158 +699,160 @@ function TerminalCapacityReached({
       role="region"
       aria-label="Sandbox capacity status"
       data-testid="terminal-capacity-reached"
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black"
     >
-      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-4 overflow-y-auto px-6 py-8 text-center">
+      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-8 text-center">
         <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-200 bg-neutral-100 px-3 py-0.5 text-center text-xs font-medium text-neutral-600 select-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
           {problemSlug}-{testcase}
         </p>
 
-        <div className="mt-3 flex size-11 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700/80 dark:bg-amber-950/70 dark:text-amber-300">
-          <Clock className="size-5" aria-hidden="true" />
-        </div>
+        <div className="my-auto flex w-full flex-col items-center gap-4 pt-3">
+          <div className="flex size-11 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700/80 dark:bg-amber-950/70 dark:text-amber-300">
+            <Clock className="size-5" aria-hidden="true" />
+          </div>
 
-        <div className="space-y-1.5 font-sans">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-white">
-            All live sandboxes are currently busy
-          </h2>
-          <p className="max-w-md text-sm text-neutral-600 dark:text-neutral-300">
-            We&apos;re seeing high demand right now. Sessions free up
-            automatically as other learners finish — nothing is broken.
+          <div className="space-y-1.5 font-sans">
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-white">
+              All live sandboxes are currently busy
+            </h2>
+            <p className="max-w-md text-sm text-neutral-600 dark:text-neutral-300">
+              We&apos;re seeing high demand right now. Sessions free up
+              automatically as other learners finish — nothing is broken.
+            </p>
+          </div>
+
+          {/* Screen-reader milestone announcement without per-second tick spam */}
+          <p
+            className="sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {liveAnnouncement}
           </p>
-        </div>
 
-        {/* Screen-reader milestone announcement without per-second tick spam */}
-        <p
-          className="sr-only"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {liveAnnouncement}
-        </p>
-
-        <div
-          data-testid="capacity-retry-status"
-          className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1.5 font-sans text-xs font-medium text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
-        >
-          {retry.retrying ? (
-            <>
-              <ImSpinner3
-                className="size-3.5 animate-spin"
-                aria-hidden="true"
-              />
-              <span>Checking for an open sandbox...</span>
-            </>
-          ) : autoExhausted ? (
-            <span>
-              Auto-retry stopped after {retry.maxAutoRetries} attempts — try
-              again anytime.
-            </span>
-          ) : retry.paused ? (
-            <>
-              <Pause className="size-3.5" aria-hidden="true" />
-              <span>
-                Auto-retry paused (
-                <span className="font-geist-mono tabular-nums">
-                  {retry.secondsRemaining}s
-                </span>{" "}
-                remaining)
-              </span>
-            </>
-          ) : (
-            <>
-              <span
-                aria-hidden="true"
-                className="size-2 animate-pulse rounded-full bg-amber-500 dark:bg-amber-400"
-              />
-              <span>
-                Retrying in{" "}
-                <span className="font-geist-mono font-semibold tabular-nums">
-                  {retry.secondsRemaining}s
-                </span>{" "}
-                · attempt {nextAttemptNumber} of {retry.maxAutoRetries}
-              </span>
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-2.5 font-sans">
-          <Button
-            type="button"
-            data-testid="capacity-try-now-btn"
-            disabled={retry.retrying}
-            onClick={onTryNow}
-            className="gap-1.5 bg-neutral-900 font-semibold text-white hover:bg-neutral-800 focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fafafa] dark:bg-white dark:text-black dark:hover:bg-neutral-200 dark:focus-visible:ring-amber-300 dark:focus-visible:ring-offset-black"
+          <div
+            data-testid="capacity-retry-status"
+            className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1.5 font-sans text-xs font-medium text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200"
           >
             {retry.retrying ? (
               <>
                 <ImSpinner3
-                  className="size-4 animate-spin"
+                  className="size-3.5 animate-spin"
                   aria-hidden="true"
                 />
-                <span>Checking...</span>
+                <span>Checking for an open sandbox...</span>
+              </>
+            ) : autoExhausted ? (
+              <span>
+                Auto-retry stopped after {retry.maxAutoRetries} attempts — try
+                again anytime.
+              </span>
+            ) : retry.paused ? (
+              <>
+                <Pause className="size-3.5" aria-hidden="true" />
+                <span>
+                  Auto-retry paused (
+                  <span className="font-geist-mono tabular-nums">
+                    {retry.secondsRemaining}s
+                  </span>{" "}
+                  remaining)
+                </span>
               </>
             ) : (
               <>
-                <RefreshCw className="size-4" aria-hidden="true" />
-                <span>Try now</span>
+                <span
+                  aria-hidden="true"
+                  className="size-2 animate-pulse rounded-full bg-amber-500 dark:bg-amber-400"
+                />
+                <span>
+                  Retrying in{" "}
+                  <span className="font-geist-mono font-semibold tabular-nums">
+                    {retry.secondsRemaining}s
+                  </span>{" "}
+                  · attempt {nextAttemptNumber} of {retry.maxAutoRetries}
+                </span>
               </>
             )}
-          </Button>
+          </div>
 
-          {!autoExhausted ? (
+          <div className="flex flex-wrap items-center justify-center gap-2.5 font-sans">
             <Button
               type="button"
-              variant="outline"
-              data-testid="capacity-pause-toggle-btn"
-              aria-pressed={retry.paused}
+              data-testid="capacity-try-now-btn"
               disabled={retry.retrying}
-              onClick={onTogglePause}
-              className="gap-1.5 border-neutral-300 bg-white text-neutral-800 hover:border-neutral-400 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fafafa] dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:border-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-white dark:focus-visible:ring-amber-300 dark:focus-visible:ring-offset-black"
+              onClick={onTryNow}
+              className="gap-1.5 bg-neutral-900 font-semibold text-white hover:bg-neutral-800 focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fafafa] dark:bg-white dark:text-black dark:hover:bg-neutral-200 dark:focus-visible:ring-amber-300 dark:focus-visible:ring-offset-black"
             >
-              {retry.paused ? (
+              {retry.retrying ? (
                 <>
-                  <Play className="size-3.5" aria-hidden="true" />
-                  <span>Resume auto-retry</span>
+                  <ImSpinner3
+                    className="size-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Checking...</span>
                 </>
               ) : (
                 <>
-                  <Pause className="size-3.5" aria-hidden="true" />
-                  <span>Pause auto-retry</span>
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  <span>Try now</span>
                 </>
               )}
             </Button>
-          ) : null}
-        </div>
 
-        <div className="mt-1 flex w-full max-w-md items-start gap-2.5 rounded-md border border-neutral-200 bg-white px-3.5 py-2.5 text-left font-sans text-xs leading-relaxed text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
-          <BookOpen
-            className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"
-            aria-hidden="true"
-          />
-          {isExamMode ? (
-            <p>
-              While you wait, review the task requirements on the left, plan
-              your commands, or switch to another task — your exam progress
-              stays saved.
-            </p>
-          ) : (
-            <p>
-              While you wait, read through the problem statement and hints on
-              the left, or browse our{" "}
-              <Link
-                href="/wiki"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-amber-800 underline decoration-amber-700/50 underline-offset-2 hover:text-amber-900 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:outline-hidden dark:text-amber-300 dark:decoration-amber-300/60 dark:hover:text-amber-200 dark:focus-visible:ring-amber-300"
+            {!autoExhausted ? (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="capacity-pause-toggle-btn"
+                aria-pressed={retry.paused}
+                disabled={retry.retrying}
+                onClick={onTogglePause}
+                className="gap-1.5 border-neutral-300 bg-white text-neutral-800 hover:border-neutral-400 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fafafa] dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:border-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-white dark:focus-visible:ring-amber-300 dark:focus-visible:ring-offset-black"
               >
-                Study Guides
-                <span className="sr-only"> (opens in a new tab)</span>
-              </Link>{" "}
-              to brush up on commands.
-            </p>
-          )}
+                {retry.paused ? (
+                  <>
+                    <Play className="size-3.5" aria-hidden="true" />
+                    <span>Resume auto-retry</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="size-3.5" aria-hidden="true" />
+                    <span>Pause auto-retry</span>
+                  </>
+                )}
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="mt-1 flex w-full max-w-md items-start gap-2.5 rounded-md border border-neutral-200 bg-white px-3.5 py-2.5 text-left font-sans text-xs leading-relaxed text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+            <BookOpen
+              className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"
+              aria-hidden="true"
+            />
+            {isExamMode ? (
+              <p>
+                While you wait, review the task requirements on the left, plan
+                your commands, or switch to another task — your exam progress
+                stays saved.
+              </p>
+            ) : (
+              <p>
+                While you wait, read through the problem statement and hints on
+                the left, or browse our{" "}
+                <Link
+                  href="/wiki"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-amber-800 underline decoration-amber-700/50 underline-offset-2 hover:text-amber-900 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:outline-hidden dark:text-amber-300 dark:decoration-amber-300/60 dark:hover:text-amber-200 dark:focus-visible:ring-amber-300"
+                >
+                  Study Guides
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </Link>{" "}
+                to brush up on commands.
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -913,65 +919,67 @@ function TerminalLimitReached({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
-      <div className="relative flex min-h-80 grow flex-col items-center justify-center gap-4 overflow-y-auto px-6 py-8">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
+      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-hidden px-6 py-8">
         <p className="absolute top-0 left-1/2 -translate-x-1/2 rounded-b-md border-x border-b border-neutral-200 bg-neutral-100 px-3 py-0.5 text-center text-xs font-medium text-neutral-600 select-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
           {problemSlug}-{testcase}
         </p>
-        <div className="mt-4 text-center font-sans">
-          <p className="text-lg font-semibold text-neutral-900 dark:text-white">
-            Active terminal limit reached
-          </p>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {isAnonymous
-              ? "Guest sessions can have 1 open terminal at a time. Close your active session below, or sign in for up to 5 concurrent terminals."
-              : `You can have up to ${maxActiveSessions} open terminals at once. Close an active session below, then open a new terminal.`}
-          </p>
-        </div>
-
-        <div className="flex w-full max-w-md flex-col gap-2 font-sans">
-          {loadingList ? (
-            <div className="flex items-center justify-center gap-2 py-4 text-sm text-neutral-600 dark:text-neutral-400">
-              <ImSpinner3 className="animate-spin" />
-              <span>Loading active terminals...</span>
-            </div>
-          ) : sessions.length === 0 ? (
-            <p className="py-2 text-center text-sm text-neutral-600 dark:text-neutral-400">
-              No active terminals found. You can open a terminal now.
+        <div className="my-auto flex max-h-full w-full flex-col items-center gap-4 pt-4">
+          <div className="shrink-0 text-center font-sans">
+            <p className="text-lg font-semibold text-neutral-900 dark:text-white">
+              Active terminal limit reached
             </p>
-          ) : (
-            sessions.map((s) => (
-              <div
-                key={s.id}
-                className="flex items-center justify-between gap-3 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">
-                    {s.problemTitle} · Test Case {s.testcaseId}
-                  </p>
-                  <p className="truncate font-geist-mono text-xs text-neutral-600 dark:text-neutral-400">
-                    {s.problemSlug}-{s.testcaseId}-session-{s.id} · started{" "}
-                    {moment(s.createdAt).fromNow()}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={closingId === s.id}
-                  onClick={() => void handleCloseSession(s.id)}
-                  className="shrink-0 gap-1"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  {closingId === s.id ? "Closing..." : "Close"}
-                </Button>
-              </div>
-            ))
-          )}
-        </div>
+            <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+              {isAnonymous
+                ? "Guest sessions can have 1 open terminal at a time. Close your active session below, or sign in for up to 5 concurrent terminals."
+                : `You can have up to ${maxActiveSessions} open terminals at once. Close an active session below, then open a new terminal.`}
+            </p>
+          </div>
 
-        <Button onClick={onRetry} className="font-sans">
-          Open Terminal
-        </Button>
+          <div className="flex min-h-0 w-full max-w-md flex-1 flex-col gap-2 overflow-y-auto font-sans">
+            {loadingList ? (
+              <div className="flex items-center justify-center gap-2 py-4 text-sm text-neutral-600 dark:text-neutral-400">
+                <ImSpinner3 className="animate-spin" />
+                <span>Loading active terminals...</span>
+              </div>
+            ) : sessions.length === 0 ? (
+              <p className="py-2 text-center text-sm text-neutral-600 dark:text-neutral-400">
+                No active terminals found. You can open a terminal now.
+              </p>
+            ) : (
+              sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex shrink-0 items-center justify-between gap-3 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">
+                      {s.problemTitle} · Test Case {s.testcaseId}
+                    </p>
+                    <p className="truncate font-geist-mono text-xs text-neutral-600 dark:text-neutral-400">
+                      {s.problemSlug}-{s.testcaseId}-session-{s.id} · started{" "}
+                      {moment(s.createdAt).fromNow()}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={closingId === s.id}
+                    onClick={() => void handleCloseSession(s.id)}
+                    className="shrink-0 gap-1"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    {closingId === s.id ? "Closing..." : "Close"}
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <Button onClick={onRetry} className="shrink-0 font-sans">
+            Open Terminal
+          </Button>
+        </div>
       </div>
     </div>
   )
@@ -1279,10 +1287,10 @@ function LoadedTestcaseTerminal({
   }
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-      <div className="relative flex min-h-0 min-w-0 grow flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
         <div
-          className="flex min-h-0 grow flex-col overflow-x-auto overflow-y-auto bg-[#fafafa] px-2 py-1 dark:bg-black"
+          className="flex min-h-0 flex-1 flex-col overflow-x-auto overflow-y-auto bg-[#fafafa] px-2 py-1 dark:bg-black"
           ref={terminalRef}
           style={{
             fontSize: `${options.fontSize}rem`,
@@ -1322,7 +1330,7 @@ function LoadedTestcaseTerminal({
             </div>
           ))}
         </div>
-        <div className="flex border-t border-neutral-200 dark:rounded-md dark:border-t-2 dark:border-neutral-700">
+        <div className="flex shrink-0 border-t border-neutral-200 dark:rounded-md dark:border-t-2 dark:border-neutral-700">
           <div className="flex grow bg-white text-neutral-900 dark:bg-neutral-600 dark:text-white">
             <input
               ref={inputRef}
@@ -1372,7 +1380,7 @@ function LoadedTestcaseTerminal({
         </div>
       </div>
       {gradingMode === "live_verify" ? (
-        <div className="flex flex-col gap-2">
+        <div className="flex shrink-0 flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
             <p className="text-xs text-neutral-600 dark:text-neutral-300">
               Complete the task in this live container, then run environment
@@ -1405,11 +1413,12 @@ function LoadedTestcaseTerminal({
                 hideSubmissionLink ? undefined : evaluation.submissionId
               }
               problemSlug={hideSubmissionLink ? undefined : problemSlug}
+              className="max-h-48 overflow-y-auto"
             />
           ) : null}
         </div>
       ) : null}
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <div className="flex h-9 min-w-0 grow items-center justify-between gap-2 rounded-lg border border-border bg-card/60 px-3 text-xs">
           <div className="flex min-w-0 items-center gap-2">
             <span

@@ -47,7 +47,7 @@ export function Submissions({
   if (submission === null)
     return (
       <Suspense fallback={<div>Loading</div>}>
-        <div className="flex h-full flex-col gap-4 px-1 pt-1 pb-4">
+        <div className="flex min-h-full shrink-0 flex-col gap-4 px-1 pt-1 pb-4">
           {gradingMode === "live_verify" ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/20">
               <div className="min-w-0 flex-1">

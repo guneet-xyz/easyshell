@@ -1,6 +1,6 @@
 ## Approach
 
-Repeatedly send `GET http://localhost:4000/fortune` until the HTTP status code is `200` using `curl -sf` inside an `until` loop—where `-f` (`--fail`) makes `curl` exit non-zero and suppress the response body on `503` errors, succeeding and printing the fortune only once the server returns `200`.
+Repeatedly send `GET http://localhost:4000/fortune` until the HTTP status code is `200` using `curl -sf` inside an `until` loop—where `-f` (`--fail`) makes `curl` exit non-zero and suppress the response body on `503` errors—and save the successful fortune body to `/home/fortune.txt`.
 
 ## Verified Solution
 
@@ -8,22 +8,22 @@ Repeatedly send `GET http://localhost:4000/fortune` until the HTTP status code i
 until out=$(curl -sf http://localhost:4000/fortune); do
   :
 done
-printf '%s\n' "$out"
+printf '%s\n' "$out" > /home/fortune.txt
 ```
 
-`curl`'s built-in retry mechanism also works (note `-f` is still essential so 503 bodies are not printed):
+`curl`'s built-in retry mechanism also works (note `-f` is still essential so `503` bodies are not written):
 
 ```bash
-curl -sf --retry 10 --retry-delay 1 http://localhost:4000/fortune
+curl -sf --retry 10 --retry-delay 1 http://localhost:4000/fortune > /home/fortune.txt
 ```
 
 ## Step-by-Step Breakdown
 
 - `curl -s` hides progress bars, and `-f` (`--fail`) causes `curl` to fail silently (exit code `22`, no stdout) on HTTP `4xx`/`5xx` responses like `503 Service Unavailable`.
 - `until out=$(curl -sf ...); do :; done` loops until `curl` exits `0` (on `200 OK`), capturing the body in `$out`.
-- `printf '%s\n' "$out"` prints only the successful `200` fortune body.
+- `printf '%s\n' "$out" > /home/fortune.txt` writes only the successful `200` fortune body into `/home/fortune.txt`.
 
 ## Common Pitfalls
 
-- **Omitting `-f` (`--fail`)**: Without `-f`, `curl` treats an HTTP `503` as a successful network transfer (exit code `0`) and prints the `503` error body immediately!
-- **Grepping the response body for keywords**: Failed `503` responses can contain text that looks like fortunes; always decide by HTTP status code.
+- **Omitting `-f` (`--fail`)**: Without `-f`, `curl` treats an HTTP `503` as a successful network transfer (exit code `0`) and writes the `503` error body into `/home/fortune.txt`!
+- **Grepping the response body for keywords**: Failed `503` responses contain decoy text starting with `Your fortune:`; always decide by HTTP status code.

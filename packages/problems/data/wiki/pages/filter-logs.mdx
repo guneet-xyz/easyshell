@@ -1,11 +1,11 @@
 ## Approach
 
-`services.log` contains newline-delimited JSON (NDJSON) objects—one JSON object per line. Use `jq` with `select(...)` to keep only objects matching the `authentication` service and a `warning` or `error` level, and pass `-c` for compact single-line JSON output.
+`/home/services.log` contains newline-delimited JSON (NDJSON) objects—one JSON object per line. Use `jq` with `select(...)` to keep only objects matching the `authentication` service and a `warning` or `error` level, pass `-c` for compact single-line JSON output, and redirect the result to `/home/errors.log`.
 
 ## Verified Solution
 
 ```bash
-jq -c 'select(.service == "authentication" and (.level == "warning" or .level == "error"))' services.log
+jq -c 'select(.service == "authentication" and (.level == "warning" or .level == "error"))' /home/services.log > /home/errors.log
 ```
 
 ## Step-by-Step Breakdown
@@ -14,6 +14,7 @@ jq -c 'select(.service == "authentication" and (.level == "warning" or .level ==
 - `select(...)` emits an object unchanged if the boolean expression is true, preserving original structure and line order, and drops it otherwise.
 - Parentheses around `(.level == "warning" or .level == "error")` are essential because `and` binds tighter than `or` in `jq`.
 - `-c` formats each matching JSON object onto a single compact line, matching NDJSON format.
+- `> /home/errors.log` saves the filtered NDJSON entries to the required output file without modifying `/home/services.log`.
 
 ## Common Pitfalls
 

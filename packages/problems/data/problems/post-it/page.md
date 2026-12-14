@@ -1,11 +1,11 @@
 # Problem Statement
 
-Good job on fetching the most recent post! Now, let's make a post of our own.
+Good job on fetching the most recent post! Now, let's publish a post of our own on your Twitter clone running at `http://localhost:4000`.
 
 # Instructions
 
-1. Make a `POST` request on `http://localhost:4000` at the `/new-post` route.
-2. The post body should be a JSON object as such:
+1. Send a `POST` request to `http://localhost:4000/new-post`.
+2. Send the following JSON object as the request body:
 
    ```json
    {
@@ -14,20 +14,14 @@ Good job on fetching the most recent post! Now, let's make a post of our own.
    }
    ```
 
-3. The server will respond with a response as such:
+3. When the request succeeds, the server responds with JSON like:
 
    ```json
    {
      "status": "success",
      "message": "Post created successfully",
-     "post_id": 1251
+     "post_id": 101
    }
    ```
 
-4. Display the `post_id` in the shell. As such
-
-   ```stdout
-   1251
-   ```
-
-> **Note:** make only one post, your output should the output of the first post you make.
+4. You can confirm your post was saved on the live server by checking `GET http://localhost:4000/most-recent-post` before clicking **Verify**.

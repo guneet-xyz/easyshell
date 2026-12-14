@@ -1,20 +1,20 @@
 ## Approach
 
-Use `curl -sG --data-urlencode` so `curl` sends a `GET` request with the `q` parameter properly percent-encoded (handling spaces, `&`, `#`, `+`, `%`, `=`, and UTF-8 emoji), then extract `.count` with `jq`.
+Use `curl -sG --data-urlencode` so `curl` sends a `GET` request with the `q` parameter properly percent-encoded (handling spaces, `&`, `#`, `+`, `%`, `=`, and UTF-8 emoji), extract `.count` with `jq`, and save it to `/home/count.txt`.
 
 ## Verified Solution
 
 ```bash
-curl -sG --data-urlencode "q=$(cat query.txt)" http://localhost:4000/search | jq .count
+curl -sG --data-urlencode "q=$(cat /home/query.txt)" http://localhost:4000/search | jq .count > /home/count.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `-G` (`--get`) instructs `curl` to append `--data-urlencode` data to the URL as a query string (`?q=...`) and use `GET` instead of `POST`.
-- `--data-urlencode "q=$(cat query.txt)"` reads the query (command substitution strips the trailing newline) and URL-encodes every reserved character (`&` becomes `%26`, `+` becomes `%2B`, `#` becomes `%23`, spaces become `%20`, etc.).
-- `| jq .count` prints only the numeric `count` field from the JSON response.
+- `-G` (`--get`) instructs `curl` to append `--data-urlencode` data to the URL as a query string (`?q=...`) and send a `GET` request instead of `POST`.
+- `--data-urlencode "q=$(cat /home/query.txt)"` reads the query (command substitution strips the trailing newline) and URL-encodes every reserved character (`&` → `%26`, `+` → `%2B`, `#` → `%23`, `%` → `%25`, spaces → `%20`, and UTF-8 bytes for emoji).
+- `| jq .count > /home/count.txt` writes only the numeric `count` field into `/home/count.txt`.
 
 ## Common Pitfalls
 
-- **Interpolating `?q=$(cat query.txt)` directly into the URL**: Spaces make `curl` reject the URL, and characters like `&` or `#` split or truncate the query string.
-- **Only replacing spaces with `%20`**: Fails as soon as the query contains `&` (`rock & roll`), `+`, `#`, `=`, or `%`.
+- **Interpolating `?q=$(cat /home/query.txt)` directly into the URL**: Spaces make `curl` reject the URL, and characters like `&` or `#` split or truncate the query string.
+- **Only replacing spaces with `%20`**: Fails whenever the query contains `&`, `+`, `#`, `=`, or `%`.

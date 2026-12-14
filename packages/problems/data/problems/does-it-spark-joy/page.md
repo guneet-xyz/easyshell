@@ -44,4 +44,4 @@ After tidying up, it should look like this:
 Before clicking **Evaluate Environment**, inspect `/home/notes.md` and `/home`:
 
 - `cat -A /home/notes.md`
-- `ls -la /home` (only `notes.md` and untouched `README.md`)
+- `ls /home` (only `notes.md` and untouched `README.md`)

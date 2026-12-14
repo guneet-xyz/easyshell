@@ -26,6 +26,12 @@ const config: ProblemConfig = {
 sed -i '/^$/N;/^\\n$/D' notes.md`,
     },
     {
+      // Regression: live PTY sessions create shell/tool history dotfiles under /home
+      testcase: "all",
+      pass: true,
+      input: `printf 'ls\\n' > /home/.ash_history && awk '{ sub(/[ \\t]+$/, "") } !(/^$/ && p) { print } { p = /^$/ }' notes.md > t && mv t notes.md`,
+    },
+    {
       // Trap: stripping trailing whitespace without collapsing consecutive blank lines
       testcase: "all",
       pass: false,

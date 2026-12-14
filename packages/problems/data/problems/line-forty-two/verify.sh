@@ -34,7 +34,6 @@ if [ -f "$out" ]; then
   if [ ! -s "$out" ]; then
     c1_msg="/home/answer.txt exists but is empty."
   else
-    line_count=$(wc -l < "$out" | tr -d ' ')
     # Handle single line without trailing newline gracefully for Check 1
     nonempty_lines=$(awk 'END { print NR }' "$out")
     if [ "$nonempty_lines" -eq 1 ]; then

@@ -30,6 +30,12 @@ const config: ProblemConfig = {
       input: `awk '{ gsub(/Kevin/, "[REDACTED]"); print }' speech.txt > speech.new && mv speech.new speech.txt`,
     },
     {
+      // Regression: live PTY sessions create shell/tool history dotfiles under /home
+      testcase: "all",
+      pass: true,
+      input: `printf 'ls\\n' > /home/.ash_history && sed -i 's/Kevin/[REDACTED]/g' speech.txt`,
+    },
+    {
       // Trap: missing 'g' flag misses second/third Kevin on the same line
       testcase: "all",
       pass: false,

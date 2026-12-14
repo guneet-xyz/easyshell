@@ -73,7 +73,15 @@ add_check "Sibling /home/seating-chart.txt is preserved intact" "$c3_pass" 15 "$
 
 # Check 4 (15 pts): No leftover temporary or extra files in /home
 c4_pass=false
-extra_files=$(find /home -mindepth 1 -maxdepth 2 ! -path '/home/speech.txt' ! -path '/home/seating-chart.txt' 2>/dev/null || true)
+extra_files=$(find /home -mindepth 1 -maxdepth 2 \
+  ! -path '/home/speech.txt' \
+  ! -path '/home/seating-chart.txt' \
+  ! -path '/home/.ash_history' \
+  ! -path '/home/.bash_history' \
+  ! -path '/home/.sh_history' \
+  ! -path '/home/.lesshst' \
+  ! -path '/home/.viminfo' \
+  2>/dev/null || true)
 if [ -z "$extra_files" ]; then
   c4_pass=true
   c4_msg="No extra or leftover temporary files exist in /home."

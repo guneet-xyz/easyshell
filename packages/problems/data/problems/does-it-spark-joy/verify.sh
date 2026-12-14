@@ -77,7 +77,15 @@ readme_ok=false
 if [ -f "$readme" ] && [ "$(sha256sum "$readme" | awk '{print $1}')" = "$expected_readme_sha" ]; then
   readme_ok=true
 fi
-extra_files=$(find /home -mindepth 1 -maxdepth 2 ! -path '/home/notes.md' ! -path '/home/README.md' 2>/dev/null || true)
+extra_files=$(find /home -mindepth 1 -maxdepth 2 \
+  ! -path '/home/notes.md' \
+  ! -path '/home/README.md' \
+  ! -path '/home/.ash_history' \
+  ! -path '/home/.bash_history' \
+  ! -path '/home/.sh_history' \
+  ! -path '/home/.lesshst' \
+  ! -path '/home/.viminfo' \
+  2>/dev/null || true)
 if [ "$readme_ok" = "true" ] && [ -z "$extra_files" ]; then
   c4_pass=true
   c4_msg="Sibling /home/README.md is intact and no extra temporary files exist in /home."

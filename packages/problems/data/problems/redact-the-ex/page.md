@@ -36,4 +36,4 @@ Before clicking **Evaluate Environment**, inspect `/home`:
 
 - `grep Kevin /home/speech.txt` (should return nothing)
 - `cat /home/speech.txt`
-- `ls -la /home` (only `speech.txt` and untouched `seating-chart.txt`)
+- `ls /home` (only `speech.txt` and untouched `seating-chart.txt`)

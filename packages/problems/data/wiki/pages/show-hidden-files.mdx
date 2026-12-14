@@ -1,20 +1,28 @@
 ## Approach
 
-Use `find . -path '*/.*'` to match every hidden file, every hidden directory, and every file or subdirectory nested inside a hidden directory, then sort the output alphabetically with `sort`.
+Use `find workspace -path '*/.*'` to match every hidden file, every hidden directory, and every file or subdirectory nested inside a hidden directory under `/home/workspace`, sort the paths alphabetically with `sort`, and save the result to `/home/hidden-files.txt`.
 
 ## Verified Solution
 
-```bash
-find . -path '*/.*' | sort
+```sh
+find workspace -path '*/.*' | sort > hidden-files.txt
+```
+
+An equivalent command using absolute paths:
+
+```sh
+find /home/workspace -path '*/.*' | sort > /home/hidden-files.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `find .` walks the entire current directory tree.
-- `-path '*/.*'` matches any path containing a `/` immediately followed by `.`—which matches both `./.hidden` and anything inside it like `./.secret/nested/file.txt`, while excluding the root `.` itself.
+- `find workspace` walks the entire `/home/workspace` directory tree.
+- `-path '*/.*'` matches any path containing a `/` immediately followed by `.`—matching hidden files (`workspace/.config.json`), hidden directories (`workspace/.hidden_folder`), hidden files inside visible directories (`workspace/docs/.draft-notes.md`), and everything nested inside hidden folders (`workspace/.hidden_folder/data.txt`).
 - `| sort` orders the output alphabetically.
+- `> hidden-files.txt` writes the sorted report to `/home/hidden-files.txt`.
 
 ## Common Pitfalls
 
-- **Using `-name '.*'` instead of `-path '*/.*'`**: `-name '.*'` only matches items whose _own_ name starts with a dot; it misses non-hidden files inside a hidden folder (like `./.config/app.conf`).
-- **Using `ls -a`**: `ls -a` includes `.` and `..`, lists non-hidden files too, and does not recursively print paths in `find`'s format.
+- **Using `-name '.*'` instead of `-path '*/.*'`**: `-name '.*'` only checks the final filename component, so it misses non-dot files living inside hidden folders like `workspace/.hidden_folder/data.txt` and `workspace/.cache/index.bin`.
+- **Using `ls -a`**: `ls -a` includes `.` and `..`, lists non-hidden files too, and does not recursively print full `find`-style paths.
+- **Confusing dots in the middle of a name**: Files like `multiple.dots.in.filename.txt` are not hidden because their name does not start with `.`.

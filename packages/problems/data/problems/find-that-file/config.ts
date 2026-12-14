@@ -1,53 +1,47 @@
-import { readdir } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { PROBLEMS_DIR } from "@easyshell/utils/build"
 
 const SLUG = "find-that-file"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}) {
-  const dir = await readdir(`${PROBLEMS_DIR}/${SLUG}/testcases/${id}`, {
-    recursive: true,
-  })
-  const paths = new Array<string>()
-  for (const file of dir) {
-    if (file.endsWith("target.txt")) {
-      paths.push(file)
-    }
-  }
-
-  paths.sort()
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: paths.join("\n") + "\n",
-  }
-}
 
 const config: ProblemConfig = {
   id: 3,
   slug: SLUG,
   title: "Find That File",
-  description: `Hunt down a specific file and reveal its full path—no more guessing where it’s hiding! 🔍`,
+  description: `Hunt down every target.txt file in the workspace and save their sorted paths—no more guessing where they're hiding! 🔍`,
   difficulty: "easy",
   tags: ["files"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: true }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
-    { testcase: "all", pass: false, input: "find -name target.txt" },
-    { testcase: "all", pass: true, input: "find * -name target.txt" },
+    {
+      testcase: "all",
+      pass: true,
+      input: `find workspace -type f -name target.txt | sort > found.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `find /home/workspace -type f -name target.txt | LC_ALL=C sort > /home/found.txt`,
+    },
+    {
+      // Trap: overly broad glob includes not-target.txt and target.txt.bak
+      testcase: "all",
+      pass: false,
+      input: `find workspace -type f -name '*target*' | sort > found.txt`,
+    },
+    {
+      // Trap: unsorted (reversed) output
+      testcase: "all",
+      pass: false,
+      input: `find workspace -type f -name target.txt | sort -r > found.txt`,
+    },
+    {
+      // Trap: basenames only without directory paths
+      testcase: "all",
+      pass: false,
+      input: `find workspace -type f -name target.txt -exec basename {} \\; | sort > found.txt`,
+    },
   ],
 }
 

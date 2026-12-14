@@ -1,51 +1,46 @@
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { getFs, testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "count-files"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const testcase_dir = testcaseDir(SLUG, id)
-  const files = Object.keys(await getFs(testcase_dir)).length
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: files.toString(),
-  }
-}
 
 const config: ProblemConfig = {
   id: 19,
   slug: SLUG,
   title: "Count Files",
-  description: `Count every file (including hidden ones) in the current directory and below.`,
+  description: `Count every regular file (including hidden ones) inside workspace/ and save the total.`,
   difficulty: "easy",
   tags: ["files", "text-processing"],
-  testcases: [
-    await testcaseConfig({
-      id: 1,
-      isPublic: true,
-    }),
-    await testcaseConfig({
-      id: 2,
-      isPublic: true,
-    }),
-    await testcaseConfig({
-      id: 3,
-      isPublic: false,
-    }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `find . -type f | wc -l`,
+      input: `find workspace -type f | wc -l > file-count.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `find /home/workspace -type f | wc -l > /home/file-count.txt`,
+    },
+    {
+      // Trap: omitting -type f counts directories too (52 instead of 37)
+      testcase: "all",
+      pass: false,
+      input: `find workspace | wc -l > file-count.txt`,
+    },
+    {
+      // Trap: skipping hidden files and hidden directories (29 instead of 37)
+      testcase: "all",
+      pass: false,
+      input: `find workspace -type f ! -path '*/.*' | wc -l > file-count.txt`,
+    },
+    {
+      // Trap: non-recursive ls misses subdirectories and hidden files
+      testcase: "all",
+      pass: false,
+      input: `ls -1 workspace | wc -l > file-count.txt`,
     },
   ],
 }

@@ -144,6 +144,10 @@ const { TestcaseTerminal } =
   await import("@/app/problems/[problemSlug]/_components/testcases/terminal")
 const { PtyTerminal } =
   await import("@/app/problems/[problemSlug]/_components/testcases/pty-terminal")
+const { Submissions } =
+  await import("@/app/problems/[problemSlug]/_components/submissions")
+const { LiveVerifyResults } =
+  await import("@/app/problems/[problemSlug]/_components/submissions/live-verify-results")
 const { ExamWorkspace } =
   await import("@/app/exams/[attemptId]/_components/exam-workspace")
 
@@ -351,6 +355,20 @@ describe("LaptopView & MobileView viewport-locked terminal layout", () => {
     expect(activeSubmissionsPanel).toContain("min-h-0")
     expect(activeSubmissionsPanel).toContain("flex-1")
     expect(activeSubmissionsPanel).toContain("overflow-y-auto")
+
+    const submissionsHtml = renderWithTooltip(
+      React.createElement(Submissions, {
+        problemId: 1,
+        problemSlug: "grep-basics",
+        pastSubmissions: emptySubmissions,
+        gradingMode: "live_verify",
+        isAuthenticated: true,
+      }),
+    )
+    // Inner Submissions container uses shrink-0 so bottom pb-4 is preserved when scrolling
+    expect(submissionsHtml).toContain(
+      "flex min-h-full shrink-0 flex-col gap-4 px-1 pt-1 pb-4",
+    )
   })
 
   it("locks MobileView to dynamic viewport height without outer scrolling on the Testcases tab", () => {
@@ -471,6 +489,32 @@ describe("TestcaseTabs, TestcaseTerminal & PtyTerminal flex chain", () => {
     )
     expect(loadingHtml).not.toContain("min-h-80")
   })
+
+  it("keeps LiveVerifyResults header and progress bar shrink-0 when bounded inside max-h-48 overflow-y-auto", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LiveVerifyResults, {
+        result: {
+          passed: false,
+          score: 5,
+          max_score: 10,
+          checks: [
+            { name: "Check 1", passed: true, weight: 5 },
+            { name: "Check 2", passed: false, weight: 5, message: "Missing" },
+          ],
+        },
+        submissionId: 12,
+        problemSlug: "grep-basics",
+        className: "max-h-48 overflow-y-auto",
+      }),
+    )
+
+    expect(html).toContain(
+      "flex shrink-0 flex-wrap items-center justify-between gap-2",
+    )
+    const progressBarTag = getTagWithAttribute(html, 'role="progressbar"')
+    expect(progressBarTag).toContain("shrink-0")
+    expect(progressBarTag).toContain("h-2")
+  })
 })
 
 describe("ExamWorkspace terminal pane height and overflow chain", () => {
@@ -519,8 +563,14 @@ describe("ExamWorkspace terminal pane height and overflow chain", () => {
     expect(html).toContain(
       "flex h-[calc(100dvh-3.5rem-1px)] min-h-0 w-full flex-col overflow-hidden bg-background",
     )
+    // Blocker 1: < lg Problem Statement never shrinks/collapses, while >= lg stays flex-bounded with internal scroll
     expect(html).toContain(
-      "flex min-h-[380px] flex-1 flex-col gap-3 overflow-hidden p-3 lg:col-span-7 lg:min-h-0",
+      "flex shrink-0 flex-col border-b border-neutral-200 lg:col-span-5 lg:min-h-0 lg:shrink lg:overflow-hidden lg:border-r lg:border-b-0 dark:border-neutral-800",
+    )
+    expect(html).toContain("px-4 py-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto")
+    // Blocker 2: < lg terminal pane keeps usable height even with LiveVerifyResults open, while >= lg stays viewport-locked
+    expect(html).toContain(
+      "flex h-[75dvh] min-h-[540px] shrink-0 flex-col gap-3 overflow-hidden p-3 lg:col-span-7 lg:h-auto lg:min-h-0 lg:flex-1",
     )
     expect(html).not.toContain("min-h-[600px]")
     expect(html).not.toContain("min-h-80")

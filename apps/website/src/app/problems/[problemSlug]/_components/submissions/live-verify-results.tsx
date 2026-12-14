@@ -35,7 +35,7 @@ export function LiveVerifyResults({
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {result.passed ? (
             <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
@@ -75,7 +75,7 @@ export function LiveVerifyResults({
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
+        className="h-2 w-full shrink-0 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
       >
         <div
           className={cn(

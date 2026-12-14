@@ -441,7 +441,7 @@ export function ExamWorkspace({
         {/* Main Split Pane: Problem Statement + Terminal / Grading */}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-12 lg:overflow-hidden">
           {/* Left: Problem Statement */}
-          <div className="flex min-h-0 flex-col border-b border-neutral-200 lg:col-span-5 lg:overflow-hidden lg:border-r lg:border-b-0 dark:border-neutral-800">
+          <div className="flex shrink-0 flex-col border-b border-neutral-200 lg:col-span-5 lg:min-h-0 lg:shrink lg:overflow-hidden lg:border-r lg:border-b-0 dark:border-neutral-800">
             {/* Problem Header */}
             <div className="shrink-0 border-b border-neutral-200/80 bg-white px-4 py-3 dark:border-neutral-800/80 dark:bg-neutral-950/80">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -512,7 +512,7 @@ export function ExamWorkspace({
             </div>
 
             {/* Scrollable Statement Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <div className="px-4 py-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               <MarkdownClient source={selectedQuestion.serializedBody} />
             </div>
 
@@ -549,7 +549,7 @@ export function ExamWorkspace({
           </div>
 
           {/* Right: Live Terminal + Grading Controls */}
-          <div className="flex min-h-[380px] flex-1 flex-col gap-3 overflow-hidden p-3 lg:col-span-7 lg:min-h-0">
+          <div className="flex h-[75dvh] min-h-[540px] shrink-0 flex-col gap-3 overflow-hidden p-3 lg:col-span-7 lg:h-auto lg:min-h-0 lg:flex-1">
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <TestcaseTerminal
                 key={`${selectedQuestion.id}:${selectedQuestion.problemId}:${activeTestcaseId}`}

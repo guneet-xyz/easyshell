@@ -89,6 +89,12 @@ const schemaTokens = {
     __table: "exam_attempts_table",
     userId: "exam_attempts.userId",
   },
+  images: {
+    __table: "images_table",
+    id: "images.id",
+    name: "images.name",
+    uploadedBy: "images.uploadedBy",
+  },
   lower: vi.fn((col: unknown) => col),
   sessions: "sessions_table",
   submissions: {

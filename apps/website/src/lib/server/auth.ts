@@ -3,13 +3,14 @@ import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { APIError } from "better-auth/api"
 import { anonymous, magicLink } from "better-auth/plugins"
-import { count, eq, sql } from "drizzle-orm"
+import { and, count, eq, sql } from "drizzle-orm"
 import { headers } from "next/headers"
 
 import {
   accounts,
   bookmarks,
   examAttempts,
+  images,
   lower,
   sessions,
   submissions,
@@ -413,6 +414,73 @@ function escapeHtml(text: string) {
   )
 }
 
+const LOCAL_AVATAR_PATH_PATTERN =
+  /^\/images\/([a-zA-Z0-9_-]+\.(?:jpe?g|png|gif|webp))$/i
+
+/**
+ * Extracts a safe local avatar filename from a `/images/<name>` path, or
+ * returns `null` for external URLs, protocol-relative URLs, data/javascript
+ * URIs, traversal segments, query strings, fragments, or unsupported formats.
+ */
+export function extractSafeLocalAvatarImageName(image: string): string | null {
+  const match = LOCAL_AVATAR_PATH_PATTERN.exec(image)
+  return match?.[1] ?? null
+}
+
+/**
+ * Validates user-supplied `image` fields on Better Auth endpoints
+ * (`/update-user`, `/sign-up/email`) so callers cannot inject arbitrary
+ * external URLs that leak profile-viewer IPs.
+ */
+export async function validateUserAvatarImageInput({
+  image,
+  userId,
+  allowOwnedLocalImage,
+}: {
+  image: unknown
+  userId?: string | null
+  allowOwnedLocalImage: boolean
+}): Promise<{ normalizedImage?: null }> {
+  if (image === undefined) return {}
+  if (image === null || image === "") {
+    return image === "" ? { normalizedImage: null } : {}
+  }
+  if (typeof image !== "string") {
+    throw new APIError("BAD_REQUEST", {
+      message: "Profile image must be a valid uploaded avatar.",
+    })
+  }
+  if (!allowOwnedLocalImage || !userId) {
+    throw new APIError("BAD_REQUEST", {
+      message: "Arbitrary profile image URLs are not allowed.",
+    })
+  }
+
+  const imageName = extractSafeLocalAvatarImageName(image)
+  if (!imageName) {
+    throw new APIError("BAD_REQUEST", {
+      message: "Profile image must be an uploaded avatar.",
+    })
+  }
+
+  const ownedImage = (
+    await db
+      .select({ id: images.id })
+      .from(images)
+      .where(and(eq(images.name, imageName), eq(images.uploadedBy, userId)))
+      .limit(1)
+  )[0]
+
+  if (!ownedImage) {
+    throw new APIError("BAD_REQUEST", {
+      message:
+        "Profile image must be an uploaded avatar owned by your account.",
+    })
+  }
+
+  return {}
+}
+
 export function createAuthServer() {
   const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXIES)
 
@@ -509,9 +577,40 @@ export function createAuthServer() {
     databaseHooks: {
       user: {
         create: {
+          before: async (user, ctx) => {
+            // Defense-in-depth: block user-supplied image URLs if email sign-up
+            // is ever enabled, while preserving OAuth provider avatars.
+            if (ctx?.path === "/sign-up/email") {
+              const result = await validateUserAvatarImageInput({
+                image: user.image,
+                allowOwnedLocalImage: false,
+              })
+              if ("normalizedImage" in result) {
+                return { data: { ...user, image: result.normalizedImage } }
+              }
+            }
+          },
           // Give new users a valid display name and unique username.
           after: async (user) => {
             await fixUser(user.id)
+          },
+        },
+        update: {
+          before: async (user, ctx) => {
+            // Restrict user-initiated /update-user image changes so callers
+            // cannot inject external URLs that leak profile-viewer IPs, while
+            // keeping OAuth callbacks and direct Drizzle updates (setUserImage)
+            // untouched.
+            if (ctx?.path === "/update-user") {
+              const result = await validateUserAvatarImageInput({
+                image: user.image,
+                userId: ctx.context?.session?.user?.id,
+                allowOwnedLocalImage: true,
+              })
+              if ("normalizedImage" in result) {
+                return { data: { ...user, image: result.normalizedImage } }
+              }
+            }
           },
         },
       },

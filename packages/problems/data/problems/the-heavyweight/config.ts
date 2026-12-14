@@ -1,42 +1,6 @@
-import { readdir, stat } from "fs/promises"
-import { join } from "path"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "the-heavyweight"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const dir = testcaseDir(SLUG, id)
-  let largest: { path: string; size: number } | undefined
-  let tie = false
-  for (const path of await readdir(join(dir, "storage"), {
-    recursive: true,
-  })) {
-    const info = await stat(join(dir, "storage", path))
-    if (!info.isFile()) continue
-    if (largest === undefined || info.size > largest.size) {
-      largest = { path, size: info.size }
-      tie = false
-    } else if (info.size === largest.size) {
-      tie = true
-    }
-  }
-  if (largest === undefined || tie)
-    throw new Error(`${SLUG} testcase ${id} needs exactly one largest file`)
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: `storage/${largest.path}`,
-  }
-}
 
 const config: ProblemConfig = {
   id: 62,
@@ -45,42 +9,49 @@ const config: ProblemConfig = {
   description: `Disk usage: 99%. Somewhere in there is a file that's been eating well. 🍔`,
   difficulty: "easy",
   tags: ["files", "storage"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `find storage -type f -exec stat -c '%s %n' {} + | sort -n | tail -n 1 | cut -d ' ' -f 2-`,
+      input: `find storage -type f -exec stat -c '%s %n' {} + | sort -n | tail -n 1 | cut -d ' ' -f 2- > heaviest.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `find storage -type f | while IFS= read -r f; do echo "$(wc -c < "$f") $f"; done | sort -n | tail -n 1 | cut -d ' ' -f 2-`,
+      input: `find /home/storage -type f | while IFS= read -r f; do printf '%s %s\\n' "$(wc -c < "$f")" "$f"; done | sort -n | tail -n 1 | cut -d ' ' -f 2- > /home/heaviest.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `find storage -type f -exec ls -S {} + | head -n 1`,
+      input: `find storage -type f -exec ls -S {} + | head -n 1 > heaviest.txt`,
     },
     {
+      // Trap: ls -S storage only looks at top-level entries and skips hidden dirs
       testcase: "all",
       pass: false,
-      input: `ls -S storage | head -n 1`,
+      input: `ls -S storage | head -n 1 > heaviest.txt`,
     },
     {
+      // Trap: du -a includes directory totals (returns 'storage' instead of a file)
       testcase: "all",
       pass: false,
-      input: `du -a storage | sort -n | tail -n 1 | cut -f 2`,
+      input: `du -a storage | sort -n | tail -n 1 | cut -f 2 > heaviest.txt`,
     },
     {
-      testcase: [4],
+      // Trap: plain xargs splits paths containing spaces
+      testcase: "all",
       pass: false,
-      input: `find storage -type f | xargs ls -S | head -n 1`,
+      input: `find storage -type f | xargs ls -S 2>/dev/null | head -n 1 > heaviest.txt`,
+    },
+    {
+      // Trap: cut -f 2 without trailing '-' truncates spaced path
+      testcase: "all",
+      pass: false,
+      input: `find storage -type f -exec stat -c '%s %n' {} + | sort -n | tail -n 1 | cut -d ' ' -f 2 > heaviest.txt`,
     },
   ],
 }

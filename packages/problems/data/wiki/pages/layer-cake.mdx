@@ -1,10 +1,10 @@
 ## Approach
 
-Since `recipe.txt` lists layers in the order they were _applied_ (first line first, last line outermost), reverse `recipe.txt` with `tac` so you peel layers from the top down. Copy `message.txt` to a temporary file and apply the inverse of each layer (`base64 -d`, `rev`, ROT13 `tr`, `xxd -r -p`) in a `case` loop, then `cat` the final decoded result.
+Since `/home/recipe.txt` lists layers in the order they were _applied_ (first line innermost, last line outermost), reverse `recipe.txt` with `tac` so you peel layers from the top down. Copy `/home/message.txt` to a scratch file in `/tmp`, apply the inverse of each layer (`base64 -d`, `rev`, ROT13 `tr`, `xxd -r -p`) in a `case` loop, and save the final decoded plaintext to `/home/decoded.txt`.
 
 ## Verified Solution
 
-```bash
+```sh
 cp message.txt /tmp/cake
 tac recipe.txt | while IFS= read -r step; do
   case "$step" in
@@ -15,21 +15,21 @@ tac recipe.txt | while IFS= read -r step; do
   esac
   mv /tmp/layer /tmp/cake
 done
-cat /tmp/cake
+cp /tmp/cake decoded.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `cp message.txt /tmp/cake` works on a scratch copy in `/tmp` so the original files stay untouched and each step can safely write to `/tmp/layer` before replacing `/tmp/cake` (avoiding reading and redirecting to the same file simultaneously).
-- `tac recipe.txt` reverses the recipe so the last-applied layer is undone first and the first-applied layer is undone last.
+- `cp message.txt /tmp/cake` works on a scratch copy in `/tmp` so `/home/message.txt` stays untouched and each step can write to `/tmp/layer` before replacing `/tmp/cake`.
+- `tac recipe.txt` reverses the 7-layer recipe (`hex -> rot13 -> rev -> base64 -> rev -> hex -> base64`) so the outermost layer is undone first and the innermost layer is undone last.
 - Each `case` branch runs the exact inverse:
   - `base64` -> `base64 -d`
   - `rev` -> `rev` (self-inverse)
   - `rot13` -> `tr 'A-Za-z' 'N-ZA-Mn-za-m'` (self-inverse)
   - `hex` -> `xxd -r -p`
-- `cat /tmp/cake` prints the recovered plaintext message verbatim (preserving exact trailing newlines, unlike command substitution `$(...)` which strips trailing newlines).
+- `cp /tmp/cake decoded.txt` saves the recovered plaintext verbatim to `/home/decoded.txt` without losing trailing newlines.
 
 ## Common Pitfalls
 
 - **Reading `recipe.txt` top-to-bottom instead of bottom-to-top**: Applying decoders in forward order fails immediately on the wrong outer encoding.
-- **Redirecting output into the same file being read (`base64 -d /tmp/cake > /tmp/cake`)**: The shell truncates `/tmp/cake` to 0 bytes before `base64` opens it! Always write to a separate temp file and `mv`.
+- **Redirecting output into the same file being read (`base64 -d /tmp/cake > /tmp/cake`)**: The shell truncates `/tmp/cake` to 0 bytes before `base64` opens it; always write to `/tmp/layer` and `mv`.

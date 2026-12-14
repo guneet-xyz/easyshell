@@ -22,13 +22,9 @@ export TZ=UTC
 
 layers() {
   case "$1" in
-    1) echo secret.txt.gz tiny-doll.zip doll.tar.gz ;;
-    2) echo smallest.tar.xz small.tar medium.zip medium.zip.bz2 doll.tar.gz ;;
-    3) echo secret.txt.bz2 onion.zip onion.zip.gz shallot.tar.xz garlic.zip \
-      leek.tar leek.tar.bz2 doll.tar.gz ;;
-    4) echo classified.tar classified.tar.gz top-secret.zip eyes-only.tar.xz \
-      eyes-only.tar.xz.bz2 burn-after-reading.zip burn-after-reading.zip.gz \
-      shred-me.tar doll.tar.gz ;;
+    1) echo secret.txt.xz classified.tar classified.tar.gz top-secret.zip \
+      eyes-only.tar.xz eyes-only.tar.xz.bz2 burn-after-reading.zip \
+      burn-after-reading.zip.gz shred-me.tar.bz2 doll.tar.gz ;;
   esac
 }
 

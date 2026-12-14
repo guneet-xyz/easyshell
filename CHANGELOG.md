@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.9.0](https://github.com/guneet-xyz/easyshell/compare/v0.8.0...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* **problems,website:** consolidate problem tag taxonomy and improve /browse tag filter UX ([#515](https://github.com/guneet-xyz/easyshell/issues/515)) ([ebb77ab](https://github.com/guneet-xyz/easyshell/commit/ebb77ab4c979d74187a5f9f83cd8476aada9ca73))
+* **website:** add /series directory page and enhance /series/[slug] navigation ([#518](https://github.com/guneet-xyz/easyshell/issues/518)) ([e0fc325](https://github.com/guneet-xyz/easyshell/commit/e0fc325582bafb2f550c9f83a6f1c1d6e48bbf12))
+* **website:** add Gruvbox theme across EasyShell UI and PTY terminal ([#521](https://github.com/guneet-xyz/easyshell/issues/521)) ([5be8d58](https://github.com/guneet-xyz/easyshell/commit/5be8d5816adbff1c55d54e6dee507f8184328032))
+* **website:** add live PTY terminal font selector with localStorage persistence ([#531](https://github.com/guneet-xyz/easyshell/issues/531)) ([975c46c](https://github.com/guneet-xyz/easyshell/commit/975c46c5e3761c68432492e05795e44d8d5e7bcd))
+* **website:** improve /browse discovery filters, pagination, Quick Jump palette, and problem navigation ([#532](https://github.com/guneet-xyz/easyshell/issues/532)) ([0eed924](https://github.com/guneet-xyz/easyshell/commit/0eed924307b750fa092894a2d025d3f4f6853189))
+* **website:** replace /browse series carousel with personalized progress hub and Up Next recommendations ([#522](https://github.com/guneet-xyz/easyshell/issues/522)) ([793a794](https://github.com/guneet-xyz/easyshell/commit/793a7943e7ba9d2e3b4f0183f41bfb8b3c58531f))
+* **website:** require explicit confirmation before revealing hints or editorials ([#517](https://github.com/guneet-xyz/easyshell/issues/517)) ([a28762e](https://github.com/guneet-xyz/easyshell/commit/a28762e5d1c9c1aa0c224784f4203c9986fb2ed6))
+* **website:** revamp /profile page, add profile editing, and fix /settings bugs ([#519](https://github.com/guneet-xyz/easyshell/issues/519)) ([87ba923](https://github.com/guneet-xyz/easyshell/commit/87ba9239697d8c6f618f5aa09169d51e3dd05682))
+
+
+### Bug Fixes
+
+* **coordinator,website:** record daily activity on grading completion and eliminate read-path full scans ([#539](https://github.com/guneet-xyz/easyshell/issues/539)) ([feedba3](https://github.com/guneet-xyz/easyshell/commit/feedba37a758a62fe893a6409706f39ca502e9d7))
+* **coordinator:** enforce runner ownership on job callbacks and require secret key in production ([#534](https://github.com/guneet-xyz/easyshell/issues/534)) ([e803eee](https://github.com/guneet-xyz/easyshell/commit/e803eeea5698fa817d885dec9c22dd7322fed905))
+* **db,website:** add hot-path partial/composite indexes and optimize profile submission queries ([#538](https://github.com/guneet-xyz/easyshell/issues/538)) ([6e6e418](https://github.com/guneet-xyz/easyshell/commit/6e6e4182d789db74c36c8bfc69af5dfa7bd9805a))
+* **runner:** bound PTY WebSocket line buffer and enforce backpressure ([#536](https://github.com/guneet-xyz/easyshell/issues/536)) ([0b70ee4](https://github.com/guneet-xyz/easyshell/commit/0b70ee4152453a8db7a71ba11313b0b9a09bc155))
+* **website,db:** optimize getUserSubmissions query and add composite index ([#516](https://github.com/guneet-xyz/easyshell/issues/516)) ([1c5a4ac](https://github.com/guneet-xyz/easyshell/commit/1c5a4aca4f411c5408eb07115f47464a61c02359))
+* **website:** harden IP rate-limit fail-closed handling and throttle evaluateLiveSession ([#537](https://github.com/guneet-xyz/easyshell/issues/537)) ([e335e05](https://github.com/guneet-xyz/easyshell/commit/e335e05773d337871666d0a96213e62363df38ae))
+
 ## [0.8.0](https://github.com/guneet-xyz/easyshell/compare/v0.7.0...v0.8.0) (2026-12-11)
 
 

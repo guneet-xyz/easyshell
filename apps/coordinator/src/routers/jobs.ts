@@ -58,11 +58,14 @@ const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
 
 // ─── shared helpers ────────────────────────────────────────────────────────
 
+type DbExecutor = Pick<typeof db, "select" | "insert" | "update">
+
 async function fetchAttempts(
+  exec: DbExecutor,
   submissionId: number,
   testcaseId: number,
 ): Promise<number> {
-  const row = await db
+  const row = await exec
     .select({ attempts: submissionTestcaseQueue.attempts })
     .from(submissionTestcaseQueue)
     .where(
@@ -77,12 +80,13 @@ async function fetchAttempts(
 }
 
 async function writeSyntheticFail(
+  exec: DbExecutor,
   submissionId: number,
   testcaseId: number,
   message: string,
 ): Promise<void> {
   const now = new Date()
-  await db
+  await exec
     .insert(submissionTestcases)
     .values({
       submissionId,
@@ -95,6 +99,39 @@ async function writeSyntheticFail(
       passed: false,
     })
     .onConflictDoNothing()
+}
+
+async function handleZeroRowsUpdated(
+  tx: DbExecutor,
+  jobId: string,
+  callerRunnerId: string,
+): Promise<void> {
+  const current = await tx
+    .select({ runnerId: executionJobs.runnerId, status: executionJobs.status })
+    .from(executionJobs)
+    .where(eq(executionJobs.id, jobId))
+    .limit(1)
+    .then((r) => r[0])
+
+  if (current && current.runnerId !== callerRunnerId) {
+    log.warn(
+      {
+        job_id: jobId,
+        caller_runner_id: callerRunnerId,
+        owner_runner_id: current.runnerId,
+      },
+      "reportResult.runner-mismatch-midflight",
+    )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Job does not belong to this runner",
+    })
+  }
+
+  log.info(
+    { job_id: jobId, current_status: current?.status ?? "missing" },
+    "reportResult.concurrent-skip",
+  )
 }
 
 // ─── router ────────────────────────────────────────────────────────────────
@@ -143,19 +180,21 @@ export const jobsRouter = router({
       const outcome = input.outcome
 
       if (outcome.status === "succeeded") {
-        if (
+        // Perform read-only grading preparation before opening the transaction
+        // so problem lookups never hold a DB transaction open.
+        const isSubmissionJob =
           job.mode === "submission" &&
           job.submissionId != null &&
           job.testcaseId != null
-        ) {
+        let passed = false
+        if (isSubmissionJob) {
           const submissionRow = await db
             .select({ problemId: submissions.problemId })
             .from(submissions)
-            .where(eq(submissions.id, job.submissionId))
+            .where(eq(submissions.id, job.submissionId!))
             .limit(1)
             .then((r) => r[0])
 
-          let passed = false
           if (submissionRow) {
             const problemSlug = await getProblemSlugFromId(
               submissionRow.problemId,
@@ -183,171 +222,209 @@ export const jobsRouter = router({
               )
             }
           }
-
-          await db
-            .insert(submissionTestcases)
-            .values({
-              submissionId: job.submissionId,
-              testcaseId: job.testcaseId,
-              stdout: outcome.stdout,
-              stderr: outcome.stderr,
-              exitCode: outcome.exit_code,
-              fs: outcome.fs,
-              startedAt: new Date(outcome.started_at),
-              finishedAt: new Date(outcome.finished_at),
-              passed,
-            })
-            .onConflictDoNothing()
-
-          await db
-            .update(submissionTestcaseQueue)
-            .set({ status: "finished", updatedAt: new Date() })
-            .where(
-              and(
-                eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-              ),
-            )
-
-          log.info(
-            {
-              job_id: input.job_id,
-              submission_id: job.submissionId,
-              testcase_id: job.testcaseId,
-              passed,
-            },
-            "reportResult.succeeded",
-          )
         }
 
-        await db
-          .update(executionJobs)
-          .set({
-            status: "succeeded",
-            result: outcome,
-            lastPushAt: new Date(),
-            finishedAt: new Date(outcome.finished_at),
-          })
-          .where(
-            and(
-              eq(executionJobs.id, input.job_id),
-              eq(executionJobs.runnerId, ctx.runnerId),
-            ),
-          )
-      } else if (outcome.status === "failed") {
-        if (job.submissionId != null && job.testcaseId != null) {
-          const attempts = await fetchAttempts(job.submissionId, job.testcaseId)
+        await db.transaction(async (tx) => {
+          const updated = await tx
+            .update(executionJobs)
+            .set({
+              status: "succeeded",
+              result: outcome,
+              lastPushAt: new Date(),
+              finishedAt: new Date(outcome.finished_at),
+            })
+            .where(
+              and(
+                eq(executionJobs.id, input.job_id),
+                eq(executionJobs.runnerId, ctx.runnerId),
+                inArray(executionJobs.status, IN_FLIGHT_STATUSES),
+              ),
+            )
+            .returning({ id: executionJobs.id })
 
-          if (attempts >= env.MAX_ATTEMPTS) {
-            await writeSyntheticFail(
-              job.submissionId,
-              job.testcaseId,
-              `coordinator: max attempts exceeded (${attempts}): ${outcome.error}`,
-            )
-            await db
-              .update(submissionTestcaseQueue)
-              .set({
-                status: "failed",
-                lastError: outcome.error,
-                updatedAt: new Date(),
+          if (updated.length === 0) {
+            await handleZeroRowsUpdated(tx, input.job_id, ctx.runnerId)
+            return
+          }
+
+          if (
+            job.mode === "submission" &&
+            job.submissionId != null &&
+            job.testcaseId != null
+          ) {
+            await tx
+              .insert(submissionTestcases)
+              .values({
+                submissionId: job.submissionId,
+                testcaseId: job.testcaseId,
+                stdout: outcome.stdout,
+                stderr: outcome.stderr,
+                exitCode: outcome.exit_code,
+                fs: outcome.fs,
+                startedAt: new Date(outcome.started_at),
+                finishedAt: new Date(outcome.finished_at),
+                passed,
               })
+              .onConflictDoNothing()
+
+            await tx
+              .update(submissionTestcaseQueue)
+              .set({ status: "finished", updatedAt: new Date() })
               .where(
                 and(
                   eq(submissionTestcaseQueue.submissionId, job.submissionId),
                   eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
                 ),
               )
-            log.warn(
-              {
-                job_id: input.job_id,
-                submission_id: job.submissionId,
-                testcase_id: job.testcaseId,
-                attempts,
-              },
-              "reportResult.failed.max-attempts",
-            )
-          } else {
-            await db
-              .update(submissionTestcaseQueue)
-              .set({
-                status: "pending",
-                claimedAt: null,
-                claimedBy: null,
-                lastError: outcome.error,
-                updatedAt: new Date(),
-              })
-              .where(
-                and(
-                  eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                  eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-                ),
-              )
+
             log.info(
               {
                 job_id: input.job_id,
                 submission_id: job.submissionId,
                 testcase_id: job.testcaseId,
-                attempts,
+                passed,
               },
-              "reportResult.failed.requeued",
+              "reportResult.succeeded",
             )
           }
-        }
-
-        await db
-          .update(executionJobs)
-          .set({
-            status: "failed",
-            errorMessage: outcome.error,
-            lastPushAt: new Date(),
-            finishedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(executionJobs.id, input.job_id),
-              eq(executionJobs.runnerId, ctx.runnerId),
-            ),
-          )
-
-        if (job.mode === "session" && job.terminalSessionId != null) {
-          await db
-            .update(terminalSessions)
-            .set({ deletedAt: new Date() })
+        })
+      } else if (outcome.status === "failed") {
+        await db.transaction(async (tx) => {
+          const updated = await tx
+            .update(executionJobs)
+            .set({
+              status: "failed",
+              errorMessage: outcome.error,
+              lastPushAt: new Date(),
+              finishedAt: new Date(),
+            })
             .where(
               and(
-                eq(terminalSessions.id, job.terminalSessionId),
-                isNull(terminalSessions.deletedAt),
+                eq(executionJobs.id, input.job_id),
+                eq(executionJobs.runnerId, ctx.runnerId),
+                inArray(executionJobs.status, IN_FLIGHT_STATUSES),
               ),
             )
-        }
+            .returning({ id: executionJobs.id })
+
+          if (updated.length === 0) {
+            await handleZeroRowsUpdated(tx, input.job_id, ctx.runnerId)
+            return
+          }
+
+          if (job.submissionId != null && job.testcaseId != null) {
+            const attempts = await fetchAttempts(
+              tx,
+              job.submissionId,
+              job.testcaseId,
+            )
+
+            if (attempts >= env.MAX_ATTEMPTS) {
+              await writeSyntheticFail(
+                tx,
+                job.submissionId,
+                job.testcaseId,
+                `coordinator: max attempts exceeded (${attempts}): ${outcome.error}`,
+              )
+              await tx
+                .update(submissionTestcaseQueue)
+                .set({
+                  status: "failed",
+                  lastError: outcome.error,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(submissionTestcaseQueue.submissionId, job.submissionId),
+                    eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
+                  ),
+                )
+              log.warn(
+                {
+                  job_id: input.job_id,
+                  submission_id: job.submissionId,
+                  testcase_id: job.testcaseId,
+                  attempts,
+                },
+                "reportResult.failed.max-attempts",
+              )
+            } else {
+              await tx
+                .update(submissionTestcaseQueue)
+                .set({
+                  status: "pending",
+                  claimedAt: null,
+                  claimedBy: null,
+                  lastError: outcome.error,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(submissionTestcaseQueue.submissionId, job.submissionId),
+                    eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
+                  ),
+                )
+              log.info(
+                {
+                  job_id: input.job_id,
+                  submission_id: job.submissionId,
+                  testcase_id: job.testcaseId,
+                  attempts,
+                },
+                "reportResult.failed.requeued",
+              )
+            }
+          }
+
+          if (job.mode === "session" && job.terminalSessionId != null) {
+            await tx
+              .update(terminalSessions)
+              .set({ deletedAt: new Date() })
+              .where(
+                and(
+                  eq(terminalSessions.id, job.terminalSessionId),
+                  isNull(terminalSessions.deletedAt),
+                ),
+              )
+          }
+        })
       } else {
         // cancelled
-        await db
-          .update(executionJobs)
-          .set({
-            status: "cancelled",
-            lastPushAt: new Date(),
-            finishedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(executionJobs.id, input.job_id),
-              eq(executionJobs.runnerId, ctx.runnerId),
-            ),
-          )
-
-        if (job.mode === "session" && job.terminalSessionId != null) {
-          await db
-            .update(terminalSessions)
-            .set({ deletedAt: new Date() })
+        await db.transaction(async (tx) => {
+          const updated = await tx
+            .update(executionJobs)
+            .set({
+              status: "cancelled",
+              lastPushAt: new Date(),
+              finishedAt: new Date(),
+            })
             .where(
               and(
-                eq(terminalSessions.id, job.terminalSessionId),
-                isNull(terminalSessions.deletedAt),
+                eq(executionJobs.id, input.job_id),
+                eq(executionJobs.runnerId, ctx.runnerId),
+                inArray(executionJobs.status, IN_FLIGHT_STATUSES),
               ),
             )
-        }
-        log.info({ job_id: input.job_id }, "reportResult.cancelled")
+            .returning({ id: executionJobs.id })
+
+          if (updated.length === 0) {
+            await handleZeroRowsUpdated(tx, input.job_id, ctx.runnerId)
+            return
+          }
+
+          if (job.mode === "session" && job.terminalSessionId != null) {
+            await tx
+              .update(terminalSessions)
+              .set({ deletedAt: new Date() })
+              .where(
+                and(
+                  eq(terminalSessions.id, job.terminalSessionId),
+                  isNull(terminalSessions.deletedAt),
+                ),
+              )
+          }
+          log.info({ job_id: input.job_id }, "reportResult.cancelled")
+        })
       }
 
       return { acked: true as const }

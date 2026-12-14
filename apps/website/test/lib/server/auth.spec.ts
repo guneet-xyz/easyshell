@@ -25,24 +25,28 @@ type DatabaseHooksShape = {
   }
 }
 
-const { envState, capturedBetterAuthOptions, dbSelectLimitSpy } = vi.hoisted(
-  () => ({
-    envState: {
-      DATABASE_URL: "postgres://test",
-      BETTER_AUTH_SECRET: "0123456789abcdef0123456789abcdef",
-      BETTER_AUTH_URL: "https://easyshell.sh",
-      COORDINATOR_URL: "http://localhost:4100",
-      WEBSITE_TOKEN: "tok",
-      ADMIN_EMAILS: "admin@easyshell.sh",
-      EMAIL_FROM: undefined as string | undefined,
-      TRUSTED_PROXIES: "127.0.0.1",
-    },
-    capturedBetterAuthOptions: [] as Array<{
-      databaseHooks?: DatabaseHooksShape
-    }>,
-    dbSelectLimitSpy: vi.fn(),
-  }),
-)
+const {
+  envState,
+  capturedBetterAuthOptions,
+  dbSelectLimitSpy,
+  recordServerTelemetryEventMock,
+} = vi.hoisted(() => ({
+  envState: {
+    DATABASE_URL: "postgres://test",
+    BETTER_AUTH_SECRET: "0123456789abcdef0123456789abcdef",
+    BETTER_AUTH_URL: "https://easyshell.sh",
+    COORDINATOR_URL: "http://localhost:4100",
+    WEBSITE_TOKEN: "tok",
+    ADMIN_EMAILS: "admin@easyshell.sh",
+    EMAIL_FROM: undefined as string | undefined,
+    TRUSTED_PROXIES: "127.0.0.1",
+  },
+  capturedBetterAuthOptions: [] as Array<{
+    databaseHooks?: DatabaseHooksShape
+  }>,
+  dbSelectLimitSpy: vi.fn(),
+  recordServerTelemetryEventMock: vi.fn().mockResolvedValue(undefined),
+}))
 
 const dbSelectFromSpy = vi.fn()
 const dbSelectWhereSpy = vi.fn()
@@ -84,6 +88,8 @@ vi.mock("@easyshell/db/schema", () => ({
   lower: vi.fn((col: unknown) => col),
   sessions: "sessions_table",
   submissions: "submissions_table",
+  // Added because auth.ts now records auth.signup / auth.guest_to_registered via server telemetry.
+  telemetryEvents: "telemetry_events_table",
   terminalSessions: "terminal_sessions_table",
   userDailyActivity: "user_daily_activity_table",
   userHintReveals: "user_hint_reveals_table",
@@ -117,6 +123,11 @@ vi.mock("@/lib/server/email", () => ({
   sendEmail: vi.fn().mockResolvedValue(undefined),
 }))
 
+// Mock server telemetry recorder to verify auth.signup hook behavior & non-fatal failure handling.
+vi.mock("@/lib/server/telemetry", () => ({
+  recordServerTelemetryEvent: recordServerTelemetryEventMock,
+}))
+
 vi.mock("@/lib/server/rate-limit", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/server/rate-limit")>()
@@ -135,9 +146,11 @@ function getCapturedHooks() {
   const hooks = capturedBetterAuthOptions.at(-1)?.databaseHooks
   expect(hooks?.user?.update?.before).toBeTypeOf("function")
   expect(hooks?.user?.create?.before).toBeTypeOf("function")
+  expect(hooks?.user?.create?.after).toBeTypeOf("function")
   return {
     updateBefore: hooks!.user!.update!.before!,
     createBefore: hooks!.user!.create!.before!,
+    createAfter: hooks!.user!.create!.after!,
   }
 }
 
@@ -372,5 +385,71 @@ describe("Better Auth /update-user avatar URL validation (#345)", () => {
     ).resolves.toEqual({
       data: { email: "alice@example.com", name: "Alice", image: null },
     })
+  })
+})
+
+describe("Better Auth user.create.after signup telemetry", () => {
+  it("records auth.signup for newly created non-anonymous users", async () => {
+    const { createAfter } = getCapturedHooks()
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "reg-user-99",
+        email: "newuser@example.com",
+        name: "NewUser",
+        username: "newuser",
+        image: null,
+        joinedAt: new Date("2026-12-14T00:00:00Z"),
+        isAnonymous: false,
+      },
+    ])
+
+    await createAfter({ id: "reg-user-99" })
+
+    expect(recordServerTelemetryEventMock).toHaveBeenCalledTimes(1)
+    expect(recordServerTelemetryEventMock).toHaveBeenCalledWith({
+      userId: "reg-user-99",
+      eventName: "auth.signup",
+      route: "/login",
+    })
+  })
+
+  it("does not record auth.signup when an anonymous guest user is created", async () => {
+    const { createAfter } = getCapturedHooks()
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "anon-user-1",
+        email: "temp-xyz@easyshell.invalid",
+        name: "Guest",
+        username: "guest-anonuser",
+        image: null,
+        joinedAt: new Date("2026-12-14T00:00:00Z"),
+        isAnonymous: true,
+      },
+    ])
+
+    await createAfter({ id: "anon-user-1" })
+
+    expect(recordServerTelemetryEventMock).not.toHaveBeenCalled()
+  })
+
+  it("never breaks signup if telemetry recording throws", async () => {
+    const { createAfter } = getCapturedHooks()
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "reg-user-err",
+        email: "resilient@example.com",
+        name: "Resilient",
+        username: "resilient",
+        image: null,
+        joinedAt: new Date("2026-12-14T00:00:00Z"),
+        isAnonymous: false,
+      },
+    ])
+    recordServerTelemetryEventMock.mockRejectedValueOnce(
+      new Error("telemetry DB outage"),
+    )
+
+    await expect(createAfter({ id: "reg-user-err" })).resolves.toBeUndefined()
+    expect(recordServerTelemetryEventMock).toHaveBeenCalledTimes(1)
   })
 })

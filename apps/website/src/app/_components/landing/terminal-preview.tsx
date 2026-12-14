@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2, Terminal } from "lucide-react"
 import Link from "next/link"
 import { useRef, useState, type KeyboardEvent } from "react"
 
+import { trackEvent } from "@/lib/client/telemetry"
 import {
   resolveActiveTerminalScenario,
   resolveTerminalTabIndex,
@@ -136,6 +137,13 @@ export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
             href={`/problems/${scenario.problemSlug}`}
             prefetch={true}
             aria-label={`Try ${scenario.problemTitle} in live sandbox`}
+            onClick={() => {
+              trackEvent("landing.cta_click", {
+                route: "/",
+                problemSlug: scenario.problemSlug,
+                properties: { cta: "preview_try_lab" },
+              })
+            }}
             className="inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-sans text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 hover:text-white"
           >
             Try this lab

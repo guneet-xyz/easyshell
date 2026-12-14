@@ -39,7 +39,7 @@
 | `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                                                          |
 | `/wiki`, `/wiki/[slug]`              | 133 problem editorials and 5 LFCS domain study guides                                                                                                                                                              |
 | `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, terminal font, and prompt settings                                   |
-| `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d feature & problem friction telemetry                                                       |
+| `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d activation funnel, feature, & lab-friction telemetry                                       |
 
 ---
 

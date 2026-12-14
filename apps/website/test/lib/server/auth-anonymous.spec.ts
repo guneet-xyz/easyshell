@@ -17,6 +17,7 @@ const capturedAnonymousOptions: Array<{
 const checkAndRecordAnonymousSignInIpRateLimitMock = vi.fn()
 const sendEmailMock = vi.fn().mockResolvedValue(undefined)
 const checkAndRecordMagicLinkRateLimitMock = vi.fn()
+const recordServerTelemetryEventMock = vi.fn().mockResolvedValue(undefined)
 
 // DB mocks for fixUser()
 const dbSelectLimitSpy = vi.fn()
@@ -101,6 +102,8 @@ const schemaTokens = {
     __table: "submissions_table",
     userId: "submissions.userId",
   },
+  // Added because auth.ts now records auth.signup / auth.guest_to_registered via server telemetry.
+  telemetryEvents: "telemetry_events_table",
   terminalSessions: {
     __table: "terminal_sessions_table",
     userId: "terminal_sessions.userId",
@@ -192,6 +195,11 @@ vi.mock("@/db", () => ({
 
 vi.mock("@/lib/server/email", () => ({
   sendEmail: sendEmailMock,
+}))
+
+// Mock server telemetry recorder to verify auth.guest_to_registered hook & non-fatal error handling.
+vi.mock("@/lib/server/telemetry", () => ({
+  recordServerTelemetryEvent: recordServerTelemetryEventMock,
 }))
 
 vi.mock("@/lib/server/rate-limit", async (importOriginal) => {
@@ -459,12 +467,34 @@ describe("createAuthServer() anonymous plugin wiring", () => {
       "198.51.100.7",
     )
 
-    // Wiring onLinkAccount triggers migration transaction
+    // Wiring onLinkAccount triggers migration transaction and records guest-to-registered telemetry
     await opts.onLinkAccount?.({
       anonymousUser: { user: { id: "anon-link" }, session: {} },
       newUser: { user: { id: "real-link" }, session: {} },
     })
     expect(txUpdateCalls).toHaveLength(3)
+    expect(recordServerTelemetryEventMock).toHaveBeenCalledWith({
+      userId: "real-link",
+      eventName: "auth.guest_to_registered",
+      route: "/login",
+    })
+  })
+
+  it("keeps onLinkAccount non-fatal when telemetry recording fails", async () => {
+    recordServerTelemetryEventMock.mockRejectedValueOnce(
+      new Error("telemetry write failed"),
+    )
+    createAuthServer()
+    const opts = capturedAnonymousOptions[0]!
+
+    await expect(
+      opts.onLinkAccount?.({
+        anonymousUser: { user: { id: "anon-err" }, session: {} },
+        newUser: { user: { id: "real-err" }, session: {} },
+      }),
+    ).resolves.toBeUndefined()
+    expect(txUpdateCalls).toHaveLength(3)
+    expect(recordServerTelemetryEventMock).toHaveBeenCalledTimes(1)
   })
 
   it("throws 429 APIError from generateName when per-IP anonymous sign-in limit is exceeded", async () => {

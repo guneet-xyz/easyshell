@@ -61,6 +61,8 @@ vi.mock("@easyshell/db/schema", () => ({
   lower: vi.fn(),
   sessions: {},
   submissions: {},
+  // Added because auth.ts now records auth.signup / auth.guest_to_registered via server telemetry.
+  telemetryEvents: {},
   terminalSessions: {},
   userDailyActivity: {},
   userHintReveals: {},

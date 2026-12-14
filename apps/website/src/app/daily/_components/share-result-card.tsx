@@ -10,13 +10,16 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { trackEvent } from "@/lib/client/telemetry"
 
 export function ShareResultCard({
   shareText,
   solved,
+  problemSlug,
 }: {
   shareText: string
   solved: boolean
+  problemSlug?: string | null
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -24,6 +27,11 @@ export function ShareResultCard({
     try {
       await navigator.clipboard.writeText(shareText)
       setCopied(true)
+      trackEvent("daily.share", {
+        route: "/daily",
+        problemSlug: problemSlug ?? null,
+        properties: { solved },
+      })
       toast.success("Daily result copied to clipboard")
       setTimeout(() => setCopied(false), 2000)
     } catch {

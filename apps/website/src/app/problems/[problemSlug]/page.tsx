@@ -22,6 +22,7 @@ import { getAllTracks } from "@/lib/tracks"
 
 import { ProblemNotFound } from "./_components/not-found-page"
 import { Problem } from "./_components/problem"
+import { ProblemViewTracker } from "./_components/problem-view-tracker"
 import { WorkspaceView } from "./_components/workspace-view"
 
 export async function generateMetadata({
@@ -148,23 +149,26 @@ export default async function Page({
     : baseRelations
 
   return (
-    <WorkspaceView
-      problemId={problemId}
-      problemSlug={problemSlug}
-      problemContent={
-        <Problem
-          slug={problemSlug}
-          navigation={navigation}
-          relations={relations}
-          problemStatus={currentProblemStatus}
-        />
-      }
-      testcaseIds={testcaseIds}
-      submissions={submissions}
-      terminalMode={terminalMode}
-      gradingMode={gradingMode}
-      isAuthenticated={Boolean(user)}
-      isAnonymous={Boolean(user?.isAnonymous)}
-    />
+    <>
+      <ProblemViewTracker slug={problemSlug} />
+      <WorkspaceView
+        problemId={problemId}
+        problemSlug={problemSlug}
+        problemContent={
+          <Problem
+            slug={problemSlug}
+            navigation={navigation}
+            relations={relations}
+            problemStatus={currentProblemStatus}
+          />
+        }
+        testcaseIds={testcaseIds}
+        submissions={submissions}
+        terminalMode={terminalMode}
+        gradingMode={gradingMode}
+        isAuthenticated={Boolean(user)}
+        isAnonymous={Boolean(user?.isAnonymous)}
+      />
+    </>
   )
 }

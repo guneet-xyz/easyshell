@@ -34,7 +34,7 @@ describe("problem image Dockerfile generation (build.ts)", () => {
     expect(defaultDf).toContain("CGO_ENABLED=0 go build")
     expect(defaultDf).toContain("FROM alpine:3.21 AS easyshell-base")
     expect(defaultDf).toContain("RUN apk add --no-cache zip jq curl grep")
-    expect(defaultDf).toContain("makewhatis /usr/share/man")
+    expect(defaultDf).toContain("makewhatis -T utf8 /usr/share/man")
     expect(defaultDf).toContain(
       "COPY --from=entrypoint-build /bin/entrypoint /entrypoint",
     )

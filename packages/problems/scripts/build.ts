@@ -125,8 +125,10 @@ RUN CGO_ENABLED=0 go build -C /src/entrypoint -o /bin/entrypoint
 export const ALPINE_BASE_STAGE = `
 FROM alpine:3.21 AS easyshell-base
 
-RUN apk add --no-cache ${ALPINE_APK_PACKAGES.join(" ")} && \\
-    makewhatis /usr/share/man
+RUN apk add --no-cache ${ALPINE_APK_PACKAGES.join(" ")}
+
+RUN rm -f /tmp/makewhatis.lock /usr/share/man/mandoc.db.tmp && \\
+    makewhatis -T utf8 /usr/share/man
 
 COPY --from=entrypoint-build /bin/entrypoint /entrypoint
 `

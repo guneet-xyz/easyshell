@@ -4,6 +4,7 @@ import {
   extractSingleSearchParam,
   resolveProblemNavigation,
 } from "@/lib/problem-navigation"
+import { resolveProblemRelations } from "@/lib/problem-relations"
 import { buildProblemMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import {
@@ -12,7 +13,10 @@ import {
   getPublicProblemInfo,
   getPublicTestcaseInfo,
 } from "@/lib/server/problems"
-import { getUserSubmissions } from "@/lib/server/queries"
+import {
+  getUserSubmissions,
+  getUserSubmissionStats,
+} from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
 import { getAllTracks } from "@/lib/tracks"
 
@@ -70,26 +74,57 @@ export default async function Page({
     Promise.all(allSlugs.map((slug) => getPublicProblemInfo(slug))),
   ])
 
+  const tracks = getAllTracks()
+  const requestedSeriesSlug = extractSingleSearchParam(
+    resolvedSearchParams.series,
+  )
+  const requestedTrackSlug = extractSingleSearchParam(
+    resolvedSearchParams.track,
+  )
+
   const navigation = resolveProblemNavigation({
     currentSlug: problemSlug,
     problems: allProblemInfos,
     seriesList: allSeries,
-    tracks: getAllTracks(),
-    requestedSeriesSlug: extractSingleSearchParam(resolvedSearchParams.series),
-    requestedTrackSlug: extractSingleSearchParam(resolvedSearchParams.track),
+    tracks,
+    requestedSeriesSlug,
+    requestedTrackSlug,
   })
 
   const user = session?.user
   const testcaseIds = testcases.map((testcase) => testcase.id)
-  const submissions = user
-    ? await getUserSubmissions({ problemId, userId: user.id })
-    : { submissions: [], totalCount: 0, hasMore: false }
+  const [submissions, submissionStats] = user
+    ? await Promise.all([
+        getUserSubmissions({ problemId, userId: user.id }),
+        getUserSubmissionStats(user.id),
+      ])
+    : [
+        { submissions: [], totalCount: 0, hasMore: false },
+        { problems: {} as Record<string, "solved" | "attempted"> },
+      ]
+
+  const relations = resolveProblemRelations({
+    currentSlug: problemSlug,
+    problems: allProblemInfos,
+    seriesList: allSeries,
+    tracks,
+    requestedSeriesSlug,
+    requestedTrackSlug,
+    problemStatuses: submissionStats.problems,
+  })
 
   return (
     <WorkspaceView
       problemId={problemId}
       problemSlug={problemSlug}
-      problemContent={<Problem slug={problemSlug} navigation={navigation} />}
+      problemContent={
+        <Problem
+          slug={problemSlug}
+          navigation={navigation}
+          relations={relations}
+          problemStatus={submissionStats.problems[problemSlug] ?? null}
+        />
+      }
       testcaseIds={testcaseIds}
       submissions={submissions}
       terminalMode={terminalMode}

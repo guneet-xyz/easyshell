@@ -4,7 +4,7 @@ Your friend group has a group chat. Your friend group also has a problem: **Dave
 
 Everyone agrees that Dave talks the most. Dave agrees that Dave is "basically a monk". This has been going on for three weeks, has produced roughly four hundred messages (mostly Dave's), and has now escalated to Dave typing "show me the DATA" in all caps.
 
-Fine. You exported the chat to `messages.json`. Time to show Dave the data.
+Fine. You exported the chat to `/home/messages.json`. Time to show Dave the data.
 
 Each message looks like this:
 
@@ -16,14 +16,15 @@ Each message looks like this:
 }
 ```
 
+Run your command in the live terminal, then click **Evaluate Environment** to grade your work.
+
 # Instructions
 
-1. The chat export is `messages.json`: a JSON array of message objects, each with a `user`, a `text` and a `ts` field.
+1. Read the chat export at `/home/messages.json` (a JSON array of message objects, each with `user`, `text`, and `ts` fields).
 2. Count how many messages each `user` sent. Users are compared by their exact name: `Dave` and `Dave_Backup` are two different users, no matter what anyone suspects.
-3. Print a single JSON object that maps each user to their message count.
-4. The keys must be sorted alphabetically, the way `jq` sorts keys (plain character order).
-5. Print the object in `jq`'s default pretty-printed format (two-space indentation, one key per line).
-6. If the chat is empty (`[]`), print `{}`.
+3. Save a single JSON object mapping each user to their integer message count to `/home/counts.json` (i.e. `counts.json` in `/home`).
+4. Sort the object keys alphabetically, the way `jq` sorts keys (`jq -S` or `group_by(.user)`).
+5. Leave `/home/messages.json` untouched.
 
 # Example
 
@@ -41,7 +42,7 @@ For this `messages.json`:
 ]
 ```
 
-the output is:
+`/home/counts.json` should contain:
 
 ```json
 {
@@ -51,3 +52,10 @@ the output is:
 ```
 
 Case closed. Dave will dispute it anyway.
+
+# Verification Checklist
+
+Before clicking **Evaluate Environment**, inspect your output file:
+
+- `cat /home/counts.json`
+- `jq -e 'type == "object"' /home/counts.json`

@@ -1,17 +1,17 @@
 ## Approach
 
-Skip the CSV header row with `tail -n +2`, extract the second column (email) with `cut -d, -f2` (or `awk -F,`), convert each raw line into a JSON string with `jq -R .`, and slurp all strings into a single JSON array with `jq -s`.
+Skip the CSV header row with `tail -n +2`, extract the second column (`email`) with `cut -d, -f2` (or `awk -F,`), convert each raw line into a JSON string with `jq -R .`, slurp all strings into a single JSON array with `jq -s`, and save the result to `/home/emails.json`.
 
 ## Verified Solution
 
-```bash
-tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s .
+```sh
+tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s > emails.json
 ```
 
-You can also do the `jq` step in a single invocation:
+An equivalent command using `awk` and absolute paths:
 
-```bash
-tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s
+```sh
+tail -n +2 /home/clients.csv | awk -F, '{print $2}' | jq -R . | jq -s > /home/emails.json
 ```
 
 ## Step-by-Step Breakdown
@@ -19,9 +19,11 @@ tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s
 - `tail -n +2 clients.csv` prints starting from line 2, skipping the `id,email,name` header.
 - `cut -d, -f2` splits each line on `,` and keeps only field 2 (the email address).
 - `jq -R .` reads each line as a raw string and outputs it as a properly escaped JSON string.
-- `jq -s` (slurp) wraps the stream of JSON strings into a formatted JSON array.
+- `jq -s` (slurp) wraps the stream of JSON strings into a formatted JSON array while preserving row order.
+- `> emails.json` writes the JSON array to `/home/emails.json` without modifying `/home/clients.csv`.
 
 ## Common Pitfalls
 
-- **Forgetting to skip the header**: Without `tail -n +2`, `"email"` appears as the first element of the JSON array.
-- **Omitting `-R` in `jq`**: Plain `jq` expects valid JSON input and fails on raw email strings like `alice@example.com`.
+- **Forgetting to skip the header**: Without `tail -n +2`, `"email"` appears as the first element of `/home/emails.json`.
+- **Omitting `-R` in `jq`**: Plain `jq` expects valid JSON input and fails on raw email strings like `john.doe@example.com`.
+- **Sorting the emails**: Keep the emails in their original order from `/home/clients.csv`.

@@ -1,3 +1,5 @@
+import { type SQL } from "drizzle-orm"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ── Mocks MUST be registered before importing the SUT ───────────────────────
@@ -101,12 +103,14 @@ type AnyFn = (...args: unknown[]) => unknown
 const selectColumnsSpy = vi.fn<AnyFn>()
 const selectFromSpy = vi.fn<AnyFn>()
 const selectWhereSpy = vi.fn<AnyFn>()
+const selectWhereThenSpy = vi.fn<AnyFn>().mockResolvedValue([])
 const selectLimitSpy = vi.fn<AnyFn>().mockResolvedValue([])
 
 const insertTableSpy = vi.fn<AnyFn>()
 const insertValuesSpy = vi.fn<AnyFn>()
 const insertValuesThenSpy = vi.fn<AnyFn>().mockResolvedValue([])
 const insertReturningSpy = vi.fn<AnyFn>().mockResolvedValue([{ id: 777 }])
+const onConflictDoUpdateSpy = vi.fn<AnyFn>().mockResolvedValue([])
 
 const updateTableSpy = vi.fn<AnyFn>()
 const updateSetSpy = vi.fn<AnyFn>()
@@ -121,16 +125,26 @@ vi.mock("../../src/db", () => {
     onReject?: (e: unknown) => unknown,
   ) => Promise<unknown>
 
-  const selectChain = {
-    from: (table: unknown) => {
-      selectFromSpy(table)
-      return selectChain
-    },
-    where: (cond: unknown) => {
-      selectWhereSpy(cond)
-      return selectChain
-    },
-    limit: (n: number) => selectLimitSpy(n),
+  const makeSelectChain = () => {
+    const chain: {
+      from: (table: unknown) => typeof chain
+      where: (cond: unknown) => typeof chain
+      limit: (n: number) => unknown
+      then: Then
+    } = {
+      from: (table: unknown) => {
+        selectFromSpy(table)
+        return chain
+      },
+      where: (cond: unknown) => {
+        selectWhereSpy(cond)
+        return chain
+      },
+      limit: (n: number) => selectLimitSpy(n),
+      then: (onResolve, onReject) =>
+        (selectWhereThenSpy() as Promise<unknown>).then(onResolve, onReject),
+    }
+    return chain
   }
 
   const makeInsertChain = () => ({
@@ -139,11 +153,14 @@ vi.mock("../../src/db", () => {
       const thenable: {
         then: Then
         returning: (cols?: unknown) => Promise<unknown>
+        onConflictDoUpdate: (cfg: unknown) => Promise<unknown>
       } = {
         then: (onResolve, onReject) =>
           (insertValuesThenSpy() as Promise<unknown>).then(onResolve, onReject),
         returning: (cols?: unknown) =>
           insertReturningSpy(cols) as Promise<unknown>,
+        onConflictDoUpdate: (cfg: unknown) =>
+          onConflictDoUpdateSpy(cfg) as Promise<unknown>,
       }
       return thenable
     },
@@ -172,7 +189,7 @@ vi.mock("../../src/db", () => {
     db: {
       select: (cols?: unknown) => {
         selectColumnsSpy(cols)
-        return selectChain
+        return makeSelectChain()
       },
       insert: (table: unknown) => {
         insertTableSpy(table)
@@ -195,16 +212,25 @@ vi.mock("../../src/db", () => {
 const { terminalSessionsRouter } =
   await import("../../src/routers/terminal-sessions")
 const { verifyClientPtyTicket } = await import("../../src/services/pty-ticket")
+const { userDailyActivity } = await import("@easyshell/db/schema")
+
+const pgDialect = new PgDialect()
+
+function renderWhere(cond: unknown): { sql: string; params: unknown[] } {
+  return pgDialect.sqlToQuery(cond as SQL)
+}
 
 beforeEach(() => {
   selectColumnsSpy.mockReset()
   selectFromSpy.mockReset()
   selectWhereSpy.mockReset()
+  selectWhereThenSpy.mockReset().mockResolvedValue([])
   selectLimitSpy.mockReset().mockResolvedValue([])
   insertTableSpy.mockReset()
   insertValuesSpy.mockReset()
   insertValuesThenSpy.mockReset().mockResolvedValue([])
   insertReturningSpy.mockReset().mockResolvedValue([{ id: 777 }])
+  onConflictDoUpdateSpy.mockReset().mockResolvedValue([])
   updateTableSpy.mockReset()
   updateSetSpy.mockReset()
   updateWhereSpy.mockReset()
@@ -637,8 +663,10 @@ describe("terminalSessions.issuePtyTicket", () => {
   })
 })
 
+// Note (#530): on a passing live-verify evaluation, evaluate also records
+// daily activity in `user_daily_activity` using a single-UTC-date query.
 describe("terminalSessions.evaluate", () => {
-  it("runs runner verify, records submission + queue + testcase rows, and returns checks", async () => {
+  it("runs runner verify, records submission + queue + testcase + daily activity rows, and returns checks", async () => {
     const verifyResult = {
       passed: true,
       score: 100,
@@ -679,7 +707,10 @@ describe("terminalSessions.evaluate", () => {
       started_at: "2026-12-10T10:00:00.000Z",
       finished_at: "2026-12-10T10:00:01.000Z",
     })
-    insertReturningSpy.mockResolvedValueOnce([{ id: 501 }])
+    insertReturningSpy.mockResolvedValueOnce([
+      { id: 501, submittedAt: new Date("2026-12-10T10:00:02.000Z") },
+    ])
+    selectWhereThenSpy.mockResolvedValueOnce([{ solvesCount: 2 }])
 
     const caller = terminalSessionsRouter.createCaller(websiteCtx)
     const res = await caller.evaluate({
@@ -699,8 +730,8 @@ describe("terminalSessions.evaluate", () => {
       verify_command: "/verify.sh",
     })
 
-    // 3 inserts: submissions, submissionTestcaseQueue, submissionTestcases
-    expect(insertTableSpy).toHaveBeenCalledTimes(3)
+    // 4 inserts: submissions, submissionTestcaseQueue, submissionTestcases, userDailyActivity
+    expect(insertTableSpy).toHaveBeenCalledTimes(4)
     expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({
       userId: "u-1",
       problemId: 1,
@@ -716,6 +747,143 @@ describe("terminalSessions.evaluate", () => {
       passed: true,
       verificationResult: verifyResult,
     })
+    expect(insertTableSpy.mock.calls[3]?.[0]).toBe(userDailyActivity)
+    expect(insertValuesSpy.mock.calls[3]?.[0]).toMatchObject({
+      userId: "u-1",
+      activityDate: "2026-12-10",
+      solvesCount: 2,
+    })
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+
+    // Verify the daily solve count query is strictly bounded to 2026-12-10 UTC
+    const dayCountWhere = renderWhere(
+      selectWhereSpy.mock.calls[selectWhereSpy.mock.calls.length - 1]?.[0],
+    )
+    expect(dayCountWhere.sql).toContain('"submitted_at" >=')
+    expect(dayCountWhere.sql).toContain('"submitted_at" <')
+    expect(dayCountWhere.params).toContain("2026-12-10T00:00:00.000Z")
+    expect(dayCountWhere.params).toContain("2026-12-11T00:00:00.000Z")
+  })
+
+  it("does not upsert user_daily_activity when live verification fails (passed: false)", async () => {
+    const verifyResult = {
+      passed: false,
+      score: 50,
+      max_score: 100,
+      checks: [
+        { name: "nginx running", passed: true, weight: 50 },
+        { name: "index.html updated", passed: false, weight: 50 },
+      ],
+    }
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 100,
+          userId: "u-1",
+          problemId: 1,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 100,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-1",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: verifyResult,
+      stdout: JSON.stringify(verifyResult),
+      stderr: "",
+      exit_code: 1,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([
+      { id: 502, submittedAt: new Date("2026-12-10T10:00:02.000Z") },
+    ])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 100,
+      user_id: "u-1",
+    })
+
+    expect(res).toEqual({
+      status: "success",
+      submission_id: 502,
+      testcase_id: 1,
+      result: verifyResult,
+    })
+    // Only 3 inserts: submissions, queue, submission_testcase (no daily activity upsert)
+    expect(insertTableSpy).toHaveBeenCalledTimes(3)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("still returns success when the best-effort daily activity upsert throws", async () => {
+    const verifyResult = {
+      passed: true,
+      score: 100,
+      max_score: 100,
+      checks: [{ name: "service ok", passed: true }],
+    }
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 100,
+          userId: "u-1",
+          problemId: 1,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 100,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-1",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: verifyResult,
+      stdout: JSON.stringify(verifyResult),
+      stderr: "",
+      exit_code: 0,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([
+      { id: 503, submittedAt: new Date("2026-12-10T10:00:02.000Z") },
+    ])
+    selectWhereThenSpy.mockResolvedValueOnce([{ solvesCount: 1 }])
+    onConflictDoUpdateSpy.mockRejectedValueOnce(new Error("db timeout"))
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 100,
+      user_id: "u-1",
+    })
+
+    expect(res).toEqual({
+      status: "success",
+      submission_id: 503,
+      testcase_id: 1,
+      result: verifyResult,
+    })
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
   })
 
   it("returns forbidden when a different user tries to evaluate the session", async () => {

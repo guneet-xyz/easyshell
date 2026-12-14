@@ -6,6 +6,7 @@
   "exports": {
     ".": "./index.ts",
     "./anonymous-cleanup": "./anonymous-cleanup.ts",
+    "./daily-activity": "./daily-activity.ts",
     "./schema": "./schema.ts"
   },
   "dependencies": {

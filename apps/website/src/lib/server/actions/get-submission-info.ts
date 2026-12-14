@@ -10,8 +10,6 @@ import {
 
 import { db } from "@/db"
 import { auth } from "@/lib/server/auth"
-import { recordUserDailySolve } from "@/lib/server/daily-activity"
-import { getUtcDateString } from "@/lib/server/daily-challenge"
 
 export async function getSubmissionInfo({
   submissionId,
@@ -64,23 +62,6 @@ export async function getSubmissionInfo({
       ),
     )
     .where(eq(submissionTestcaseQueue.submissionId, submission.id))
-
-  const allPassed =
-    testcases.length > 0 &&
-    testcases.every(
-      (testcase) => testcase.status === "finished" && testcase.passed === true,
-    )
-
-  if (allPassed) {
-    try {
-      await recordUserDailySolve(
-        submission.userId,
-        getUtcDateString(submission.submittedAt),
-      )
-    } catch {
-      // Non-fatal: daily activity will also be reconciled from passed submissions.
-    }
-  }
 
   return {
     submission: {

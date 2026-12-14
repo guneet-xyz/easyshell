@@ -18,6 +18,13 @@ const { queryState } = vi.hoisted(() => ({
       totalActiveDays: 0,
       lastActiveDate: null as string | null,
     },
+    backfilledStreak: {
+      currentStreak: 0,
+      longestStreak: 0,
+      solvedToday: false,
+      totalActiveDays: 0,
+      lastActiveDate: null as string | null,
+    },
   },
 }))
 
@@ -71,8 +78,12 @@ vi.mock("@/lib/server/bookmarks", () => ({
 }))
 
 const getUserStreakMock = vi.fn(async () => queryState.streak)
+const backfillUserDailyActivityMock = vi.fn(
+  async () => queryState.backfilledStreak,
+)
 vi.mock("@/lib/server/daily-activity", () => ({
   getUserStreak: getUserStreakMock,
+  backfillUserDailyActivity: backfillUserDailyActivityMock,
 }))
 
 // ── Import SUT AFTER mocks ────────────────────────────────────────────────
@@ -91,10 +102,21 @@ beforeEach(() => {
     totalActiveDays: 0,
     lastActiveDate: null,
   }
+  queryState.backfilledStreak = {
+    currentStreak: 0,
+    longestStreak: 0,
+    solvedToday: false,
+    totalActiveDays: 0,
+    lastActiveDate: null,
+  }
 })
 
+// Note (#530): getUserBrowseProgress now calls getUserStreak with
+// `{ backfillIfEmpty: false }` for a pure read on `user_daily_activity`, and
+// only triggers a one-time `backfillUserDailyActivity` when `totalActiveDays`
+// is 0 yet `problemSummaryQuery` reports at least one solved problem.
 describe("getUserBrowseProgress", () => {
-  it("happy path: batches submission statuses, normalized timestamps, bookmarks, and streak", async () => {
+  it("happy path: batches submission statuses, normalized timestamps, bookmarks, and streak without backfill", async () => {
     const solvedAt = new Date("2026-12-12T10:00:00.000Z")
     const attemptedAtIso = "2026-12-12T12:30:00.000Z"
 
@@ -126,16 +148,67 @@ describe("getUserBrowseProgress", () => {
     expect(result.bookmarkedProblemIds).toEqual([4, 12])
     expect(result.streak).toEqual(queryState.streak)
     expect(getUserBookmarksMock).toHaveBeenCalledWith("user-123")
-    expect(getUserStreakMock).toHaveBeenCalledWith("user-123", "2026-12-12")
+    expect(getUserStreakMock).toHaveBeenCalledWith("user-123", "2026-12-12", {
+      backfillIfEmpty: false,
+    })
+    expect(backfillUserDailyActivityMock).not.toHaveBeenCalled()
   })
 
-  it("handles a brand-new user with zero activity", async () => {
+  it("handles a brand-new user with zero activity without triggering backfill", async () => {
     const result = await getUserBrowseProgress("new-guest", "2026-12-12")
 
     expect(result.statusesByProblemId).toEqual({})
     expect(result.lastActivityByProblemId).toEqual({})
     expect(result.bookmarkedProblemIds).toEqual([])
     expect(result.streak.currentStreak).toBe(0)
+    expect(backfillUserDailyActivityMock).not.toHaveBeenCalled()
+  })
+
+  it("does not trigger backfill when the user has only attempted (non-passing) problems", async () => {
+    queryState.summaryRows = [
+      {
+        problemId: 4,
+        passed: false,
+        lastSubmittedAt: new Date("2026-12-12T10:00:00.000Z"),
+      },
+    ]
+
+    const result = await getUserBrowseProgress("attempted-only", "2026-12-12")
+
+    expect(result.statusesByProblemId).toEqual({ 4: "attempted" })
+    expect(result.streak.totalActiveDays).toBe(0)
+    expect(backfillUserDailyActivityMock).not.toHaveBeenCalled()
+  })
+
+  it("runs a one-time backfill when user_daily_activity is empty for a user with solved problems", async () => {
+    queryState.summaryRows = [
+      {
+        problemId: 1,
+        passed: true,
+        lastSubmittedAt: new Date("2026-12-12T10:00:00.000Z"),
+      },
+    ]
+    queryState.backfilledStreak = {
+      currentStreak: 2,
+      longestStreak: 5,
+      solvedToday: true,
+      totalActiveDays: 5,
+      lastActiveDate: "2026-12-12",
+    }
+
+    const result = await getUserBrowseProgress("legacy-user", "2026-12-12")
+
+    expect(getUserStreakMock).toHaveBeenCalledWith(
+      "legacy-user",
+      "2026-12-12",
+      { backfillIfEmpty: false },
+    )
+    expect(backfillUserDailyActivityMock).toHaveBeenCalledTimes(1)
+    expect(backfillUserDailyActivityMock).toHaveBeenCalledWith(
+      "legacy-user",
+      "2026-12-12",
+    )
+    expect(result.streak).toEqual(queryState.backfilledStreak)
   })
 
   it("failure path: throws on empty userId", async () => {

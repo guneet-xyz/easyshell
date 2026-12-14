@@ -14,6 +14,10 @@ import {
 import Link from "next/link"
 import { useMemo, useState } from "react"
 
+import {
+  getBadgeAccentStyles,
+  SeriesBadgeEmblem,
+} from "@/components/series-badge-emblem"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
@@ -26,6 +30,11 @@ import {
   type SeriesSortOption,
   type SeriesStatusFilter,
 } from "@/lib/series"
+import {
+  getFallbackSeriesBadgeDefinition,
+  getSeriesBadgeDefinition,
+  type BadgeStatus,
+} from "@/lib/series-badges"
 import { cn } from "@/lib/utils"
 
 interface SeriesDirectoryProps {
@@ -336,14 +345,33 @@ function SeriesDirectoryCard({
     difficulties.easy + difficulties.medium + difficulties.hard
   const cta = getSeriesCardCta(item)
   const isCompleted = hasSession && progress.status === "completed"
+  const badgeDef =
+    getSeriesBadgeDefinition(item.slug) ??
+    getFallbackSeriesBadgeDefinition(item)
+  const badgeStatus: BadgeStatus = isCompleted
+    ? "earned"
+    : hasSession && progress.solved > 0
+      ? "in_progress"
+      : "locked"
+  const badgeStyles = getBadgeAccentStyles(badgeDef.accent)
+  const badgeHint = isCompleted
+    ? `Earned badge: ${badgeDef.title}`
+    : `Complete all ${progress.total} ${progress.total === 1 ? "problem" : "problems"} to earn the ${badgeDef.title} badge`
 
   return (
-    <article className="group flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs transition-all hover:border-emerald-500/50 hover:shadow-md dark:border-neutral-800 dark:bg-neutral-950/70 dark:hover:border-emerald-500/40">
+    <article
+      className={cn(
+        "group flex h-full flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-xs transition-all hover:shadow-md dark:bg-neutral-950/70",
+        isCompleted
+          ? "border-emerald-500/40 hover:border-emerald-500/65 dark:border-emerald-400/35 dark:hover:border-emerald-400/60"
+          : "border-neutral-200 hover:border-emerald-500/50 dark:border-neutral-800 dark:hover:border-emerald-500/40",
+      )}
+    >
       <div className="flex flex-1 flex-col p-5 sm:p-6">
         {/* Header badges */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-geist-mono text-xs font-medium text-neutral-400 dark:text-neutral-500">
+            <span className="font-geist-mono text-xs font-medium text-neutral-500 dark:text-neutral-400">
               {String(item.order + 1).padStart(2, "0")}
             </span>
             <span
@@ -358,28 +386,47 @@ function SeriesDirectoryCard({
 
           <div className="flex items-center gap-1.5">
             {isCompleted ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="size-3" />
-                Completed
+              <span
+                title={badgeHint}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-geist-mono text-[11px] font-semibold",
+                  badgeStyles.pill,
+                )}
+              >
+                <CheckCircle2 className="size-3" aria-hidden="true" />
+                {badgeDef.shortTitle}
               </span>
             ) : null}
             <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-100 px-2.5 py-0.5 font-geist-mono text-[11px] text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
-              <Box className="size-3 text-emerald-500" />
+              <Box className="size-3 text-emerald-500" aria-hidden="true" />
               {progress.total} {progress.total === 1 ? "problem" : "problems"}
             </span>
           </div>
         </div>
 
-        {/* Title & Description */}
-        <h2 className="mt-3 font-clash-display text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">
-          <Link
-            href={`/series/${item.slug}`}
-            prefetch={true}
-            className="transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
-          >
-            {item.name}
-          </Link>
-        </h2>
+        {/* Title, Badge Emblem & Description */}
+        <div className="mt-3 flex items-center gap-3">
+          <div title={badgeHint} className="shrink-0">
+            <SeriesBadgeEmblem
+              icon={badgeDef.icon}
+              accent={badgeDef.accent}
+              status={badgeStatus}
+              tier={badgeDef.tier}
+              size="sm"
+              showCheck={isCompleted}
+              className="transition-transform group-hover:scale-105"
+            />
+          </div>
+          <h2 className="min-w-0 font-clash-display text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">
+            <Link
+              href={`/series/${item.slug}`}
+              prefetch={true}
+              className="transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
+            >
+              {item.name}
+            </Link>
+          </h2>
+        </div>
         <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
           {item.cleanDescription}
         </p>

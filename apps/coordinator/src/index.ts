@@ -6,14 +6,29 @@ import { createContext } from "./context"
 import { env } from "./env"
 import { appRouter } from "./router"
 import { attachCoordinatorPtyGateway } from "./services/pty-gateway"
-import { assertMigrationsApplied } from "./services/schema-check"
+import {
+  assertMigrationsApplied,
+  StartupProbeError,
+} from "./services/schema-check"
 import { startQueuePoller } from "./workers/queue-poller"
 import { startWatchdog } from "./workers/watchdog"
 
 const log = createLogger("coordinator", { env: env.NODE_ENV })
 
 async function main(): Promise<void> {
-  await assertMigrationsApplied()
+  const bootAbort = new AbortController()
+  const onBootSignal = () => {
+    bootAbort.abort()
+    process.exit(0)
+  }
+  process.once("SIGTERM", onBootSignal)
+  process.once("SIGINT", onBootSignal)
+  try {
+    await assertMigrationsApplied({ signal: bootAbort.signal })
+  } finally {
+    process.off("SIGTERM", onBootSignal)
+    process.off("SIGINT", onBootSignal)
+  }
 
   const server = createHTTPServer({
     router: appRouter,
@@ -60,9 +75,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  log.fatal(
-    { error: err instanceof Error ? err.message : String(err) },
-    "coordinator.boot.unhandled — unhandled error during boot",
-  )
+  if (!(err instanceof StartupProbeError)) {
+    log.fatal(
+      { error: err instanceof Error ? err.message : String(err) },
+      "coordinator.boot.unhandled — unhandled error during boot",
+    )
+  }
   process.exit(1)
 })

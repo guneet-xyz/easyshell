@@ -37,6 +37,7 @@ const {
   dockerExec,
   dockerInspect,
   dockerKill,
+  dockerPing,
   dockerPull,
   dockerRm,
   dockerRun,
@@ -781,6 +782,72 @@ describe("docker CLI adapter", () => {
       expect(badName.exitCode).toBe(1)
       expect(emptyCmd.exitCode).toBe(1)
       expect(execFileMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("dockerPing", () => {
+    it("runs docker version with argv array and returns ok:true when daemon responds", async () => {
+      execFileMock.mockResolvedValue({ stdout: "28.0.1\n", stderr: "" })
+
+      const result = await dockerPing(2_500)
+
+      expect(result).toEqual({ ok: true })
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        ["version", "--format", "{{.Server.Version}}"],
+        {
+          timeout: 2_500,
+          maxBuffer: 64 * 1024,
+          killSignal: "SIGKILL",
+        },
+      )
+    })
+
+    it("returns ok:false when docker version returns empty server version", async () => {
+      execFileMock.mockResolvedValue({
+        stdout: "\n",
+        stderr: "Cannot connect to the Docker daemon\n",
+      })
+
+      const result = await dockerPing(3_000)
+
+      expect(result).toEqual({
+        ok: false,
+        error: "Cannot connect to the Docker daemon",
+      })
+    })
+
+    it("returns ok:false with stderr detail when Docker daemon is unreachable", async () => {
+      execFileMock.mockRejectedValue(
+        Object.assign(new Error("exit 1"), {
+          stderr:
+            "Cannot connect to the Docker daemon at unix:///run/dind/docker.sock\n",
+        }),
+      )
+
+      const result = await dockerPing(3_000)
+
+      expect(result).toEqual({
+        ok: false,
+        error:
+          "Cannot connect to the Docker daemon at unix:///run/dind/docker.sock",
+      })
+    })
+
+    it("returns a timeout error when docker version is killed on timeout", async () => {
+      execFileMock.mockRejectedValue(
+        Object.assign(new Error("killed"), {
+          killed: true,
+          signal: "SIGKILL",
+        }),
+      )
+
+      const result = await dockerPing(1_500)
+
+      expect(result).toEqual({
+        ok: false,
+        error: "docker version timed out after 1500ms",
+      })
     })
   })
 })

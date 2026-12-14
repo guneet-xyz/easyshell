@@ -58,6 +58,16 @@ export const env = createEnv({
       .positive()
       .default(15 * 60 * 1000),
     RUNNER_DB_PATH: z.string().default("/var/lib/easyshell-runner/runner.db"),
+    STARTUP_PROBE_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(300_000)
+      .default(15_000),
+    SKIP_STARTUP_PROBES: z
+      .enum(["true", "false", "1", "0"])
+      .default("false")
+      .transform((v) => v === "true" || v === "1"),
     LOG_LEVEL: z
       .enum(["trace", "debug", "info", "warn", "error", "fatal"])
       .default("info"),

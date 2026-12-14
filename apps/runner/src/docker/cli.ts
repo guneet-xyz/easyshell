@@ -540,6 +540,51 @@ export async function dockerRm(containerName: string): Promise<void> {
 }
 
 /**
+ * Probes Docker daemon reachability via `docker version --format {{.Server.Version}}`
+ * (argv-only, no shell). Honors `DOCKER_HOST` from the process environment
+ * automatically and requires a non-empty server version response.
+ */
+export async function dockerPing(
+  timeoutMs = 3_000,
+): Promise<{ ok: boolean; error?: string }> {
+  log.debug({ timeout_ms: timeoutMs }, "docker.ping")
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "docker",
+      ["version", "--format", "{{.Server.Version}}"],
+      {
+        timeout: timeoutMs,
+        maxBuffer: 64 * 1024,
+        killSignal: "SIGKILL",
+      },
+    )
+    if (!stdout.trim()) {
+      return {
+        ok: false,
+        error:
+          stderr.trim() || "docker daemon returned an empty server version",
+      }
+    }
+    return { ok: true }
+  } catch (err: unknown) {
+    const e = err as {
+      stderr?: string
+      message?: string
+      killed?: boolean
+      signal?: string
+    }
+    const detail =
+      e.killed || e.signal
+        ? `docker version timed out after ${timeoutMs}ms`
+        : (e.stderr?.trim() || e.message || "docker version failed").slice(
+            0,
+            500,
+          )
+    return { ok: false, error: detail }
+  }
+}
+
+/**
  * Names of running session containers whose expiry label is in the past.
  * Containers without a parseable label are left alone.
  */

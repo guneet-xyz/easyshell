@@ -38,6 +38,8 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 | `COORDINATOR_PORT`         | no               | Defaults to `4100`.                                                                                                                                                                              |
 | `MAX_ATTEMPTS`             | no               | Defaults to `3`.                                                                                                                                                                                 |
 | `MAX_IN_FLIGHT_DISPATCHES` | no               | Maximum concurrent in-flight queue-poller dispatches. Defaults to `16`.                                                                                                                          |
+| `STARTUP_PROBE_TIMEOUT_MS` | no               | Bounded startup probe window (ms) for PostgreSQL reachability retries before failing fast. Defaults to `15000` (15s).                                                                            |
+| `SKIP_STARTUP_PROBES`      | no               | Set to `true`/`1` to skip startup dependency probes (defaults to `false`; keep disabled in production).                                                                                          |
 | `LOG_LEVEL`                | no               | One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                                                                                                       |
 | `NODE_ENV`                 | no               | Use `production` for deployed services.                                                                                                                                                          |
 | `COORDINATOR_SECRET_KEY`   | yes (production) | 64 hex chars (32 bytes, e.g. `openssl rand -hex 32`). Required when `NODE_ENV=production`; enables AES-256-GCM storage for runner secrets and refuses plaintext envelopes. Optional in dev/test. |
@@ -64,6 +66,8 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 | `RUNNER_MAX_EXEC_TIMEOUT_MS`       | no       | Hard upper ceiling for terminal session `exec` timeout in ms. Defaults to `30000` (30s).                                                                  |
 | `RUNNER_ALLOW_BRIDGE_NETWORK`      | no       | Whether containers may request `network_mode: "bridge"` (`true`/`false`, default `false`). When `false`, bridge requests are rejected with `BAD_REQUEST`. |
 | `DOCKER_REGISTRY`                  | optional | Prefix used when pulling testcase images.                                                                                                                 |
+| `STARTUP_PROBE_TIMEOUT_MS`         | no       | Bounded startup probe window (ms) for Docker daemon (`docker version`) and Coordinator (`/health.ping`) retries before failing fast. Defaults to `15000`. |
+| `SKIP_STARTUP_PROBES`              | no       | Set to `true`/`1` to skip startup probes (defaults to `false`; only for isolated single-container smoke tests without Docker/Coordinator).                |
 | `LOG_LEVEL`                        | no       | Use `info` or `warn` in production.                                                                                                                       |
 | `NODE_ENV`                         | no       | Use `production` for deployed services.                                                                                                                   |
 
@@ -91,8 +95,20 @@ By default, the runner starts user containers with `--network none`, `--pids-lim
 | `POSTHOG_HOST`                                | no       | Server-side PostHog host. Without it the `/ph` proxy is disabled.                                                                                                                                                                                                                                                                                                      |
 | `NEXT_PUBLIC_POSTHOG_KEY`                     | no       | Public PostHog key, compiled in at build time. Without it analytics are off.                                                                                                                                                                                                                                                                                           |
 | `TRUSTED_PROXIES`                             | no       | Comma-separated reverse-proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`) trusted for `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` IP resolution. **Set this in production behind a reverse proxy or Cloudflare**; when unset, forwarded headers are ignored and IP-based auth/guest/telemetry rate limits fail closed into a conservative shared fallback bucket. |
+| `STARTUP_PROBE_TIMEOUT_MS`                    | no       | Bounded startup probe window (ms) in the standalone server (`server.mjs`) for PostgreSQL (`SELECT 1`) and Coordinator (`/health.ping`) retries before failing fast. Defaults to `15000`.                                                                                                                                                                               |
+| `SKIP_STARTUP_PROBES`                         | no       | Set to `true`/`1` to skip standalone startup probes (defaults to `false`; only for isolated single-container smoke tests without a live Coordinator).                                                                                                                                                                                                                  |
 
 Configure at least one sign-in method (email or an OAuth provider). OAuth callback URLs are `${BETTER_AUTH_URL}/api/auth/callback/<provider>`.
+
+### Startup fail-fast probes
+
+All three long-running services verify their required dependencies before serving traffic, using a bounded retry window (`STARTUP_PROBE_TIMEOUT_MS`, default `15000` ms, retrying every `500` ms) to absorb brief concurrent-boot races without spurious crash-loops, and exiting non-zero with a redacted fatal log if a dependency remains unreachable or misconfigured:
+
+- **Coordinator:** probes PostgreSQL (`SELECT 1`) and verifies required schema migrations and `SELECT` grants on `easyshell_runner` (permanent PostgreSQL auth/catalog errors fail immediately without waiting for the retry window).
+- **Runner:** probes Docker daemon reachability (`docker version`, honoring `DOCKER_HOST`) and Coordinator health (`GET ${COORDINATOR_URL}/health.ping?input=%7B%7D`) in parallel before running recovery or accepting traffic.
+- **Website (standalone `server.mjs`):** probes PostgreSQL (`SELECT 1`) and Coordinator health (`GET ${COORDINATOR_URL}/health.ping?input=%7B%7D`) in parallel before spawning Next.js or binding port `3000`.
+
+Set `SKIP_STARTUP_PROBES=true` only for isolated single-container image smoke tests where peer services are intentionally absent (never in production).
 
 ## Coordinator and Runner rollout
 

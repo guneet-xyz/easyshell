@@ -11,6 +11,10 @@ import { env } from "./env"
 import { appRouter } from "./router"
 import { getCapacity } from "./services/capacity"
 import { attachPtyWebSocketServer } from "./services/pty-ws"
+import {
+  runRunnerStartupProbes,
+  StartupProbeError,
+} from "./services/startup-probe"
 import { heartbeatLoop } from "./workers/heartbeat"
 import { pushRetryLoop } from "./workers/push-retry"
 import { startReconciliation } from "./workers/reconciliation"
@@ -19,6 +23,20 @@ import { runRecovery } from "./workers/recovery"
 const log = createLogger("runner", { env: env.NODE_ENV })
 
 async function main(): Promise<void> {
+  const bootAbort = new AbortController()
+  const onBootSignal = () => {
+    bootAbort.abort()
+    process.exit(0)
+  }
+  process.once("SIGTERM", onBootSignal)
+  process.once("SIGINT", onBootSignal)
+  try {
+    await runRunnerStartupProbes({ signal: bootAbort.signal })
+  } finally {
+    process.off("SIGTERM", onBootSignal)
+    process.off("SIGINT", onBootSignal)
+  }
+
   for (const sub of ["sessions", "submissions"]) {
     const dir = path.join(env.WORKING_DIR, sub)
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
@@ -70,9 +88,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  log.error(
-    { err: err instanceof Error ? err.message : String(err) },
-    "runner.boot.failed",
-  )
+  if (!(err instanceof StartupProbeError)) {
+    log.fatal(
+      { err: err instanceof Error ? err.message : String(err) },
+      "runner.boot.failed",
+    )
+  }
   process.exit(1)
 })

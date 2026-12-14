@@ -43,6 +43,8 @@ import {
   CancelJobOutputSchema,
   GetJobInputSchema,
   GetJobOutputSchema,
+  OOM_EXIT_CODE,
+  OOM_STDERR_MESSAGE,
 } from "../schemas"
 import {
   decrementSubmission,
@@ -95,6 +97,7 @@ type EntrypointOutput = {
 const IMAGE_PULL_TIMEOUT_MS = 120_000
 /** Reported exit code for a timed-out run; the coordinator never passes it. */
 const TIMED_OUT_EXIT_CODE = -1
+export { OOM_EXIT_CODE, OOM_STDERR_MESSAGE }
 /** User code can write /output.json directly; bound what is read back. */
 const MAX_OUTPUT_BYTES = 1024 * 1024
 
@@ -176,6 +179,17 @@ function runSubmissionJob(params: {
       })
 
       const finishedAt = Date.now()
+
+      // If `jobs.cancel` killed the container (which also produces exit 137),
+      // keep the row in `cancelled` rather than misclassifying it as OOM or failed.
+      const current = db
+        .prepare("SELECT status FROM accepted_job WHERE job_id=?")
+        .get(jobId) as { status: string } | undefined
+      if (current?.status === "cancelled") {
+        log.info({ job_id: jobId }, "job.submission.cancelled")
+        return
+      }
+
       // User code can write more than the limit to /output.json directly, or
       // leave more files under /home than fit in it.
       const outputJsonTooLarge =
@@ -187,7 +201,7 @@ function runSubmissionJob(params: {
         db.prepare(
           `UPDATE accepted_job SET
             status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?
-            WHERE job_id=?`,
+            WHERE job_id=? AND status != 'cancelled'`,
         ).run(
           finishedAt,
           TIMED_OUT_EXIT_CODE,
@@ -202,13 +216,29 @@ function runSubmissionJob(params: {
         return
       }
 
+      if (result.oomKilled || result.exitCode === OOM_EXIT_CODE) {
+        // The user's code exceeded the container memory limit: report as a
+        // user execution result (non-passing testcase), not an infra error to
+        // retry.
+        db.prepare(
+          `UPDATE accepted_job SET
+            status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?
+            WHERE job_id=? AND status != 'cancelled'`,
+        ).run(finishedAt, OOM_EXIT_CODE, "", OOM_STDERR_MESSAGE, "{}", jobId)
+        log.info(
+          { job_id: jobId, exit_code: OOM_EXIT_CODE },
+          "job.submission.oom-killed",
+        )
+        return
+      }
+
       if (result.exitCode !== 0) {
         const errMsg = `docker run failed (exit ${result.exitCode}): ${result.stderr.slice(
           0,
           500,
         )}`
         db.prepare(
-          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=?",
+          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
         ).run(finishedAt, errMsg, jobId)
         log.warn(
           { job_id: jobId, exit_code: result.exitCode },
@@ -227,7 +257,7 @@ function runSubmissionJob(params: {
         const msg =
           parseErr instanceof Error ? parseErr.message : String(parseErr)
         db.prepare(
-          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=?",
+          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
         ).run(finishedAt, `failed to parse output.json: ${msg}`, jobId)
         log.warn(
           { job_id: jobId, error: msg },
@@ -239,7 +269,7 @@ function runSubmissionJob(params: {
       db.prepare(
         `UPDATE accepted_job SET
           status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?
-          WHERE job_id=?`,
+          WHERE job_id=? AND status != 'cancelled'`,
       ).run(
         finishedAt,
         out.exit_code ?? 0,
@@ -252,7 +282,7 @@ function runSubmissionJob(params: {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       db.prepare(
-        "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=?",
+        "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
       ).run(Date.now(), message, jobId)
       log.error({ job_id: jobId, error: message }, "job.submission.error")
     } finally {
@@ -421,11 +451,16 @@ export const jobsRouter = router({
           const fsMap = row.fs
             ? (JSON.parse(row.fs) as Record<string, string>)
             : {}
+          const exitCode = row.exit_code ?? 0
+          const stderr = row.stderr ?? ""
+          const isOom =
+            exitCode === OOM_EXIT_CODE && stderr === OOM_STDERR_MESSAGE
           return {
             status: "succeeded",
             stdout: row.stdout ?? "",
-            stderr: row.stderr ?? "",
-            exit_code: row.exit_code ?? 0,
+            stderr,
+            exit_code: exitCode,
+            ...(isOom ? { oom_killed: true } : {}),
             fs: fsMap,
             started_at: startedIso,
             finished_at: finishedIso,
@@ -468,10 +503,13 @@ export const jobsRouter = router({
         }
 
         const wasRunning = row.status === "running" || row.status === "starting"
-        await dockerKill(row.container_name)
+        // Mark cancelled before killing the container so an in-flight
+        // `runSubmissionJob` observing exit 137 from `dockerKill` does not
+        // misclassify the cancellation as an OOM kill.
         db.prepare(
           "UPDATE accepted_job SET status='cancelled' WHERE job_id=?",
         ).run(input.job_id)
+        await dockerKill(row.container_name)
         log.info(
           { job_id: input.job_id, was_running: wasRunning },
           "job.cancelled",

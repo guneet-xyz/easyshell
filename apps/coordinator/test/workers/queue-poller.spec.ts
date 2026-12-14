@@ -9,6 +9,7 @@ vi.mock("../../src/env", () => ({
     WEBSITE_TOKEN: "test-website-token",
     COORDINATOR_PORT: 4100,
     MAX_ATTEMPTS: 3,
+    MAX_IN_FLIGHT_DISPATCHES: 16,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     COORDINATOR_SECRET_KEY: undefined,
@@ -428,5 +429,145 @@ describe("retryDelayMs", () => {
     expect(retryDelayMs(3)).toBe(4000)
     expect(retryDelayMs(4)).toBe(5000)
     expect(retryDelayMs(50)).toBe(5000)
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function flushTicks(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+describe("startQueuePoller — bounded concurrency & graceful drain", () => {
+  it("pauses claiming once in-flight dispatches reach maxInFlight and resumes when a slot frees", async () => {
+    const d1 = deferred<boolean>()
+    const d2 = deferred<boolean>()
+    const d3 = deferred<boolean>()
+
+    // 3 pending items, then empty queue.
+    cteReturningSpy
+      .mockResolvedValueOnce([{ submissionId: 1, testcaseId: 1, attempts: 1 }])
+      .mockResolvedValueOnce([{ submissionId: 2, testcaseId: 1, attempts: 1 }])
+      .mockResolvedValueOnce([{ submissionId: 3, testcaseId: 1, attempts: 1 }])
+      .mockResolvedValue([])
+
+    // Each claimNextQueueItem invokes selectLimitSpy twice: inner CTE + submission lookup.
+    selectLimitSpy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ input: "echo 1", problemId: 1 }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ input: "echo 2", problemId: 1 }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ input: "echo 3", problemId: 1 }])
+      .mockResolvedValue([])
+
+    dispatchSpy
+      .mockImplementationOnce(() => d1.promise)
+      .mockImplementationOnce(() => d2.promise)
+      .mockImplementationOnce(() => d3.promise)
+
+    const controller = new AbortController()
+    const pollerPromise = startQueuePoller({
+      maxInFlight: 2,
+      signal: controller.signal,
+    })
+
+    await flushTicks()
+
+    // Strictly bounded at maxInFlight = 2: 3rd item has NOT been claimed yet.
+    expect(dispatchSpy).toHaveBeenCalledTimes(2)
+    expect(cteReturningSpy).toHaveBeenCalledTimes(2)
+
+    // Complete first dispatch → frees a slot → 3rd item is immediately claimed & dispatched.
+    d1.resolve(true)
+    await flushTicks()
+
+    expect(dispatchSpy).toHaveBeenCalledTimes(3)
+    expect(cteReturningSpy).toHaveBeenCalledTimes(3)
+
+    // Signal shutdown while items 2 & 3 are still in flight.
+    controller.abort()
+    await flushTicks()
+
+    let pollerResolved = false
+    void pollerPromise.then(() => {
+      pollerResolved = true
+    })
+    await flushTicks()
+    // Must wait for in-flight dispatches to drain before resolving.
+    expect(pollerResolved).toBe(false)
+
+    d2.resolve(true)
+    d3.resolve(true)
+    await pollerPromise
+    expect(pollerResolved).toBe(true)
+  })
+
+  it("drains gracefully when aborted while blocked at the concurrency cap", async () => {
+    const d1 = deferred<boolean>()
+    cteReturningSpy
+      .mockResolvedValueOnce([{ submissionId: 10, testcaseId: 1, attempts: 1 }])
+      .mockResolvedValueOnce([{ submissionId: 11, testcaseId: 1, attempts: 1 }])
+
+    selectLimitSpy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ input: "echo 10", problemId: 1 }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ input: "echo 11", problemId: 1 }])
+
+    dispatchSpy.mockImplementationOnce(() => d1.promise)
+
+    const controller = new AbortController()
+    const pollerPromise = startQueuePoller({
+      maxInFlight: 1,
+      signal: controller.signal,
+    })
+
+    await flushTicks()
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
+
+    // Abort while blocked waiting for the single slot.
+    controller.abort()
+    d1.resolve(true)
+    await pollerPromise
+
+    // Second pending item must NOT have been claimed after abort.
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
+    expect(cteReturningSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("recovers from claim errors and frees slots on dispatch failures", async () => {
+    const controller = new AbortController()
+    let claims = 0
+    cteReturningSpy.mockImplementation(async () => {
+      claims++
+      if (claims === 1) throw new Error("transient pg error")
+      if (claims === 2)
+        return [{ submissionId: 20, testcaseId: 1, attempts: 1 }]
+      controller.abort()
+      return []
+    })
+    selectLimitSpy
+      .mockResolvedValueOnce([]) // CTE for claim 1 (thrown)
+      .mockResolvedValueOnce([]) // CTE for claim 2
+      .mockResolvedValueOnce([{ input: "echo 20", problemId: 1 }])
+      .mockResolvedValue([])
+
+    dispatchSpy.mockResolvedValueOnce(false)
+
+    await startQueuePoller({
+      maxInFlight: 1,
+      signal: controller.signal,
+    })
+
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
   })
 })

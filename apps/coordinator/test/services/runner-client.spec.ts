@@ -95,8 +95,16 @@ vi.mock("../../src/db", () => {
 })
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
-const { createRunnerClientFromCreds, createRunnerClientFromDb } =
-  await import("../../src/services/runner-client")
+const {
+  createRunnerClientFromCreds,
+  createRunnerClientFromDb,
+  createTimeoutFetch,
+  RUNNER_CONTROL_TIMEOUT_MS,
+  RUNNER_CREATE_TIMEOUT_MS,
+  RUNNER_EXEC_TIMEOUT_MS,
+  runnerExecTimeoutMs,
+} = await import("../../src/services/runner-client")
+const { JOB_STALE_AFTER_MS } = await import("../../src/workers/watchdog")
 
 beforeEach(() => {
   createTRPCClientSpy.mockReset()
@@ -143,6 +151,103 @@ describe("createRunnerClientFromCreds", () => {
     }
     expect(Array.isArray(clientOpts.links)).toBe(true)
     expect(clientOpts.links).toHaveLength(1)
+  })
+
+  it("attaches a timeout-bounded fetch wrapper to httpBatchLink", () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    try {
+      createRunnerClientFromCreds("http://10.0.0.5:4200", "s", "r")
+      const linkOpts = httpBatchLinkSpy.mock.calls[0]?.[0] as {
+        fetch?: (url: string, init?: RequestInit) => Promise<unknown>
+      }
+      expect(typeof linkOpts.fetch).toBe("function")
+
+      const fetchMock = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("{}"))
+      void linkOpts.fetch!("http://10.0.0.5:4200/jobs.accept", {
+        method: "POST",
+      })
+      expect(timeoutSpy).toHaveBeenCalledWith(RUNNER_CONTROL_TIMEOUT_MS)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const passedInit = fetchMock.mock.calls[0]?.[1]
+      expect(passedInit?.signal).toBeInstanceOf(AbortSignal)
+      fetchMock.mockRestore()
+    } finally {
+      timeoutSpy.mockRestore()
+    }
+  })
+
+  it("honors a custom per-client timeoutMs override (e.g. for long-running verify/create calls)", () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("{}"))
+    try {
+      createRunnerClientFromCreds("http://10.0.0.5:4200", "s", "r", {
+        timeoutMs: RUNNER_EXEC_TIMEOUT_MS,
+      })
+      const linkOpts = httpBatchLinkSpy.mock.calls[0]?.[0] as {
+        fetch?: (url: string, init?: RequestInit) => Promise<unknown>
+      }
+      void linkOpts.fetch!("http://10.0.0.5:4200/terminalSessions.verify")
+      expect(timeoutSpy).toHaveBeenCalledWith(RUNNER_EXEC_TIMEOUT_MS)
+    } finally {
+      timeoutSpy.mockRestore()
+      fetchMock.mockRestore()
+    }
+  })
+})
+
+describe("runner client timeouts", () => {
+  it("keeps RUNNER_CONTROL_TIMEOUT_MS strictly shorter than watchdog JOB_STALE_AFTER_MS", () => {
+    expect(RUNNER_CONTROL_TIMEOUT_MS).toBeGreaterThan(0)
+    expect(RUNNER_CONTROL_TIMEOUT_MS).toBeLessThan(JOB_STALE_AFTER_MS)
+    expect(RUNNER_EXEC_TIMEOUT_MS).toBeGreaterThanOrEqual(35_000)
+    expect(RUNNER_CREATE_TIMEOUT_MS).toBeGreaterThan(120_000)
+  })
+
+  it("computes runnerExecTimeoutMs with headroom above the runner exec timeout", () => {
+    expect(runnerExecTimeoutMs()).toBe(35_000)
+    expect(runnerExecTimeoutMs(15_000)).toBe(35_000)
+    expect(runnerExecTimeoutMs(30_000)).toBe(35_000)
+    expect(runnerExecTimeoutMs(60_000)).toBe(65_000)
+  })
+
+  it("aborts a hung request once timeoutMs elapses", async () => {
+    const baseFetch = vi.fn(
+      (_input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new Error("aborted"))
+          })
+        }),
+    )
+
+    const timedFetch = createTimeoutFetch(25, baseFetch as typeof fetch)
+    await expect(
+      timedFetch("http://runner:4200/jobs.accept", { method: "POST" }),
+    ).rejects.toThrow()
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("combines a caller-provided AbortSignal with the timeout signal", async () => {
+    const callerController = new AbortController()
+    const baseFetch = vi.fn(
+      (_input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new Error("caller aborted"))
+          })
+        }),
+    )
+
+    const timedFetch = createTimeoutFetch(5_000, baseFetch as typeof fetch)
+    const pending = timedFetch("http://runner:4200/jobs.accept", {
+      signal: callerController.signal,
+    })
+    callerController.abort(new Error("cancelled by caller"))
+    await expect(pending).rejects.toThrow(/cancelled by caller/)
   })
 })
 

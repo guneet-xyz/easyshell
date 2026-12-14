@@ -63,6 +63,8 @@ export interface DockerRunResult {
   timedOut?: boolean
   /** The container printed more than the output limit and was removed. */
   outputTooLarge?: boolean
+  /** The container was killed by the OOM killer (`State.OOMKilled` or exit 137). */
+  oomKilled?: boolean
 }
 
 /**
@@ -271,6 +273,7 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
         timedOut: true,
       }
     }
+    const exitCode = typeof e.code === "number" ? e.code : 1
     log.warn(
       {
         container_name: containerName,
@@ -283,7 +286,8 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     return {
       stdout: e.stdout ?? "",
       stderr: e.stderr ?? e.message ?? "unknown error",
-      exitCode: typeof e.code === "number" ? e.code : 1,
+      exitCode,
+      ...(exitCode === 137 ? { oomKilled: true } : {}),
     }
   }
 }

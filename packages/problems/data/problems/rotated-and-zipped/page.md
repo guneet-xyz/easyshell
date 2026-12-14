@@ -6,14 +6,14 @@ Your boss wants the total number of `404 Not Found` responses for the "security 
 
 So who hid the evidence? Logrotate, in the server room, with the cron job. Time to dig it back up.
 
+Count the 404s across all rotated logs in your live terminal, then click **Evaluate Environment** to grade your work.
+
 # Instructions
 
-1. Your current directory contains:
-   - `access.log`: today's log. It can be empty if logrotate just ran.
-   - `access.log.1`: yesterday's log, as plain text.
-   - `access.log.2.gz`, `access.log.3.gz`, ...: older logs, compressed with gzip.
-
-   Any of the rotated files can be missing (yes, even `access.log.1`). Count whatever is there.
+1. `/home/` contains the rotated access logs:
+   - `/home/access.log`: today's log (plain text).
+   - `/home/access.log.1`: yesterday's log (plain text).
+   - `/home/access.log.2.gz` through `/home/access.log.5.gz`: older logs, compressed with gzip.
 
 2. Every log uses the same format as in _Who Knocked?_:
 
@@ -23,5 +23,13 @@ So who hid the evidence? Logrotate, in the server room, with the cron job. Time 
 
    The status code is the 9th space-separated field (`404` above).
 
-3. Print the total number of requests with status `404` in all the logs, as a single number.
-4. Only the status field counts: a request for `/api/posts/404`, a response of `404` bytes or a response time of `404` ms is not a 404.
+3. Count the total number of requests with HTTP status `404` across **all** the logs (plain-text and gzipped) and write **only that single integer** to `/home/not-found-count.txt`.
+4. Only the status field counts: a request for `/api/posts/404`, a response of `404` bytes or a response time of `404` ms is not a `404`.
+5. Stream the `.gz` archives with `zcat` or `gunzip -c` instead of decompressing them in place, leaving all original `/home/access.log*` files untouched.
+
+# Verification Checklist
+
+Before clicking **Evaluate Environment**, inspect your count and confirm the original logs are untouched:
+
+- `cat /home/not-found-count.txt`
+- `ls -l /home/access.log*`

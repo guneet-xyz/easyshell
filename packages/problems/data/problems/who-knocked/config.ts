@@ -1,31 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "who-knocked"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const log = await readFile(`${testcaseDir(SLUG, id)}/access.log`, "utf-8")
-  const ips = new Set(
-    log
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.split(" ")[0]),
-  )
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: ips.size.toString(),
-  }
-}
 
 const config: ProblemConfig = {
   id: 51,
@@ -34,44 +9,49 @@ const config: ProblemConfig = {
   description: `Your Twitter clone went viral overnight. How many humans (or toasters) showed up? 🚪`,
   difficulty: "easy",
   tags: ["logs", "text-processing"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `cut -d' ' -f1 access.log | sort -u | wc -l`,
+      input: `cut -d' ' -f1 /home/access.log | sort -u | wc -l > /home/unique-visitors.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '{print $1}' access.log | sort | uniq | wc -l`,
+      input: `awk '{print $1}' access.log | sort | uniq | wc -l > unique-visitors.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '!seen[$1]++' access.log | wc -l`,
+      input: `awk '!seen[$1]++' access.log | wc -l | tr -d '\\n' > /home/unique-visitors.txt`,
     },
     {
+      // Trap: counts total requests instead of unique IPs.
       testcase: "all",
       pass: false,
-      input: `wc -l < access.log`,
+      input: `wc -l < access.log > unique-visitors.txt`,
     },
     {
+      // Trap: includes filename in wc -l output.
       testcase: "all",
       pass: false,
-      input: `wc -l access.log`,
+      input: `wc -l access.log > unique-visitors.txt`,
     },
     {
-      // uniq only merges neighbouring lines.
-      testcase: [1, 2, 3, 4],
+      // Trap: uniq only merges adjacent lines without sorting first.
+      testcase: "all",
       pass: false,
-      input: `cut -d' ' -f1 access.log | uniq | wc -l`,
+      input: `cut -d' ' -f1 access.log | uniq | wc -l > unique-visitors.txt`,
+    },
+    {
+      // Trap: mutating /home/access.log fails fixture integrity check.
+      testcase: "all",
+      pass: false,
+      input: `cut -d' ' -f1 access.log | sort -u | wc -l > unique-visitors.txt && rm access.log`,
     },
   ],
 }

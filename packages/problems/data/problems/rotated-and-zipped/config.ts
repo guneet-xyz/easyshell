@@ -1,36 +1,6 @@
-import { readdir, readFile } from "fs/promises"
-import { gunzipSync } from "zlib"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "rotated-and-zipped"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const dir = testcaseDir(SLUG, id)
-  let notFound = 0
-  for (const file of await readdir(dir)) {
-    if (!file.startsWith("access.log")) continue
-    const content = await readFile(`${dir}/${file}`)
-    const log = (
-      file.endsWith(".gz") ? gunzipSync(content) : content
-    ).toString()
-    for (const line of log.split("\n").filter(Boolean))
-      if (line.split(" ")[8] === "404") notFound++
-  }
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: notFound.toString(),
-  }
-}
 
 const config: ProblemConfig = {
   id: 57,
@@ -39,45 +9,49 @@ const config: ProblemConfig = {
   description: `Logrotate ate your evidence and gzipped it. Count the 404s anyway. 🗜️`,
   difficulty: "medium",
   tags: ["logs", "archives", "text-processing"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `{ cat access.log access.log.1 2>/dev/null; zcat access.log.*.gz; } | awk '$9 == 404' | wc -l`,
+      input: `for f in /home/access.log*; do case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; esac; done | awk '$9 == 404 {n++} END {print n + 0}' > /home/not-found-count.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `for f in access.log*; do case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; esac; done | awk '$9 == 404 {n++} END {print n + 0}'`,
+      input: `{ cat access.log access.log.1 2>/dev/null; zcat access.log.*.gz; } | awk '$9 == 404' | wc -l > not-found-count.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `cat access.log access.log.1 > all.log 2>/dev/null; for f in access.log.*.gz; do gunzip -c "$f" >> all.log; done; cut -d'"' -f3 all.log | grep -c '^ 404 '`,
+      input: `cat access.log access.log.1 > /tmp/all.log 2>/dev/null; for f in access.log.*.gz; do gunzip -c "$f" >> /tmp/all.log; done; cut -d'"' -f3 /tmp/all.log | grep -c '^ 404 ' > /home/not-found-count.txt`,
     },
     {
+      // Trap: grep -c 404 access.log* fails on binary .gz files and prints per-file counts.
       testcase: "all",
       pass: false,
-      input: `grep -c 404 access.log*`,
+      input: `grep -c 404 access.log* > not-found-count.txt`,
     },
     {
-      // Forgets the compressed logs.
+      // Trap: forgets the compressed .gz rotated logs.
       testcase: "all",
       pass: false,
-      input: `cat access.log access.log.1 | awk '$9 == 404' | wc -l`,
+      input: `cat access.log access.log.1 | awk '$9 == 404' | wc -l > not-found-count.txt`,
     },
     {
-      // 404 also shows up as a size or a response time.
-      testcase: [4],
+      // Trap: grepping ' 404 ' matches 404-byte responses and 404 ms latencies too.
+      testcase: "all",
       pass: false,
-      input: `{ cat access.log access.log.1 2>/dev/null; zcat access.log.*.gz; } | grep -c ' 404 '`,
+      input: `{ cat access.log access.log.1 2>/dev/null; zcat access.log.*.gz; } | grep -c ' 404 ' > not-found-count.txt`,
+    },
+    {
+      // Trap: gunzip in-place deletes original .gz archives, failing integrity check.
+      testcase: "all",
+      pass: false,
+      input: `gunzip access.log.*.gz && cat access.log* | awk '$9 == 404' | wc -l > not-found-count.txt`,
     },
   ],
 }

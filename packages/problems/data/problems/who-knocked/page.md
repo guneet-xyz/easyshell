@@ -6,9 +6,11 @@ You wake up to server fans howling like a jet engine and an `access.log` the len
 
 You can't promise big, but you can promise _accurate_. Grab your magnifying glass, detective. Before anyone panics, establish the facts: how many different visitors knocked on your door last night?
 
+Count the unique visitors in your live terminal, then click **Evaluate Environment** to grade your work.
+
 # Instructions
 
-1. The file `access.log` is in your current directory. Every request to your server left one line in it, like this one:
+1. The file `/home/access.log` is in your home directory. Every request to your server left one line in it, like this one:
 
    ```
    203.0.113.7 - - [13/Nov/2026:23:41:07 +0000] "GET /api/feed?page=2 HTTP/1.1" 200 5123 87
@@ -25,8 +27,9 @@ You can't promise big, but you can promise _accurate_. Grab your magnifying glas
 
    Paths never contain spaces or quotes, and the lines are in time order.
 
-2. Print the number of **unique** client IP addresses in `access.log`, and nothing else.
+2. Count the number of **unique** client IP addresses in `/home/access.log` and write **only that integer** to `/home/unique-visitors.txt`.
 3. Two addresses belong to the same visitor only if they are exactly the same text: `10.0.0.1` and `10.0.0.10` are two different visitors. A visitor always shows up with its address written the same way.
+4. Leave `/home/access.log` untouched.
 
 # Example
 
@@ -39,10 +42,16 @@ For this `access.log`:
 2001:db8::1 - - [13/Nov/2026:23:45:12 +0000] "GET /api/trending HTTP/1.1" 200 9811 45
 ```
 
-you should print
+`/home/unique-visitors.txt` should contain:
 
 ```
 3
 ```
+
+# Verification Checklist
+
+Before clicking **Evaluate Environment**, inspect your result:
+
+- `cat /home/unique-visitors.txt`
 
 > **Note:** Yes, an IP address isn't exactly a human. Grandma's tablet and Grandma's laptop count twice, and a whole office behind one router counts once. The investors don't need to know that.

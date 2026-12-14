@@ -27,28 +27,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "Agent, this is your contact at the embassy.\nMeet me at the bakery on Fifth Street at noon.\nOrder the croissant. Do NOT order the muffin.\nThe muffin is a trap.\nThis message will not self-destruct. Please delete it manually with rm.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            'URGENT: the eagle has landed.\nCorrection: the eagle has landed on the wrong roof.\nBring a ladder, a sandwich, and 3 metres of rope.\nThe password is still "password123". Do not tell anyone.\n',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Step 1: Wear the fake moustache.\n\nStep 2: Walk past the guard and whisper the code phrase:\nstep on no pets\nIf he whispers it back, he is one of us.\n\n\nStep 3: If he whispers anything else, run.\nIgnore the parrot. The parrot is a double agent.\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/decoded.txt"\nsrc="/home/message.txt"\nexpected_src_sha="5b814eb82336459cc497e8402be257719ccc17c17c174436bb9e43dcd32f11ce"\nexpected_out_sha="3836513487dca7dcb7cdcfa1dc8f743dabf6419b0993fb52a82c44081f5a7671"\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/decoded.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/decoded.txt exists and is non-empty."\n  else\n    c1_msg="/home/decoded.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/decoded.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): Line order and character order are both reversed (and blank lines kept)\nc2_pass=false\nc2_msg="Cannot check reversal until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  first_line=$(sed -n \'1p\' "$out")\n  got_lines=$(wc -l < "$out" | tr -d \' \')\n  if [ "$first_line" != "URGENT: the eagle has landed." ]; then\n    c2_msg="First line is not decoded properly (expected \'URGENT: the eagle has landed.\', got: \'${first_line}\'). Remember to reverse BOTH line order (tac) and characters (rev)."\n  elif [ "$got_lines" -ne 20 ]; then\n    c2_msg="Expected 20 lines (including blank lines), found ${got_lines}."\n  else\n    c2_pass=true\n    c2_msg="Line count (20) and opening line are decoded properly."\n  fi\nfi\nadd_check "Both line order and character order are reversed with blank lines preserved" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Exact decoded message matches byte-for-byte\nc3_pass=false\nc3_msg="Cannot verify full decoded message until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_out_sha=$(sha256sum "$out" | awk \'{print $1}\')\n  if [ "$got_out_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="/home/decoded.txt matches the exact decoded spy transmission."\n  else\n    c3_msg="/home/decoded.txt does not match the exact decoded message from /home/message.txt."\n  fi\nfi\nadd_check "Decoded message matches expected text byte-for-byte" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/message.txt is intact\nc4_pass=false\nc4_msg="Original /home/message.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/message.txt is intact."\n  else\n    c4_msg="Original /home/message.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/message.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "base64-postcard": {
     info: {
@@ -60,34 +43,11 @@ const data = {
       tags: ["encoding"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "Greetings from Lisbon! The trams are yellow, the custard tarts are warm, and nobody here has heard of Kubernetes. Wish you were here. - Gerald\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Dear friend,\n\nReykjavik is cold. I tried to pay for a hot dog with a JSON payload.\nThe vendor did not accept it, but he did accept my apology.\n\nStatus: 200 OK (emotionally)\n- Gerald\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Hello from Tokyo! 🗼\n\nI ate ramen at 3 a.m. and a vending machine sold me hot corn soup. 🌽\nZero bugs. Zero standups. Zero regrets.\n\nP.S. Next time I might just send a JPEG. Base64-encoded, obviously. 😎\n- Gerald\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Greetings from the airport lounge, gate 404 (I could not find it).\n\nMy flight is delayed, so I wrote this postcard on one single line.\nLine breaks are for people who are not in a hurry. ✈️\n- Gerald\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/decoded.txt"\nexpected_hash="32aac25814180e05421091a14b0420bdd8809678273ac787e4c3d1047057c807"\norig_hash="400fa6f712dfc74d1382b8f796b0334e74163ff7f5594edc6c649b4870f9896c"\n\n# Check 1 (20 pts): /home/decoded.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/decoded.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/decoded.txt exists and is non-empty."\n  else\n    c1_msg="/home/decoded.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/decoded.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (60 pts): /home/decoded.txt matches the exact decoded UTF-8 postcard\nc2_pass=false\nc2_msg="Cannot verify decoded message until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_hash=$(hash_of "$out")\n  if [ "$got_hash" = "$expected_hash" ]; then\n    c2_pass=true\n    c2_msg="/home/decoded.txt matches Gerald\'s decoded Tokyo postcard byte-for-byte."\n  elif [ "$got_hash" = "$orig_hash" ]; then\n    c2_msg="/home/decoded.txt still contains the raw Base64 text (decode it with base64 -d)."\n  elif head -n 1 "$out" | grep -q \'^U0dWc2JH\' 2>/dev/null; then\n    c2_msg="/home/decoded.txt appears to be double-encoded (pass -d to base64 to decode instead of encode)."\n  else\n    c2_msg="/home/decoded.txt does not match the exact decoded postcard (preserve all line breaks and UTF-8 emoji)."\n  fi\nfi\nadd_check "Decoded message in /home/decoded.txt matches exact plaintext" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (20 pts): Original /home/postcard.txt remains untouched\nc3_pass=false\nif [ -f /home/postcard.txt ] && [ "$(hash_of /home/postcard.txt)" = "$orig_hash" ]; then\n  c3_pass=true\n  c3_msg="Original /home/postcard.txt remains intact."\nelse\n  c3_msg="Original /home/postcard.txt was removed or modified."\nfi\nadd_check "Original /home/postcard.txt remains untouched" "$c3_pass" 20 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "between-the-lines": {
     info: {
@@ -100,34 +60,11 @@ const data = {
       tags: ["text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "email: hunter2\ntwitter clone: correct-horse-battery-staple\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "bank: 1234\nbank (new, after the incident): 12345\nGrandma's cookie recipe: 2 cups flour, 1 cup butter, 1 cup love,\nand a pinch of something she refuses to name.\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "wifi: pretty fly for a wifi\nemail: hunter2\ntwitter clone: hunter2\nbank: hunter2\nTwitter clone API token: pWCB9FtISBilgXOPyWdEcSXLHAEjwebPbDTdF12vDuUKeDTM\n\n(the boss said to store it somewhere safe, so here it is)\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "spy friend's burner phone: 555-0199\ncode phrase: the eagle has landed on the wrong roof\nCaptain Shellbeard's treasure: buried under the third palm tree from the left\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/secrets.txt"\nsrc="/home/vault.txt"\nexpected_src_sha="7d91e7f9aa847957617ad7e53be392d47e46ed5bff24d0701bb5553a409cdf6a"\nexpected_out_sha="85c167df68f32d6e406f083a41abecad571d57268b5a2e3bc57eefba0dc5cd71"\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/secrets.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/secrets.txt exists and is non-empty."\n  else\n    c1_msg="/home/secrets.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/secrets.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (20 pts): Marker lines are excluded from /home/secrets.txt\nc2_pass=false\nc2_msg="Cannot check marker lines until /home/secrets.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  if grep -Eq \'^-----(BEGIN|END) SECRET-----$\' "$out"; then\n    c2_msg="/home/secrets.txt still includes \'-----BEGIN SECRET-----\' or \'-----END SECRET-----\' marker lines."\n  else\n    c2_pass=true\n    c2_msg="No BEGIN/END marker lines remain in /home/secrets.txt."\n  fi\nfi\nadd_check "BEGIN/END marker lines are stripped from /home/secrets.txt" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (50 pts): Exact secret contents match (preserving blank lines and dashes inside blocks, ignoring decoys)\nc3_pass=false\nc3_msg="Cannot verify extracted secrets until /home/secrets.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_out_sha=$(sha256sum "$out" | awk \'{print $1}\')\n  if [ "$got_out_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="All 13 secret lines (including internal blank line and dashes) match exactly with zero decoy leakage."\n  else\n    got_lines=$(wc -l < "$out" | tr -d \' \')\n    if [ "$got_lines" -gt 13 ]; then\n      c3_msg="Expected 13 secret lines, found ${got_lines} (anchor marker matches to exact whole lines so decoy disclaimers mentioning BEGIN/END are ignored)."\n    elif [ "$got_lines" -lt 13 ]; then\n      c3_msg="Expected 13 secret lines, found ${got_lines} (do not strip blank lines or lines containing \'-----\' inside secret blocks)."\n    else\n      c3_msg="Extracted lines in /home/secrets.txt do not match the exact contents of the secret blocks in /home/vault.txt."\n    fi\n  fi\nfi\nadd_check "Extracted secret lines match exact expected block contents" "$c3_pass" 50 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/vault.txt is intact\nc4_pass=false\nc4_msg="Original /home/vault.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/vault.txt is intact."\n  else\n    c4_msg="Original /home/vault.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/vault.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "bot-hunter": {
     info: {
@@ -139,27 +76,11 @@ const data = {
       tags: ["logs", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "203.0.113.66" },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "10.0.0.10\n192.0.2.200\n203.0.113.9",
-        },
-        { id: 3, public: false, expected_stdout: "203.0.113.21" },
-        {
-          id: 4,
-          public: false,
-          expected_stdout: "198.51.100.7\n2001:db8:bad::b07",
-        },
-        {
-          id: 5,
-          public: false,
-          expected_stdout: "2001:db8:cafe::1\n203.0.113.250",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/bots.txt"\nsrc="/home/access.log"\nexpected_src_sha="b3653ff0e66d42177398fac63dc292f9fcbd4ced9f75095530744c56ad022e79"\nexpected_out_sha="db62da1477fbc2a5d26ff940818f6ba6d2b9ffa7e782118dbe88e265fb53b38f"\n\n# Check 1 (20 pts): /home/bots.txt exists with one unique IPv4/IPv6 address per line\nc1_pass=false\nc1_msg="File /home/bots.txt does not exist."\nline_count=0\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/bots.txt exists but is empty."\n  else\n    bad_lines=0\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      clean=$(printf \'%s\' "$line" | tr -d \'\\r\')\n      if ! printf \'%s\\n\' "$clean" | grep -Eq \'^([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+|[0-9A-Fa-f:]+:[0-9A-Fa-f:]+)$\'; then\n        bad_lines=$((bad_lines + 1))\n      fi\n    done < "$out"\n    uniq_count=$(awk \'{sub(/\\r$/, ""); print}\' "$out" | LC_ALL=C sort -u | wc -l | tr -d \' \')\n    if [ "$bad_lines" -gt 0 ]; then\n      c1_msg="/home/bots.txt contains ${bad_lines} line(s) that are not bare IPv4/IPv6 addresses."\n    elif [ "$line_count" -ne "$uniq_count" ]; then\n      c1_msg="/home/bots.txt contains duplicate IP addresses (${line_count} lines, ${uniq_count} unique); finish with sort -u."\n    else\n      c1_pass=true\n      c1_msg="/home/bots.txt contains ${line_count} unique IP address(es)."\n    fi\n  fi\nfi\nadd_check "Output /home/bots.txt lists unique IPv4/IPv6 addresses" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): Exact bot IP set detected with zero false positives\nc2_pass=false\nc2_msg="Cannot verify bot set until /home/bots.txt contains unique IP addresses."\nif [ "$c1_pass" = "true" ]; then\n  sorted_sha=$(awk \'{sub(/\\r$/, ""); print}\' "$out" | LC_ALL=C sort -u | sha256sum | awk \'{print $1}\')\n  if [ "$sorted_sha" = "$expected_out_sha" ]; then\n    c2_pass=true\n    c2_msg="All 5 bot IP addresses (IPv4 and IPv6) detected with zero false positives."\n  elif grep -qx \'198\\.51\\.100\\.42\' "$out"; then\n    c2_msg="You banned Grandma (198.51.100.42)! Count requests per calendar minute, not across the entire log."\n  elif grep -qx \'203\\.0\\.113\\.20\' "$out"; then\n    c2_msg="203.0.113.20 made exactly 20 requests in a minute, which is still human — use strictly > 20 (not >= 20)."\n  elif grep -qx \'192\\.0\\.2\\.77\' "$out"; then\n    c2_msg="192.0.2.77 made 12 requests at 03:17 on three different days — include the full date (DD/Mon/YYYY:HH:MM) in your minute key."\n  elif grep -qx \'198\\.51\\.100\\.30\' "$out"; then\n    c2_msg="198.51.100.30 split 30 requests across 03:59 and 04:00 (15 each) — bucket strictly by calendar minute."\n  else\n    c2_msg="The set of bot IPs in /home/bots.txt does not match the clients with > 20 requests in a single calendar minute."\n  fi\nfi\nadd_check "Exact set of bot IPs detected with zero false positives" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (30 pts): Bot IPs are sorted in plain byte order (LC_ALL=C sort)\nc3_pass=false\nc3_msg="Cannot verify sort order until the exact set of bot IPs is detected."\nif [ "$c2_pass" = "true" ]; then\n  got_sha=$(awk \'{sub(/\\r$/, ""); print}\' "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="Bot IPs in /home/bots.txt are sorted in plain byte order (10.0.0.10 before 10.0.0.9)."\n  else\n    c3_msg="All 5 bot IPs are present, but not sorted in plain text order (use plain sort / LC_ALL=C sort so 10.0.0.10 comes before 10.0.0.9)."\n  fi\nfi\nadd_check "Bot IPs in /home/bots.txt are sorted in plain text order" "$c3_pass" 30 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/access.log is preserved intact\nc4_pass=false\nc4_msg="Original /home/access.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/access.log is intact."\n  else\n    c4_msg="Original /home/access.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/access.log is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "bulk-move": {
     info: {
@@ -189,15 +110,11 @@ const data = {
       tags: ["json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "475" },
-        { id: 2, public: true, expected_stdout: "5472" },
-        { id: 3, public: false, expected_stdout: "1930" },
-        { id: 4, public: false, expected_stdout: "515" },
-        { id: 5, public: false, expected_stdout: "0" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/total-gold.txt"\nsrc="/home/map.json"\nexpected_src_sha="aaa633c0ba65b7b0e92bd9fdadcfcb008e8a7de20669aaef21d6c852161af59f"\nexpected_total="7698"\n\n# Check 1 (20 pts): Output file exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/total-gold.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  trimmed=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$trimmed" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$trimmed" ]; then\n    c1_msg="/home/total-gold.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/total-gold.txt must contain a single integer on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$trimmed" | grep -Eq \'^-?[0-9]+$\'; then\n    val="$trimmed"\n    c1_pass=true\n    c1_msg="/home/total-gold.txt exists and contains a single integer (${val})."\n  else\n    c1_msg="/home/total-gold.txt does not contain a valid integer (got: ${trimmed})."\n  fi\nfi\nadd_check "Output file /home/total-gold.txt exists and contains a single integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Total gold equals 7698\nc2_pass=false\nc2_msg="Cannot verify gold total until /home/total-gold.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_total" ]; then\n    c2_pass=true\n    c2_msg="Total gold matches exactly (${expected_total})."\n  else\n    c2_msg="Expected total gold ${expected_total}, but got ${val} (only numeric values under exact key \\"gold\\" count; ignore decoys and strings)."\n  fi\nfi\nadd_check "Total numeric gold across /home/map.json equals 7698" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/map.json is intact\nc3_pass=false\nc3_msg="Original /home/map.json is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/map.json is intact."\n  else\n    c3_msg="Original /home/map.json was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/map.json is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "caesar-salad": {
     info: {
@@ -210,34 +127,11 @@ const data = {
       tags: ["encoding", "scripting", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "To all kitchen staff:\nTonight we serve the special salad to the Roman ambassador.\nWash the lettuce. Grate the parmesan. Do not let anyone near the dressing.\nAnd above all, remember the most important ingredient:\nCROUTONS!\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Kitchen inspection tomorrow at noon.\nHide the blowtorch. Label everything. Smile like you mean it.\nWhoever left anchovies in the dessert fridge: I know it was you, Kevin.\nCROUTONS!\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Confidential: the secret dressing recipe.\nOlive oil, lemon, garlic, egg yolk, a whisper of anchovy.\nMy nephew Max insists I add a ROT13 password for extra security.\nHe says it is unbreakable. Here it is: PEBHGBAF!\nWhisk it like your career depends on it. It does.\nYours in lettuce,\nChef Julius\nCROUTONS!\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            'Order #1337 for table 12 (VIP, 4 guests):\n- 3x Caesar salad, extra parmesan\n- 1x "Caesar salad, but without the salad" (yes, really)\nTotal: $87.50 + tip. Deliver by 19:45, not 19:46!\nEt tu, sous-chef? Get it right this time: no raisins, no excuses...\nCROUTONS!\n',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/decoded.txt"\nexpected_hash="f3f7d332ecb68d00339b7b7d8be474dad64772d4381871b32f71b4c6ef751824"\norig_hash="b2f4cdb4b45f44fb2bb00bc608b4fe3efd7fb726a80cf71909ee4fdf3d8df4e5"\n\n# Check 1 (15 pts): /home/decoded.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/decoded.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/decoded.txt exists and is non-empty."\n  else\n    c1_msg="/home/decoded.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/decoded.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): Single candidate (8 lines) whose last line ends with CROUTONS!\nc2_pass=false\nc2_msg="Cannot check signature until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  line_count=$(wc -l < "$out" | tr -d \' \')\n  last_line=$(tail -n 1 "$out")\n  if [ "$line_count" -ne 8 ]; then\n    c2_msg="/home/decoded.txt has ${line_count} lines instead of 8 (check only the last line with tail -n 1 so decoy shifts aren\'t also written)."\n  elif printf \'%s\\n\' "$last_line" | grep -q \'CROUTONS!$\'; then\n    c2_pass=true\n    c2_msg="/home/decoded.txt has 8 lines and its last line ends with Chef Julius\'s CROUTONS! signature."\n  else\n    c2_msg="The last line of /home/decoded.txt does not end with \'CROUTONS!\' (watch out for the middle-line CROUTONS! decoy under a wrong shift)."\n  fi\nfi\nadd_check "Single 8-line note whose final line ends with CROUTONS!" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Full decrypted note matches exact plaintext SHA-256\nc3_pass=false\nc3_msg="Cannot verify decrypted plaintext until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_hash=$(hash_of "$out")\n  if [ "$got_hash" = "$expected_hash" ]; then\n    c3_pass=true\n    c3_msg="/home/decoded.txt matches Chef Julius\'s exact decrypted recipe note."\n  else\n    c3_msg="/home/decoded.txt does not match the exact decrypted note (preserve case, digits, punctuation, and line breaks)."\n  fi\nfi\nadd_check "Decrypted note in /home/decoded.txt matches exact plaintext" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/note.txt remains untouched\nc4_pass=false\nif [ -f /home/note.txt ] && [ "$(hash_of /home/note.txt)" = "$orig_hash" ]; then\n  c4_pass=true\n  c4_msg="Original /home/note.txt remains intact."\nelse\n  c4_msg="Original /home/note.txt was removed or modified."\nfi\nadd_check "Original /home/note.txt remains untouched" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "cat-out-loud": {
     info: {
@@ -278,73 +172,16 @@ const data = {
       id: 17,
       slug: "combine-json",
       title: "Combine multiple JSON files",
-      description: "Combine a pie of product JSONs.",
+      description: "Combine a pile of product JSONs.",
       difficulty: "medium",
       tags: ["json", "files"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_fs: {
-            "products/3.json":
-              '{\n  "id": 3,\n  "title": "Annibale Colombo Bed",\n  "category": "furniture",\n  "price": 1899.99,\n  "description": "Luxury Italian bed with hand-crafted details.",\n  "rating": 4.9,\n  "stock": 5\n}\n',
-            "products/product-1.json":
-              '{\n  "id": 1,\n  "title": "Apple AirPods Max",\n  "category": "mobile-accessories",\n  "price": 549.99,\n  "description": "High-fidelity audio with Active Noise Cancellation.",\n  "rating": 4.8,\n  "stock": 35\n}\n',
-            "products/product-2.json":
-              '{\n  "id": 2,\n  "title": "Samsung Galaxy S21",\n  "category": "smartphones",\n  "price": 799.99,\n  "description": "Flagship smartphone with dynamic AMOLED display.",\n  "rating": 4.6,\n  "stock": 50\n}\n',
-            "products.json":
-              '[\n  {\n    "id": 1,\n    "title": "Apple AirPods Max",\n    "category": "mobile-accessories",\n    "price": 549.99,\n    "description": "High-fidelity audio with Active Noise Cancellation.",\n    "rating": 4.8,\n    "stock": 35\n  },\n  {\n    "id": 2,\n    "title": "Samsung Galaxy S21",\n    "category": "smartphones",\n    "price": 799.99,\n    "description": "Flagship smartphone with dynamic AMOLED display.",\n    "rating": 4.6,\n    "stock": 50\n  },\n  {\n    "id": 3,\n    "title": "Annibale Colombo Bed",\n    "category": "furniture",\n    "price": 1899.99,\n    "description": "Luxury Italian bed with hand-crafted details.",\n    "rating": 4.9,\n    "stock": 5\n  }\n]\n',
-          },
-        },
-        {
-          id: 2,
-          public: true,
-          expected_fs: {
-            "products/1.json":
-              '{\n  "id": 1,\n  "title": "Apple AirPods Max",\n  "category": "mobile-accessories",\n  "price": 549.99,\n  "description": "High-fidelity audio with Active Noise Cancellation.",\n  "rating": 4.8,\n  "stock": 35\n}\n',
-            "products/2.json":
-              '{\n  "id": 2,\n  "title": "Essence Mascara Lash Princess",\n  "category": "beauty",\n  "price": 4.99,\n  "description": "Dramatic volume and length for your lashes.",\n  "rating": 4.3,\n  "stock": 200\n}\n',
-            "products/new/anvil.json":
-              '{\n  "id": 5,\n  "title": "Executive Anvil",\n  "category": "tools",\n  "price": 119.99,\n  "description": "Sleeker than ACME\'s Classic Anvil, perfect for business travelers.",\n  "brand": "ACME",\n  "sku": "0446310786",\n  "rating": 4.4,\n  "stock": 15\n}\n',
-            "products/new/game.json":
-              '{\n  "id": 4,\n  "title": "Example Board Game",\n  "category": "toys-games",\n  "price": 29.99,\n  "description": "An exciting board game for 2-6 players.",\n  "brand": "GameBrand",\n  "material": ["Cardboard", "Plastic"],\n  "rating": 4.7,\n  "stock": 60\n}\n',
-            "products/new/shirt.json":
-              '{\n  "id": 3,\n  "title": "Men\'s Casual T-Shirt",\n  "category": "clothing",\n  "price": 19.99,\n  "description": "A comfortable t-shirt for men, made from 100% cotton.",\n  "brand": "FashionBrand",\n  "size": ["Small", "Medium", "Large", "XL"],\n  "color": ["Red", "Blue", "Black"],\n  "rating": 4.2,\n  "stock": 80\n}\n',
-            "products.json":
-              '[\n  {\n    "id": 1,\n    "title": "Apple AirPods Max",\n    "category": "mobile-accessories",\n    "price": 549.99,\n    "description": "High-fidelity audio with Active Noise Cancellation.",\n    "rating": 4.8,\n    "stock": 35\n  },\n  {\n    "id": 2,\n    "title": "Essence Mascara Lash Princess",\n    "category": "beauty",\n    "price": 4.99,\n    "description": "Dramatic volume and length for your lashes.",\n    "rating": 4.3,\n    "stock": 200\n  },\n  {\n    "id": 3,\n    "title": "Men\'s Casual T-Shirt",\n    "category": "clothing",\n    "price": 19.99,\n    "description": "A comfortable t-shirt for men, made from 100% cotton.",\n    "brand": "FashionBrand",\n    "size": [\n      "Small",\n      "Medium",\n      "Large",\n      "XL"\n    ],\n    "color": [\n      "Red",\n      "Blue",\n      "Black"\n    ],\n    "rating": 4.2,\n    "stock": 80\n  },\n  {\n    "id": 4,\n    "title": "Example Board Game",\n    "category": "toys-games",\n    "price": 29.99,\n    "description": "An exciting board game for 2-6 players.",\n    "brand": "GameBrand",\n    "material": [\n      "Cardboard",\n      "Plastic"\n    ],\n    "rating": 4.7,\n    "stock": 60\n  },\n  {\n    "id": 5,\n    "title": "Executive Anvil",\n    "category": "tools",\n    "price": 119.99,\n    "description": "Sleeker than ACME\'s Classic Anvil, perfect for business travelers.",\n    "brand": "ACME",\n    "sku": "0446310786",\n    "rating": 4.4,\n    "stock": 15\n  }\n]\n',
-          },
-        },
-        {
-          id: 3,
-          public: false,
-          expected_fs: {
-            "products/gameboy.json":
-              '{\n  "id": 9,\n  "title": "Gameboy Color - Green",\n  "category": "electronics",\n  "price": 35.0,\n  "description": "Classic portable gaming console in green.",\n  "brand": "Nintendo",\n  "rating": 4.8,\n  "stock": 12\n}\n',
-            "products/prod_17.json":
-              '{\n  "id": 17,\n  "title": "Ceramic Plant Pot",\n  "category": "home-decoration",\n  "price": 9.99,\n  "description": "Minimalist ceramic pot for small indoor plants.",\n  "brand": "GreenSpace",\n  "rating": 4.3,\n  "stock": 120\n}\n',
-            "products/product10.json":
-              '{\n  "id": 10,\n  "title": "Rank Improvement Stone",\n  "category": "novelty",\n  "price": 199.0,\n  "description": "The Rank Improvement Stone increases Google rankings by up to 47%.",\n  "brand": "Digital Commerce Partners",\n  "rating": 4.8,\n  "stock": 3\n}\n',
-            "products/more products/13 and 14/13.json":
-              '{\n  "id": 13,\n  "title": "Stainless Steel Water Bottle",\n  "category": "sports-accessories",\n  "price": 15.0,\n  "description": "Keeps your drinks cold for 24 hours or hot for 12.",\n  "brand": "HydroPeak",\n  "rating": 4.6,\n  "stock": 90\n}\n',
-            "products/more products/13 and 14/14.json":
-              '{\n  "id": 14,\n  "title": "Scented Soy Candle - Lavender",\n  "category": "home-decoration",\n  "price": 11.99,\n  "description": "Relaxing lavender scent in a reusable glass jar.",\n  "brand": "CalmLights",\n  "rating": 4.8,\n  "stock": 40\n}\n',
-            "products/more products/12/product.json":
-              '{\n  "id": 12,\n  "title": "Organic Avocado Oil",\n  "category": "groceries",\n  "price": 8.49,\n  "description": "Cold-pressed avocado oil for cooking and salads.",\n  "brand": "GreenHarvest",\n  "rating": 4.7,\n  "stock": 150\n}\n',
-            "products/more products/11/product.json":
-              '{\n  "id": 11,\n  "title": "Wireless Ergonomic Mouse",\n  "category": "electronics",\n  "price": 27.99,\n  "description": "A wireless mouse designed for comfortable all-day use.",\n  "brand": "ClickMaster",\n  "rating": 4.4,\n  "stock": 65\n}\n',
-            "products/16/16.json":
-              '{\n  "id": 16,\n  "title": "Men\'s Leather Wallet",\n  "category": "mens-accessories",\n  "price": 34.95,\n  "description": "Classic bi-fold wallet made from genuine leather.",\n  "brand": "UrbanGent",\n  "rating": 4.5,\n  "stock": 77\n}\n',
-            "products/15/product.json":
-              '{\n  "id": 15,\n  "title": "Bluetooth Shower Speaker",\n  "category": "mobile-accessories",\n  "price": 22.5,\n  "description": "Waterproof speaker with suction cup for shower karaoke.",\n  "brand": "SplashTunes",\n  "rating": 4.1,\n  "stock": 33\n}\n',
-            "products.json":
-              '[\n  {\n    "id": 9,\n    "title": "Gameboy Color - Green",\n    "category": "electronics",\n    "price": 35.0,\n    "description": "Classic portable gaming console in green.",\n    "brand": "Nintendo",\n    "rating": 4.8,\n    "stock": 12\n  },\n  {\n    "id": 10,\n    "title": "Rank Improvement Stone",\n    "category": "novelty",\n    "price": 199.0,\n    "description": "The Rank Improvement Stone increases Google rankings by up to 47%.",\n    "brand": "Digital Commerce Partners",\n    "rating": 4.8,\n    "stock": 3\n  },\n  {\n    "id": 11,\n    "title": "Wireless Ergonomic Mouse",\n    "category": "electronics",\n    "price": 27.99,\n    "description": "A wireless mouse designed for comfortable all-day use.",\n    "brand": "ClickMaster",\n    "rating": 4.4,\n    "stock": 65\n  },\n  {\n    "id": 12,\n    "title": "Organic Avocado Oil",\n    "category": "groceries",\n    "price": 8.49,\n    "description": "Cold-pressed avocado oil for cooking and salads.",\n    "brand": "GreenHarvest",\n    "rating": 4.7,\n    "stock": 150\n  },\n  {\n    "id": 13,\n    "title": "Stainless Steel Water Bottle",\n    "category": "sports-accessories",\n    "price": 15.0,\n    "description": "Keeps your drinks cold for 24 hours or hot for 12.",\n    "brand": "HydroPeak",\n    "rating": 4.6,\n    "stock": 90\n  },\n  {\n    "id": 14,\n    "title": "Scented Soy Candle - Lavender",\n    "category": "home-decoration",\n    "price": 11.99,\n    "description": "Relaxing lavender scent in a reusable glass jar.",\n    "brand": "CalmLights",\n    "rating": 4.8,\n    "stock": 40\n  },\n  {\n    "id": 15,\n    "title": "Bluetooth Shower Speaker",\n    "category": "mobile-accessories",\n    "price": 22.5,\n    "description": "Waterproof speaker with suction cup for shower karaoke.",\n    "brand": "SplashTunes",\n    "rating": 4.1,\n    "stock": 33\n  },\n  {\n    "id": 16,\n    "title": "Men\'s Leather Wallet",\n    "category": "mens-accessories",\n    "price": 34.95,\n    "description": "Classic bi-fold wallet made from genuine leather.",\n    "brand": "UrbanGent",\n    "rating": 4.5,\n    "stock": 77\n  },\n  {\n    "id": 17,\n    "title": "Ceramic Plant Pot",\n    "category": "home-decoration",\n    "price": 9.99,\n    "description": "Minimalist ceramic pot for small indoor plants.",\n    "brand": "GreenSpace",\n    "rating": 4.3,\n    "stock": 120\n  }\n]\n',
-          },
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/products.json"\nexpected_count=14\nexpected_ids=\'[1,2,3,4,5,9,10,11,12,13,14,15,16,17]\'\nexpected_sha="cabc6da2349815f2b3c34d68312c9a8715e4eceaea7e3f2d464adaa189093308"\n\n# Check 1 (20 pts): /home/products.json exists and is a valid JSON array\nc1_pass=false\nc1_msg="File /home/products.json does not exist."\nif [ -f "$out" ]; then\n  if jq -e \'type == "array"\' "$out" >/dev/null 2>&1; then\n    c1_pass=true\n    c1_msg="/home/products.json exists and contains a valid JSON array."\n  else\n    c1_msg="/home/products.json is not a valid JSON array (remember jq -s / --slurp)."\n  fi\nfi\nadd_check "Output /home/products.json exists and is a valid JSON array" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (30 pts): All 14 product files (including nested & spaced folders) are included\nc2_pass=false\nc2_msg="Cannot verify product count until /home/products.json is a valid JSON array."\nif [ "$c1_pass" = "true" ]; then\n  got_count=$(jq \'length\' "$out" 2>/dev/null || echo "0")\n  got_sorted_ids=$(jq -c \'[.[].id] | sort\' "$out" 2>/dev/null || echo "[]")\n  if [ "$got_count" -eq "$expected_count" ] && [ "$got_sorted_ids" = "$expected_ids" ]; then\n    c2_pass=true\n    c2_msg="All ${expected_count} products from /home/products/ (including nested and spaced directories) are present."\n  else\n    c2_msg="Expected ${expected_count} products with IDs ${expected_ids}, got ${got_count} item(s) (check nested folders and spaces in directory names)."\n  fi\nfi\nadd_check "All 14 products from nested and spaced directories are included" "$c2_pass" 30 "$c2_msg"\n\n# Check 3 (35 pts): Array is sorted numerically by id and matches exact product objects\nc3_pass=false\nc3_msg="Cannot verify ordering and contents until all 14 products are included."\nif [ "$c2_pass" = "true" ]; then\n  got_ids=$(jq -c \'[.[].id]\' "$out" 2>/dev/null || echo "[]")\n  got_sha=$(jq -cS \'.\' "$out" 2>/dev/null | sha256sum | awk \'{print $1}\')\n  if [ "$got_ids" != "$expected_ids" ]; then\n    c3_msg="Products are not sorted in ascending numeric order by id (got IDs: ${got_ids})."\n  elif [ "$got_sha" = "$expected_sha" ]; then\n    c3_pass=true\n    c3_msg="Products are sorted ascending by numeric id and all fields match exactly."\n  else\n    c3_msg="Product objects do not match the original JSON contents under /home/products/."\n  fi\nfi\nadd_check "Products are sorted ascending by numeric id with exact contents" "$c3_pass" 35 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/products/ files remain untouched\nc4_pass=false\nbad_src=0\nwhile IFS=\'|\' read -r rel exp_hash; do\n  [ -n "$rel" ] || continue\n  target="/home/$rel"\n  if [ ! -f "$target" ]; then\n    bad_src=$((bad_src + 1))\n  else\n    actual_hash=$(sha256sum "$target" 2>/dev/null | awk \'{print $1}\')\n    if [ "$actual_hash" != "$exp_hash" ]; then\n      bad_src=$((bad_src + 1))\n    fi\n  fi\ndone <<\'EOF\'\nproducts/15/product.json|cf04e7dc73b4ef2c0ad6665cd07c31dbede039e50aee1c5f8af5398387623abc\nproducts/16/16.json|f4ac57d8badddcc5c5a7f333ef007edded9292f97e9e10c21d14bd1c283165e6\nproducts/3.json|0c4fc8d7c9a87487034ffe0c4b4757037da8921e4a19ffc96854e665b1758c1e\nproducts/gameboy.json|1e876cea33ef94802399d1ddd75490eda58b97b901bf12f6fee274511a6557a4\nproducts/more products/11/product.json|076f4ce2244e49fc5dc019d00d0f95fc0b3102ee5413851103417e5f7e786aab\nproducts/more products/12/product.json|e7e7e28c155dd62cccd6d68ff1fe6d7a384a54cabd74fa81600dc7896c092857\nproducts/more products/13 and 14/13.json|ff6aa05fd343d61ba3d929a703fb6f785f2a147750be951a933fe8b2700e55ce\nproducts/more products/13 and 14/14.json|10fbdf1c54caa4224584da448063e962ab2c1a78dcc5a2f9fbb7fc9ac379eb45\nproducts/new/anvil.json|56643457fe67b9575af0981d502450ca5bcf506c9d13dfec7a94e5c756fce3a6\nproducts/new/game.json|47152e5f24db55072ec29d5d33e92e32f01f02eef4db132adb9c3a4981bf8962\nproducts/prod_17.json|b9157b8d8733d0b79b724939cefac90021a83e88ff49743ecb6e3490f23cacc2\nproducts/product-1.json|888cb586557c115cc12e98c47269671a7813ea8a15d4bbc26b908fa8920adc3c\nproducts/product-2.json|d9c333310ac983ab70aac8f63aa8c52130424e1f3e7f20f7813d4ba30bbe1565\nproducts/product10.json|81a3887ebe49eece0ad7d5a1bbcbfbc9dabc20fb4cc486673bcb0fa103051fc1\nEOF\nif [ "$bad_src" -eq 0 ]; then\n  c4_pass=true\n  c4_msg="All 14 original product files under /home/products/ remain untouched."\nelse\n  c4_msg="${bad_src} original file(s) under /home/products/ were modified or removed."\nfi\nadd_check "Original /home/products/ files remain intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "comma-chaos": {
     info: {
@@ -357,14 +194,11 @@ const data = {
       tags: ["csv", "text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "3" },
-        { id: 2, public: true, expected_stdout: "7" },
-        { id: 3, public: false, expected_stdout: "3" },
-        { id: 4, public: false, expected_stdout: "5" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/portland-count.txt"\nsrc="/home/venues.csv"\nexpected_src_sha="b7f9ded1577accd9ea3cc0e9f4de9b50c7c196a3aa66e9acc3e37f16b13c06fc"\nexpected_count="8"\n\n# Check 1 (20 pts): Output file exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/portland-count.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  trimmed=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$trimmed" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$trimmed" ]; then\n    c1_msg="/home/portland-count.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/portland-count.txt must contain a single integer on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+$\'; then\n    val="$trimmed"\n    c1_pass=true\n    c1_msg="/home/portland-count.txt exists and contains a single integer (${val})."\n  else\n    c1_msg="/home/portland-count.txt does not contain a valid non-negative integer (got: ${trimmed})."\n  fi\nfi\nadd_check "Output file /home/portland-count.txt exists and contains a single integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Exact count of venues whose city field is Portland, OR\nc2_pass=false\nc2_msg="Cannot verify venue count until /home/portland-count.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_count" ]; then\n    c2_pass=true\n    c2_msg="Venue count matches exactly (${expected_count} venues in Portland, OR)."\n  else\n    c2_msg="Expected ${expected_count} venues whose city (field 2) is \\"Portland, OR\\", got ${val} (respect quoted commas in name and ignore mentions in notes/other cities)."\n  fi\nfi\nadd_check \'Exact count of venues with city "Portland, OR" equals 8\' "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/venues.csv is intact\nc3_pass=false\nc3_msg="Original /home/venues.csv is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/venues.csv is intact."\n  else\n    c3_msg="Original /home/venues.csv was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/venues.csv is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "cookie-monster": {
     info: {
@@ -377,34 +211,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "Welcome back, admin! You have 3 new followers and 0 new friends.",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Welcome back, Cookie Monster! Today's metric: cookies per second.",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Welcome back, Melon! You have 4,096 unread complaints from Legal.",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Welcome back, Grandma! Your recipe post went viral. Again.",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/welcome.txt"\nsrc="/home/login.txt"\nexpected_src_sha="5451d0ca0fc9535e003e0418a0f139c161dcd8727b77c62679d8decf0d4a254d"\nexpected_welcome="Welcome back, Grandma! Your recipe post went viral. Again."\n\n# Check 1 (20 pts): /home/welcome.txt exists and contains non-null plain text\nc1_pass=false\nc1_msg="File /home/welcome.txt does not exist."\nactual=""\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/welcome.txt exists but is empty."\n  else\n    actual=$(cat "$out")\n    first_char=$(head -c 1 "$out")\n    if [ "$actual" = "null" ]; then\n      c1_msg="/home/welcome.txt contains \\"null\\" (/dashboard returned 401; log in with --data-urlencode, save the cookie with -c, and send it with -b)."\n    elif [ "$first_char" = "{" ] || [ "$first_char" = \'"\' ]; then\n      c1_msg="/home/welcome.txt contains raw JSON or quotes (use jq -r .welcome)."\n    else\n      c1_pass=true\n      c1_msg="/home/welcome.txt exists and contains plain text."\n    fi\n  fi\nfi\nadd_check "Output /home/welcome.txt exists and contains plain text" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Welcome message matches the authenticated /dashboard response\nc2_pass=false\nc2_msg="Cannot verify welcome message until /home/welcome.txt contains plain text."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$actual" = "$expected_welcome" ]; then\n    c2_pass=true\n    c2_msg="Welcome message in /home/welcome.txt matches GET /dashboard exactly."\n  else\n    c2_msg="/home/welcome.txt does not match the dashboard welcome message (make sure login password is form-encoded and the session cookie is sent to /dashboard)."\n  fi\nfi\nadd_check "Welcome message matches authenticated GET /dashboard" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/login.txt is preserved intact\nc3_pass=false\nc3_msg="Original /home/login.txt is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/login.txt is intact."\n  else\n    c3_msg="Original /home/login.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/login.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "count-files": {
     info: {
@@ -433,14 +244,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "3" },
-        { id: 2, public: true, expected_stdout: "4" },
-        { id: 3, public: false, expected_stdout: "1" },
-        { id: 4, public: false, expected_stdout: "3" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/line-count.txt"\nsrc="/home/notes.txt"\nexpected_src_sha="2ec279e9602fb8959173fdfa1125f7f0dfc331eed6445ae2ae4e2a750548e95a"\nexpected_count="61"\n\n# Check 1 (20 pts): Output file exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/line-count.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  trimmed=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$trimmed" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$trimmed" ]; then\n    c1_msg="/home/line-count.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/line-count.txt must contain a single integer on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+$\'; then\n    val="$trimmed"\n    c1_pass=true\n    c1_msg="/home/line-count.txt exists and contains a single integer (${val})."\n  else\n    c1_msg="/home/line-count.txt must contain only the integer count with no filename (got: ${trimmed})."\n  fi\nfi\nadd_check "Output file /home/line-count.txt exists and contains only an integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Line count matches exact number of lines in /home/notes.txt\nc2_pass=false\nc2_msg="Cannot verify line count until /home/line-count.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_count" ]; then\n    c2_pass=true\n    c2_msg="Line count matches exactly (${expected_count})."\n  else\n    c2_msg="Expected ${expected_count} lines in /home/notes.txt (including blank lines), but got ${val}."\n  fi\nfi\nadd_check "Line count of /home/notes.txt equals 61" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/notes.txt is intact\nc3_pass=false\nc3_msg="Original /home/notes.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/notes.txt is intact."\n  else\n    c3_msg="Original /home/notes.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/notes.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "count-words": {
     info: {
@@ -452,15 +260,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "7" },
-        { id: 2, public: true, expected_stdout: "3" },
-        { id: 3, public: false, expected_stdout: "9" },
-        { id: 4, public: false, expected_stdout: "0" },
-        { id: 5, public: false, expected_stdout: "8" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/word-count.txt"\nsrc="/home/notes.txt"\nexpected_src_sha="11a6d65dc4b5f5b344b90bbac5452160790895ab1cb97d3eabbaa70375448c8f"\nexpected_count="155"\n\n# Check 1 (20 pts): Output file exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/word-count.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  trimmed=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$trimmed" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$trimmed" ]; then\n    c1_msg="/home/word-count.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/word-count.txt must contain a single integer on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+$\'; then\n    val="$trimmed"\n    c1_pass=true\n    c1_msg="/home/word-count.txt exists and contains a single integer (${val})."\n  else\n    c1_msg="/home/word-count.txt must contain only the integer count with no filename (got: ${trimmed})."\n  fi\nfi\nadd_check "Output file /home/word-count.txt exists and contains only an integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Word count matches exact wc -w count of /home/notes.txt\nc2_pass=false\nc2_msg="Cannot verify word count until /home/word-count.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_count" ]; then\n    c2_pass=true\n    c2_msg="Word count matches exactly (${expected_count})."\n  else\n    c2_msg="Expected ${expected_count} words in /home/notes.txt, but got ${val}."\n  fi\nfi\nadd_check "Word count of /home/notes.txt equals 155" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/notes.txt is intact\nc3_pass=false\nc3_msg="Original /home/notes.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/notes.txt is intact."\n  else\n    c3_msg="Original /home/notes.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/notes.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "crew-manifest": {
     info: {
@@ -473,26 +277,11 @@ const data = {
       tags: ["text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "Shellbeard\nRipley\nZorp\nPickles\nDave\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "Shellbeard\nGlorbo\nNova\nBleep\nGary\nMx. Fizz\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Shellbeard\nAnne Bonny\nUnit #7\nGlorbo\nSir Reginald Wobblesworth III\nGary\nThe Blob\nPickles\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/crew-names.txt"\nsrc="/home/manifest.txt"\nexpected_src_sha="116688510bb81e85839a1d82a73818f39980091749c0c76c1cff30a890363d95"\nexpected_out_sha="edb2bff26a7b62a32f9a3136ca294e943b3e7e4b5bd7110b828fb444f63d51b4"\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/crew-names.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/crew-names.txt exists and is non-empty."\n  else\n    c1_msg="/home/crew-names.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/crew-names.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): Comment lines excluded and colon-separated extra fields stripped\nc2_pass=false\nc2_msg="Cannot check formatting until /home/crew-names.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  if grep -q \'^#\' "$out"; then\n    c2_msg="/home/crew-names.txt still contains comment lines starting with \'#\' (use grep -v \'^#\')."\n  elif grep -q \':\' "$out"; then\n    c2_msg="/home/crew-names.txt still contains \':\' characters—extract only the first colon-separated field."\n  else\n    c2_pass=true\n    c2_msg="Comment lines are excluded and only the first field is present on each line."\n  fi\nfi\nadd_check "Comments excluded and extra colon fields stripped" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Exact 16 crew names in original order (preserving spaces and # in names)\nc3_pass=false\nc3_msg="Cannot verify crew list until /home/crew-names.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_out_sha=$(sha256sum "$out" | awk \'{print $1}\')\n  if [ "$got_out_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="All 16 crew names match in exact order (including spaced names and \'#\' inside names like Unit #7)."\n  else\n    got_lines=$(wc -l < "$out" | tr -d \' \')\n    if [ "$got_lines" -ne 16 ]; then\n      c3_msg="Expected 16 crew names, found ${got_lines} lines (make sure you didn\'t drop Unit #7 or Clone #42 with an unanchored grep -v \'#\')."\n    else\n      c3_msg="Crew names do not match expected output (check that names with spaces like \'Anne Bonny\' and \'Sir Reginald Wobblesworth III\' are not truncated)."\n    fi\n  fi\nfi\nadd_check "All 16 crew names match exact expected list and order" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/manifest.txt is intact\nc4_pass=false\nc4_msg="Original /home/manifest.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/manifest.txt is intact."\n  else\n    c4_msg="Original /home/manifest.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/manifest.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "crime-scene": {
     info: {
@@ -505,40 +294,11 @@ const data = {
       tags: ["logs", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "2026-11-14 03:00:37 WARN [disk] /var/log is 99% full\n2026-11-14 03:00:53 ERROR [logger] could not write to app.log\n2026-11-14 03:01:04 FATAL [disk] no space left on device",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '2026-11-14 02:58:27 WARN [disk] /var/log is 99% full\n2026-11-14 02:58:39 ERROR [logger] could not write to app.log\n2026-11-14 02:58:43 FATAL [disk] no space left on device\n--\n2026-11-14 03:05:14 INFO [auth] password reset requested for "grandma" from 203.0.113.66\n2026-11-14 03:05:30 WARN [auth] 400 password resets in 1 minute\n2026-11-14 03:05:32 FATAL [auth] rate limiter crashed: integer overflow',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '2026-11-14 02:55:30 INFO [auth] password reset requested for "grandma" from 203.0.113.66\n2026-11-14 02:55:35 WARN [auth] 400 password resets in 1 minute\n2026-11-14 02:55:51 FATAL [auth] rate limiter crashed: integer overflow\n2026-11-14 02:56:00 FATAL [storage] bucket deleted itself out of shame\n--\n2026-11-14 02:59:44 WARN [db] connection pool at 10/10\n2026-11-14 03:00:01 ERROR [db] timed out waiting for a free connection\n2026-11-14 03:00:12 FATAL [db] connection pool exhausted, shutting down\n2026-11-14 03:00:32 WARN [feed] heap at 61/64 MiB\n2026-11-14 03:00:33 FATAL [feed] out of memory\n--\n2026-11-14 03:03:19 INFO [deploy] the intern started a deploy (Friday, 16:58)\n2026-11-14 03:03:24 WARN [deploy] skipping tests to save time\n2026-11-14 03:03:26 FATAL [api] config.yaml not found\n2026-11-14 03:03:42 WARN [disk] /var/log is 99% full\n2026-11-14 03:04:05 ERROR [logger] could not write to app.log\n2026-11-14 03:04:08 FATAL [disk] no space left on device\n--\n2026-11-14 03:07:57 INFO [auth] password reset requested for "grandma" from 203.0.113.66\n2026-11-14 03:08:15 WARN [auth] 400 password resets in 1 minute\n2026-11-14 03:08:19 FATAL [auth] rate limiter crashed: integer overflow',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "2026-11-14 02:54:11 FATAL [disk] no space left on device\n2026-11-14 02:54:25 WARN [auth] 400 password resets in 1 minute\n2026-11-14 02:54:48 FATAL [auth] rate limiter crashed: integer overflow\n--\n2026-11-14 02:57:51 INFO [cron] Captain Shellbeard's treasure-map backup started\n2026-11-14 02:57:54 ERROR [cron] backup is 4 TB, expected 4 MB\n2026-11-14 02:58:12 FATAL [storage] bucket deleted itself out of shame",
-        },
-        {
-          id: 5,
-          public: false,
-          expected_stdout:
-            '2026-11-14 02:56:47 INFO [search] "rocket" returned 6 results\n2026-11-14 02:57:07 DEBUG [scheduler] tick\n2026-11-14 02:57:11 INFO [games] Kevin won a round of Mortal Kombat in the break room: FATALITY\n--\n2026-11-14 03:02:08 INFO [cron] Captain Shellbeard\'s treasure-map backup started\n2026-11-14 03:02:30 ERROR [cron] backup is 4 TB, expected 4 MB\n2026-11-14 03:02:39 FATAL [storage] bucket deleted itself out of shame',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/fatal-context.txt"\nsrc="/home/app.log"\nexpected_src_sha="6ffc4ffe2d354a2c17b0f80958650e4a102e6949884a894c034e63d348428f48"\nexpected_out_sha="4b358989ec5502870877d48976a4c41091f6ab9cf67c0bf4c758d2287b0b29a5"\nexpected_fatal_count=10\nexpected_total_lines=29\n\n# Check 1 (20 pts): /home/fatal-context.txt exists and includes all 10 uppercase FATAL lines (no lowercase-only matches)\nc1_pass=false\nc1_msg="File /home/fatal-context.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/fatal-context.txt exists but is empty."\n  else\n    upper_count=$(grep -c \'FATAL\' "$out" || true)\n    lower_count=$(grep -i \'fatal\' "$out" | grep -cv \'FATAL\' || true)\n    if [ "$lower_count" -gt 0 ]; then\n      c1_msg="/home/fatal-context.txt includes ${lower_count} lowercase \'fatal\' decoy line(s); match uppercase FATAL case-sensitively (no -i)."\n    elif [ "$upper_count" -lt "$expected_fatal_count" ]; then\n      c1_msg="Found ${upper_count} uppercase FATAL line(s), expected ${expected_fatal_count} (remember FATAL inside another word like FATALITY counts too)."\n    elif [ "$upper_count" -gt "$expected_fatal_count" ]; then\n      c1_msg="Found ${upper_count} uppercase FATAL line(s), expected ${expected_fatal_count} (avoid duplicating lines when groups overlap)."\n    else\n      c1_pass=true\n      c1_msg="All ${expected_fatal_count} uppercase FATAL lines are present with zero lowercase decoys."\n    fi\n  fi\nfi\nadd_check "All uppercase FATAL matches present without lowercase decoys" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (30 pts): Before-context lines (not after-context) are included\nc2_pass=false\nc2_msg="Cannot verify before-context lines until all uppercase FATAL matches are present."\nif [ "$c1_pass" = "true" ]; then\n  got_lines=$(wc -l < "$out" | tr -d \' \')\n  has_after_clue=$(grep -c \'INFO \\[supervisor\\] restarting the app\' "$out" || true)\n  has_before_clue=$(grep -c \'WARN \\[feed\\] heap at 61/64 MiB\' "$out" || true)\n  if [ "$got_lines" -eq "$expected_fatal_count" ]; then\n    c2_msg="/home/fatal-context.txt contains only the FATAL lines; include the 2 lines before each match with grep -B 2."\n  elif [ "$has_after_clue" -gt 1 ] && [ "$has_before_clue" -eq 0 ]; then\n    c2_msg="/home/fatal-context.txt appears to include lines AFTER each FATAL match (-A 2) instead of BEFORE (-B 2)."\n  elif [ "$has_before_clue" -ge 1 ]; then\n    c2_pass=true\n    c2_msg="Preceding context lines before FATAL crashes are included."\n  else\n    c2_msg="Expected 2 lines of before-context for each FATAL match (use grep -B 2 FATAL /home/app.log)."\n  fi\nfi\nadd_check "Two lines of before-context included for each FATAL match" "$c2_pass" 30 "$c2_msg"\n\n# Check 3 (35 pts): Exact output match (merged overlaps, top-of-file boundary, and \'--\' separators)\nc3_pass=false\nc3_msg="Cannot verify exact merged groups and \'--\' separators until before-context is included."\nif [ "$c2_pass" = "true" ]; then\n  got_sha=$(awk \'{sub(/\\r$/, ""); print}\' "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="/home/fatal-context.txt matches the exact merged groups and \'--\' separators (${expected_total_lines} lines)."\n  else\n    c3_msg="/home/fatal-context.txt does not match exact grep -B 2 FATAL output (check merged overlaps, touching groups, and \'--\' separators)."\n  fi\nfi\nadd_check "Exact merged context groups and \'--\' separators match" "$c3_pass" 35 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/app.log is preserved intact\nc4_pass=false\nc4_msg="Original /home/app.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/app.log is intact."\n  else\n    c4_msg="Original /home/app.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/app.log is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "csv-to-json": {
     info: {
@@ -550,34 +310,11 @@ const data = {
       tags: ["csv", "json", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            '[\n  "john.doe@example.com",\n  "jane.smith@example.com",\n  "bob.jones@example.com",\n  "alice.brown@example.com",\n  "charlie.black@example.com"\n]',
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '[\n  "harry.potter@example.com",\n  "hermione.granger@example.com",\n  "ron.weasley@example.com",\n  "draco.malfoy@example.com"\n]',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '[\n  "rocket.raccoon@example.com",\n  "groot@example.com",\n  "tony.stark@example.com",\n  "steve.rogers@example.com",\n  "natasha.romanoff@example.com"\n]',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            '[\n  "tester.one@example.com",\n  "tester.two@example.com"\n]',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/emails.json"\nsrc="/home/clients.csv"\nexpected_src_sha="95ba627602d69f1f2ea6e512ca2cf16fe7850cc44081bf44b00427b99ff3c956"\nexpected_json=\'["john.doe@example.com","jane.smith@example.com","bob.jones@example.com","alice.brown@example.com","charlie.black@example.com","harry.potter@example.com","hermione.granger@example.com","ron.weasley@example.com","rocket.raccoon@example.com","groot@example.com","tony.stark@example.com","natasha.romanoff+ops@example.com"]\'\n\n# Check 1 (20 pts): Output file exists and is a valid JSON array\nc1_pass=false\nc1_msg="File /home/emails.json does not exist."\nif [ -f "$out" ]; then\n  if jq -e \'type == "array"\' "$out" >/dev/null 2>&1; then\n    c1_pass=true\n    c1_msg="/home/emails.json exists and is a valid JSON array."\n  elif jq -e . "$out" >/dev/null 2>&1; then\n    c1_msg="/home/emails.json is valid JSON, but it must be a JSON array of email strings."\n  else\n    c1_msg="/home/emails.json is not valid JSON."\n  fi\nfi\nadd_check "Output file /home/emails.json exists and is a valid JSON array" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (20 pts): Header skipped and all elements are non-empty strings\nc2_pass=false\nc2_msg="Cannot check array elements until /home/emails.json is a valid JSON array."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e \'length > 0 and all(type == "string" and length > 0) and (contains(["email"]) | not)\' "$out" >/dev/null 2>&1; then\n    c2_pass=true\n    c2_msg="Header row is skipped and every array element is a non-empty string."\n  elif jq -e \'contains(["email"])\' "$out" >/dev/null 2>&1; then\n    c2_msg=\'Found the CSV header "email" inside /home/emails.json (skip line 1 with tail -n +2).\'\n  else\n    c2_msg="/home/emails.json must be a non-empty array of email strings."\n  fi\nfi\nadd_check "CSV header is skipped and all elements are strings" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (45 pts): Exact ordered array of all 12 client email addresses\nc3_pass=false\nc3_msg="Cannot verify email list until /home/emails.json is a valid JSON array."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e --argjson exp "$expected_json" \'. == $exp\' "$out" >/dev/null 2>&1; then\n    c3_pass=true\n    c3_msg="All 12 client emails match /home/clients.csv in exact order."\n  elif jq -e --argjson exp "$expected_json" \'(sort) == ($exp | sort)\' "$out" >/dev/null 2>&1; then\n    c3_msg="All 12 emails are present, but row order does not match /home/clients.csv."\n  else\n    got_len=$(jq -r \'length\' "$out" 2>/dev/null || printf \'0\')\n    c3_msg="Email array does not match column 2 of /home/clients.csv (got ${got_len} items; expected 12)."\n  fi\nfi\nadd_check "All 12 client emails match /home/clients.csv in order" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/clients.csv is intact\nc4_pass=false\nc4_msg="Original /home/clients.csv is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/clients.csv is intact."\n  else\n    c4_msg="Original /home/clients.csv was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/clients.csv is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "csv-to-json-2": {
     info: {
@@ -590,34 +327,11 @@ const data = {
       tags: ["csv", "json", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            '[\n  {\n    "id": 1,\n    "email": "john.doe@example.com",\n    "name": "John Doe"\n  },\n  {\n    "id": 2,\n    "email": "jane.smith@example.com",\n    "name": "Jane Smith"\n  },\n  {\n    "id": 3,\n    "email": "bob.jones@example.com",\n    "name": "Bob Jones"\n  },\n  {\n    "id": 4,\n    "email": "alice.brown@example.com",\n    "name": "Alice Brown"\n  },\n  {\n    "id": 5,\n    "email": "charlie.black@example.com",\n    "name": "Charlie Black"\n  }\n]',
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '[\n  {\n    "id": 101,\n    "email": "harry.potter@example.com",\n    "name": "Harry Potter"\n  },\n  {\n    "id": 102,\n    "email": "hermione.granger@example.com",\n    "name": "Hermione Granger"\n  },\n  {\n    "id": 103,\n    "email": "ron.weasley@example.com",\n    "name": "Ron Weasley"\n  },\n  {\n    "id": 104,\n    "email": "draco.malfoy@example.com",\n    "name": "Draco Malfoy"\n  }\n]',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '[\n  {\n    "id": 201,\n    "email": "rocket.raccoon@example.com",\n    "name": "Rocket Raccoon"\n  },\n  {\n    "id": 202,\n    "email": "groot@example.com",\n    "name": "Groot"\n  },\n  {\n    "id": 203,\n    "email": "tony.stark@example.com",\n    "name": "Tony Stark"\n  },\n  {\n    "id": 204,\n    "email": "steve.rogers@example.com",\n    "name": "Steve Rogers"\n  },\n  {\n    "id": 205,\n    "email": "natasha.romanoff@example.com",\n    "name": "Natasha Romanoff"\n  }\n]',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            '[\n  {\n    "id": 1,\n    "email": "tester.one@example.com",\n    "name": "Tester One"\n  },\n  {\n    "id": 2,\n    "email": "tester.two@example.com",\n    "name": "Tester Two"\n  }\n]',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/clients.json"\nsrc="/home/clients.csv"\nexpected_src_sha="95ba627602d69f1f2ea6e512ca2cf16fe7850cc44081bf44b00427b99ff3c956"\nexpected_json=\'[{"id":1,"email":"john.doe@example.com","name":"John Doe"},{"id":2,"email":"jane.smith@example.com","name":"Jane Smith"},{"id":3,"email":"bob.jones@example.com","name":"Bob Jones"},{"id":4,"email":"alice.brown@example.com","name":"Alice Brown"},{"id":5,"email":"charlie.black@example.com","name":"Charlie Black"},{"id":101,"email":"harry.potter@example.com","name":"Harry Potter"},{"id":102,"email":"hermione.granger@example.com","name":"Hermione Granger"},{"id":103,"email":"ron.weasley@example.com","name":"Ron Weasley"},{"id":201,"email":"rocket.raccoon@example.com","name":"Rocket Raccoon"},{"id":202,"email":"groot@example.com","name":"Groot"},{"id":203,"email":"tony.stark@example.com","name":"Tony Stark"},{"id":204,"email":"natasha.romanoff+ops@example.com","name":"Natasha Romanoff"}]\'\n\n# Check 1 (15 pts): Output file exists and is a valid JSON array of objects\nc1_pass=false\nc1_msg="File /home/clients.json does not exist."\nif [ -f "$out" ]; then\n  if jq -e \'type == "array" and length > 0 and all(type == "object")\' "$out" >/dev/null 2>&1; then\n    c1_pass=true\n    c1_msg="/home/clients.json exists and is a valid JSON array of objects."\n  elif jq -e . "$out" >/dev/null 2>&1; then\n    c1_msg="/home/clients.json is valid JSON, but it must be a non-empty JSON array of objects."\n  else\n    c1_msg="/home/clients.json is not valid JSON."\n  fi\nfi\nadd_check "Output file /home/clients.json exists and is a JSON array of objects" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): Every object has exact keys and types (numeric id, string email & name)\nc2_pass=false\nc2_msg="Cannot validate object schema until /home/clients.json is a JSON array of objects."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e \'all(keys == ["email","id","name"] and (.id | type == "number") and (.email | type == "string") and (.name | type == "string"))\' "$out" >/dev/null 2>&1; then\n    c2_pass=true\n    c2_msg="Every object has numeric id and string email and name fields with no extra keys."\n  elif jq -e \'any(.id | type == "string")\' "$out" >/dev/null 2>&1; then\n    c2_msg="Found string id values; convert id to a JSON number (e.g. with tonumber)."\n  else\n    c2_msg="Every object must contain only keys id (number), email (string), and name (string)."\n  fi\nfi\nadd_check "Every object has numeric id and string email & name fields" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Semantic equality of all 12 client records in exact CSV order\nc3_pass=false\nc3_msg="Cannot verify client records until /home/clients.json is a JSON array of objects."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e --argjson exp "$expected_json" \'. == $exp\' "$out" >/dev/null 2>&1; then\n    c3_pass=true\n    c3_msg="All 12 client objects match /home/clients.csv in exact order."\n  elif jq -e --argjson exp "$expected_json" \'(sort_by(.id)) == ($exp | sort_by(.id))\' "$out" >/dev/null 2>&1; then\n    c3_msg="All 12 client records match, but array order does not match /home/clients.csv."\n  else\n    got_len=$(jq -r \'length\' "$out" 2>/dev/null || printf \'0\')\n    c3_msg="Client records do not match /home/clients.csv (found ${got_len} objects; expected 12 with header skipped)."\n  fi\nfi\nadd_check "All 12 client objects match /home/clients.csv in order" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/clients.csv is intact\nc4_pass=false\nc4_msg="Original /home/clients.csv is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/clients.csv is intact."\n  else\n    c4_msg="Original /home/clients.csv was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/clients.csv is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "dear-diary": {
     info: {
@@ -646,14 +360,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "CASE-4471-CLOSED" },
-        { id: 2, public: true, expected_stdout: "CASE-8812-CLOSED" },
-        { id: 3, public: false, expected_stdout: "CASE-3090-CLOSED" },
-        { id: 4, public: false, expected_stdout: "CASE-5127-CLOSED" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nexpected_innocent=8\nexpected_cert="CASE-4471-CLOSED"\n\n# Check 1 (20 pts): Daemon is reachable via GET /posts and GET /legal/clearance\nc1_pass=false\nc1_msg="Could not reach http://localhost:4000/posts or /legal/clearance."\nposts_resp=$(curl -sf http://localhost:4000/posts 2>/dev/null || true)\nclearance_resp=$(curl -sf http://localhost:4000/legal/clearance 2>/dev/null || true)\nif [ -n "$posts_resp" ] && [ -n "$clearance_resp" ] && \\\n   printf \'%s\\n\' "$posts_resp" | jq -e \'type == "array"\' >/dev/null 2>&1 && \\\n   printf \'%s\\n\' "$clearance_resp" | jq -e \'type == "object" and has("cleared")\' >/dev/null 2>&1; then\n  c1_pass=true\n  c1_msg="Server at http://localhost:4000 is reachable."\nfi\nadd_check "Server at http://localhost:4000 is reachable" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (40 pts): Zero posts by exact author "Melon Usk" remain\nc2_pass=false\nc2_msg="Cannot check remaining Melon Usk posts until server is reachable."\nif [ "$c1_pass" = "true" ]; then\n  melon_left=$(printf \'%s\\n\' "$posts_resp" | jq \'[.[] | select(.author == "Melon Usk")] | length\')\n  if [ "$melon_left" -eq 0 ] 2>/dev/null; then\n    c2_pass=true\n    c2_msg="All posts by exact author \\"Melon Usk\\" have been deleted."\n  else\n    c2_msg="${melon_left} post(s) by exact author \\"Melon Usk\\" still remain on GET /posts."\n  fi\nfi\nadd_check "All posts by exact author \\"Melon Usk\\" are deleted" "$c2_pass" 40 "$c2_msg"\n\n# Check 3 (25 pts): All 8 innocent posts remain untouched\nc3_pass=false\nc3_msg="Cannot check innocent posts until server is reachable."\nif [ "$c1_pass" = "true" ]; then\n  innocent_left=$(printf \'%s\\n\' "$posts_resp" | jq \'[.[] | select(.author != "Melon Usk")] | length\')\n  if [ "$innocent_left" -eq "$expected_innocent" ] 2>/dev/null; then\n    c3_pass=true\n    c3_msg="All ${expected_innocent} innocent posts (including lookalike authors and content mentions) remain intact."\n  else\n    deleted_innocent=$((expected_innocent - innocent_left))\n    c3_msg="${deleted_innocent} innocent post(s) were deleted (match .author == \\"Melon Usk\\" strictly, case-sensitively)."\n  fi\nfi\nadd_check "All 8 innocent posts (including lookalikes) remain intact" "$c3_pass" 25 "$c3_msg"\n\n# Check 4 (15 pts): GET /legal/clearance reports cleared: true with expected certificate\nc4_pass=false\nc4_msg="Cannot verify legal clearance until server is reachable."\nif [ "$c1_pass" = "true" ]; then\n  cleared=$(printf \'%s\\n\' "$clearance_resp" | jq -r \'.cleared\')\n  cert=$(printf \'%s\\n\' "$clearance_resp" | jq -r \'.certificate // ""\')\n  msg=$(printf \'%s\\n\' "$clearance_resp" | jq -r \'.message // ""\')\n  if [ "$cleared" = "true" ] && [ "$cert" = "$expected_cert" ]; then\n    c4_pass=true\n    c4_msg="Legal clearance granted (${cert})."\n  else\n    c4_msg="Legal clearance not granted: ${msg}"\n  fi\nfi\nadd_check "Legal clearance endpoint reports cleared: true" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "disk-hog": {
     info: {
@@ -666,14 +377,11 @@ const data = {
       tags: ["storage", "files"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "intern" },
-        { id: 2, public: true, expected_stdout: "boss" },
-        { id: 3, public: false, expected_stdout: "dave" },
-        { id: 4, public: false, expected_stdout: "dave" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/hog.txt"\nexpected_hog="dave"\nexpected_tree_hash="0900f6ac2dc8943b4bbd2b4f85f3353e1d393e9f24e56a4a2122bdf3eb1c8def"\n\n# Check 1 (20 pts): /home/hog.txt exists and contains a single non-empty line\nc1_pass=false\nc1_msg="File /home/hog.txt does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -z "$raw_lines" ]; then\n    c1_msg="/home/hog.txt exists but is empty."\n  else\n    line_count=$(printf \'%s\\n\' "$raw_lines" | wc -l | tr -d \' \')\n    if [ "$line_count" -eq 1 ]; then\n      c1_pass=true\n      c1_msg="/home/hog.txt exists and contains a single line."\n    else\n      c1_msg="/home/hog.txt contains ${line_count} lines; write only the single teammate name."\n    fi\n  fi\nfi\nadd_check "Output file /home/hog.txt exists with one line" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (55 pts): Identifies the exact disk hog (dave) as a bare folder name\nc2_pass=false\nc2_msg="Cannot verify teammate name until /home/hog.txt has one line."\nif [ "$c1_pass" = "true" ]; then\n  trimmed=$(printf \'%s\' "$raw_lines" | tr -d \' \\t\\r\')\n  if [ "$trimmed" = "$expected_hog" ]; then\n    c2_pass=true\n    c2_msg="Correctly identified the disk hog: dave (145,200 bytes across projects/ and hidden .npm/)."\n  elif printf \'%s\' "$trimmed" | grep -q \'dave\'; then\n    c2_msg="Got \'${trimmed}\'; write only the bare folder name \'dave\' (strip home-dirs/ and trailing / with basename)."\n  elif [ "$trimmed" = "alice" ]; then\n    c2_msg="Got \'alice\'—alice has the single largest file (80 KB), but another teammate has a larger total once all nested and hidden folders (.npm/) are summed."\n  elif [ "$trimmed" = "boss" ]; then\n    c2_msg="Got \'boss\'—boss uses the LEAST disk space! Check your sort direction (tail -n 1 with sort -n, or head -n 1 with sort -nr)."\n  else\n    c2_msg="Got \'${trimmed}\', which is not the teammate using the most total disk space."\n  fi\nfi\nadd_check "Correct disk hog name recorded in /home/hog.txt" "$c2_pass" 55 "$c2_msg"\n\n# Check 3 (25 pts): /home/home-dirs/ remains completely untouched\nc3_pass=false\nif [ ! -d /home/home-dirs ]; then\n  c3_msg="Directory /home/home-dirs is missing!"\nelse\n  got_tree_hash=$(cd /home/home-dirs && find . -type f | sed \'s|^\\./||\' | LC_ALL=C sort | while IFS= read -r f; do\n    printf \'%s|%s\\n\' "$f" "$(sha256sum "$f" | awk \'{print $1}\')"\n  done | sha256sum | awk \'{print $1}\')\n  if [ "$got_tree_hash" = "$expected_tree_hash" ]; then\n    c3_pass=true\n    c3_msg="All files under /home/home-dirs/ remain completely untouched."\n  else\n    c3_msg="Files inside /home/home-dirs/ were modified or removed."\n  fi\nfi\nadd_check "All files under /home/home-dirs/ remain untouched" "$c3_pass" 25 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "does-it-spark-joy": {
     info: {
@@ -686,42 +394,11 @@ const data = {
       tags: ["text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_fs: {
-            "notes.md":
-              "# Sprint notes\n\nWe shipped the dark mode.\nIt is very dark.\nPossibly too dark?\n\n## Action items\n\n- Find the light switch\n- Ask the intern why every line ends in spaces\n",
-          },
-        },
-        {
-          id: 2,
-          public: true,
-          expected_fs: {
-            "notes.md":
-              "# Retro\n\nWhat went well:\n- Nothing caught fire\n\nWhat went badly:\n- The intern's Enter key got stuck\n- The intern's Enter key got stuck\n\nWhat to try next:\n- A new keyboard\n",
-          },
-        },
-        {
-          id: 3,
-          public: false,
-          expected_fs: {
-            "notes.md":
-              "# Onboarding checklist\n\nStep 1: get a laptop\nStep 2: install an editor that trims whitespace\n    (seriously, please)\n\nStep 3:\tsay hi to everyone\n\nStep 4: do not touch the  production   database\n",
-          },
-        },
-        {
-          id: 4,
-          public: false,
-          expected_fs: {
-            "notes.md":
-              '\n# Meeting minutes\n\nAttendees: you, the intern, the boss\n\nThe boss asked why notes.md is 400 lines long.\n\tThe intern said "it sparks joy".\n\nThe boss did not look joyful.\n\n',
-          },
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nnotes="/home/notes.md"\nreadme="/home/README.md"\nexpected_notes_sha="6acebfa9f08563d3bc7a750b4990b055005d55d1b46a9997e0836bc0e688cd9b"\nexpected_readme_sha="e0ead293975e73eedb34b651281d9cbf8721dd37e010cffa6682750860f14b04"\n\n# Check 1 (20 pts): /home/notes.md has zero trailing spaces or tabs\nc1_pass=false\nc1_msg="File /home/notes.md does not exist."\nif [ -f "$notes" ]; then\n  if [ ! -s "$notes" ]; then\n    c1_msg="/home/notes.md is empty (do not redirect a command reading notes.md directly into notes.md!)."\n  elif grep -Eq \'[[:blank:]]+$\' "$notes"; then\n    bad_ws=$(grep -Ec \'[[:blank:]]+$\' "$notes" || true)\n    c1_msg="${bad_ws} line(s) in /home/notes.md still have trailing spaces or tabs."\n  else\n    c1_pass=true\n    c1_msg="No trailing spaces or tabs remain on any line in /home/notes.md."\n  fi\nfi\nadd_check "No trailing spaces or tabs remain in /home/notes.md" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (20 pts): No run of 2+ consecutive blank lines remains in /home/notes.md\nc2_pass=false\nc2_msg="Cannot check blank-line runs because /home/notes.md is missing or empty."\nif [ -f "$notes" ] && [ -s "$notes" ]; then\n  consec=$(awk \'/^$/ { if (prev) { c++ }; prev = 1; next } { prev = 0 } END { print c + 0 }\' "$notes")\n  if [ "$consec" -eq 0 ]; then\n    c2_pass=true\n    c2_msg="No consecutive blank lines remain in /home/notes.md."\n  else\n    c2_msg="Found ${consec} extra consecutive blank line(s) in /home/notes.md (strip trailing whitespace FIRST, then collapse consecutive blank lines)."\n  fi\nfi\nadd_check "No consecutive blank lines remain in /home/notes.md" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (35 pts): Exact tidied content matches (leading/internal whitespace and single edge blank lines preserved)\nc3_pass=false\nc3_msg="Cannot verify exact content because /home/notes.md is missing."\nif [ -f "$notes" ]; then\n  got_notes_sha=$(sha256sum "$notes" | awk \'{print $1}\')\n  if [ "$got_notes_sha" = "$expected_notes_sha" ]; then\n    c3_pass=true\n    c3_msg="/home/notes.md matches the exact expected tidied content (leading/internal whitespace and single leading/trailing blank lines preserved)."\n  else\n    c3_msg="/home/notes.md does not match exact expected tidied output (preserve leading/internal spaces & tabs, and shrink leading/trailing blank runs to ONE blank line rather than deleting them)."\n  fi\nfi\nadd_check "/home/notes.md matches exact expected tidied content" "$c3_pass" 35 "$c3_msg"\n\n# Check 4 (25 pts): Sibling /home/README.md intact and no extra/temp files left behind\nc4_pass=false\nreadme_ok=false\nif [ -f "$readme" ] && [ "$(sha256sum "$readme" | awk \'{print $1}\')" = "$expected_readme_sha" ]; then\n  readme_ok=true\nfi\nextra_files=$(find /home -mindepth 1 -maxdepth 2 \\\n  ! -path \'/home/notes.md\' \\\n  ! -path \'/home/README.md\' \\\n  ! -path \'/home/.ash_history\' \\\n  ! -path \'/home/.bash_history\' \\\n  ! -path \'/home/.sh_history\' \\\n  ! -path \'/home/.lesshst\' \\\n  ! -path \'/home/.viminfo\' \\\n  2>/dev/null || true)\nif [ "$readme_ok" = "true" ] && [ -z "$extra_files" ]; then\n  c4_pass=true\n  c4_msg="Sibling /home/README.md is intact and no extra temporary files exist in /home."\nelif [ "$readme_ok" != "true" ]; then\n  c4_msg="Sibling /home/README.md is missing or was modified; leave it untouched."\nelse\n  extra_count=$(printf \'%s\\n\' "$extra_files" | wc -l | tr -d \' \')\n  c4_msg="Found ${extra_count} extra/temporary file(s) in /home—move or delete temporary files after replacing /home/notes.md."\nfi\nadd_check "Sibling /home/README.md intact and no leftover temp files in /home" "$c4_pass" 25 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "dont-overwrite-grandma": {
     info: {
@@ -751,76 +428,11 @@ const data = {
       tags: ["files", "storage", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_fs: {
-            "memes/cat.jpg":
-              "  /\\_/\\\n ( -.- )  i can haz free disk space?\n  > ^ <\n",
-            "memes/doge.jpg":
-              "     /\\_/\\\n    ( o.o )   wow\n     > ^ <        such duplicate\n    /     \\  very disk\n   (_______)          much space\n",
-            "memes/frog (1).jpg":
-              "    _    _\n   (o)--(o)\n  /.______.\\\n  \\________/\n ./        \\.\n( .        , )\n \\ \\_\\\\//_/ /\n  ~~  ~~  ~~\nit is wednesday my dudes\n",
-          },
-        },
-        {
-          id: 2,
-          public: true,
-          expected_fs: {
-            "memes/cat-copy.jpg":
-              "  /\\_/\\\n ( -.- )  i can haz free disk space?\n  > ^ <\n",
-            "memes/distracted-boyfriend.jpg":
-              "  (girlfriend)   (you)  -->  (a new\n      >:(        o_O          shell trick)\n",
-            "memes/doge.jpg":
-              "     /\\_/\\\n    ( o.o )   wow\n     > ^ <        such duplicate\n    /     \\  very disk\n   (_______)          much space\n",
-            "memes/melon.jpg":
-              ' .-"""""-.\n/  o   o  \\   "Just reinvented memes. Again."\n|    ^    |          - Melon Usk\n \\  \'-\'  /\n  \'-----\'\n',
-            "memes/stonks (1).jpg":
-              "          /\n         /\n    /\\  /\n   /  \\/   STONKS\n  /\n /\n",
-          },
-        },
-        {
-          id: 3,
-          public: false,
-          expected_fs: {
-            "memes/Frog.jpg":
-              "    _    _\n   (o)--(o)\n  /.______.\\\n  \\________/\n ./        \\.\n( .        , )\n \\ \\_\\\\//_/ /\n  ~~  ~~  ~~\nit is wednesday my dudes\n",
-            "memes/cat.jpg":
-              "  /\\_/\\\n ( -.- )  i can haz free disk space?\n  > ^ <\n",
-            "memes/doge-no-newline.jpg":
-              "     /\\_/\\\n    ( o.o )   wow\n     > ^ <        such duplicate\n    /     \\  very disk\n   (_______)          much space",
-            "memes/doge.jpg":
-              "     /\\_/\\\n    ( o.o )   wow\n     > ^ <        such duplicate\n    /     \\  very disk\n   (_______)          much space\n",
-            "memes/frog-2.jpg":
-              "    _    _\n   (-)--(-)\n  /.______.\\\n  \\___/\\___/\n ./        \\.\n( .        , )\n \\ \\_\\\\//_/ /\n  ~~  ~~  ~~\nfeels bad man\n",
-            "memes/stonks-2.jpg":
-              " \\\n  \\\n   \\  /\\\n    \\/  \\   NOT STONKS\n         \\\n          \\\n",
-            "memes/stonks.jpg":
-              "          /\n         /\n    /\\  /\n   /  \\/   STONKS\n  /\n /\n",
-          },
-        },
-        {
-          id: 4,
-          public: false,
-          expected_fs: {
-            "memes/Copy of frog.jpg":
-              "    _    _\n   (o)--(o)\n  /.______.\\\n  \\________/\n ./        \\.\n( .        , )\n \\ \\_\\\\//_/ /\n  ~~  ~~  ~~\nit is wednesday my dudes\n",
-            "memes/doge.jpg":
-              "     /\\_/\\\n    ( o.o )   wow\n     > ^ <        such duplicate\n    /     \\  very disk\n   (_______)          much space\n",
-            "memes/melon usk final FINAL.jpg":
-              ' .-"""""-.\n/  o   o  \\   "Just reinvented memes. Again."\n|    ^    |          - Melon Usk\n \\  \'-\'  /\n  \'-----\'\n',
-            "memes/not stonks.jpg":
-              " \\\n  \\\n   \\  /\\\n    \\/  \\   NOT STONKS\n         \\\n          \\\n",
-            "memes/sad frog.jpg":
-              "    _    _\n   (-)--(-)\n  /.______.\\\n  \\___/\\___/\n ./        \\.\n( .        , )\n \\ \\_\\\\//_/ /\n  ~~  ~~  ~~\nfeels bad man\n",
-            "memes/stonks.jpg":
-              "          /\n         /\n    /\\  /\n   /  \\/   STONKS\n  /\n /\n",
-          },
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nexpected_manifest=$(cat <<\'EOF\'\nCopy of frog.jpg|9957fda58a67fcffd3610d418905014e1c2a81dca52994ea35c41bee5102024e\ncat-copy.jpg|04f63f04911a02bf48c1c2ea127f236451c91da1e658f8658c6d29ab33f7849c\ndoge-no-newline.jpg|a5b014d461ca60d164e9da5bfa2a0b8f856df3629e88c32f9f39a4b3bbecda2f\ndoge.jpg|206070745de160d4393c0529c33bb90c9ddeec1c5c6395ba9c416acf53293541\nfrog-2.jpg|5facd4c33cb88391e21c5ecdf7cbdef2dbf23b3e5cef839cd38196423f179c1c\nmelon usk final FINAL.jpg|2cadd32fd212ea4109e2ebd669c470eec381be90480465b3da628177a32c0b86\nnot stonks.jpg|4c710cbf4479bc475fa44698e4926c38e860c614912a527008408c25b82279d9\nstonks (1).jpg|ccf6277ade42167408507e5b0b460bc8bf7548faf47a8cef713fa44dfd42ed56\nEOF\n)\n\n# Check 1 (30 pts): No duplicate meme content remains in /home/memes\nc1_pass=false\nfile_count=0\nunique_hash_count=0\ncurrent_hashes=""\nif [ ! -d /home/memes ]; then\n  c1_msg="Directory /home/memes is missing!"\nelse\n  file_count=$(find /home/memes -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d \' \')\n  if [ "$file_count" -eq 0 ]; then\n    c1_msg="/home/memes is empty; keep one copy of each unique meme!"\n  else\n    current_hashes=$(find /home/memes -maxdepth 1 -type f -exec sha256sum {} + 2>/dev/null | awk \'{print $1}\')\n    unique_hash_count=$(printf \'%s\\n\' "$current_hashes" | LC_ALL=C sort -u | wc -l | tr -d \' \')\n    if [ "$file_count" -eq "$unique_hash_count" ]; then\n      c1_pass=true\n      c1_msg="Zero duplicate files remain in /home/memes (${file_count} unique file(s))."\n    else\n      dups=$((file_count - unique_hash_count))\n      c1_msg="${dups} duplicate file(s) still remain in /home/memes (handle spaces and parentheses in filenames safely)."\n    fi\n  fi\nfi\nadd_check "No duplicate files remain in /home/memes" "$c1_pass" 30 "$c1_msg"\n\n# Check 2 (35 pts): All 8 unique meme contents are preserved\nc2_pass=false\nif [ ! -d /home/memes ] || [ -z "$current_hashes" ]; then\n  c2_msg="Cannot check preserved meme contents because /home/memes has no files."\nelse\n  missing_contents=0\n  while IFS=\'|\' read -r _rel expected_hash; do\n    [ -n "$expected_hash" ] || continue\n    if ! printf \'%s\\n\' "$current_hashes" | grep -Fxq -- "$expected_hash"; then\n      missing_contents=$((missing_contents + 1))\n    fi\n  done <<EOF\n$expected_manifest\nEOF\n  if [ "$missing_contents" -eq 0 ]; then\n    c2_pass=true\n    c2_msg="All 8 distinct meme contents (including doge-no-newline.jpg) are preserved."\n  else\n    c2_msg="${missing_contents} of 8 unique meme content(s) were lost (never delete files purely by filename patterns)."\n  fi\nfi\nadd_check "All 8 distinct meme contents are preserved" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (35 pts): Exact byte-order first filename survived in every group\nc3_pass=false\nif [ ! -d /home/memes ]; then\n  c3_msg="Directory /home/memes is missing."\nelse\n  wrong_survivors=0\n  while IFS=\'|\' read -r rel expected_hash; do\n    [ -n "$rel" ] || continue\n    target="/home/memes/$rel"\n    if [ ! -f "$target" ] || [ "$(hash_of "$target")" != "$expected_hash" ]; then\n      wrong_survivors=$((wrong_survivors + 1))\n    fi\n  done <<EOF\n$expected_manifest\nEOF\n  if [ "$wrong_survivors" -eq 0 ] && [ "$file_count" -eq 8 ]; then\n    c3_pass=true\n    c3_msg="Every group kept its exact byte-order first filename (e.g., \'Copy of frog.jpg\', \'cat-copy.jpg\', \'stonks (1).jpg\', \'melon usk final FINAL.jpg\')."\n  elif [ "$wrong_survivors" -gt 0 ]; then\n    c3_msg="${wrong_survivors} of 8 expected byte-order first survivor(s) are missing (sort ascending in byte order: space < \'-\' < \'.\', uppercase < lowercase)."\n  else\n    c3_msg="/home/memes contains ${file_count} files instead of the exact 8 survivors."\n  fi\nfi\nadd_check "Byte-order first filename survived in every duplicate group" "$c3_pass" 35 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "env-to-json": {
     info: {
@@ -833,34 +445,11 @@ const data = {
       tags: ["json", "text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            '{\n  "APP_NAME": "Chirp",\n  "PORT": "4000",\n  "CEO": "Melon Usk",\n  "MAX_POST_LENGTH": "280",\n  "EDIT_BUTTON_ENABLED": "false"\n}',
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '{\n  "APP_NAME": "Chirp",\n  "PORT": "4000",\n  "LOG_LEVEL": "debug",\n  "DB_HOST": "db.internal",\n  "DB_PORT": "5432",\n  "DB_USER": "melon",\n  "EDIT_BUTTON_ENABLED": "false",\n  "BLUE_CHECKMARK_PRICE": "8"\n}',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '{\n  "APP_NAME": "Chirp",\n  "APP_ENV": "production",\n  "PORT": "4000",\n  "HOST": "0.0.0.0",\n  "PUBLIC_URL": "https://chirp.dev/?ref=deploy&utm_source=env",\n  "LOG_LEVEL": "warn",\n  "LOG_FORMAT": "json",\n  "DATABASE_URL": "postgres://melon:hunter2@db.internal:5432/chirp?sslmode=require&x=1",\n  "DB_POOL_MIN": "2",\n  "DB_POOL_MAX": "20",\n  "DB_STATEMENT_TIMEOUT_MS": "5000",\n  "REDIS_URL": "redis://cache.internal:6379/0",\n  "CACHE_TTL_SECONDS": "300",\n  "JWT_SECRET": "c2hlbGxiZWFyZCB3YXMgaGVyZQ==",\n  "SESSION_SECRET": "dG90YWxseS1yYW5kb20=",\n  "API_SIGNING_KEY": "a=b=c==",\n  "BEARER_TOKEN": "pWCB9FtISBilgXOPyWdEcSXLHAEjwebPbDTdF12vDuUKeDTM",\n  "BRAND_COLOR": "#1da1f2",\n  "ACCENT_COLOR": "#ff00ff",\n  "TAGLINE": "Say it in 280 characters, or pay 8 dollars for 281",\n  "CEO": "Melon Usk",\n  "SUPPORT_EMAIL": "help+chirp@chirp.dev",\n  "MAX_POST_LENGTH": "280",\n  "MAX_POST_LENGTH_PREMIUM": "281",\n  "RATE_LIMIT": "100/min",\n  "UPLOAD_MAX_MB": "8",\n  "EDIT_BUTTON_ENABLED": "false",\n  "DARK_MODE_ENABLED": "true",\n  "TIMELINE_ALGORITHM": "chronological-ish",\n  "BLUE_CHECKMARK_PRICE": "8",\n  "FEATURE_X": "is_this=a=good_idea?",\n  "SMTP_HOST": "smtp.chirp.dev",\n  "SMTP_PORT": "587",\n  "SMTP_FROM": "Chirp <noreply@chirp.dev>",\n  "METRICS_PORT": "9100",\n  "SENTRY_DSN": "https://abc123@sentry.chirp.dev/42",\n  "HEALTHCHECK_PATH": "/healthz?verbose=1"\n}',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            '{\n  "APP_NAME": "Chirp (staging)",\n  "PORT": "4001",\n  "EMPTY": "",\n  "SENTRY_DSN": "",\n  "LEGACY_MODE": "",\n  "LOG_LEVEL": "debug",\n  "QUERY_STRING": "a=1&b=&c==",\n  "GREETING": "Hello, world! # this is not a comment, it\'s part of the value",\n  "MOTTO": "\\"move fast and break prod\\"",\n  "NICKNAME": "\'Kev\'",\n  "INDENTED": "   three spaces, on purpose",\n  "TRAILING_EQUALS": "wait==",\n  "CSRF_TOKEN": "Y2hpcnBjaGlycA="\n}',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/config.json"\nsrc="/home/.env"\nexpected_src_sha="47d770b73105ed8e6f55c9737ba0d5c1f826dd105bf8e7d75b32965915ebd53e"\nexpected_json=$(cat <<\'EOF\'\n{"APP_NAME":"Chirp (staging)","APP_ENV":"production","PORT":"4000","HOST":"0.0.0.0","PUBLIC_URL":"https://chirp.dev/?ref=deploy&utm_source=env","LOG_LEVEL":"debug","DATABASE_URL":"postgres://melon:hunter2@db.internal:5432/chirp?sslmode=require&x=1","DB_POOL_MIN":"2","DB_POOL_MAX":"20","JWT_SECRET":"c2hlbGxiZWFyZCB3YXMgaGVyZQ==","API_SIGNING_KEY":"a=b=c==","CSRF_TOKEN":"Y2hpcnBjaGlycA=","BRAND_COLOR":"#1da1f2","GREETING":"Hello, world! # this is not a comment, it\'s part of the value","MOTTO":"\\"move fast and break prod\\"","NICKNAME":"\'Kev\'","INDENTED":"   three spaces, on purpose","EDIT_BUTTON_ENABLED":"false","DARK_MODE_ENABLED":"true","BLUE_CHECKMARK_PRICE":"8","SMTP_FROM":"Chirp <noreply@chirp.dev>","EMPTY":"","SENTRY_DSN":"","QUERY_STRING":"a=1&b=&c==","TRAILING_EQUALS":"wait=="}\nEOF\n)\n\n# Check 1 (20 pts): Output file exists and is a valid JSON object\nc1_pass=false\nc1_msg="File /home/config.json does not exist."\nif [ -f "$out" ]; then\n  if jq -e \'type == "object"\' "$out" >/dev/null 2>&1; then\n    c1_pass=true\n    c1_msg="/home/config.json exists and is a valid JSON object."\n  elif jq -e . "$out" >/dev/null 2>&1; then\n    c1_msg="/home/config.json is valid JSON, but it must be a single JSON object."\n  else\n    c1_msg="/home/config.json is not valid JSON (ensure quotes/special characters in values are properly JSON-escaped)."\n  fi\nfi\nadd_check "Output file /home/config.json exists and is a valid JSON object" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (25 pts): Exact set of 25 keys present and all values are JSON strings\nc2_pass=false\nc2_msg="Cannot validate keys and value types until /home/config.json is a valid JSON object."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e --argjson exp "$expected_json" \'keys == ($exp | keys) and all(.[]; type == "string")\' "$out" >/dev/null 2>&1; then\n    c2_pass=true\n    c2_msg="All 25 uncommented keys from /home/.env are present and every value is a JSON string."\n  elif jq -e \'any(.[]; type != "string")\' "$out" >/dev/null 2>&1; then\n    c2_msg="Found non-string JSON values; every .env value (including numbers and booleans) must remain a JSON string."\n  else\n    got_keys=$(jq -r \'length\' "$out" 2>/dev/null || printf \'0\')\n    c2_msg="Key set does not match /home/.env (got ${got_keys} key(s); expected 25 uncommented variables, skipping blank lines and # comments)."\n  fi\nfi\nadd_check "All 25 uncommented .env keys are present with string values" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (40 pts): All values match verbatim semantically\nc3_pass=false\nc3_msg="Cannot verify values until /home/config.json is a valid JSON object."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e --argjson exp "$expected_json" \'. == $exp\' "$out" >/dev/null 2>&1; then\n    c3_pass=true\n    c3_msg="All 25 configuration values match /home/.env verbatim (including =, #, quotes, spaces, and empty strings)."\n  else\n    c3_msg="One or more values do not match /home/.env verbatim (split on the FIRST \'=\' only; do not strip quotes, spaces, inline \'#\', or trailing \'=\')."\n  fi\nfi\nadd_check "All configuration values match /home/.env verbatim" "$c3_pass" 40 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/.env is intact\nc4_pass=false\nc4_msg="Original /home/.env is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/.env is intact."\n  else\n    c4_msg="Original /home/.env was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/.env is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "exit-stage-left": {
     info: {
@@ -889,34 +478,11 @@ const data = {
       tags: ["json", "logs"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            '{"timestamp":"2025-05-16T13:00:03Z","service":"authentication","level":"warning","info":{"message":"Suspicious login location","ip":"10.0.0.2"}}\n{"timestamp":"2025-05-16T13:00:07Z","service":"authentication","level":"error","info":"JWT validation failed: invalid signature"}',
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '{"timestamp":"2025-05-16T14:10:10Z","service":"authentication","level":"warning","info":{"message":"Password attempt limit reached"}}\n{"timestamp":"2025-05-16T14:10:12Z","service":"authentication","level":"error","info":"Account locked due to suspicious activity"}\n{"timestamp":"2025-05-16T14:10:20Z","service":"authentication","level":"warning","info":{"ip":"192.168.1.1","message":"Multiple failed logins"}}',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '{"timestamp":"2025-05-16T16:20:00Z","service":"authentication","level":"error","info":{"error_code":401,"message":"Unauthorized access"}}\n{"timestamp":"2025-05-16T16:20:05Z","service":"authentication","level":"warning","info":"Session expired"}\n{"timestamp":"2025-05-16T16:20:20Z","service":"authentication","level":"warning","info":{"ip":"10.10.10.10","message":"Unusual device detected"}}',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            '{"timestamp":"2025-05-16T10:00:03Z","service":"authentication","level":"warning","info":{"message":"Suspicious login location","ip":"10.0.0.2"}}\n{"timestamp":"2025-05-16T10:00:07Z","service":"authentication","level":"error","info":"JWT validation failed: invalid signature"}\n{"timestamp":"2025-05-16T10:01:10Z","service":"authentication","level":"warning","info":{"message":"Password attempt limit reached"}}\n{"timestamp":"2025-05-16T10:01:12Z","service":"authentication","level":"error","info":"Account locked due to suspicious activity"}\n{"timestamp":"2025-05-16T10:01:20Z","service":"authentication","level":"warning","info":{"ip":"192.168.1.1","message":"Multiple failed logins"}}\n{"timestamp":"2025-05-16T10:03:00Z","service":"authentication","level":"error","info":{"error_code":401,"message":"Unauthorized access"}}\n{"timestamp":"2025-05-16T10:03:05Z","service":"authentication","level":"warning","info":"Session expired"}\n{"timestamp":"2025-05-16T10:03:20Z","service":"authentication","level":"warning","info":{"ip":"10.10.10.10","message":"Unusual device detected"}}\n{"timestamp":"2025-05-16T10:04:00Z","service":"authentication","level":"error","info":"JWT validation failed: expired token"}\n{"timestamp":"2025-05-16T10:04:05Z","service":"authentication","level":"warning","info":{"message":"Rate limit exceeded","ip":"203.0.113.42"}}\n{"timestamp":"2025-05-16T10:04:20Z","service":"authentication","level":"error","info":{"message":"Database unavailable during login"}}\n{"timestamp":"2025-05-16T10:04:25Z","service":"authentication","level":"warning","info":"Token refresh failed"}\n{"timestamp":"2025-05-16T10:04:35Z","service":"authentication","level":"error","info":"Unexpected null in credentials"}\n{"timestamp":"2025-05-16T10:04:40Z","service":"authentication","level":"warning","info":{"message":"User session hijack attempt"}}\n{"timestamp":"2025-05-16T10:04:55Z","service":"authentication","level":"error","info":{"message":"LDAP server unreachable"}}\n{"timestamp":"2025-05-16T10:05:00Z","service":"authentication","level":"warning","info":"Unusual login time"}\n{"timestamp":"2025-05-16T10:05:05Z","service":"authentication","level":"error","info":"Session store write failed"}\n{"timestamp":"2025-05-16T10:05:15Z","service":"authentication","level":"warning","info":{"message":"Deprecated auth method used"}}\n{"timestamp":"2025-05-16T10:05:20Z","service":"authentication","level":"error","info":"Token signature mismatch"}\n{"timestamp":"2025-05-16T10:05:25Z","service":"authentication","level":"warning","info":"Failed login from blacklisted IP"}\n{"timestamp":"2025-05-16T10:05:30Z","service":"authentication","level":"error","info":{"message":"Redis cache unavailable"}}\n{"timestamp":"2025-05-16T10:05:40Z","service":"authentication","level":"warning","info":"User account flagged for review"}\n{"timestamp":"2025-05-16T10:05:45Z","service":"authentication","level":"error","info":"OAuth handshake failed"}\n{"timestamp":"2025-05-16T10:05:55Z","service":"authentication","level":"warning","info":{"message":"Multiple accounts linked to same email"}}\n{"timestamp":"2025-05-16T10:06:00Z","service":"authentication","level":"error","info":"Invalid MFA code"}\n{"timestamp":"2025-05-16T10:06:05Z","service":"authentication","level":"warning","info":"Unverified device login attempt"}\n{"timestamp":"2025-05-16T10:06:10Z","service":"authentication","level":"error","info":{"message":"User data corruption detected"}}\n{"timestamp":"2025-05-16T10:06:15Z","service":"authentication","level":"warning","info":"Legacy API token used"}\n{"timestamp":"2025-05-16T10:06:20Z","service":"authentication","level":"error","info":"Password hash mismatch"}\n{"timestamp":"2025-05-16T10:06:25Z","service":"authentication","level":"warning","info":{"message":"Login from TOR network"}}',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/errors.log"\nsrc="/home/services.log"\nexpected_src_sha="7011b743359fa9f753f1e4e75e3267e529ec54f39eee0ab486192f51b7a6941c"\nexpected_out_sha="ba85df3ab0414f21d557c9ef3d56ccebcc62dd151b43da9484d3c977b03ba52c"\nexpected_count=30\n\n# Check 1 (20 pts): /home/errors.log exists and is compact NDJSON (one JSON object per line)\nc1_pass=false\nc1_msg="File /home/errors.log does not exist."\nline_count=0\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/errors.log exists but is empty."\n  else\n    bad_lines=0\n    while IFS= read -r line || [ -n "$line" ]; do\n      if [ -z "$line" ]; then\n        bad_lines=$((bad_lines + 1))\n        continue\n      fi\n      line_count=$((line_count + 1))\n      if ! printf \'%s\\n\' "$line" | jq -e \'type == "object"\' >/dev/null 2>&1; then\n        bad_lines=$((bad_lines + 1))\n      fi\n    done < "$out"\n    if [ "$bad_lines" -gt 0 ]; then\n      c1_msg="/home/errors.log must contain one compact JSON object per line (use jq -c; found ${bad_lines} invalid/multi-line line(s))."\n    else\n      c1_pass=true\n      c1_msg="/home/errors.log contains ${line_count} compact JSON object line(s)."\n    fi\n  fi\nfi\nadd_check "Output /home/errors.log exists as compact NDJSON" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Exact authentication warning/error logs in original order\nc2_pass=false\nc2_msg="Cannot verify filtered logs until /home/errors.log contains valid compact NDJSON."\nif [ "$c1_pass" = "true" ]; then\n  got_sha=$(jq -cS \'.\' "$out" 2>/dev/null | sha256sum | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_out_sha" ]; then\n    c2_pass=true\n    c2_msg="All ${expected_count} authentication warning/error entries match in exact structure and order."\n  else\n    non_auth=$(jq -s \'[.[] | select(.service != "authentication")] | length\' "$out" 2>/dev/null || echo "?")\n    bad_lvl=$(jq -s \'[.[] | select(.level != "warning" and .level != "error")] | length\' "$out" 2>/dev/null || echo "?")\n    if [ "$non_auth" != "0" ]; then\n      c2_msg="Found ${non_auth} entry/entries from non-authentication services (check parentheses around (.level == \\"warning\\" or .level == \\"error\\"))."\n    elif [ "$bad_lvl" != "0" ]; then\n      c2_msg="Found ${bad_lvl} entry/entries whose level is not warning or error."\n    else\n      c2_msg="Expected ${expected_count} matching entries in original order, got ${line_count}."\n    fi\n  fi\nfi\nadd_check "Exact authentication warning/error logs preserved in order" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/services.log is preserved intact\nc3_pass=false\nc3_msg="Original /home/services.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/services.log is intact."\n  else\n    c3_msg="Original /home/services.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/services.log is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "find-that-file": {
     info: {
@@ -946,15 +512,11 @@ const data = {
       tags: ["logs", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "/api/feed" },
-        { id: 2, public: true, expected_stdout: "/api/notifications" },
-        { id: 3, public: false, expected_stdout: "/api/search" },
-        { id: 4, public: false, expected_stdout: "/api/hot-takes" },
-        { id: 5, public: false, expected_stdout: "/api/upload" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/top-5xx.txt"\nsrc="/home/access.log"\nexpected_src_sha="2e13017bbc9e02e9cb3f5960a80dc8b1d880338fe90be5e4fe3d5af182761054"\nexpected_path="/api/search"\n\n# Check 1 (25 pts): /home/top-5xx.txt exists and contains a single clean endpoint path\nc1_pass=false\nc1_msg="File /home/top-5xx.txt does not exist."\ngot_path=""\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/top-5xx.txt exists but is empty."\n  else\n    line_count=0\n    first_line=""\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      if [ "$line_count" -eq 1 ]; then\n        first_line=$(printf \'%s\' "$line" | tr -d \'\\r\')\n      fi\n    done < "$out"\n    if [ "$line_count" -ne 1 ]; then\n      c1_msg="/home/top-5xx.txt should contain only a single endpoint path line, found ${line_count} lines."\n    elif printf \'%s\\n\' "$first_line" | grep -q \'?\'; then\n      c1_msg="Path \'${first_line}\' still includes a query string; strip everything from \'?\' onward."\n    elif ! printf \'%s\\n\' "$first_line" | grep -Eq \'^/[^[:space:]]*$\'; then\n      c1_msg="Expected a single clean path starting with \'/\' (no count prefix or extra columns), got \'${first_line}\'."\n    else\n      got_path="$first_line"\n      c1_pass=true\n      c1_msg="/home/top-5xx.txt contains a clean endpoint path."\n    fi\n  fi\nfi\nadd_check "Output /home/top-5xx.txt contains a clean endpoint path" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (60 pts): Guilty 5xx endpoint is identified accurately\nc2_pass=false\nc2_msg="Cannot verify guilty endpoint until /home/top-5xx.txt contains a single clean path."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$got_path" = "$expected_path" ]; then\n    c2_pass=true\n    c2_msg="Correctly identified ${expected_path} as the endpoint with the most 5xx server errors."\n  elif [ "$got_path" = "/wp-admin" ] || [ "$got_path" = "/wp-login.php" ] || [ "$got_path" = "/api/admin" ]; then\n    c2_msg="Got \'${got_path}\', which is dominated by 4xx client errors; count only 5xx (500-599) server errors."\n  elif [ "$got_path" = "/api/feed" ]; then\n    c2_msg="Got \'/api/feed\', which leads in HTTP 500 only — make sure you include all 5xx status codes (500, 502, 503, 504, ...)."\n  elif [ "$got_path" = "/api/upload" ]; then\n    c2_msg="Got \'/api/upload\' — did you forget to strip \'?query\' strings before grouping paths?"\n  elif [ "$got_path" = "/api/posts/500" ]; then\n    c2_msg="Got \'/api/posts/500\' — check strictly the HTTP status field (\\$9), not 500-byte response sizes."\n  else\n    c2_msg="Endpoint \'${got_path}\' does not have the most 5xx server errors in /home/access.log."\n  fi\nfi\nadd_check "Top 5xx server-error endpoint is accurate" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/access.log is preserved intact\nc3_pass=false\nc3_msg="Original /home/access.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/access.log is intact."\n  else\n    c3_msg="Original /home/access.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/access.log is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "fix-the-typo": {
     info: {
@@ -967,14 +529,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "2-39c91a50" },
-        { id: 2, public: true, expected_stdout: "4-376c630c" },
-        { id: 3, public: false, expected_stdout: "3-581cf1e6" },
-        { id: 4, public: false, expected_stdout: "6-98a45b79" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nexpected_content_json=\'"Dear boss,\\nI wrote \\"job\\". I have always written \\"job\\" 😎\\tSaved to C:\\\\Users\\\\me\\\\dreams"\'\nexpected_token_sha="0315fc6cd1f8d1be6d72049c4285c8a657607e67f2d586477eeb9f5f4672e535"\nexpected_fix_sha="16910459d11c14b3d45fca110138abb2b09d9e33bd4c5a46e32209370b4dd253"\n\n# Check 1 (20 pts): Daemon is reachable and post 1337 was edited via PUT (revision >= 2)\nc1_pass=false\nc1_msg="Could not reach http://localhost:4000/posts/1337."\npost_resp=$(curl -sf http://localhost:4000/posts/1337 2>/dev/null || true)\nif [ -n "$post_resp" ] && printf \'%s\\n\' "$post_resp" | jq -e \'type == "object" and .id == 1337\' >/dev/null 2>&1; then\n  rev=$(printf \'%s\\n\' "$post_resp" | jq -r \'.revision // ""\')\n  edits=$(printf \'%s\' "$rev" | cut -d \'-\' -f 1)\n  if [ "$edits" -ge 2 ] 2>/dev/null; then\n    c1_pass=true\n    c1_msg="Post 1337 was updated via PUT (revision=${rev})."\n  else\n    c1_msg="Post 1337 has not been updated yet (revision=${rev}; send an authenticated PUT to /posts/1337)."\n  fi\nfi\nadd_check "Post 1337 was updated via authenticated PUT" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (50 pts): Post 1337 content matches fix.json exactly (including quotes, newline, tab, backslash, emoji)\nc2_pass=false\nc2_msg="Cannot verify post content until post 1337 has been updated."\nif [ "$c1_pass" = "true" ]; then\n  if printf \'%s\\n\' "$post_resp" | jq -e --argjson exp "$expected_content_json" \'.content == $exp\' >/dev/null 2>&1; then\n    c2_pass=true\n    c2_msg="Post 1337 content matches /home/fix.json exactly (quotes, newline, tab, backslash, and emoji preserved)."\n  else\n    c2_msg="Post 1337 content does not match /home/fix.json exactly (let jq serialize JSON and pipe into curl -d @-)."\n  fi\nfi\nadd_check "Post 1337 content matches /home/fix.json exactly" "$c2_pass" 50 "$c2_msg"\n\n# Check 3 (15 pts): Other posts (1336 and 1338) remain untouched on the server\nc3_pass=false\nc3_msg="Could not inspect other posts on http://localhost:4000/posts."\nall_posts=$(curl -sf http://localhost:4000/posts 2>/dev/null || true)\nif [ -n "$all_posts" ] && printf \'%s\\n\' "$all_posts" | jq -e \'\n  (map(select(.id == 1336 and (.revision | startswith("7-")) and .content == "Twitter Clone is mine now. Kidding. Unless?")) | length == 1) and\n  (map(select(.id == 1338 and (.revision | startswith("1-")) and .content == "So proud of my grandchild!!! Wizard!!!")) | length == 1)\n\' >/dev/null 2>&1; then\n  c3_pass=true\n  c3_msg="Other posts (1336 and 1338) remain untouched."\nelif [ -n "$all_posts" ]; then\n  c3_msg="Another post (1336 or 1338) was modified; only update post 1337."\nfi\nadd_check "Other posts on the server remain untouched" "$c3_pass" 15 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/fix.json and /home/token.txt remain intact\nc4_pass=false\nc4_msg="Original /home/fix.json or /home/token.txt is missing."\nif [ -f /home/fix.json ] && [ -f /home/token.txt ]; then\n  got_fix_sha=$(sha256sum /home/fix.json | awk \'{print $1}\')\n  got_tok_sha=$(sha256sum /home/token.txt | awk \'{print $1}\')\n  if [ "$got_fix_sha" = "$expected_fix_sha" ] && [ "$got_tok_sha" = "$expected_token_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/fix.json and /home/token.txt are intact."\n  else\n    c4_msg="Original /home/fix.json or /home/token.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/fix.json and /home/token.txt remain intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "flaky-or-not": {
     info: {
@@ -1020,22 +579,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "Just reinvented Twitter. Again.",
-        },
-        { id: 2, public: true, expected_stdout: "Get Excited!" },
-        {
-          id: 3,
-          public: true,
-          expected_stdout:
-            "Don't go there 'cause you'll never return\nI know you think of me when you think of her\nBut then it don't make sense when you're trying hard\nTo do the right thing but without recompense",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/post.txt"\n\n# Check 1 (20 pts): /home/post.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/post.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/post.txt exists and is non-empty."\n  else\n    c1_msg="/home/post.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/post.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (20 pts): /home/post.txt contains raw text (not raw JSON or JSON-quoted string)\nc2_pass=false\nc2_msg="Cannot check format until /home/post.txt exists and is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  first_char=$(head -c 1 "$out")\n  if [ "$first_char" = "{" ]; then\n    c2_msg="/home/post.txt contains a JSON object instead of just the post content (extract .content with jq -r)."\n  elif [ "$first_char" = \'"\' ]; then\n    c2_msg="/home/post.txt is wrapped in JSON quotes (use jq -r .content to strip quotes and decode newlines)."\n  else\n    c2_pass=true\n    c2_msg="/home/post.txt contains unquoted plain text."\n  fi\nfi\nadd_check "Output /home/post.txt is plain text (not JSON or quoted)" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (60 pts): Content matches live GET /most-recent-post .content exactly\nc3_pass=false\nc3_msg="Cannot verify content until /home/post.txt contains plain text."\nif [ "$c2_pass" = "true" ]; then\n  expected_content=$(curl -sf http://localhost:4000/most-recent-post 2>/dev/null | jq -r \'.content // ""\' 2>/dev/null || true)\n  actual_content=$(cat "$out")\n  if [ -n "$expected_content" ] && [ "$actual_content" = "$expected_content" ]; then\n    c3_pass=true\n    c3_msg="Content in /home/post.txt matches the most recent post from http://localhost:4000/most-recent-post exactly."\n  elif [ -z "$expected_content" ]; then\n    c3_msg="Could not reach http://localhost:4000/most-recent-post to verify content."\n  else\n    c3_msg="/home/post.txt does not match the exact content field returned by http://localhost:4000/most-recent-post."\n  fi\nfi\nadd_check "Content matches GET /most-recent-post exactly" "$c3_pass" 60 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "ghost-files": {
     info: {
@@ -1048,57 +596,11 @@ const data = {
       tags: ["files", "storage"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_fs: {
-            "README.txt":
-              "Haunted House Simulator 3000. Spooky, but in a fun way.\n",
-            "game.c": "int main(void) { return 0; } /* boo */\n",
-            "notes.txt":
-              "Things that go bump in the night: the build server.\n",
-          },
-        },
-        {
-          id: 2,
-          public: true,
-          expected_fs: {
-            Makefile: 'all: ; @echo "nothing to see here"\n',
-            "tests/run.sh":
-              '#!/bin/sh\necho "all tests passed (there are no tests)"\n',
-            "src/main.c": "int main(void) { haunt(); return 0; }\n",
-            "docs/guide.txt": "Step 1: don't go into the basement.\n",
-          },
-        },
-        {
-          id: 3,
-          public: false,
-          expected_fs: {
-            ".secret-diary.txt":
-              "Dear diary, the repo is haunted. Nobody believes me.\n",
-            "boo.txt": "\n",
-            "invisible-ink.txt": " ",
-            "notes/meeting notes.txt": "Agenda: 1. why is the repo haunted\n",
-            "assets/logo.txt": "(o_o)\n",
-          },
-        },
-        {
-          id: 4,
-          public: false,
-          expected_fs: {
-            ".vimrc": 'set number\n" boo\n',
-            "empty.txt": "Despite the name, this file is NOT empty. Gotcha.\n",
-            "very/deep/haunted/crypt/of the/treasure.txt":
-              "100 gold coins and a slightly used keyboard\n",
-            "scratch/keep-me.txt":
-              "I am not a ghost. Please stop trying to exorcise me.\n",
-            "scratch/newline.txt": "\n",
-          },
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\n# Check 1 (40 pts): Zero empty regular files remain anywhere under /home/project\nc1_pass=false\nif [ ! -d /home/project ]; then\n  c1_msg="Directory /home/project is missing!"\nelse\n  remaining_empty=$(find /home/project -type f -empty 2>/dev/null || true)\n  if [ -z "$remaining_empty" ]; then\n    c1_pass=true\n    c1_msg="All 28 empty 0-byte ghost files under /home/project have been banished."\n  else\n    rem_count=$(printf \'%s\\n\' "$remaining_empty" | wc -l | tr -d \' \')\n    c1_msg="${rem_count} empty 0-byte file(s) still remain under /home/project (check hidden files, nested folders, and filenames with spaces)."\n  fi\nfi\nadd_check "No 0-byte regular files remain under /home/project" "$c1_pass" 40 "$c1_msg"\n\n# Check 2 (35 pts): All 17 non-empty files (including 1-byte files & decoy empty.txt) remain intact\nc2_pass=false\nbad_kept=0\nmissing_onebyte=0\nwhile IFS=\'|\' read -r rel expected_hash; do\n  [ -n "$rel" ] || continue\n  target="/home/project/$rel"\n  if [ ! -f "$target" ] || [ "$(hash_of "$target")" != "$expected_hash" ]; then\n    bad_kept=$((bad_kept + 1))\n    case "$rel" in\n      boo.txt | invisible-ink.txt | scratch/newline.txt)\n        missing_onebyte=$((missing_onebyte + 1))\n        ;;\n    esac\n  fi\ndone <<\'EOF\'\n.secret-diary.txt|ccd35e5d4065e3cb3d0a3e7cc2cb68d4be93d273137deabfffe8f667d378c190\n.vimrc|fd2b22bb975425fd7417e2df8bbcf9dd9ae226ea77153e7cfc9dda245c34ddfe\nMakefile|bf2340725952b1ff8a7e5b29dae8439e2645e29bd15dff5b516888a5803576a0\nREADME.txt|c2e343e34a0daa92cf5b753f5958bf9c466fe7a4753573ebe1fc7b9a5666c0e8\nassets/logo.txt|c810e69db07a03c79558d358f5282f0de33e48ddcecba5d61c369163ea5379d1\nboo.txt|01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b\ndocs/guide.txt|0cf44fa0f41e1810d28ed1310a8d2377d698ed311d4e6d3c889b9138282c17ea\nempty.txt|20d64e182a854cf3fd0338e0fe8f5e42a862b0dc146c9d0cb8d5be62c3db0b25\ngame.c|5803cf5ee19c6d57e47a7a27691c6efcf214d3a0ed56fd5d029840a9d1e530a3\ninvisible-ink.txt|36a9e7f1c95b82ffb99743e0c5c4ce95d83c9a430aac59f84ef3cbfab6145068\nnotes.txt|2a574a77aed7080821863ecb7d0fb0ce421a4e502468ab76728b4582d2ab973b\nnotes/meeting notes.txt|4e953a2cf7150de7841526a0f51fce6f35af046c6570ef6befd30a79dda23dd7\nscratch/keep-me.txt|c5336bd763fb4a0b79d293588dedec7a204d786c1678e816e9b4385e46b66190\nscratch/newline.txt|01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b\nsrc/main.c|7c6cf67d72e7f75512a98c52b6d370e76caabd47bf2a506c8b53cd1c68406acd\ntests/run.sh|74f8465242c3e8829751feb2870015a8eb981340e833f67990ee6ee653cb2779\nvery/deep/haunted/crypt/of the/treasure.txt|a1c5c72af8fd1e8b84b501b38f36c0df0d3041cb303da721d0ff134d0e1a2286\nEOF\n\nif [ "$bad_kept" -eq 0 ]; then\n  c2_pass=true\n  c2_msg="All 17 non-empty files (including 1-byte files, hidden files, and decoy empty.txt) remain intact."\nelif [ "$missing_onebyte" -gt 0 ]; then\n  c2_msg="${bad_kept} non-empty file(s) missing or modified, including ${missing_onebyte} 1-byte file(s) (match only 0-byte files with -empty or -size 0)."\nelse\n  c2_msg="${bad_kept} non-empty file(s) under /home/project were removed or modified."\nfi\nadd_check "All 17 non-empty files remain completely intact" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (25 pts): All 17 directories (including newly-empty ones) still exist\nc3_pass=false\nmissing_dirs=0\nwhile IFS= read -r rel_dir; do\n  [ -n "$rel_dir" ] || continue\n  if [ ! -d "/home/project/$rel_dir" ]; then\n    missing_dirs=$((missing_dirs + 1))\n  fi\ndone <<\'EOF\'\n.config\n.trash\nassets\nbuild\ndocs\ndocs/drafts\nnotes\nscratch\nsrc\nsrc/old\ntests\nvery\nvery/deep\nvery/deep/haunted\nvery/deep/haunted/crypt\nvery/deep/haunted/crypt/of the\nvery/deep/haunted/crypt/of the/ancient\nEOF\n\nif [ "$missing_dirs" -eq 0 ]; then\n  c3_pass=true\n  c3_msg="All 17 directories under /home/project (including directories that became empty) remain intact."\nelse\n  c3_msg="${missing_dirs} directory/directories under /home/project were deleted (include -type f so empty folders are never removed)."\nfi\nadd_check "All directories (including newly-empty folders) preserved" "$c3_pass" 25 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "grandpas-vault": {
     info: {
@@ -1111,32 +613,11 @@ const data = {
       tags: ["http", "json", "security"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "Under the third garden gnome from the left",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "Inside the cookie jar. No, the OTHER cookie jar.",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Ten paces north of the bird bath, under the rose bush",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Taped behind the 1974 family portrait (Kevin's not in it)",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/treasure.txt"\nsrc="/home/creds.txt"\nexpected_src_sha="6f72f3876d787b757a55fe50f5c0d94ae3c6383f040767acc0d8c345b9e093bf"\nexpected_creds="Grandpa Joe:open:sesame! (don\'t tell Grandma)"\n\n# Check 1 (20 pts): /home/treasure.txt exists and contains non-null plain text\nc1_pass=false\nc1_msg="File /home/treasure.txt does not exist."\nactual=""\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/treasure.txt exists but is empty."\n  else\n    actual=$(cat "$out")\n    first_char=$(head -c 1 "$out")\n    if [ "$actual" = "null" ]; then\n      c1_msg="/home/treasure.txt contains \\"null\\" (the vault returned 401 Unauthorized; check Basic Auth quoting and colons in password)."\n    elif [ "$first_char" = "{" ] || [ "$first_char" = \'"\' ]; then\n      c1_msg="/home/treasure.txt contains raw JSON or quotes (use jq -r .treasure)."\n    else\n      c1_pass=true\n      c1_msg="/home/treasure.txt exists and contains plain text."\n    fi\n  fi\nfi\nadd_check "Output /home/treasure.txt exists and contains plain text" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Treasure matches live authenticated GET /vault response\nc2_pass=false\nc2_msg="Cannot verify treasure until /home/treasure.txt contains plain text."\nif [ "$c1_pass" = "true" ]; then\n  expected_treasure=$(curl -sf -u "$expected_creds" http://localhost:4000/vault 2>/dev/null | jq -r \'.treasure // ""\' 2>/dev/null || true)\n  if [ -n "$expected_treasure" ] && [ "$actual" = "$expected_treasure" ]; then\n    c2_pass=true\n    c2_msg="Treasure in /home/treasure.txt matches Grandpa\'s vault exactly."\n  elif [ -z "$expected_treasure" ]; then\n    c2_msg="Could not reach http://localhost:4000/vault to verify treasure."\n  else\n    c2_msg="/home/treasure.txt does not match the treasure returned by http://localhost:4000/vault."\n  fi\nfi\nadd_check "Treasure matches authenticated GET /vault response" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/creds.txt is preserved intact\nc3_pass=false\nc3_msg="Original /home/creds.txt is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/creds.txt is intact."\n  else\n    c3_msg="Original /home/creds.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/creds.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "grep-mail": {
     info: {
@@ -1149,67 +630,43 @@ const data = {
       tags: ["regex", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "david.miller@edusmart.org\nemily.davis@greenfuture.com\njames.anderson@cloudify.com\njane.smith@company.org\njohn.doe@example.com\nlaura.wilson@ventureflow.com\nmichael.johnson@finance.com\nolivia.taylor@healthtech.com\nrobert.brown@innovatetech.net\nsophia.martinez@creativespark.com",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "ava.mitchell@greensphere.com\nbenjamin.carter@horizonventures.com\neleanor.scott@brightpath.com\ngrace.walker@brandbuilders.com\nisabella.king@healthsync.com\njacob.harris@nextgenrobotics.com\nliam.turner@innovateedge.net\nlucas.young@codecraft.com\nmia.robinson@cloudbridge.com",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "ava.mitchell@greensphere.com\nbenjamin.carter@horizonventures.com\neleanor.scott@brightpath.com\ngrace.walker@brandbuilders.com\nisabella.king@healthsync.com\njacob.harris@nextgenrobotics.com\nliam.turner@innovateedge.net\nlucas.young@codecraft.com\nmatthew.wright@seedspark.org\nmia.robinson@cloudbridge.com",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/emails.txt"\nsrc="/home/email.txt"\nexpected_src_sha="ce5c29ce4f572b575b67ce644d0a0040ef5b4469c72b0413baf2cd1d763daee5"\nexpected_sorted_sha="ee60d2879c35e58041107a21527c2d27b2f0c4c4f289f617be6bcff20ec28e6e"\nexpected_count=20\n\n# Check 1 (20 pts): /home/emails.txt exists and has one clean email address per line\nc1_pass=false\nc1_msg="File /home/emails.txt does not exist."\nline_count=0\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/emails.txt exists but is empty."\n  else\n    bad_lines=0\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      if ! printf \'%s\\n\' "$line" | grep -Eq \'^[^@[:space:]]+@[^@[:space:]]+$\'; then\n        bad_lines=$((bad_lines + 1))\n      fi\n    done < "$out"\n    if [ "$bad_lines" -gt 0 ]; then\n      c1_msg="/home/emails.txt contains ${bad_lines} line(s) that are not a standalone email address (did you forget grep -o?)."\n    else\n      c1_pass=true\n      c1_msg="/home/emails.txt exists with ${line_count} standalone email address line(s)."\n    fi\n  fi\nfi\nadd_check "Output /home/emails.txt contains one email address per line" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (30 pts): All 20 unique emails are present with zero duplicates\nc2_pass=false\nc2_msg="Cannot verify email set until /home/emails.txt contains valid email lines."\nif [ "$c1_pass" = "true" ]; then\n  uniq_count=$(LC_ALL=C sort -u "$out" | wc -l | tr -d \' \')\n  uniq_sha=$(LC_ALL=C sort -u "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$line_count" -ne "$uniq_count" ]; then\n    c2_msg="Found duplicate email addresses (${line_count} lines, ${uniq_count} unique); deduplicate with sort -u."\n  elif [ "$uniq_sha" = "$expected_sorted_sha" ]; then\n    c2_pass=true\n    c2_msg="All ${expected_count} unique email addresses are present with no duplicates."\n  else\n    c2_msg="Expected ${expected_count} unique emails matching /home/email.txt, got ${uniq_count}."\n  fi\nfi\nadd_check "All 20 unique emails extracted without duplicates" "$c2_pass" 30 "$c2_msg"\n\n# Check 3 (35 pts): Lines are sorted alphabetically\nc3_pass=false\nc3_msg="Cannot verify sort order until all 20 unique emails are present."\nif [ "$c2_pass" = "true" ]; then\n  got_sha=$(sed \'/^$/d\' "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_sorted_sha" ]; then\n    c3_pass=true\n    c3_msg="Email addresses in /home/emails.txt are sorted alphabetically."\n  else\n    c3_msg="Email addresses in /home/emails.txt are not sorted alphabetically (use sort -u)."\n  fi\nfi\nadd_check "Email addresses in /home/emails.txt are sorted alphabetically" "$c3_pass" 35 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/email.txt is preserved intact\nc4_pass=false\nc4_msg="Original /home/email.txt is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/email.txt is intact."\n  else\n    c4_msg="Original /home/email.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/email.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "grep-version": {
     info: {
       id: 15,
       slug: "grep-version",
       title: "Grep Version",
-      description: "Print the version of your python package.",
+      description: "Extract the version of your Python package.",
       difficulty: "medium",
       tags: ["regex", "files", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "1.0.0" },
-        { id: 2, public: true, expected_stdout: "0.13.20" },
-        { id: 3, public: false, expected_stdout: "10.0.10" },
-        { id: 4, public: false, expected_stdout: "10.2.7" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/version.txt"\nsrc="/home/parrot party/src/__about__.py"\nexpected_src_sha="3ddd9b427bb2500e2f1ce8a24aa42cde11714db956c9b74d96618945ff383293"\nexpected_ver="10.13.20"\n\n# Check 1 (25 pts): /home/version.txt exists and contains a single non-empty line\nc1_pass=false\nc1_msg="File /home/version.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  cleaned=$(tr -d \'\\r\' < "$out" | sed \'/^[[:space:]]*$/d\')\n  line_count=$(printf \'%s\\n\' "$cleaned" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$cleaned" ]; then\n    c1_msg="/home/version.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/version.txt must contain a single line with only the version (found ${line_count} lines)."\n  else\n    val="$cleaned"\n    c1_pass=true\n    c1_msg="/home/version.txt exists and contains a single line."\n  fi\nfi\nadd_check "Output /home/version.txt exists with a single line" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (60 pts): Version equals 10.13.20 exactly (no quotes, no variable name)\nc2_pass=false\nc2_msg="Cannot verify version string until /home/version.txt has a single non-empty line."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_ver" ]; then\n    c2_pass=true\n    c2_msg="Extracted version matches ${expected_ver} exactly."\n  elif printf \'%s\' "$val" | grep -q \'__version__\'; then\n    c2_msg="Expected only the version string (no __version__ = prefix); use grep -o."\n  elif printf \'%s\' "$val" | grep -q \'["\'\\\'\']\'; then\n    c2_msg="Expected only the version string without surrounding quotes (got: ${val})."\n  else\n    c2_msg="Expected version ${expected_ver}, got: ${val} (make sure your regex matches multi-digit X.Y.Z segments and quotes the spaced file path)."\n  fi\nfi\nadd_check "Extracted version matches ${expected_ver} exactly" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (15 pts): Original __about__.py is preserved intact\nc3_pass=false\nc3_msg="Original __about__.py is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original __about__.py is intact."\n  else\n    c3_msg="Original __about__.py was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original __about__.py is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "grep-version-2": {
     info: {
       id: 16,
       slug: "grep-version-2",
       title: "Grep Version 2",
-      description: "Extract version number from your project",
+      description: "Extract the final version number from your project.",
       difficulty: "hard",
       tags: ["regex", "files", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "1.0.0" },
-        { id: 2, public: true, expected_stdout: "0.14.0" },
-        { id: 3, public: false, expected_stdout: "10.0.10-rc.1" },
-        { id: 4, public: false, expected_stdout: "10.2.7-alpha" },
-        { id: 5, public: false, expected_stdout: "1.2.3" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/version.txt"\nsrc="/home/parrot party/src/__about__.py"\nexpected_src_sha="5dfcd52a7ad6560f09b46dd1796456f2d18a6eb3053fff67e68928d1708b0021"\nexpected_ver="10.2.7-rc.1+build.42"\n\n# Check 1 (25 pts): /home/version.txt exists and contains a single non-empty line\nc1_pass=false\nc1_msg="File /home/version.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  cleaned=$(tr -d \'\\r\' < "$out" | sed \'/^[[:space:]]*$/d\')\n  line_count=$(printf \'%s\\n\' "$cleaned" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$cleaned" ]; then\n    c1_msg="/home/version.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/version.txt must contain only the final assigned version on a single line (found ${line_count} lines; did you forget tail -n 1?)."\n  else\n    val="$cleaned"\n    c1_pass=true\n    c1_msg="/home/version.txt exists and contains a single line."\n  fi\nfi\nadd_check "Output /home/version.txt exists with a single line" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (60 pts): Version equals final real assignment 10.2.7-rc.1+build.42\nc2_pass=false\nc2_msg="Cannot verify version string until /home/version.txt contains a single non-empty line."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_ver" ]; then\n    c2_pass=true\n    c2_msg="Extracted final version matches ${expected_ver} exactly."\n  elif [ "$val" = "99.9.9" ] || [ "$val" = "1.0.0" ] || [ "$val" = "0.1.0" ]; then\n    c2_msg="Got commented decoy version (${val}); ignore lines that start with #."\n  elif [ "$val" = "1.0.3" ] || [ "$val" = "1.0.4" ]; then\n    c2_msg="Got string-literal decoy (${val}); anchor your regex so only whitespace may precede __version__."\n  elif [ "$val" = "0.13.20" ] || [ "$val" = "1.2.0" ]; then\n    c2_msg="Got an earlier assignment (${val}); extract the last real assignment (including indented blocks)."\n  elif [ "$val" = "10.2.7" ]; then\n    c2_msg="Truncated version (${val}); extract the full string inside quotes including pre-release and build metadata."\n  else\n    c2_msg="Expected ${expected_ver}, got: ${val}."\n  fi\nfi\nadd_check "Extracted final assigned version matches ${expected_ver}" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (15 pts): Original __about__.py is preserved intact\nc3_pass=false\nc3_msg="Original __about__.py is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original __about__.py is intact."\n  else\n    c3_msg="Original __about__.py was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original __about__.py is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "group-chat": {
     info: {
@@ -1222,29 +679,11 @@ const data = {
       tags: ["json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            '{\n  "Dave": 5,\n  "Marco": 1,\n  "Priya": 2,\n  "Zoe": 1\n}',
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '{\n  "Dave": 10,\n  "Grandma": 4,\n  "Marco": 2,\n  "Priya": 3,\n  "Zoe": 3\n}',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '{\n  "Dave": 2,\n  "Dave_Backup": 5,\n  "Grandma": 1,\n  "Kevin": 1,\n  "Marco": 2,\n  "Priya": 2,\n  "Zoe": 2\n}',
-        },
-        { id: 4, public: false, expected_stdout: "{}" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/counts.json"\nsrc="/home/messages.json"\nexpected_src_sha="81264d755fc64fc7b4351f6819bba693b33dd6495c1d9cdb96746bb3e8285711"\nexpected_json=\'{"Dave":10,"Dave_Backup":4,"Grandma":4,"Kevin":1,"Marco":3,"Priya":4,"Zoe":4}\'\n\n# Check 1 (20 pts): Output file exists and is a valid JSON object\nc1_pass=false\nc1_msg="File /home/counts.json does not exist."\nif [ -f "$out" ]; then\n  if jq -e \'type == "object"\' "$out" >/dev/null 2>&1; then\n    c1_pass=true\n    c1_msg="/home/counts.json exists and is a valid JSON object."\n  elif jq -e . "$out" >/dev/null 2>&1; then\n    c1_msg="/home/counts.json is valid JSON, but it must be a JSON object mapping users to counts."\n  else\n    c1_msg="/home/counts.json is not valid JSON."\n  fi\nfi\nadd_check "Output file /home/counts.json exists and is a valid JSON object" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (45 pts): Semantic equality of all user message counts\nc2_pass=false\nc2_msg="Cannot verify message counts until /home/counts.json is a valid JSON object."\nif [ "$c1_pass" = "true" ]; then\n  if jq -e --argjson exp "$expected_json" \'. == $exp\' "$out" >/dev/null 2>&1; then\n    c2_pass=true\n    c2_msg="All 7 user message counts match /home/messages.json exactly."\n  else\n    got_keys=$(jq -r \'length\' "$out" 2>/dev/null || printf \'0\')\n    c2_msg="User counts do not match expected values (found ${got_keys} key(s); expected 7 exact usernames including Dave and Dave_Backup separately)."\n  fi\nfi\nadd_check "All user message counts match /home/messages.json" "$c2_pass" 45 "$c2_msg"\n\n# Check 3 (20 pts): Object keys are sorted alphabetically\nc3_pass=false\nc3_msg="Cannot check key ordering until user message counts match."\nif [ "$c2_pass" = "true" ]; then\n  if jq -e --argjson exp "$expected_json" \'keys_unsorted == ($exp | keys)\' "$out" >/dev/null 2>&1; then\n    c3_pass=true\n    c3_msg="Object keys in /home/counts.json are sorted alphabetically."\n  else\n    c3_msg="Counts are correct, but keys are not sorted alphabetically (use jq -S or group_by(.user))."\n  fi\nfi\nadd_check "Object keys in /home/counts.json are sorted alphabetically" "$c3_pass" 20 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/messages.json is intact\nc4_pass=false\nc4_msg="Original /home/messages.json is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/messages.json is intact."\n  else\n    c4_msg="Original /home/messages.json was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/messages.json is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "header-whisperer": {
     info: {
@@ -1257,14 +696,11 @@ const data = {
       tags: ["http", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "Bluebird" },
-        { id: 2, public: true, expected_stdout: "Kingfisher" },
-        { id: 3, public: false, expected_stdout: "Nightjar" },
-        { id: 4, public: false, expected_stdout: "Operation: Midnight Snack" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/codename.txt"\ncr=$(printf \'\\r\')\n\n# Check 1 (20 pts): /home/codename.txt exists and contains a single non-empty line\nc1_pass=false\nc1_msg="File /home/codename.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/codename.txt exists but is empty."\n  else\n    line_count=$(sed \'/^[[:space:]]*$/d\' "$out" | wc -l | tr -d \' \')\n    if [ "$line_count" -ne 1 ]; then\n      c1_msg="/home/codename.txt must contain only the codename on a single line (found ${line_count} lines; anchor your grep to ^x-secret-codename:)."\n    else\n      c1_pass=true\n      c1_msg="/home/codename.txt exists with a single line."\n    fi\n  fi\nfi\nadd_check "Output /home/codename.txt exists with a single line" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (20 pts): No trailing carriage return (\\r) from HTTP CRLF headers\nc2_pass=false\nc2_msg="Cannot verify line endings until /home/codename.txt has a single line."\nif [ "$c1_pass" = "true" ]; then\n  if grep -q "$cr" "$out"; then\n    c2_msg="/home/codename.txt contains a carriage return (\\\\r) from raw HTTP headers; strip it with tr -d \'\\\\r\' or use curl -w \'%header{x-secret-codename}\'."\n  else\n    c2_pass=true\n    c2_msg="/home/codename.txt has clean Unix line endings (no \\\\r)."\n  fi\nfi\nadd_check "No trailing carriage return (\\\\r) in /home/codename.txt" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (60 pts): Value matches live X-Secret-Codename header exactly\nc3_pass=false\nc3_msg="Cannot verify codename until /home/codename.txt has a single clean line."\nif [ "$c1_pass" = "true" ] && [ "$c2_pass" = "true" ]; then\n  expected=$(curl -s -o /dev/null -w \'%header{x-secret-codename}\' http://localhost:4000/ 2>/dev/null || true)\n  actual=$(cat "$out")\n  if [ -n "$expected" ] && [ "$actual" = "$expected" ]; then\n    c3_pass=true\n    c3_msg="Codename matches X-Secret-Codename header exactly (${expected})."\n  elif [ -z "$expected" ]; then\n    c3_msg="Could not read X-Secret-Codename from http://localhost:4000/."\n  elif printf \'%s\' "$actual" | grep -qi \'x-secret-codename\'; then\n    c3_msg="Expected only the header value without the header name (got: ${actual})."\n  elif [ "$actual" = "Operation" ]; then\n    c3_msg="Codename was truncated at the colon (got \\"Operation\\"); preserve colons and spaces in the header value."\n  else\n    c3_msg="Expected \\"${expected}\\", got \\"${actual}\\" (ignore decoy headers like X-Secret-Codename-Old)."\n  fi\nfi\nadd_check "Value matches exact X-Secret-Codename header" "$c3_pass" 60 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "hex-marks-the-spot": {
     info: {
@@ -1277,33 +713,11 @@ const data = {
       tags: ["encoding"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "Dig under the tallest palm.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Start at the wreck of the Salty Semicolon.\nWalk 40 paces north, then 12 paces east.\nIgnore the parrot. The parrot lies.\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            'Arr! If ye be readin\' this, ye cracked me hex.\nSail to Skull Rock at low tide.\nClimb to the cave with the crooked "X" carved over the door.\nThe chest be under the 7th stone from the left.\n',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "☠️ FINAL CLUE ☠️\nTreasure: 1,000 gold doubloons & 1 rubber duck 🦆\nLocation: behind the waterfall (bring a towel!)\n- Cpt. Shellbeard\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/map.txt"\nexpected_hash="6f300da0bf46619a163fb516a9f719b0a7874a5cc81819a3f2a542c4270894f7"\norig_hash="5d9b59a94f7cc510a7f7752f113ca0576d0856ebf9b90e7ec0709a954b954d90"\n\n# Check 1 (20 pts): /home/map.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/map.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/map.txt exists and is non-empty."\n  else\n    c1_msg="/home/map.txt exists but is empty (did you forget -p on xxd -r -p?)."\n  fi\nfi\nadd_check "Output file /home/map.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (60 pts): /home/map.txt matches the exact decoded UTF-8 treasure map\nc2_pass=false\nc2_msg="Cannot verify decoded map until /home/map.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_hash=$(hash_of "$out")\n  if [ "$got_hash" = "$expected_hash" ]; then\n    c2_pass=true\n    c2_msg="/home/map.txt matches Captain Shellbeard\'s decoded treasure map byte-for-byte."\n  elif head -n 1 "$out" | grep -q \'^00000000:\' 2>/dev/null; then\n    c2_msg="/home/map.txt looks like a formatted hex dump (pass -r -p to xxd to decode plain hex)."\n  elif [ "$got_hash" = "$orig_hash" ]; then\n    c2_msg="/home/map.txt still contains the raw hex digits from map.hex."\n  else\n    c2_msg="/home/map.txt does not match the exact decoded treasure map (handle mixed upper/lower hex, line wraps, and UTF-8 bytes)."\n  fi\nfi\nadd_check "Decoded directions in /home/map.txt match exact plaintext" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (20 pts): Original /home/map.hex remains untouched\nc3_pass=false\nif [ -f /home/map.hex ] && [ "$(hash_of /home/map.hex)" = "$orig_hash" ]; then\n  c3_pass=true\n  c3_msg="Original /home/map.hex remains intact."\nelse\n  c3_msg="Original /home/map.hex was removed or modified."\nfi\nadd_check "Original /home/map.hex remains untouched" "$c3_pass" 20 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "ini-detective": {
     info: {
@@ -1316,14 +730,11 @@ const data = {
       tags: ["text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "5432" },
-        { id: 2, public: true, expected_stdout: "15432" },
-        { id: 3, public: false, expected_stdout: "25432" },
-        { id: 4, public: false, expected_stdout: "54321" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/db-port.txt"\nsrc="/home/config.ini"\nexpected_src_sha="1b6e01cd4d4793dbef38e95250e567c5edbe2df29d6aab1b535b916dbbb68dda"\nexpected_port="25432"\n\n# Check 1 (20 pts): Output file exists and contains a single port number\nc1_pass=false\nc1_msg="File /home/db-port.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  trimmed=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$trimmed" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$trimmed" ]; then\n    c1_msg="/home/db-port.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/db-port.txt must contain a single port number on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+$\'; then\n    val="$trimmed"\n    c1_pass=true\n    c1_msg="/home/db-port.txt exists and contains a single port number (${val})."\n  else\n    c1_msg="/home/db-port.txt must contain only the numeric port value (got: ${trimmed})."\n  fi\nfi\nadd_check "Output file /home/db-port.txt exists and contains a single port number" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Extracted port matches [database] port = 25432\nc2_pass=false\nc2_msg="Cannot verify database port until /home/db-port.txt contains a single port number."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_port" ]; then\n    c2_pass=true\n    c2_msg="Extracted the exact [database] port (${expected_port})."\n  else\n    c2_msg="Expected port ${expected_port} from the exact [database] section, got ${val} (ignore other sections like [database_replica], comments starting with \';\', and lookalike keys like port_admin)."\n  fi\nfi\nadd_check "Extracted port matches exact [database] port (25432)" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/config.ini is intact\nc3_pass=false\nc3_msg="Original /home/config.ini is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/config.ini is intact."\n  else\n    c3_msg="Original /home/config.ini was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/config.ini is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "join-the-party": {
     info: {
@@ -1336,34 +747,11 @@ const data = {
       tags: ["csv", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "Captain Shellbeard,1000.00\nMelon Usk,421.00\nGrandma,42.50\nBrenda from Finance,5.99",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Ishigami Senku,999.99\nThe Strokes,299.99\nAlice Byte,100.00\nZoe,72.34\nPriya,60.00\nDave,17.50",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Captain Shellbeard,1500.01\nPriya,70.00\nGrandma,47.50\nMelon Usk,24.00",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Dave,100.99\nAlice Byte,100.00\nCaptain Shellbeard,100.00\nGrandma,100.00\nPriya,99.99\nMarco,50.00\nZoe,50.00\nBrenda from Finance,10.00",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/leaderboard.csv"\nsrc_customers="/home/customers.csv"\nsrc_orders="/home/orders.csv"\nexpected_customers_sha="c6ea4f4d5c051077873296e76faca6d2d2df84540433a9bc1e98842fa09ba35d"\nexpected_orders_sha="6ca8792443e83978929d5610252bcfb9d9fcef4dd00166db10352e209459711d"\nexpected=$(cat <<\'EOF\'\nMelon Usk,421.00\nDave,100.99\nAlice Byte,100.00\nCaptain Shellbeard,100.00\nGrandma,100.00\nPriya,99.99\nMarco,50.00\nZoe,50.00\nBrenda from Finance,10.00\nEOF\n)\n\n# Check 1 (15 pts): Output file exists, is non-empty, and has no header row\nc1_pass=false\nc1_msg="File /home/leaderboard.csv does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -z "$raw_lines" ]; then\n    c1_msg="/home/leaderboard.csv exists but is empty."\n  else\n    first_line=$(printf \'%s\\n\' "$raw_lines" | sed -n \'1p\')\n    if printf \'%s\\n\' "$first_line" | grep -Eiq \'^(name|customer_id|order_id),\'; then\n      c1_msg="/home/leaderboard.csv must not include a header row (got: ${first_line})."\n    else\n      c1_pass=true\n      c1_msg="/home/leaderboard.csv exists, is non-empty, and has no header row."\n    fi\n  fi\nfi\nadd_check "Output file /home/leaderboard.csv exists without a header row" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (35 pts): Exact set of paying customers and two-decimal totals\nc2_pass=false\nc2_msg="Cannot verify customer totals until /home/leaderboard.csv is valid."\nif [ "$c1_pass" = "true" ]; then\n  got_sorted=$(printf \'%s\\n\' "$raw_lines" | LC_ALL=C sort)\n  exp_sorted=$(printf \'%s\\n\' "$expected" | LC_ALL=C sort)\n  if [ "$got_sorted" = "$exp_sorted" ]; then\n    c2_pass=true\n    c2_msg="All 9 customers with orders have exact two-decimal totals, and zero-order customers are excluded."\n  elif printf \'%s\\n\' "$raw_lines" | grep -Eq \'^(Kevin|The Intern|Agent X),\'; then\n    c2_msg="Output includes customer(s) with zero orders (Kevin, The Intern, or Agent X must be excluded)."\n  elif printf \'%s\\n\' "$raw_lines" | grep -Evq \',[0-9]+\\.[0-9]{2}$\'; then\n    c2_msg="One or more totals do not have exactly two decimal places (use printf \\"%.2f\\")."\n  else\n    line_count=$(printf \'%s\\n\' "$raw_lines" | wc -l | tr -d \' \')\n    c2_msg="Joined customer totals do not match /home/customers.csv and /home/orders.csv (got ${line_count} rows; expected 9)."\n  fi\nfi\nadd_check "Paying customers and two-decimal totals match accurately" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (35 pts): Rows sorted by total descending, ties broken alphabetically by name\nc3_pass=false\nc3_msg="Cannot verify leaderboard ordering until customer totals match."\nif [ "$c2_pass" = "true" ]; then\n  if [ "$raw_lines" = "$expected" ]; then\n    c3_pass=true\n    c3_msg="Rows are sorted by total descending with alphabetical tie-breaking."\n  else\n    c3_msg="Totals are correct, but rows are not sorted by total descending then name ascending (use sort -t, -k2,2nr -k1,1)."\n  fi\nfi\nadd_check "Rows are sorted by total descending then name ascending" "$c3_pass" 35 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/customers.csv and /home/orders.csv are intact\nc4_pass=false\nc4_msg="Original input CSV file(s) are missing."\nif [ -f "$src_customers" ] && [ -f "$src_orders" ]; then\n  got_cust_sha=$(sha256sum "$src_customers" | awk \'{print $1}\')\n  got_ord_sha=$(sha256sum "$src_orders" | awk \'{print $1}\')\n  if [ "$got_cust_sha" = "$expected_customers_sha" ] && [ "$got_ord_sha" = "$expected_orders_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/customers.csv and /home/orders.csv are intact."\n  else\n    c4_msg="Input CSV fixture(s) were modified; leave /home/customers.csv and /home/orders.csv untouched."\n  fi\nfi\nadd_check "Original /home/customers.csv and /home/orders.csv are preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "json-to-csv": {
     info: {
@@ -1376,34 +764,11 @@ const data = {
       tags: ["json", "csv"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            '"id","name","email"\n1,"Melon Usk","melon@chirp.dev"\n2,"Alice Byte","alice@shellmail.dev"\n3,"Grandma","grandma.recipes@aol.com"',
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            '"id","name","email"\n7,"Alice Byte","alice@shellmail.dev"\n12,"Usk, Melon","melon@chirp.dev"\n13,"The Strokes","band@thestrokes.example"\n21,"Kevin","kevin.definitely.over.you@gmail.example"\n42,"Ishigami Senku","senku@kingdom-of-science.example"\n69,"Brenda from Finance","brenda@finance.chirp.dev"',
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            '"id","name","email"\n101,"Dwayne ""The Rock"" Johnson","therock@chirp.dev"\n102,"Shellbeard, Captain","captain@jolly-roger.example"\n103,"Conan O\'Brien","conan@chirp.dev"\n104,"""Agent"" X, Esq.","classified@spy.example"\n105,"Bobby ""); DROP TABLE users;--","bobby@tables.example"\n106,"Zoë","zoe@chirp.dev"',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            '"id","name","email"\n5,"The Intern","intern@chirp.dev"\n3,"Priya","priya@chirp.dev"\n1,"Dave (definitely not Dave_Backup)","dave@chirp.dev"\n8,"Marco","marco@chirp.dev"',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/users.csv"\nsrc="/home/users.json"\nexpected_src_sha="ebd18aa83d65c40a48b8ab979254d917d2c91f0810889acb178411f6cfb1ef05"\nexpected_header=\'"id","name","email"\'\nexpected_rows=$(cat <<\'EOF\'\n12,"Usk, Melon","melon@chirp.dev"\n101,"Dwayne ""The Rock"" Johnson","therock@chirp.dev"\n3,"Grandma","grandma.recipes@aol.com"\n102,"Shellbeard, Captain","captain@jolly-roger.example"\n103,"Conan O\'Brien","conan@chirp.dev"\n104,"""Agent"" X, Esq.","classified@spy.example"\n105,"Bobby ""); DROP TABLE users;--","bobby@tables.example"\n106,"Zoë","zoe@chirp.dev"\n5,"The Intern","intern@chirp.dev"\n8,"Marco","marco@chirp.dev"\nEOF\n)\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/users.csv does not exist."\nraw_content=""\nif [ -f "$out" ]; then\n  raw_content=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -n "$raw_content" ]; then\n    c1_pass=true\n    c1_msg="/home/users.csv exists and is non-empty."\n  else\n    c1_msg="/home/users.csv exists but is empty."\n  fi\nfi\nadd_check "Output file /home/users.csv exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (20 pts): Header row matches @csv format\nc2_pass=false\nc2_msg="Cannot verify header until /home/users.csv is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  first_line=$(printf \'%s\\n\' "$raw_content" | sed -n \'1p\')\n  if [ "$first_line" = "$expected_header" ]; then\n    c2_pass=true\n    c2_msg=\'Header row matches "id","name","email".\'\n  else\n    c2_msg="Header row does not match @csv format (expected \\"id\\",\\"name\\",\\"email\\", got: ${first_line})."\n  fi\nfi\nadd_check \'Header row is formatted as "id","name","email"\' "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (50 pts): All 10 user rows match exact @csv formatting and input order\nc3_pass=false\nc3_msg="Cannot verify data rows until /home/users.csv is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_rows=$(printf \'%s\\n\' "$raw_content" | sed \'1d\')\n  if [ "$got_rows" = "$expected_rows" ]; then\n    c3_pass=true\n    c3_msg="All 10 user rows match exact @csv quoting, escaping, and original order."\n  else\n    row_count=$(printf \'%s\\n\' "$got_rows" | sed \'/^$/d\' | wc -l | tr -d \' \')\n    if [ "$row_count" -ne 10 ]; then\n      c3_msg="Expected 10 user rows after the header, found ${row_count}."\n    else\n      c3_msg="Data rows do not match expected @csv output (check input order, quoting around commas, and doubled \\"\\" quotes)."\n    fi\n  fi\nfi\nadd_check "All 10 user rows match @csv quoting, escaping, and original order" "$c3_pass" 50 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/users.json is intact\nc4_pass=false\nc4_msg="Original /home/users.json is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/users.json is intact."\n  else\n    c4_msg="Original /home/users.json was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/users.json is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "layer-cake": {
     info: {
@@ -1416,34 +781,11 @@ const data = {
       tags: ["encoding", "scripting"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "The eagle has landed. The eagle would now like a sandwich.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Agent, the package is in the third locker at the bus station.\nThe key is taped under the bench. Do not sit on the bench.\nThis message will self-destruct in 10 seconds. Or 15. I am not good with timers.\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Status report: Operation Birthday Cake is a go.\nThe target suspects nothing. The candles are in position.\nIf anyone asks, we were never at the bakery.\nBurn this message. Then eat the cake. In that order.\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "FINAL TRANSMISSION\nYou peeled all seven layers. HQ is impressed, and HQ is never impressed.\nYour reward: one (1) slice of cake and a promotion to Senior Spy, Grade 2.\nRemember: trust no one, especially the pastry chef.\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/decoded.txt"\nexpected_hash="23d64b2ed47c725a29549ca35cc64c88477bacf3cf0294bb48d69f530108079a"\nmsg_hash="7c7834a0d2dff1bd1db12cfb7c325b67350b262b75ae248cfd7b24865371d14f"\nrecipe_hash="3fb24a7e18fde33b17a382374bfb0343e70169cc301bb087e519f67e8241b3e2"\n\n# Check 1 (20 pts): /home/decoded.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/decoded.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/decoded.txt exists and is non-empty."\n  else\n    c1_msg="/home/decoded.txt exists but is empty (avoid redirecting output into the same file you are reading!)."\n  fi\nfi\nadd_check "Output file /home/decoded.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (60 pts): /home/decoded.txt matches the exact 7-layer decoded transmission\nc2_pass=false\nc2_msg="Cannot verify decoded message until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_hash=$(hash_of "$out")\n  if [ "$got_hash" = "$expected_hash" ]; then\n    c2_pass=true\n    c2_msg="/home/decoded.txt matches the exact plaintext after peeling all 7 layers."\n  elif [ "$got_hash" = "$msg_hash" ]; then\n    c2_msg="/home/decoded.txt still contains the raw encoded message.txt."\n  else\n    c2_msg="/home/decoded.txt does not match the decoded plaintext (undo recipe.txt from bottom to top using tac)."\n  fi\nfi\nadd_check "All 7 layers undone accurately in /home/decoded.txt" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (20 pts): Original /home/message.txt and /home/recipe.txt remain untouched\nc3_pass=false\nif [ -f /home/message.txt ] && [ "$(hash_of /home/message.txt)" = "$msg_hash" ] &&\n   [ -f /home/recipe.txt ] && [ "$(hash_of /home/recipe.txt)" = "$recipe_hash" ]; then\n  c3_pass=true\n  c3_msg="Original /home/message.txt and /home/recipe.txt remain intact."\nelse\n  c3_msg="/home/message.txt or /home/recipe.txt was modified or removed (work on a scratch copy in /tmp)."\nfi\nadd_check "Original /home/message.txt and /home/recipe.txt remain untouched" "$c3_pass" 20 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "lfcs-cron-backup-schedule": {
     info: {
@@ -2468,33 +1810,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "The Answer to the Ultimate Question of Life, the Universe, and Everything is: 42\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "ANSWER: Forty-two. You're not going to like it.\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Computation complete. The answer is 42. Please do not ask what the question was.\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "    So long, and thanks for all the fish.   (answer: 42)\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/answer.txt"\nsrc="/home/guide.txt"\nexpected_src_sha="b111ea64c7026e34126e52c0f658c9f4d7d1c48625388766b6bdaa2dcad0a0c2"\nexpected_line="    So long, and thanks for all the fish.   (answer: 42)"\n\n# Check 1 (20 pts): Output file exists and contains a single line\nc1_pass=false\nc1_msg="File /home/answer.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/answer.txt exists but is empty."\n  else\n    # Handle single line without trailing newline gracefully for Check 1\n    nonempty_lines=$(awk \'END { print NR }\' "$out")\n    if [ "$nonempty_lines" -eq 1 ]; then\n      c1_pass=true\n      c1_msg="/home/answer.txt exists and contains exactly 1 line."\n    else\n      c1_msg="/home/answer.txt must contain exactly 1 line (found ${nonempty_lines} lines)."\n    fi\n  fi\nfi\nadd_check "Output file /home/answer.txt exists and contains exactly 1 line" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Line 42 matches verbatim including leading and internal spaces\nc2_pass=false\nc2_msg="Cannot verify line 42 until /home/answer.txt contains 1 line."\nif [ "$c1_pass" = "true" ]; then\n  got_line=$(sed -n \'1p\' "$out")\n  if [ "$got_line" = "$expected_line" ]; then\n    c2_pass=true\n    c2_msg="Line 42 matches verbatim (leading and internal spaces preserved)."\n  else\n    trimmed_got=$(printf \'%s\' "$got_line" | sed \'s/^ *//; s/  */ /g\')\n    trimmed_exp=$(printf \'%s\' "$expected_line" | sed \'s/^ *//; s/  */ /g\')\n    if [ "$trimmed_got" = "$trimmed_exp" ]; then\n      c2_msg="Right text, but whitespace was altered—preserve exact leading and internal spaces on line 42."\n    else\n      c2_msg="Extracted line does not match line 42 of /home/guide.txt (got: ${got_line})."\n    fi\n  fi\nfi\nadd_check "Content matches line 42 of /home/guide.txt verbatim" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/guide.txt is intact\nc3_pass=false\nc3_msg="Original /home/guide.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/guide.txt is intact."\n  else\n    c3_msg="Original /home/guide.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/guide.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "literally-dollars": {
     info: {
@@ -2524,34 +1844,11 @@ const data = {
       tags: ["archives", "scripting"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "The eagle has landed.\nAlso, please water my plants while I'm in hiding.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "AGENT, YOUR MISSION:\nBuy milk. The good kind, not the one Kevin buys.\nThis message will self-destruct in 5... 4... (it won't, I can't code that)\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            'The password for the safehouse WiFi is "password".\nI told you this was top secret.\n',
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "CLASSIFIED // EYES ONLY // BURN AFTER READING\n\nI have infiltrated the office.\nYour boss is not a robot. I checked twice.\nThe intern, however, remains unconfirmed.\n\nDelete this message.\n(Or don't. You're not my supervisor.)\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/secret.txt"\nexpected_hash="56964df855bef5d59e7f01d1805298afb0fa504b5a01670571afbe1f4679fc26"\n\n# Check 1 (25 pts): /home/secret.txt exists and is a non-empty regular file\nc1_pass=false\nc1_msg="File /home/secret.txt does not exist (keep peeling layers from doll.tar.gz!)."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/secret.txt exists and is non-empty."\n  else\n    c1_msg="/home/secret.txt exists but is empty."\n  fi\nfi\nadd_check "File /home/secret.txt exists and is non-empty" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (50 pts): /home/secret.txt contains the exact unpacked secret message\nc2_pass=false\nc2_msg="Cannot verify secret content until /home/secret.txt exists."\nif [ "$c1_pass" = "true" ]; then\n  got_hash=$(hash_of "$out")\n  if [ "$got_hash" = "$expected_hash" ]; then\n    c2_pass=true\n    c2_msg="/home/secret.txt matches the exact secret intel from the innermost layer."\n  elif grep -q \'Archive:\\|inflating:\' "$out" 2>/dev/null; then\n    c2_msg="/home/secret.txt contains unzip progress messages (use unzip -q and avoid redirecting command output into secret.txt)."\n  else\n    c2_msg="/home/secret.txt content does not match the unpacked secret from doll.tar.gz."\n  fi\nfi\nadd_check "File /home/secret.txt matches the exact unpacked secret" "$c2_pass" 50 "$c2_msg"\n\n# Check 3 (25 pts): No leftover intermediate archive layers cluttering /home\nc3_pass=false\nleftovers=$(find /home -maxdepth 1 -type f \\( -name \'*.tar\' -o -name \'*.tar.gz\' -o -name \'*.tar.bz2\' -o -name \'*.tar.xz\' -o -name \'*.zip\' -o -name \'*.gz\' -o -name \'*.bz2\' -o -name \'*.xz\' \\) ! -name \'doll.tar.gz\' 2>/dev/null || true)\nif [ -z "$leftovers" ]; then\n  c3_pass=true\n  c3_msg="No intermediate archive layers remain in /home."\nelse\n  rem_count=$(printf \'%s\\n\' "$leftovers" | wc -l | tr -d \' \')\n  c3_msg="${rem_count} intermediate archive layer(s) still remain in /home (delete each layer as you unpack, or unpack in /tmp)."\nfi\nadd_check "No intermediate archive layers remain in /home" "$c3_pass" 25 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "mdx-no-more": {
     info: {
@@ -2649,34 +1946,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "Captain Shellbeard\nDave\nGrandma\nMelon Usk\nPriya\nThe Intern\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Alice\nBob\nCarlos\nFatima\nGrandma\nHank\nMei\nOlu\nYusuf\nZoe\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Ada Lovelace\nAlan Turing\nBarbara Liskov\nBjarne Stroustrup\nBrian Kernighan\nCaptain Shellbeard\nDennis Ritchie\nDonald Knuth\nGrace Hopper\nGrandma\nGuido van Rossum\nKen Thompson\nLarry Wall\nLinus Torvalds\nMargaret Hamilton\nMelon Usk\nRadia Perlman\nRichard Stallman\nSteve Bourne\nThe Strokes\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Alice\nAnna\nBOB\nBob\nDJ Kevin\nGrandma\nMr. Whiskers\nPriya\nZed\nalice\nanna\ndj kevin\nmr. whiskers\nzed\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/guest-list.txt"\nsrc="/home/rsvps.txt"\nexpected_src_sha="6ba5f8dad65cf8871f795f98dd5d2c389bd9a17fd7de90ee47a0c9b54ba98a12"\nexpected_out_sha="ec056555a80fb7fe458ea48c8e3ff096153c9e916f43dd1d939e5c492296d3d8"\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/guest-list.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/guest-list.txt exists and is non-empty."\n  else\n    c1_msg="/home/guest-list.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/guest-list.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): No duplicate guest names remain\nc2_pass=false\nc2_msg="Cannot check duplicates until /home/guest-list.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  total_lines=$(wc -l < "$out" | tr -d \' \')\n  uniq_lines=$(sort -u "$out" | wc -l | tr -d \' \')\n  if [ "$total_lines" -eq "$uniq_lines" ]; then\n    c2_pass=true\n    c2_msg="No duplicate guest names remain (${total_lines} unique lines)."\n  else\n    dup_count=$((total_lines - uniq_lines))\n    c2_msg="/home/guest-list.txt still contains ${dup_count} duplicate line(s)—sort BEFORE running uniq (or use sort -u)."\n  fi\nfi\nadd_check "No duplicate guest names remain in /home/guest-list.txt" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Exact byte-sorted, case-sensitive deduplicated list of 41 guests\nc3_pass=false\nc3_msg="Cannot verify guest list until /home/guest-list.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_out_sha=$(sha256sum "$out" | awk \'{print $1}\')\n  if [ "$got_out_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="All 41 unique guests match exact byte-order, case-sensitive sorting."\n  else\n    got_lines=$(wc -l < "$out" | tr -d \' \')\n    if [ "$got_lines" -lt 41 ]; then\n      c3_msg="Expected 41 unique case-sensitive guests, found ${got_lines} (do not use case-folding -f; \'Alice\' and \'alice\' are separate guests)."\n    else\n      c3_msg="/home/guest-list.txt does not match the exact byte-sorted, deduplicated guest list."\n    fi\n  fi\nfi\nadd_check "Guest list matches exact byte-sorted, case-sensitive unique names" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/rsvps.txt is intact\nc4_pass=false\nc4_msg="Original /home/rsvps.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/rsvps.txt is intact."\n  else\n    c4_msg="Original /home/rsvps.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/rsvps.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "page-turner": {
     info: {
@@ -2689,14 +1963,11 @@ const data = {
       tags: ["http", "json", "scripting"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "3" },
-        { id: 2, public: true, expected_stdout: "11" },
-        { id: 3, public: false, expected_stdout: "2" },
-        { id: 4, public: false, expected_stdout: "7" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/count.txt"\nexpected_count="7"\n\n# Check 1 (25 pts): /home/count.txt exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/count.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  cleaned=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$cleaned" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$cleaned" ]; then\n    c1_msg="/home/count.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/count.txt must contain a single integer on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$cleaned" | grep -Eq \'^[0-9]+$\'; then\n    val="$cleaned"\n    c1_pass=true\n    c1_msg="/home/count.txt exists and contains a single integer (${val})."\n  else\n    c1_msg="/home/count.txt does not contain a valid integer (got: ${cleaned})."\n  fi\nfi\nadd_check "Output /home/count.txt exists and contains a single integer" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (75 pts): Count equals exact number of "The Strokes" posts across reachable pages\nc2_pass=false\nc2_msg="Cannot verify post count until /home/count.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_count" ]; then\n    c2_pass=true\n    c2_msg="Post count matches exactly (${expected_count} posts by \\"The Strokes\\" across reachable pages)."\n  elif [ "$val" = "1" ]; then\n    c2_msg="Got 1, which is only page 1; follow the .next link until it becomes null."\n  elif [ "$val" = "12" ]; then\n    c2_msg="Got 12, which comes from incrementing page numbers sequentially (1, 2, 3...) instead of following .next links (pages 2 and 5 are unlinked decoys)."\n  elif [ "$val" = "21" ]; then\n    c2_msg="Got 21, which includes lookalike authors (match .author == \\"The Strokes\\" strictly, case-sensitively)."\n  else\n    c2_msg="Expected ${expected_count} posts by exact author \\"The Strokes\\" across reachable pages (following .next from page 1), got ${val}."\n  fi\nfi\nadd_check "Exact count of \\"The Strokes\\" posts across reachable pages" "$c2_pass" 75 "$c2_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "penny-pincher": {
     info: {
@@ -2708,14 +1979,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "35.25\n" },
-        { id: 2, public: true, expected_stdout: "24.50\n" },
-        { id: 3, public: false, expected_stdout: "29.35\n" },
-        { id: 4, public: false, expected_stdout: "0.00\n" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/coffee-total.txt"\nsrc="/home/expenses.csv"\nexpected_src_sha="76ccb0df49e2d3bec8fe8e6db8667085aeffc1e7a7a58f952a3086c975d1b63f"\nexpected_total="92.60"\n\n# Check 1 (20 pts): Output file exists and is formatted to exactly two decimal places\nc1_pass=false\nc1_msg="File /home/coffee-total.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  trimmed=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$trimmed" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$trimmed" ]; then\n    c1_msg="/home/coffee-total.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/coffee-total.txt must contain a single total on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+\\.[0-9]{2}$\'; then\n    val="$trimmed"\n    c1_pass=true\n    c1_msg="/home/coffee-total.txt exists and is formatted to two decimal places (${val})."\n  else\n    c1_msg="/home/coffee-total.txt must be formatted with exactly two decimal places like 92.60 (got: ${trimmed}; use printf \'%.2f\\\\n\')."\n  fi\nfi\nadd_check "Output file /home/coffee-total.txt exists and uses two decimal places" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Total equals 92.60 (exact "coffee" category only)\nc2_pass=false\nc2_msg="Cannot verify coffee total until /home/coffee-total.txt contains a valid two-decimal amount."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$val" = "$expected_total" ]; then\n    c2_pass=true\n    c2_msg="Exact coffee spending total matches (${expected_total})."\n  else\n    c2_msg="Expected total ${expected_total} for exact category \'coffee\', but got ${val} (exclude decoys like \'coffee beans\', \'iced coffee\', \'coffee mugs\', and \'coffee machine repair\')."\n  fi\nfi\nadd_check "Sum of exact \'coffee\' expenses equals 92.60" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/expenses.csv is intact\nc3_pass=false\nc3_msg="Original /home/expenses.csv is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/expenses.csv is intact."\n  else\n    c3_msg="Original /home/expenses.csv was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/expenses.csv is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "pivot-the-grades": {
     info: {
@@ -2727,34 +1995,11 @@ const data = {
       tags: ["csv", "json", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "student,Baking,Knife Skills,Soups\nDave,58,12,41\nMarco,90,84,73\nPriya,95,79,88",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "student,Baking,Knife Skills,Pastry,Sauces\nAlice,81,90,77,68\nIshigami Senku,100,100,99,100\nZoe,64,72,85,91",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "student,Baking,Souffles,Soups\nDave,0,-,49\nKevin,55,0,61\nMarco,82,-,70\nPriya,97,93,-",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "student,Baking,Knife Skills,Plating,Seafood\nAlice,83,90,74,59\nBrenda,92,-,85,79\nCaptain Shellbeard,2,97,-,100\nDave,45,-,38,40\nMarco,71,88,80,-\nThe Intern,3,0,100,-\nZoe,81,77,-,66",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/ledger.csv"\nsrc="/home/scores.csv"\nexpected_src_sha="7f071e8e6bb5250933e862867bec30abba87a16230183277b80b176484d11381"\nexpected_header="student,Baking,Knife Skills,Plating,Seafood,Souffles,Soups"\nexpected_rows=$(cat <<\'EOF\'\nAlice,83,90,74,59,-,-\nBrenda,92,-,85,79,-,-\nCaptain Shellbeard,2,97,-,100,-,-\nDave,0,-,38,40,-,49\nKevin,55,-,-,-,0,61\nMarco,71,88,80,-,-,70\nPriya,97,-,-,-,93,88\nThe Intern,3,0,100,-,-,-\nZoe,81,77,-,66,-,-\nEOF\n)\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/ledger.csv does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -n "$raw_lines" ]; then\n    c1_pass=true\n    c1_msg="/home/ledger.csv exists and is non-empty."\n  else\n    c1_msg="/home/ledger.csv exists but is empty."\n  fi\nfi\nadd_check "Output file /home/ledger.csv exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): Header row lists student followed by alphabetically sorted subjects\nc2_pass=false\nc2_msg="Cannot verify header until /home/ledger.csv is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  first_line=$(printf \'%s\\n\' "$raw_lines" | sed -n \'1p\')\n  if [ "$first_line" = "$expected_header" ]; then\n    c2_pass=true\n    c2_msg="Header row matches student followed by all 6 subjects sorted alphabetically."\n  else\n    c2_msg="Header row mismatch (expected: ${expected_header}; got: ${first_line})."\n  fi\nfi\nadd_check "Header row contains student plus alphabetically sorted subjects" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): All 9 student rows match sorted order, missing \'-\', and zero \'0\' scores\nc3_pass=false\nc3_msg="Cannot verify pivoted rows until /home/ledger.csv is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_rows=$(printf \'%s\\n\' "$raw_lines" | sed \'1d\')\n  if [ "$got_rows" = "$expected_rows" ]; then\n    c3_pass=true\n    c3_msg="All 9 student rows match exact pivoted scores, \'-\' placeholders, and \'0\' scores."\n  else\n    row_count=$(printf \'%s\\n\' "$got_rows" | sed \'/^$/d\' | wc -l | tr -d \' \')\n    if [ "$row_count" -ne 9 ]; then\n      c3_msg="Expected 9 student rows after the header, found ${row_count}."\n    elif printf \'%s\\n\' "$got_rows" | grep -Eq \',,|,$\'; then\n      c3_msg="Found empty CSV cells; missing student/subject scores must be printed as \'-\'."\n    elif ! printf \'%s\\n\' "$got_rows" | grep -q \'^Dave,0,\'; then\n      c3_msg="Zero scores were not preserved as 0 (check awk \'(k in score)\' instead of falsy \'score[k]\')."\n    else\n      c3_msg="Pivoted student rows do not match expected table (check alphabetical student order and column alignment)."\n    fi\n  fi\nfi\nadd_check "All 9 student rows match pivoted scores, \'-\' placeholders, and 0 scores" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/scores.csv is intact\nc4_pass=false\nc4_msg="Original /home/scores.csv is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/scores.csv is intact."\n  else\n    c4_msg="Original /home/scores.csv was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/scores.csv is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "post-it": {
     info: {
@@ -2767,12 +2012,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "101" },
-        { id: 2, public: false, expected_stdout: "445" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nexpected_content="Easyshell is a great platform"\nexpected_author="Alice"\n\n# Check 1 (20 pts): Daemon at http://localhost:4000 is reachable and returns valid JSON\nc1_pass=false\nc1_msg="Could not reach http://localhost:4000/most-recent-post."\nresp=$(curl -sf http://localhost:4000/most-recent-post 2>/dev/null || true)\nif [ -n "$resp" ] && printf \'%s\\n\' "$resp" | jq -e \'type == "object" and has("id")\' >/dev/null 2>&1; then\n  c1_pass=true\n  c1_msg="Server at http://localhost:4000 is reachable and returned the most recent post."\nfi\nadd_check "Server at http://localhost:4000 is reachable" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (30 pts): A new post was created via POST /new-post (id >= 101)\nc2_pass=false\nc2_msg="Cannot verify created post until server is reachable."\nif [ "$c1_pass" = "true" ]; then\n  post_id=$(printf \'%s\\n\' "$resp" | jq -r \'.id // 0\')\n  if [ "$post_id" -ge 101 ] 2>/dev/null; then\n    c2_pass=true\n    c2_msg="New post created on the server (post_id=${post_id})."\n  else\n    c2_msg="No new post found on the server (latest post is still initial id=${post_id}; send a POST request to /new-post)."\n  fi\nfi\nadd_check "A new post was created via POST /new-post" "$c2_pass" 30 "$c2_msg"\n\n# Check 3 (25 pts): Most recent post has the required content\nc3_pass=false\nc3_msg="Cannot verify post content until a new post is created."\nif [ "$c2_pass" = "true" ]; then\n  got_content=$(printf \'%s\\n\' "$resp" | jq -r \'.content // ""\')\n  if [ "$got_content" = "$expected_content" ]; then\n    c3_pass=true\n    c3_msg="Post content matches \\"${expected_content}\\"."\n  else\n    c3_msg="Expected post content \\"${expected_content}\\", got \\"${got_content}\\"."\n  fi\nfi\nadd_check "Most recent post content matches required text" "$c3_pass" 25 "$c3_msg"\n\n# Check 4 (25 pts): Most recent post has the required author\nc4_pass=false\nc4_msg="Cannot verify post author until a new post is created."\nif [ "$c2_pass" = "true" ]; then\n  got_author=$(printf \'%s\\n\' "$resp" | jq -r \'.author // ""\')\n  if [ "$got_author" = "$expected_author" ]; then\n    c4_pass=true\n    c4_msg="Post author matches \\"${expected_author}\\"."\n  else\n    c4_msg="Expected post author \\"${expected_author}\\", got \\"${got_author}\\"."\n  fi\nfi\nadd_check "Most recent post author matches \\"Alice\\"" "$c4_pass" 25 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "post-with-token": {
     info: {
@@ -2784,12 +2028,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "1235" },
-        { id: 2, public: false, expected_stdout: "2346" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\ntoken="pWCB9FtISBilgXOPyWdEcSXLHAEjwebPbDTdF12vDuUKeDTM"\nexpected_content="Easyshell is a great platform"\ntoken_file="/home/token.txt"\nexpected_token_sha="180aa0de1fed4d697a31504a6798c2d41ed09956cc423f8a2da68f4c05e16817"\n\n# Check 1 (20 pts): Daemon is reachable via authenticated GET /most-recent-post\nc1_pass=false\nc1_msg="Could not reach http://localhost:4000/most-recent-post."\nresp=$(curl -sf -H "Authorization: Bearer ${token}" http://localhost:4000/most-recent-post 2>/dev/null || true)\nif [ -n "$resp" ] && printf \'%s\\n\' "$resp" | jq -e \'type == "object" and has("id")\' >/dev/null 2>&1; then\n  c1_pass=true\n  c1_msg="Server at http://localhost:4000 is reachable."\nfi\nadd_check "Server at http://localhost:4000 is reachable" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): A new authenticated post was created (id >= 1235, author == easyshell-user)\nc2_pass=false\nc2_msg="Cannot verify created post until server is reachable."\nif [ "$c1_pass" = "true" ]; then\n  post_id=$(printf \'%s\\n\' "$resp" | jq -r \'.id // 0\')\n  post_author=$(printf \'%s\\n\' "$resp" | jq -r \'.author // ""\')\n  if [ "$post_id" -ge 1235 ] 2>/dev/null && [ "$post_author" = "easyshell-user" ]; then\n    c2_pass=true\n    c2_msg="Authenticated post created on the server (post_id=${post_id}, author=${post_author})."\n  else\n    c2_msg="No new authenticated post found on the server (latest id=${post_id}; send POST /new-post with Authorization: Bearer <token>)."\n  fi\nfi\nadd_check "New authenticated post created via POST /new-post" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (30 pts): Most recent post has the required content\nc3_pass=false\nc3_msg="Cannot verify post content until a new authenticated post is created."\nif [ "$c2_pass" = "true" ]; then\n  got_content=$(printf \'%s\\n\' "$resp" | jq -r \'.content // ""\')\n  if [ "$got_content" = "$expected_content" ]; then\n    c3_pass=true\n    c3_msg="Post content matches \\"${expected_content}\\"."\n  else\n    c3_msg="Expected post content \\"${expected_content}\\", got \\"${got_content}\\"."\n  fi\nfi\nadd_check "Most recent post content matches required text" "$c3_pass" 30 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/token.txt is preserved intact\nc4_pass=false\nc4_msg="Original /home/token.txt is missing."\nif [ -f "$token_file" ]; then\n  got_sha=$(sha256sum "$token_file" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_token_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/token.txt is intact."\n  else\n    c4_msg="Original /home/token.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/token.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "pulse-check": {
     info: {
@@ -2802,14 +2045,11 @@ const data = {
       tags: ["http"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "200" },
-        { id: 2, public: true, expected_stdout: "503" },
-        { id: 3, public: false, expected_stdout: "418" },
-        { id: 4, public: false, expected_stdout: "500" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/status.txt"\n\n# Check 1 (25 pts): /home/status.txt exists and contains a single 3-digit HTTP status code\nc1_pass=false\nc1_msg="File /home/status.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  cleaned=$(tr -d \'\\r\' < "$out" | sed \'/^[[:space:]]*$/d\')\n  line_count=$(printf \'%s\\n\' "$cleaned" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$cleaned" ]; then\n    c1_msg="/home/status.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/status.txt must contain only the 3-digit HTTP status code on one line (found ${line_count} lines; discard the HTML body with -o /dev/null)."\n  elif printf \'%s\\n\' "$cleaned" | grep -Eq \'^[0-9]{3}$\'; then\n    val="$cleaned"\n    c1_pass=true\n    c1_msg="/home/status.txt exists and contains a 3-digit status code (${val})."\n  else\n    c1_msg="/home/status.txt must contain only a 3-digit HTTP status code (got: ${cleaned})."\n  fi\nfi\nadd_check "Output /home/status.txt contains a single 3-digit status code" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (75 pts): Status code matches live GET /health status code\nc2_pass=false\nc2_msg="Cannot verify status code until /home/status.txt contains a 3-digit number."\nif [ "$c1_pass" = "true" ]; then\n  expected_code=$(curl -s -o /dev/null -w \'%{http_code}\' http://localhost:4000/health 2>/dev/null || true)\n  if [ -n "$expected_code" ] && [ "$val" = "$expected_code" ]; then\n    c2_pass=true\n    c2_msg="Status code matches http://localhost:4000/health (${expected_code})."\n  elif [ -z "$expected_code" ] || [ "$expected_code" = "000" ]; then\n    c2_msg="Could not reach http://localhost:4000/health to verify status code."\n  else\n    c2_msg="Expected HTTP status code ${expected_code}, got ${val} (read the HTTP status code from the response header/curl -w, not decoy numbers in the HTML body)."\n  fi\nfi\nadd_check "Status code matches live http://localhost:4000/health response" "$c2_pass" 75 "$c2_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "redact-the-ex": {
     info: {
@@ -2822,42 +2062,11 @@ const data = {
       tags: ["text-processing", "regex"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_fs: {
-            "speech.txt":
-              "Good evening, everyone! For those who don't know me, I'm the best man.\nI've known Sam since we were six years old.\nBack then Sam had two best friends: me, and [REDACTED].\n[REDACTED] and Sam did everything together. [REDACTED] was always there.\nBut tonight isn't about the past. Tonight is about Sam and Alex.\nPlease raise your glasses!\n",
-          },
-        },
-        {
-          id: 2,
-          public: true,
-          expected_fs: {
-            "speech.txt":
-              'Ladies and gentlemen, thank you all for coming.\nWhen Sam first told me about Alex, I said: "Is this another [REDACTED] situation?"\nSam said no. Sam said Alex was nothing like [REDACTED].\nAnd Sam was right! Alex is kind, Alex is funny, and Alex has never once\nborrowed my car and returned it with the fuel light on, unlike [REDACTED], [REDACTED], [REDACTED].\nTo Sam and Alex!\n',
-          },
-        },
-        {
-          id: 3,
-          public: false,
-          expected_fs: {
-            "speech.txt":
-              "Hello everyone, and welcome to the best day of Sam's life!\n\nI'll keep this short, because Sam told me \"no stories about [REDACTED]\".\nSo, no stories about [REDACTED]. Not the one where [REDACTED] forgot Sam's birthday.\nNot the one where [REDACTED] forgot Sam's birthday AGAIN. Not the one where [REDACTED]\nshowed up to Sam's graduation dressed as a pirate, or the one where [REDACTED]\ntaught Sam's parrot to say \"[REDACTED], [REDACTED], [REDACTED]\" every morning at 5 a.m.\n\nNone of those stories. Instead, let's talk about Alex.\nAlex is everything [REDACTED] wasn't: punctual, honest, and allergic to drama.\n\n[REDACTED], if you're watching the livestream: [REDACTED], [REDACTED], [REDACTED]. Move on.\n\nCheers!\n",
-          },
-        },
-        {
-          id: 4,
-          public: false,
-          expected_fs: {
-            "speech.txt":
-              "Good evening! I've been asked to say a few words about Sam.\nWe all remember the [REDACTED] years. We all remember [REDACTED]'s guitar.\nWe all remember [REDACTED]'s \"band\", the [REDACTED]ators, and their one song, \"[REDACTED]ology\".\nSam even had a #Team[REDACTED] T-shirt. Sam, I found it last week. I burned it.\nBut then Sam met Alex, and Alex's playlist does not contain a single [REDACTED]'s-greatest-hits.\nSo let's raise a glass: to Sam, to Alex, and to never hearing about [REDACTED] or [REDACTED]Con again.\n",
-          },
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nspeech="/home/speech.txt"\nseating="/home/seating-chart.txt"\nexpected_speech_sha="81b4666468ea89b0c353dd90441bd6fedf0ed1c96739f521432c194a48d4edbd"\nexpected_seating_sha="02dcfd7d52af9d941725ca94360b950c5d4bcd14ce144e5ea909be77491b1003"\n\n# Check 1 (25 pts): /home/speech.txt exists and contains zero occurrences of "Kevin"\nc1_pass=false\nc1_msg="File /home/speech.txt does not exist."\nif [ -f "$speech" ]; then\n  if [ ! -s "$speech" ]; then\n    c1_msg="/home/speech.txt is empty."\n  elif grep -q \'Kevin\' "$speech"; then\n    rem=$(grep -o \'Kevin\' "$speech" | wc -l | tr -d \' \')\n    c1_msg="/home/speech.txt still contains ${rem} occurrence(s) of \'Kevin\' (use the \'g\' flag and avoid word boundaries so #TeamKevin, Kevinators, and KevinCon are redacted too)."\n  else\n    c1_pass=true\n    c1_msg="No occurrences of \'Kevin\' remain in /home/speech.txt."\n  fi\nfi\nadd_check "No \'Kevin\' remains in /home/speech.txt" "$c1_pass" 25 "$c1_msg"\n\n# Check 2 (45 pts): /home/speech.txt matches exact expected redacted text (SHA-256)\nc2_pass=false\nc2_msg="Cannot verify exact redacted speech because /home/speech.txt is missing."\nif [ -f "$speech" ]; then\n  got_speech_sha=$(sha256sum "$speech" | awk \'{print $1}\')\n  if [ "$got_speech_sha" = "$expected_speech_sha" ]; then\n    c2_pass=true\n    c2_msg="/home/speech.txt matches the exact expected redacted speech (all 14 \'Kevin\' occurrences replaced with \'[REDACTED]\')."\n  else\n    c2_msg="/home/speech.txt does not match the exact expected redacted content (replace every \'Kevin\' with \'[REDACTED]\' and leave everything else unchanged)."\n  fi\nfi\nadd_check "/home/speech.txt matches exact expected redacted content" "$c2_pass" 45 "$c2_msg"\n\n# Check 3 (15 pts): Sibling /home/seating-chart.txt is preserved intact\nc3_pass=false\nc3_msg="Sibling file /home/seating-chart.txt is missing."\nif [ -f "$seating" ]; then\n  got_seating_sha=$(sha256sum "$seating" | awk \'{print $1}\')\n  if [ "$got_seating_sha" = "$expected_seating_sha" ]; then\n    c3_pass=true\n    c3_msg="Sibling /home/seating-chart.txt is intact."\n  else\n    c3_msg="/home/seating-chart.txt was modified—only redact /home/speech.txt, not the seating chart!"\n  fi\nfi\nadd_check "Sibling /home/seating-chart.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\n# Check 4 (15 pts): No leftover temporary or extra files in /home\nc4_pass=false\nextra_files=$(find /home -mindepth 1 -maxdepth 2 \\\n  ! -path \'/home/speech.txt\' \\\n  ! -path \'/home/seating-chart.txt\' \\\n  ! -path \'/home/.ash_history\' \\\n  ! -path \'/home/.bash_history\' \\\n  ! -path \'/home/.sh_history\' \\\n  ! -path \'/home/.lesshst\' \\\n  ! -path \'/home/.viminfo\' \\\n  2>/dev/null || true)\nif [ -z "$extra_files" ]; then\n  c4_pass=true\n  c4_msg="No extra or leftover temporary files exist in /home."\nelse\n  extra_count=$(printf \'%s\\n\' "$extra_files" | wc -l | tr -d \' \')\n  c4_msg="Found ${extra_count} extra file(s) in /home—edit /home/speech.txt in place and remove any temporary files."\nfi\nadd_check "No extra or leftover temporary files in /home" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "rm-that-file": {
     info: {
@@ -2887,34 +2096,11 @@ const data = {
       tags: ["encoding", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "You are invited to a SECRET party!\nWhere: the old arcade on Pixel Street\nWhen: Saturday night\nBring snacks. Do NOT bring Kevin.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "Psst. The party moved.\nNew location: the rooftop above the Laundromat\nPassword at the door: Rubber Duck\nDress code: pajamas, but make it fancy\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "FINAL UPDATE (v3.2, I promise):\nAddress: 221B Baker St., Apartment #7 - knock 3 times!!\nTime: 21:30 sharp... or 22:00-ish?\nWi-Fi: \"N0tR0t13\" (yes, that's the real one; no, it isn't encrypted).\nRSVP to party@example.com & bring a board game :)\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            'P.S. If you are reading this, you cracked my UNBREAKABLE cipher.\nPlease act surprised when I tell you about it at the party.\nMention "Julius Caesar" and I will pretend to be impressed.\n',
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/decoded.txt"\nexpected_hash="36669c6be0cd6d366eb110b5ee8ff7b53d7c7a05c068633e8e2bfa728b636067"\nexpected_nonalpha="72379763dfd78871d884a85778c69a261434755d776c8e74e7a5c5def57437b2"\norig_hash="33865b720c72b81ebc6cd43e2977feefa7304a7f5b8aaf5d4165c5eb559dfa7d"\n\n# Check 1 (15 pts): /home/decoded.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/decoded.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/decoded.txt exists and is non-empty."\n  else\n    c1_msg="/home/decoded.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/decoded.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): Digits, spaces, punctuation, and line breaks preserved untouched\nc2_pass=false\nc2_msg="Cannot check non-letter preservation until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_nonalpha=$(tr -d \'A-Za-z\' < "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$got_nonalpha" = "$expected_nonalpha" ]; then\n    c2_pass=true\n    c2_msg="All digits, spaces, punctuation, and line breaks were preserved unchanged."\n  else\n    c2_msg="Digits, punctuation, or whitespace were altered (rotate only A-Z and a-z, never 0-9)."\n  fi\nfi\nadd_check "Digits, punctuation, and whitespace preserved unchanged" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Both uppercase and lowercase letters decoded accurately\nc3_pass=false\nc3_msg="Cannot verify ROT13 decryption until /home/decoded.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_hash=$(hash_of "$out")\n  if [ "$got_hash" = "$expected_hash" ]; then\n    c3_pass=true\n    c3_msg="All uppercase and lowercase letters in /home/decoded.txt match the exact decoded party invitation."\n  elif grep -q \'SVANY HCQNGR\' "$out" 2>/dev/null; then\n    c3_msg="Uppercase letters are still encrypted (include both A-Z and a-z: tr \'A-Za-z\' \'N-ZA-Mn-za-m\')."\n  elif [ "$got_hash" = "$orig_hash" ]; then\n    c3_msg="/home/decoded.txt is still encrypted with ROT13."\n  else\n    c3_msg="/home/decoded.txt does not match the exact ROT13-decoded invitation."\n  fi\nfi\nadd_check "Uppercase and lowercase letters decoded accurately" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/invitation.txt remains untouched\nc4_pass=false\nif [ -f /home/invitation.txt ] && [ "$(hash_of /home/invitation.txt)" = "$orig_hash" ]; then\n  c4_pass=true\n  c4_msg="Original /home/invitation.txt remains intact."\nelse\n  c4_msg="Original /home/invitation.txt was removed or modified."\nfi\nadd_check "Original /home/invitation.txt remains untouched" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "rotated-and-zipped": {
     info: {
@@ -2927,15 +2113,11 @@ const data = {
       tags: ["logs", "archives", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "47" },
-        { id: 2, public: true, expected_stdout: "80" },
-        { id: 3, public: false, expected_stdout: "44" },
-        { id: 4, public: false, expected_stdout: "47" },
-        { id: 5, public: false, expected_stdout: "52" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/not-found-count.txt"\nexpected_total=91\nplain_only=31\ngrep_decoy=109\n\n# Check 1 (20 pts): /home/not-found-count.txt exists and contains a single non-negative integer\nc1_pass=false\nc1_msg="File /home/not-found-count.txt does not exist."\ntrimmed=""\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/not-found-count.txt exists but is empty."\n  else\n    line_count=0\n    first_line=""\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      if [ "$line_count" -eq 1 ]; then\n        first_line="$line"\n      fi\n    done < "$out"\n    trimmed=$(printf \'%s\' "$first_line" | tr -d \' \\t\\r\')\n    if [ "$line_count" -ne 1 ]; then\n      c1_msg="/home/not-found-count.txt should contain a single integer total, found ${line_count} lines."\n    elif ! printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+$\'; then\n      c1_msg="/home/not-found-count.txt must contain only an integer count, got \'${first_line}\'."\n    else\n      c1_pass=true\n      c1_msg="/home/not-found-count.txt exists with a single integer value."\n    fi\n  fi\nfi\nadd_check "Output /home/not-found-count.txt contains a single integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Total 404 count across all plain-text and gzipped logs is exact\nc2_pass=false\nc2_msg="Cannot verify 404 count until /home/not-found-count.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$trimmed" -eq "$expected_total" ]; then\n    c2_pass=true\n    c2_msg="Total 404 count (${expected_total}) across all plain-text and gzipped rotated logs is exact."\n  elif [ "$trimmed" -eq "$plain_only" ]; then\n    c2_msg="Got ${trimmed}, which counts only plain-text logs (access.log and access.log.1) — include the gzipped access.log.*.gz archives with zcat."\n  elif [ "$trimmed" -eq "$grep_decoy" ]; then\n    c2_msg="Got ${trimmed}, which includes 404-byte responses or 404 ms latencies — filter strictly on HTTP status field \\$9 == 404."\n  else\n    c2_msg="Got ${trimmed}, which does not match the total number of HTTP 404 responses across all /home/access.log* files."\n  fi\nfi\nadd_check "Total HTTP 404 count across plain and gzipped logs is accurate" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): All original /home/access.log* files (plain and .gz) are preserved intact\nc3_pass=true\nmissing_or_changed=""\n\nverify_file() {\n  _path="$1"\n  _expected="$2"\n  if [ ! -f "$_path" ]; then\n    c3_pass=false\n    missing_or_changed="${missing_or_changed} ${_path}(missing)"\n  else\n    _got=$(sha256sum "$_path" | awk \'{print $1}\')\n    if [ "$_got" != "$_expected" ]; then\n      c3_pass=false\n      missing_or_changed="${missing_or_changed} ${_path}(modified)"\n    fi\n  fi\n}\n\nverify_file "/home/access.log" "6ceda4fe30de6a4b72097a7327367d41eadd1f23d16eb103444e9665a0637462"\nverify_file "/home/access.log.1" "2013b5cbf84747e38a7e16c672f3e82bc7cf07bc069f409aba99530cf4ad61df"\nverify_file "/home/access.log.2.gz" "bc91d4153eb3af6182a9d6e77d7f22d9b14db821eb39b530ff85a3a26862a740"\nverify_file "/home/access.log.3.gz" "d4f4eb6289624b6f7431e637a1913bfc2f1d51f7f0266f1c475f2bf3b2777057"\nverify_file "/home/access.log.4.gz" "514801b4f0507cc4d4ac35d50ab45a3970b1bc870abe2de1c7b04f8688661fcd"\nverify_file "/home/access.log.5.gz" "7e74b0c644ae1c12ed5e843fb36d9a2dcceecbd77ad725c83d539cc5b7ab3dce"\n\nif [ "$c3_pass" = "true" ]; then\n  c3_msg="All 6 original /home/access.log* files (plain and gzipped) are intact."\nelse\n  c3_msg="Original log files were altered or removed:${missing_or_changed}. Stream archives with zcat or gunzip -c instead of decompressing in place."\nfi\nadd_check "All original /home/access.log* files are preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "rush-hour": {
     info: {
@@ -2947,15 +2129,11 @@ const data = {
       tags: ["logs", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "21 21" },
-        { id: 2, public: true, expected_stdout: "13 100" },
-        { id: 3, public: false, expected_stdout: "21 131" },
-        { id: 4, public: false, expected_stdout: "09 31" },
-        { id: 5, public: false, expected_stdout: "07 54" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/rush-hour.txt"\nsrc="/home/access.log"\nexpected_src_sha="c152e0d95bdaa1d2c35755db2dbb5c59c62ace69dd24b25bafc68f3fdee287b9"\nexpected_hour="07"\nexpected_count="96"\n\n# Check 1 (20 pts): /home/rush-hour.txt exists and has a single "<HH> <count>" line\nc1_pass=false\nc1_msg="File /home/rush-hour.txt does not exist."\ngot_hour=""\ngot_count=""\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/rush-hour.txt exists but is empty."\n  else\n    line_count=0\n    first_line=""\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      if [ "$line_count" -eq 1 ]; then\n        first_line=$(printf \'%s\' "$line" | tr -d \'\\r\')\n      fi\n    done < "$out"\n    if [ "$line_count" -ne 1 ]; then\n      c1_msg="/home/rush-hour.txt should contain exactly one line, found ${line_count}."\n    elif printf \'%s\\n\' "$first_line" | grep -Eq \'^[0-9] [0-9]+$\'; then\n      c1_msg="Hour must be two digits with a leading zero (e.g., 07 instead of 7); got \'${first_line}\'."\n    elif printf \'%s\\n\' "$first_line" | grep -Eq \'^(0[0-9]|1[0-9]|2[0-3]) [0-9]+$\'; then\n      got_hour=$(printf \'%s\\n\' "$first_line" | awk \'{print $1}\')\n      got_count=$(printf \'%s\\n\' "$first_line" | awk \'{print $2}\')\n      c1_pass=true\n      c1_msg="/home/rush-hour.txt is formatted as \'<HH> <count>\'."\n    elif printf \'%s\\n\' "$first_line" | grep -Eq \'^db8 \'; then\n      c1_msg="Got \'${first_line}\' — splitting the whole line on \':\' captures IPv6 address segments; extract the hour from timestamp field \\$4."\n    else\n      c1_msg="Expected \'<HH> <count>\' (e.g., \'21 1337\'), got \'${first_line}\'."\n    fi\n  fi\nfi\nadd_check "Output /home/rush-hour.txt uses two-digit \'<HH> <count>\' format" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): Busiest hour is identified accurately (aggregating days + earliest tie-break)\nc2_pass=false\nc2_msg="Cannot verify busiest hour until /home/rush-hour.txt has valid \'<HH> <count>\' format."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$got_hour" = "$expected_hour" ]; then\n    c2_pass=true\n    c2_msg="Correctly identified the busiest UTC hour (${expected_hour}) across all days with earliest-hour tie-breaking."\n  elif [ "$got_hour" = "21" ]; then\n    c2_msg="Hour 21 ties for the busiest hour, but on a tie the earliest hour must win (use sort -k1,1nr -k2,2n)."\n  elif [ "$got_hour" = "03" ]; then\n    c2_msg="Hour 03 has the single biggest day-hour spike, but requests must be summed per hour-of-day across all days."\n  else\n    c2_msg="Hour \'${got_hour}\' is not the busiest UTC hour across all days in /home/access.log."\n  fi\nfi\nadd_check "Busiest UTC hour is correct (multi-day aggregation & earliest tie-break)" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (30 pts): Request count for the busiest hour is exact\nc3_pass=false\nc3_msg="Cannot verify request count until /home/rush-hour.txt has valid \'<HH> <count>\' format."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$got_hour" = "$expected_hour" ] && [ "$got_count" = "$expected_count" ]; then\n    c3_pass=true\n    c3_msg="Request count (${expected_count}) matches /home/access.log."\n  elif [ "$got_count" = "$expected_count" ]; then\n    c3_msg="Request count (${got_count}) matches the peak total, but the reported hour (${got_hour}) is wrong."\n  else\n    c3_msg="Request count ${got_count} does not match the busiest hour\'s total across all days."\n  fi\nfi\nadd_check "Busiest hour request count is exact" "$c3_pass" 30 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/access.log is preserved intact\nc4_pass=false\nc4_msg="Original /home/access.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/access.log is intact."\n  else\n    c4_msg="Original /home/access.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/access.log is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "say-hello": {
     info: {
@@ -2985,14 +2163,11 @@ const data = {
       tags: ["http", "json"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "4" },
-        { id: 2, public: true, expected_stdout: "2" },
-        { id: 3, public: false, expected_stdout: "2" },
-        { id: 4, public: false, expected_stdout: "3" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/count.txt"\nsrc="/home/query.txt"\nexpected_src_sha="d588f28cbbabb464bf7e8e6d6f5e58ed90849b363d6d2d1eb786286001ba0260"\nexpected_query="C++ & C# = 100% #fun 🔥"\n\n# Check 1 (20 pts): /home/count.txt exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/count.txt does not exist."\nval=""\nif [ -f "$out" ]; then\n  cleaned=$(tr -d \' \\t\\r\' < "$out" | sed \'/^$/d\')\n  line_count=$(printf \'%s\\n\' "$cleaned" | sed \'/^$/d\' | wc -l | tr -d \' \')\n  if [ -z "$cleaned" ]; then\n    c1_msg="/home/count.txt exists but is empty."\n  elif [ "$line_count" -ne 1 ]; then\n    c1_msg="/home/count.txt must contain a single integer on one line (found ${line_count} lines)."\n  elif printf \'%s\\n\' "$cleaned" | grep -Eq \'^[0-9]+$\'; then\n    val="$cleaned"\n    c1_pass=true\n    c1_msg="/home/count.txt exists and contains an integer (${val})."\n  else\n    c1_msg="/home/count.txt does not contain a valid integer (got: ${cleaned})."\n  fi\nfi\nadd_check "Output /home/count.txt exists and contains a single integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Count matches live properly URL-encoded GET /search result\nc2_pass=false\nc2_msg="Cannot verify count until /home/count.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  expected_count=$(curl -sG --data-urlencode "q=${expected_query}" http://localhost:4000/search 2>/dev/null | jq -r \'.count // ""\' 2>/dev/null || true)\n  if [ -n "$expected_count" ] && [ "$val" = "$expected_count" ]; then\n    c2_pass=true\n    c2_msg="Search count matches exactly (${expected_count})."\n  elif [ -z "$expected_count" ]; then\n    c2_msg="Could not reach http://localhost:4000/search to verify count."\n  else\n    c2_msg="Expected count ${expected_count}, got ${val} (make sure +, &, #, =, %, spaces, and emoji are all URL-encoded with curl -G --data-urlencode)."\n  fi\nfi\nadd_check "Count matches properly URL-encoded GET /search result" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/query.txt is preserved intact\nc3_pass=false\nc3_msg="Original /home/query.txt is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/query.txt is intact."\n  else\n    c3_msg="Original /home/query.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/query.txt is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "shhh-errors": {
     info: {
@@ -3021,34 +2196,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "BIG NEWS, EVERYONE!\nOUR TWITTER CLONE NOW LETS YOU EDIT POSTS AFTER YOU PUBLISH THEM.\nYOU'RE WELCOME, MELON USK.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "INTRODUCING DARK MODE 🌙\nIT IS LIKE LIGHT MODE, BUT DARKER.\nWE ARE VERY PROUD OF THIS ONE.\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "VERSION 2.0.1 IS OUT NOW!!!\n\nWHAT'S NEW:\n- 37% FEWER BUGS (WE COUNTED TWICE).\n- POSTS CAN NOW BE 281 CHARACTERS LONG. THAT'S 1 MORE!\n- FIXED A CRASH WHEN YOU TYPED \"HELLO\" AT 3:00 A.M. ON A TUESDAY.\n\nQUESTIONS? EMAIL SUPPORT@EXAMPLE.COM & WE'LL REPLY IN 5-7 BUSINESS DAYS. 📬\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "BREAKING: WE ARE NOW AVAILABLE ON IPHONE, ANDROID AND YOUR SMART FRIDGE.\nOUR CEO SAYS IT'S \"THE BIGGEST LAUNCH SINCE THE IPOD\".\nMCDONALD'S HAS NOT RESPONDED TO OUR PARTNERSHIP REQUEST. YET.\nDOWNLOAD IT TODAY 🚀🚀🚀\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/shouted.txt"\nsrc="/home/announcement.txt"\nexpected_src_sha="daf8f3f3b8287aecfdb46b5b1a032c164602cea9360b93416cbf80adcaed16dc"\nexpected_out_sha="26b74e0dadfd435ec80a9605e3a92dd47ada800220642ae0fddc0640a6c58e9d"\n\n# Check 1 (15 pts): Output file exists and is non-empty\nc1_pass=false\nc1_msg="File /home/shouted.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/shouted.txt exists and is non-empty."\n  else\n    c1_msg="/home/shouted.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/shouted.txt exists and is non-empty" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (25 pts): No lowercase ASCII letters remain\nc2_pass=false\nc2_msg="Cannot check letter case until /home/shouted.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  if grep -q \'[a-z]\' "$out"; then\n    c2_msg="/home/shouted.txt still contains lowercase ASCII letters (a-z)."\n  else\n    c2_pass=true\n    c2_msg="No lowercase ASCII letters remain in /home/shouted.txt."\n  fi\nfi\nadd_check "No lowercase ASCII letters remain in /home/shouted.txt" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (45 pts): Exact uppercased content preserved (blank lines, digits, punctuation, emoji)\nc3_pass=false\nc3_msg="Cannot verify exact output until /home/shouted.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  got_out_sha=$(sha256sum "$out" | awk \'{print $1}\')\n  if [ "$got_out_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="/home/shouted.txt matches the exact expected uppercase announcement (blank lines, punctuation, and emoji preserved)."\n  else\n    got_lines=$(wc -l < "$out" | tr -d \' \')\n    if [ "$got_lines" -ne 21 ]; then\n      c3_msg="Expected 21 lines (including blank lines), found ${got_lines}."\n    else\n      c3_msg="/home/shouted.txt does not match the exact uppercased contents of /home/announcement.txt."\n    fi\n  fi\nfi\nadd_check "Uppercased output matches /home/announcement.txt verbatim" "$c3_pass" 45 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/announcement.txt is intact\nc4_pass=false\nc4_msg="Original /home/announcement.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/announcement.txt is intact."\n  else\n    c4_msg="Original /home/announcement.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/announcement.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "show-hidden-files": {
     info: {
@@ -3078,39 +2230,11 @@ const data = {
       tags: ["logs", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "2400 GET /api/trending\n1830 GET /api/search?q=melon+usk\n1210 POST /api/posts\n990 GET /api/users/melon-usk\n845 GET /api/feed?page=2",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "9001 GET /api/feed?page=9000\n4200 GET /api/trending\n4200 GET /api/feed\n4200 POST /api/posts\n3900 GET /api/search?q=how+to+exit+vim",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "12000 POST /api/upload\n10500 GET /api/users/melon-usk/followers\n9950 GET /api/trending\n995 POST /api/posts/121/like\n993 POST /login",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout: "1203 GET /api/feed\n450 POST /login\n87 GET /",
-        },
-        {
-          id: 5,
-          public: false,
-          expected_stdout:
-            "8000 GET /api/notifications\n7000 POST /api/posts\n3000 GET /api/users/kevin\n3000 GET /api/feed?page=3\n3000 POST /login",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/slowest.txt"\nsrc="/home/access.log"\nexpected_src_sha="c37bb577296ac00ce4d08a617e57c6ec4e40f02696a6da0ad537957c1072142f"\nexpected_out_sha="ab45aa4eeeb420dc7b98547a921f65fb8b4bcbd6a879ca518d492872553981b2"\nexpected_ms="12000 10500 9950 4200 4200"\n\n# Check 1 (20 pts): /home/slowest.txt exists with 5 lines formatted as "<ms> <METHOD> <path>"\nc1_pass=false\nc1_msg="File /home/slowest.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/slowest.txt exists but is empty."\n  else\n    line_count=0\n    bad_lines=0\n    quote_lines=0\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      clean=$(printf \'%s\' "$line" | tr -d \'\\r\')\n      if printf \'%s\\n\' "$clean" | grep -q \'"\'; then\n        quote_lines=$((quote_lines + 1))\n      fi\n      if ! printf \'%s\\n\' "$clean" | grep -Eq \'^[0-9]+ [A-Z]+ /[^[:space:]]*$\'; then\n        bad_lines=$((bad_lines + 1))\n      fi\n    done < "$out"\n    if [ "$quote_lines" -gt 0 ]; then\n      c1_msg="Found double quotes in /home/slowest.txt; strip the leading \'\\"\' from the HTTP method (e.g., substr(\\$6, 2))."\n    elif [ "$bad_lines" -gt 0 ]; then\n      c1_msg="/home/slowest.txt has ${bad_lines} line(s) not matching \'<ms> <METHOD> <path>\'."\n    elif [ "$line_count" -ne 5 ]; then\n      c1_msg="Expected 5 lines in /home/slowest.txt, found ${line_count}."\n    else\n      c1_pass=true\n      c1_msg="/home/slowest.txt has 5 properly formatted \'<ms> <METHOD> <path>\' lines."\n    fi\n  fi\nfi\nadd_check "Output /home/slowest.txt has 5 \'<ms> <METHOD> <path>\' lines" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): Top 5 latencies are numerically sorted descending\nc2_pass=false\nc2_msg="Cannot verify latencies until /home/slowest.txt has 5 valid lines."\nif [ "$c1_pass" = "true" ]; then\n  got_ms=$(awk \'{print $1}\' "$out" | tr \'\\n\' \' \' | sed \'s/ $//\')\n  if [ "$got_ms" = "$expected_ms" ]; then\n    c2_pass=true\n    c2_msg="Top 5 response times are numerically accurate and ordered slowest first."\n  else\n    c2_msg="Response times (${got_ms}) do not match the 5 slowest requests in numeric descending order (use numeric sort -n, not text sort)."\n  fi\nfi\nadd_check "Top 5 latencies are numerically sorted descending" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (30 pts): Exact 5 requests match including query strings and stable log-order tie-breaking\nc3_pass=false\nc3_msg="Cannot verify exact entries and tie-breaking until the top 5 latencies are correct."\nif [ "$c2_pass" = "true" ]; then\n  got_sha=$(awk \'{sub(/\\r$/, ""); print}\' "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="All 5 slowest requests match verbatim with stable log-order tie-breaking."\n  else\n    c3_msg="Latencies match, but the tied 4200 ms entries or paths differ — use stable sort (sort -s -k1,1nr) so ties keep their original log order, and keep query strings intact."\n  fi\nfi\nadd_check "Exact top 5 entries preserve query strings and stable log order on ties" "$c3_pass" 30 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/access.log is preserved intact\nc4_pass=false\nc4_msg="Original /home/access.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/access.log is intact."\n  else\n    c4_msg="Original /home/access.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/access.log is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "sort-by-extension": {
     info: {
@@ -3155,29 +2279,11 @@ const data = {
       tags: ["logs", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "200 40\n201 1\n204 3\n301 1\n304 1\n404 1\n500 2\n503 1",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "200 404\n201 28\n204 29\n301 2\n304 14\n401 2\n404 3\n418 1\n429 4\n500 3\n502 2\n503 1",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "200 125\n201 7\n204 15\n304 5\n401 1\n404 6\n500 2\n503 2",
-        },
-        { id: 4, public: false, expected_stdout: "200 75" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/status-report.txt"\nsrc="/home/access.log"\nexpected_src_sha="efa127b88bac3ea83075d8002be565305ea0e9b0e712fe3660860f6f6618f359"\nexpected_out_sha="fec74cdf2015e83f52801c402a12503753a7725e2e84e22f700f863cac95885c"\nexpected_codes="200 201 204 301 304 401 404 418 429 500 502 503"\n\n# Check 1 (20 pts): /home/status-report.txt exists and every line has "<status> <count>" format\nc1_pass=false\nc1_msg="File /home/status-report.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/status-report.txt exists but is empty."\n  else\n    bad_lines=0\n    padded_lines=0\n    line_count=0\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      if printf \'%s\\n\' "$line" | grep -Eq \'^[[:space:]]+[0-9]+[[:space:]]+[0-9]{3}$\'; then\n        padded_lines=$((padded_lines + 1))\n      fi\n      if ! printf \'%s\\n\' "$line" | grep -Eq \'^[1-5][0-9]{2} [0-9]+$\'; then\n        bad_lines=$((bad_lines + 1))\n      fi\n    done < "$out"\n    if [ "$padded_lines" -gt 0 ]; then\n      c1_msg="Found uniq -c style \'<count> <status>\' lines; swap columns to \'<status> <count>\' with no leading spaces."\n    elif [ "$bad_lines" -gt 0 ]; then\n      c1_msg="/home/status-report.txt has ${bad_lines} line(s) not matching \'<3-digit-status> <count>\'."\n    else\n      c1_pass=true\n      c1_msg="/home/status-report.txt exists with ${line_count} well-formatted status lines."\n    fi\n  fi\nfi\nadd_check "Output /home/status-report.txt uses \'<status> <count>\' format" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): Exact set of status codes present and sorted ascending\nc2_pass=false\nc2_msg="Cannot verify status codes until /home/status-report.txt is properly formatted."\nif [ "$c1_pass" = "true" ]; then\n  got_codes=$(awk \'{print $1}\' "$out" | tr \'\\n\' \' \' | sed \'s/ $//\')\n  sorted_codes=$(awk \'{print $1}\' "$out" | sort -n | uniq | tr \'\\n\' \' \' | sed \'s/ $//\')\n  if [ "$got_codes" = "$expected_codes" ]; then\n    c2_pass=true\n    c2_msg="All 12 status codes (including 418) are present in ascending numerical order."\n  elif [ "$sorted_codes" = "$expected_codes" ]; then\n    c2_msg="All expected status codes are present, but they are not sorted ascending (or contain duplicates)."\n  else\n    c2_msg="Status code list does not match the HTTP status field (\\$9) in /home/access.log."\n  fi\nfi\nadd_check "All status codes are present and sorted ascending" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (30 pts): Exact request counts for every status code\nc3_pass=false\nc3_msg="Cannot verify counts until all status codes are present in ascending order."\nif [ "$c2_pass" = "true" ]; then\n  got_sha=$(awk \'{print}\' "$out" | sha256sum | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_out_sha" ]; then\n    c3_pass=true\n    c3_msg="All HTTP status counts match /home/access.log exactly."\n  else\n    c3_msg="One or more status counts are wrong (make sure you count only field \\$9, not 3-digit paths or byte sizes)."\n  fi\nfi\nadd_check "Status code request counts are exact" "$c3_pass" 30 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/access.log is preserved intact\nc4_pass=false\nc4_msg="Original /home/access.log is missing."\nif [ -f "$src" ]; then\n  got_src_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_src_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/access.log is intact."\n  else\n    c4_msg="Original /home/access.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/access.log is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "strings-attached": {
     info: {
@@ -3190,18 +2296,11 @@ const data = {
       tags: ["encoding", "regex", "security"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "hunter2" },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "correct-horse-battery-staple",
-        },
-        { id: 3, public: false, expected_stdout: "Tw33t_Tw33t!" },
-        { id: 4, public: false, expected_stdout: "x=y+z==chirp" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/password.txt"\nexpected_pw="x=y+z==chirp"\norig_hash="4fe51005363e7c190b93e6c6e912a24fc539d1183874b6d5836991fa1ef6ab66"\n\n# Check 1 (20 pts): /home/password.txt exists and contains a single non-empty line\nc1_pass=false\nc1_msg="File /home/password.txt does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -z "$raw_lines" ]; then\n    c1_msg="/home/password.txt exists but is empty."\n  else\n    line_count=$(printf \'%s\\n\' "$raw_lines" | wc -l | tr -d \' \')\n    if [ "$line_count" -eq 1 ]; then\n      c1_pass=true\n      c1_msg="/home/password.txt exists and contains a single line."\n    else\n      c1_msg="/home/password.txt contains ${line_count} lines (anchor your search to ^PASSWORD= so decoys are excluded)."\n    fi\n  fi\nfi\nadd_check "Output file /home/password.txt exists with one line" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (60 pts): Exact admin password extracted (preserving embedded \'=\' characters)\nc2_pass=false\nc2_msg="Cannot verify password until /home/password.txt contains a single line."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$raw_lines" = "$expected_pw" ]; then\n    c2_pass=true\n    c2_msg="Extracted the exact admin password from /home/app.bin."\n  elif [ "$raw_lines" = "PASSWORD=${expected_pw}" ]; then\n    c2_msg="/home/password.txt still includes the \'PASSWORD=\' prefix; strip it with cut -d= -f2- or sed -n \'s/^PASSWORD=//p\'."\n  elif [ "$raw_lines" = "x" ]; then\n    c2_msg="Password was truncated at the second \'=\'! Use cut -d= -f2- (with the trailing dash) or sed -n \'s/^PASSWORD=//p\'."\n  elif [ "$raw_lines" = "melon123" ] || [ "$raw_lines" = "password1" ]; then\n    c2_msg="Got a decoy password (${raw_lines}); anchor your pattern to ^PASSWORD= to ignore OLD_PASSWORD= and BACKUP_OLD_PASSWORD=."\n  else\n    c2_msg="Got \'${raw_lines}\', which does not match the exact string following ^PASSWORD= in /home/app.bin."\n  fi\nfi\nadd_check "Exact admin password saved to /home/password.txt" "$c2_pass" 60 "$c2_msg"\n\n# Check 3 (20 pts): Original /home/app.bin remains untouched\nc3_pass=false\nif [ -f /home/app.bin ] && [ "$(hash_of /home/app.bin)" = "$orig_hash" ]; then\n  c3_pass=true\n  c3_msg="Original /home/app.bin remains intact."\nelse\n  c3_msg="Original /home/app.bin was removed or modified."\nfi\nadd_check "Original /home/app.bin remains untouched" "$c3_pass" 20 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "the-heavyweight": {
     info: {
@@ -3214,27 +2313,11 @@ const data = {
       tags: ["files", "storage"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "storage/backups/db-2025-11.sql",
-        },
-        { id: 2, public: true, expected_stdout: "storage/logs/app.log" },
-        {
-          id: 3,
-          public: false,
-          expected_stdout: "storage/.cache/thumbnails.db",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "storage/archive/2019/q3/old stuff/DO NOT DELETE/final final (2).iso",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/heaviest.txt"\nexpected_path="storage/.cache/old backups/final final (2).iso"\nexpected_tree_hash="a3a9deb6108e5103d76a6426c4310a424e3331bbc1df7dda3bbddeba25b3b47b"\n\n# Check 1 (20 pts): /home/heaviest.txt exists and contains a single non-empty line\nc1_pass=false\nc1_msg="File /home/heaviest.txt does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -z "$raw_lines" ]; then\n    c1_msg="/home/heaviest.txt exists but is empty."\n  else\n    line_count=$(printf \'%s\\n\' "$raw_lines" | wc -l | tr -d \' \')\n    if [ "$line_count" -eq 1 ]; then\n      c1_pass=true\n      c1_msg="/home/heaviest.txt exists and contains a single path line."\n    else\n      c1_msg="/home/heaviest.txt contains ${line_count} lines; write only the single largest file path."\n    fi\n  fi\nfi\nadd_check "Output file /home/heaviest.txt exists with one path" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (55 pts): Identifies the exact largest regular file under /home/storage\nc2_pass=false\nc2_msg="Cannot verify file path until /home/heaviest.txt contains one line."\nif [ "$c1_pass" = "true" ]; then\n  normalized=$(printf \'%s\\n\' "$raw_lines" | sed -e \'s|^/home/||\' -e \'s|^\\./||\')\n  if [ "$normalized" = "$expected_path" ]; then\n    c2_pass=true\n    c2_msg="Correctly identified the largest file: ${expected_path} (52,000 bytes)."\n  elif [ "$normalized" = "storage" ] || [ -d "/home/$normalized" ]; then\n    c2_msg="/home/heaviest.txt points to a directory (${normalized}), not a regular file (avoid du -a which ranks directory totals)."\n  elif printf \'%s\\n\' "$normalized" | grep -qE \'^[0-9]+[[:space:]]\'; then\n    c2_msg="/home/heaviest.txt still includes the byte size prefix; strip it with cut -d \' \' -f 2-."\n  elif [ "$normalized" = "storage/.cache/old" ]; then\n    c2_msg="Path was truncated at the first space; use cut -d \' \' -f 2- (with the trailing dash) to keep the full path."\n  else\n    c2_msg="Got \'${normalized}\', which is not the largest regular file under /home/storage (check hidden directories and paths with spaces)."\n  fi\nfi\nadd_check "Exact largest regular file path recorded in /home/heaviest.txt" "$c2_pass" 55 "$c2_msg"\n\n# Check 3 (25 pts): /home/storage remains completely untouched\nc3_pass=false\nif [ ! -d /home/storage ]; then\n  c3_msg="Directory /home/storage is missing!"\nelse\n  got_tree_hash=$(cd /home/storage && find . -type f | sed \'s|^\\./||\' | LC_ALL=C sort | while IFS= read -r f; do\n    printf \'%s|%s\\n\' "$f" "$(sha256sum "$f" | awk \'{print $1}\')"\n  done | sha256sum | awk \'{print $1}\')\n  if [ "$got_tree_hash" = "$expected_tree_hash" ]; then\n    c3_pass=true\n    c3_msg="All 23 files under /home/storage remain completely untouched."\n  else\n    c3_msg="Files inside /home/storage were modified or removed (find the culprit first without deleting anything!)."\n  fi\nfi\nadd_check "All files under /home/storage remain untouched" "$c3_pass" 25 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "thirty-days-of-files": {
     info: {
@@ -3264,30 +2347,11 @@ const data = {
       tags: ["text-processing", "logs"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "14 Reptilia\n11 Someday\n9 Last Nite\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "15 Take On Me\n12 Bohemian Rhapsody\n8 Africa\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout: "21 Wonderwall\n17 Hey Ya!\n9 Crazy in Love\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout: "13 7 Rings\n10 1979\n10 22\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/top-songs.txt"\nsrc="/home/plays.log"\nexpected_src_sha="c9f4f2e0189fbaa89f6d65d3a3c59e69d6a9664787ac45fa9dc978752baa7299"\nexpected_out=$(cat <<\'EOF\'\n18 Reptilia\n14 7 Rings\n14 Bohemian Rhapsody\nEOF\n)\n\n# Check 1 (15 pts): Output file exists and contains exactly 3 lines\nc1_pass=false\nc1_msg="File /home/top-songs.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/top-songs.txt exists but is empty."\n  else\n    got_lines=$(wc -l < "$out" | tr -d \' \')\n    if [ "$got_lines" -eq 3 ]; then\n      c1_pass=true\n      c1_msg="/home/top-songs.txt exists and contains exactly 3 lines."\n    else\n      c1_msg="/home/top-songs.txt must contain exactly 3 lines (found ${got_lines}). Remember to pipe through head -n 3."\n    fi\n  fi\nfi\nadd_check "Output file /home/top-songs.txt exists and contains 3 lines" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (20 pts): Every line matches "<count> <title>" with no leading spaces\nc2_pass=false\nc2_msg="Cannot check line format until /home/top-songs.txt has 3 lines."\nif [ "$c1_pass" = "true" ]; then\n  bad_fmt=$(grep -Evc \'^[0-9]+ [^ ].*$\' "$out" || true)\n  if [ "$bad_fmt" -eq 0 ]; then\n    c2_pass=true\n    c2_msg="All 3 lines follow \'<count> <title>\' format with no leading spaces."\n  else\n    c2_msg="Lines must match \'<count> <title>\' with no leading whitespace (strip uniq -c padding with sed \'s/^ *//\')."\n  fi\nfi\nadd_check "Lines formatted as \'<count> <title>\' with no leading spaces" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (50 pts): Exact top 3 songs, counts, and alphabetical tie-break\nc3_pass=false\nc3_msg="Cannot verify top 3 ranking until /home/top-songs.txt has 3 lines."\nif [ "$c1_pass" = "true" ]; then\n  got_content=$(cat "$out")\n  if [ "$got_content" = "$expected_out" ]; then\n    c3_pass=true\n    c3_msg="Top 3 songs and byte-order tie-breaks match exactly."\n  else\n    c3_msg="Ranking does not match expected top 3 (use numeric reverse sort on count and ascending byte-order tie-break on title: sort -k1,1nr -k2)."\n  fi\nfi\nadd_check "Top 3 songs, play counts, and tie-breaks match exactly" "$c3_pass" 50 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/plays.log is intact\nc4_pass=false\nc4_msg="Original /home/plays.log is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/plays.log is intact."\n  else\n    c4_msg="Original /home/plays.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/plays.log is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "traffic-light": {
     info: {
@@ -3317,18 +2381,11 @@ const data = {
       tags: ["security", "files"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "install.sh" },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "changelog.txt\nplugins.txt\nthemes.txt",
-        },
-        { id: 3, public: false, expected_stdout: "ALL CLEAR" },
-        { id: 4, public: false, expected_stdout: "index.txt" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/tampered.txt"\nexpected=$(cat <<\'EOF\'\nchangelog.txt\ninstall.sh\nthemes.txt\nEOF\n)\nexpected_tree_hash="25e4b1484653813609904a97cdecd83a1f07134f54a53cf2bc5beaa1ef2e96db"\n\n# Check 1 (20 pts): /home/tampered.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/tampered.txt does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -n "$raw_lines" ]; then\n    c1_pass=true\n    c1_msg="/home/tampered.txt exists and is non-empty."\n  else\n    c1_msg="/home/tampered.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/tampered.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): All 3 tampered filenames listed cleanly (without \': FAILED\' suffix)\nc2_pass=false\nc2_msg="Cannot verify tampered filenames until /home/tampered.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  if printf \'%s\\n\' "$raw_lines" | grep -q \': FAILED\'; then\n    c2_msg="/home/tampered.txt still includes \': FAILED\' suffixes; strip them with sed \'s/: FAILED\\$//\'."\n  else\n    missing=0\n    while IFS= read -r exp_name; do\n      if ! printf \'%s\\n\' "$raw_lines" | grep -Fxq -- "$exp_name"; then\n        missing=$((missing + 1))\n      fi\n    done <<EOF\n$expected\nEOF\n    if [ "$missing" -eq 0 ]; then\n      c2_pass=true\n      c2_msg="All 3 tampered files (changelog.txt, install.sh, themes.txt) are listed cleanly."\n    else\n      c2_msg="Missing ${missing} of 3 tampered filename(s) in /home/tampered.txt (list bare filenames like install.sh)."\n    fi\n  fi\nfi\nadd_check "All 3 tampered filenames listed cleanly" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (25 pts): No valid files (like FAILED-experiments.txt), unlisted decoys, or duplicates included\nc3_pass=false\nc3_msg="Cannot check for false positives until /home/tampered.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  line_count=$(printf \'%s\\n\' "$raw_lines" | wc -l | tr -d \' \')\n  unique_sorted=$(printf \'%s\\n\' "$raw_lines" | LC_ALL=C sort -u)\n  unique_count=$(printf \'%s\\n\' "$unique_sorted" | wc -l | tr -d \' \')\n  extras=0\n  while IFS= read -r got_name; do\n    if ! printf \'%s\\n\' "$expected" | grep -Fxq -- "$got_name"; then\n      extras=$((extras + 1))\n    fi\n  done <<EOF\n$unique_sorted\nEOF\n  if printf \'%s\\n\' "$raw_lines" | grep -q \'FAILED-experiments.txt\'; then\n    c3_msg="FAILED-experiments.txt passed its checksum (status OK) and was falsely flagged! Anchor your filter to \': FAILED\\$\'."\n  elif printf \'%s\\n\' "$raw_lines" | grep -qE \'free-ram\\.exe|claim-your-prize\\.txt|SHA256SUMS\'; then\n    c3_msg="/home/tampered.txt includes unlisted files (check only files listed in SHA256SUMS using sha256sum -c SHA256SUMS)."\n  elif [ "$extras" -gt 0 ]; then\n    c3_msg="/home/tampered.txt contains ${extras} unexpected entry/entries."\n  elif [ "$line_count" -ne "$unique_count" ]; then\n    c3_msg="/home/tampered.txt contains duplicate entries."\n  else\n    c3_pass=true\n    c3_msg="No valid files, unlisted decoys, or duplicates included."\n  fi\nfi\nadd_check "No valid files, unlisted files, or duplicates included" "$c3_pass" 25 "$c3_msg"\n\n# Check 4 (20 pts): Sorted alphabetically and /home/downloads/ remains untouched\nc4_pass=false\nif [ ! -d /home/downloads ]; then\n  c4_msg="Directory /home/downloads is missing!"\nelse\n  got_tree_hash=$(cd /home/downloads && find . -type f | sed \'s|^\\./||\' | LC_ALL=C sort | while IFS= read -r f; do\n    printf \'%s|%s\\n\' "$f" "$(sha256sum "$f" | awk \'{print $1}\')"\n  done | sha256sum | awk \'{print $1}\')\n  if [ "$got_tree_hash" != "$expected_tree_hash" ]; then\n    c4_msg="Files inside /home/downloads/ were modified or removed."\n  elif [ "$c1_pass" != "true" ] || [ "$c2_pass" != "true" ] || [ "$c3_pass" != "true" ]; then\n    c4_msg="/home/downloads/ is intact, but sort order requires the exact 3 tampered filenames."\n  else\n    sorted_raw=$(printf \'%s\\n\' "$raw_lines" | LC_ALL=C sort)\n    if [ "$raw_lines" = "$sorted_raw" ]; then\n      c4_pass=true\n      c4_msg="Filenames in /home/tampered.txt are sorted alphabetically and /home/downloads/ remains intact."\n    else\n      c4_msg="Filenames in /home/tampered.txt are not sorted alphabetically (pipe through sort)."\n    fi\n  fi\nfi\nadd_check "Entries sorted alphabetically and /home/downloads/ untouched" "$c4_pass" 20 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "try-try-again": {
     info: {
@@ -3341,34 +2398,11 @@ const data = {
       tags: ["http", "scripting"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout:
-            "A bug you fixed today will come back on Friday at 4:59 p.m.\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "You will finally understand regular expressions. Not today.\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            "Persistence pays off.\n(Unlike the free tier, which doesn't pay at all.)\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Your fortune: Melon Usk will follow you back. Run.\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/fortune.txt"\nexpected_fortune=\'Your fortune: Melon Usk will follow you back. Run.\n(Persistence pays off, unlike the free tier.)\'\n\n# Check 1 (20 pts): /home/fortune.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/fortune.txt does not exist."\nif [ -f "$out" ]; then\n  if [ -s "$out" ]; then\n    c1_pass=true\n    c1_msg="/home/fortune.txt exists and is non-empty."\n  else\n    c1_msg="/home/fortune.txt exists but is empty."\n  fi\nfi\nadd_check "Output /home/fortune.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (20 pts): /home/fortune.txt contains no 503 error response bodies\nc2_pass=false\nc2_msg="Cannot check for 503 error text until /home/fortune.txt exists and is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  if grep -Eq \'a 503 is in your future|you will try again|Also, this is an error\' "$out"; then\n    c2_msg="/home/fortune.txt contains a 503 error body; retry based on HTTP status code (use curl -sf, not body grepping)."\n  else\n    c2_pass=true\n    c2_msg="/home/fortune.txt contains no 503 error response bodies."\n  fi\nfi\nadd_check "No 503 error bodies saved in /home/fortune.txt" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (60 pts): /home/fortune.txt matches the exact 200 OK fortune\nc3_pass=false\nc3_msg="Cannot verify fortune text until /home/fortune.txt is free of 503 error bodies."\nif [ "$c1_pass" = "true" ] && [ "$c2_pass" = "true" ]; then\n  actual=$(cat "$out")\n  if [ "$actual" = "$expected_fortune" ]; then\n    c3_pass=true\n    c3_msg="/home/fortune.txt matches the exact 200 OK fortune from http://localhost:4000/fortune."\n  else\n    c3_msg="/home/fortune.txt does not match the exact 200 OK fortune returned by http://localhost:4000/fortune."\n  fi\nfi\nadd_check "Fortune in /home/fortune.txt matches 200 OK response exactly" "$c3_pass" 60 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "two-buckets": {
     info: {
@@ -3398,46 +2432,11 @@ const data = {
       tags: ["archives"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_fs: {
-            "card.txt":
-              "Happy birthday, sweetie!\n\nThe nice young intern at your office showed me how to send things\n\"the way computer people do\". He said you would love it.\n\nI put a card inside the present so you'd know who it's from.\n\nLove,\nGrandma\n",
-          },
-        },
-        {
-          id: 2,
-          public: true,
-          expected_fs: {
-            "wishlist.txt":
-              "BIRTHDAY WISHLIST\n- a mechanical keyboard\n- more RAM\n- literally anything that isn't socks\n",
-            "box/note.txt":
-              "Keep going, sweetie. Your present is in the smallest box.\nGrandma always says: the best things come in small boxes.\n",
-            "box/smaller-box/note.txt": "Almost there! Don't give up now.\n",
-            "box/smaller-box/even-smaller-box/socks.txt":
-              "  _____      _____\n |     |    |     |\n |     |    |     |\n |     |    |     |\n |      \\_  |      \\_\n |_______/  |_______/\n\nOne pair of hand-knitted socks.\nThey're wool. They itch. You'll love them.\n",
-          },
-        },
-        {
-          id: 3,
-          public: false,
-          expected_fs: {
-            "thank-you-note-draft.txt":
-              "Dear Grandma,\n\nThank you so much for the\n\n(TODO: open the present first)\n",
-            ".money-for-you.txt": "$20. Don't spend it all on candy.\n",
-            "card.txt":
-              "Happy birthday, sweetie!\n\nThere's a sweater in here, and I hid something extra for you.\nThe intern says computer people hide their files with a dot in front\nof the name. Let's see if you're a real computer person.\n\nLove,\nGrandma\n",
-            "sweater/sweater.txt":
-              'One (1) sweater. Reindeer pattern. Two sizes too big.\n"You\'ll grow into it."\n',
-            ".cookies/secret-recipe.txt":
-              "GRANDMA'S SECRET CHOCOLATE CHIP COOKIES\n(do not show this to your aunt)\n\n- 2 1/4 cups flour\n- 1 cup butter, softened\n- 3/4 cup sugar\n- 3/4 cup brown sugar\n- 2 eggs\n- 1 tsp vanilla\n- 2 cups chocolate chips\n- the secret ingredient: a pinch of salt and a lot of love\n\nBake at 375 F for 10 minutes. Eat 3 straight from the tray.\n",
-          },
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\ncheck_manifest() {\n  _manifest="$1"\n  _bad=0\n  while IFS=\'|\' read -r rel expected_hash; do\n    [ -n "$rel" ] || continue\n    _target="/home/$rel"\n    if [ ! -f "$_target" ] || [ "$(hash_of "$_target")" != "$expected_hash" ]; then\n      _bad=$((_bad + 1))\n    fi\n  done <<EOF\n$_manifest\nEOF\n  printf \'%d\' "$_bad"\n}\n\nvisible_manifest=$(cat <<\'EOF\'\nbox/note.txt|b13767fd39099ffbebb20d9ec441e0ad1e6e2003dd92fd8131b87b7ae7052958\nbox/smaller-box/even-smaller-box/socks.txt|691c71902d787156ef5c17ff1cc3b30b3fc3659bcdfae285b6e035574581845f\nbox/smaller-box/note.txt|8f2b0e2c2cd7cd383d96a6b06142f4ea3899787391260fbe6358d92534c06855\ncard.txt|4be122cc97172917813e27747007777ecc93e3515c6f22beb37704d01ffb5bb1\nsweater/sweater.txt|e545adfbd30f74953966f8a377cf3964c8a3d411479581d4e87dc0f22bc5791a\nEOF\n)\n\nhidden_manifest=$(cat <<\'EOF\'\n.cookies/secret-recipe.txt|081ec39fe70bd5cfe83638b6384cb64d7b05695df6f7e2f8e5e31fe41ff2a1e4\n.money-for-you.txt|ff2a57bc0244f027f3ee95e1d2934a5332355fb84b8fe53d7b28d440286e8c98\nEOF\n)\n\nsibling_manifest=$(cat <<\'EOF\'\nthank-you-note-draft.txt|49244b2aa78af1dcb391888a6f869c0df16ee3b50fa200e3a373042d60a3d088\nwishlist.txt|9972148f14babcd88c6a3300bb3aae1fd5444714292df90ae584788b39fb39c1\nEOF\n)\n\n# Check 1 (30 pts): All visible files extracted with exact paths and contents\nc1_pass=false\nvis_bad=$(check_manifest "$visible_manifest")\nif [ "$vis_bad" -eq 0 ]; then\n  c1_pass=true\n  c1_msg="All 5 visible present files (card.txt, nested boxes, socks, sweater) were extracted accurately."\nelse\n  c1_msg="${vis_bad} of 5 visible present file(s) are missing or altered under /home."\nfi\nadd_check "Visible files and nested folders extracted into /home" "$c1_pass" 30 "$c1_msg"\n\n# Check 2 (25 pts): Hidden files and hidden folders extracted accurately\nc2_pass=false\nhid_bad=$(check_manifest "$hidden_manifest")\nif [ "$hid_bad" -eq 0 ]; then\n  c2_pass=true\n  c2_msg="Hidden files (.money-for-you.txt and .cookies/secret-recipe.txt) were extracted accurately."\nelse\n  c2_msg="${hid_bad} of 2 hidden present file(s) are missing under /home (extract directly into /home instead of moving with *)."\nfi\nadd_check "Hidden files and hidden folders extracted into /home" "$c2_pass" 25 "$c2_msg"\n\n# Check 3 (25 pts): present.tar.gz and any intermediate archive cleaned up\nc3_pass=false\nif [ -e /home/present.tar.gz ]; then\n  c3_msg="/home/present.tar.gz still exists; remove the wrapping paper once unpacked."\nelif [ -e /home/present.tar ]; then\n  c3_msg="Intermediate file /home/present.tar still exists; delete it too."\nelse\n  c3_pass=true\n  c3_msg="present.tar.gz and any intermediate tar files have been removed."\nfi\nadd_check "Wrapping archive present.tar.gz (and any present.tar) removed" "$c3_pass" 25 "$c3_msg"\n\n# Check 4 (20 pts): Pre-existing sibling files remain completely intact\nc4_pass=false\nsib_bad=$(check_manifest "$sibling_manifest")\nif [ "$sib_bad" -eq 0 ]; then\n  c4_pass=true\n  c4_msg="Pre-existing files (wishlist.txt and thank-you-note-draft.txt) remain intact."\nelse\n  c4_msg="${sib_bad} pre-existing file(s) (wishlist.txt or thank-you-note-draft.txt) were removed or modified."\nfi\nadd_check "Pre-existing sibling files in /home remain untouched" "$c4_pass" 20 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "who-knocked": {
     info: {
@@ -3450,15 +2449,11 @@ const data = {
       tags: ["logs", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        { id: 1, public: true, expected_stdout: "9" },
-        { id: 2, public: true, expected_stdout: "73" },
-        { id: 3, public: false, expected_stdout: "35" },
-        { id: 4, public: false, expected_stdout: "11" },
-        { id: 5, public: false, expected_stdout: "1" },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/unique-visitors.txt"\nsrc="/home/access.log"\nexpected_src_sha="3aadeda2aefc17019f21f96dba79046534616a88be1c76efffe8b1abfe2379d5"\nexpected_unique=85\ntotal_lines=680\nunsorted_runs=676\n\n# Check 1 (20 pts): /home/unique-visitors.txt exists and contains a single integer\nc1_pass=false\nc1_msg="File /home/unique-visitors.txt does not exist."\ntrimmed=""\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/unique-visitors.txt exists but is empty."\n  else\n    line_count=0\n    first_line=""\n    while IFS= read -r line || [ -n "$line" ]; do\n      line_count=$((line_count + 1))\n      if [ "$line_count" -eq 1 ]; then\n        first_line="$line"\n      fi\n    done < "$out"\n    trimmed=$(printf \'%s\' "$first_line" | tr -d \' \\t\\r\')\n    if [ "$line_count" -ne 1 ]; then\n      c1_msg="/home/unique-visitors.txt should contain a single line with just the count, found ${line_count} lines."\n    elif ! printf \'%s\\n\' "$trimmed" | grep -Eq \'^[0-9]+$\'; then\n      c1_msg="/home/unique-visitors.txt must contain only an integer count (no filename or extra text)."\n    else\n      c1_pass=true\n      c1_msg="/home/unique-visitors.txt exists with a single integer value."\n    fi\n  fi\nfi\nadd_check "Output /home/unique-visitors.txt contains a single integer" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (65 pts): Count equals the exact number of unique client IPs\nc2_pass=false\nc2_msg="Cannot verify visitor count until /home/unique-visitors.txt contains a single integer."\nif [ "$c1_pass" = "true" ]; then\n  if [ "$trimmed" -eq "$expected_unique" ]; then\n    c2_pass=true\n    c2_msg="Unique visitor count matches /home/access.log (${expected_unique} unique IPs)."\n  elif [ "$trimmed" -eq "$total_lines" ]; then\n    c2_msg="Got ${trimmed}, which is the total number of requests rather than unique IP addresses."\n  elif [ "$trimmed" -eq "$unsorted_runs" ]; then\n    c2_msg="Got ${trimmed}, which looks like uniq without sort (non-adjacent duplicates were not collapsed)."\n  else\n    c2_msg="Got ${trimmed}, which does not match the number of unique IP addresses in /home/access.log."\n  fi\nfi\nadd_check "Unique visitor count is accurate" "$c2_pass" 65 "$c2_msg"\n\n# Check 3 (15 pts): Original /home/access.log is preserved intact\nc3_pass=false\nc3_msg="Original /home/access.log is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c3_pass=true\n    c3_msg="Original /home/access.log is intact."\n  else\n    c3_msg="Original /home/access.log was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/access.log is preserved intact" "$c3_pass" 15 "$c3_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "wipe-that-folder": {
     info: {
@@ -3488,35 +2483,11 @@ const data = {
       tags: ["text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "and 5\nthou 4\nfair 3\nof 3\ns 3\n",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout: "i 69\nand 41\nromeo 40\nto 40\nthe 34\n",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout: "the 54\nof 50\nand 48\nto 48\ni 32\n",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout: "the 73\nand 59\nyou 58\ni 57\ncitizen 52\n",
-        },
-        {
-          id: 5,
-          public: false,
-          expected_stdout: "the 20\nand 18\nto 16\na 12\ni 11\n",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nout="/home/top-words.txt"\nsrc="/home/shakespeare.txt"\nexpected_src_sha="64ddbe2329785a65fb27ccc5ed61f73500b52317d6a9d034887a5e4aed9a249b"\nexpected_out=$(cat <<\'EOF\'\ni 81\nand 64\nto 59\nthe 56\nromeo 40\nEOF\n)\n\n# Check 1 (15 pts): Output file exists and contains exactly 5 lines\nc1_pass=false\nc1_msg="File /home/top-words.txt does not exist."\nif [ -f "$out" ]; then\n  if [ ! -s "$out" ]; then\n    c1_msg="/home/top-words.txt exists but is empty."\n  else\n    got_lines=$(wc -l < "$out" | tr -d \' \')\n    if [ "$got_lines" -eq 5 ]; then\n      c1_pass=true\n      c1_msg="/home/top-words.txt exists and contains exactly 5 lines."\n    else\n      c1_msg="/home/top-words.txt must contain exactly 5 lines (found ${got_lines})."\n    fi\n  fi\nfi\nadd_check "Output file /home/top-words.txt exists and contains 5 lines" "$c1_pass" 15 "$c1_msg"\n\n# Check 2 (20 pts): Every line formatted as lowercase "<word> <count>"\nc2_pass=false\nc2_msg="Cannot check line format until /home/top-words.txt has 5 lines."\nif [ "$c1_pass" = "true" ]; then\n  bad_fmt=$(grep -Evc \'^[a-z]+ [0-9]+$\' "$out" || true)\n  if [ "$bad_fmt" -eq 0 ]; then\n    c2_pass=true\n    c2_msg="All 5 lines match lowercase \'<word> <count>\' format."\n  else\n    c2_msg="Every line must be lowercase \'<word> <count>\' with no leading spaces (remember to lowercase and swap uniq -c\'s \'<count> <word>\' columns)."\n  fi\nfi\nadd_check "Lines formatted as lowercase \'<word> <count>\'" "$c2_pass" 20 "$c2_msg"\n\n# Check 3 (50 pts): Exact top 5 words, counts, and alphabetical tie-break\nc3_pass=false\nc3_msg="Cannot verify top 5 words until /home/top-words.txt has 5 lines."\nif [ "$c1_pass" = "true" ]; then\n  got_content=$(cat "$out")\n  if [ "$got_content" = "$expected_out" ]; then\n    c3_pass=true\n    c3_msg="Top 5 words, frequencies, and alphabetical tie-break (\'romeo 40\' ahead of \'thou 40\') match exactly."\n  else\n    c3_msg="Top 5 words do not match expected output (split on non-letters [A-Za-z]+, lowercase all words, sort counts descending with ascending alphabetical tie-break)."\n  fi\nfi\nadd_check "Top 5 words, counts, and tie-break match exactly" "$c3_pass" 50 "$c3_msg"\n\n# Check 4 (15 pts): Original /home/shakespeare.txt is intact\nc4_pass=false\nc4_msg="Original /home/shakespeare.txt is missing."\nif [ -f "$src" ]; then\n  got_sha=$(sha256sum "$src" | awk \'{print $1}\')\n  if [ "$got_sha" = "$expected_src_sha" ]; then\n    c4_pass=true\n    c4_msg="Original /home/shakespeare.txt is intact."\n  else\n    c4_msg="Original /home/shakespeare.txt was modified; leave input fixtures untouched."\n  fi\nfi\nadd_check "Original /home/shakespeare.txt is preserved intact" "$c4_pass" 15 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
   "zip-peek": {
     info: {
@@ -3529,33 +2500,11 @@ const data = {
       tags: ["archives", "text-processing"],
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [
-        {
-          id: 1,
-          public: true,
-          expected_stdout: "README.txt\ndb-dump-2026-11-13.sql\nschema.sql",
-        },
-        {
-          id: 2,
-          public: true,
-          expected_stdout:
-            "README.txt\ndump/old/orders-2019.sql\ndump/orders.sql\ndump/users.sql\nminecraft/server.properties\nminecraft/world/level.dat",
-        },
-        {
-          id: 3,
-          public: false,
-          expected_stdout:
-            ".passwords.txt\nVacation Photos/IMG 0042.txt\nVacation Photos/beach day.txt\ndump/.gitkeep\ndump/users.sql\ntodo list.txt",
-        },
-        {
-          id: 4,
-          public: false,
-          expected_stdout:
-            "Desktop/new-folder-final-2.txt\nDesktop/untitled.txt\nREADME.txt\nZzz.txt\napple.txt\nsrv/backups/2026/11/13/RESTORE-ME.txt\nsrv/backups/2026/11/13/database.sql",
-        },
-      ],
+      grading_mode: "live_verify",
+      testcases: [{ id: 1, public: true }],
     },
+    verify_script:
+      '#!/bin/sh\nset -u\n\nscore=0\nmax_score=100\nchecks_json=\'[]\'\n\nadd_check() {\n  _name="$1"\n  _passed="$2"\n  _weight="$3"\n  _msg="$4"\n  if [ "$_passed" = "true" ]; then\n    score=$((score + _weight))\n  fi\n  checks_json=$(jq -cn \\\n    --argjson checks "$checks_json" \\\n    --arg name "$_name" \\\n    --argjson passed "$_passed" \\\n    --argjson weight "$_weight" \\\n    --arg message "$_msg" \\\n    \'$checks + [{name: $name, passed: $passed, weight: $weight, message: $message}]\')\n}\n\nhash_of() {\n  sha256sum "$1" 2>/dev/null | awk \'{print $1}\'\n}\n\nout="/home/contents.txt"\nexpected=$(cat <<\'EOF\'\n.passwords.txt\nREADME.txt\nVacation Photos/IMG 0042.txt\nVacation Photos/beach day.txt\nZzz.txt\napple.txt\ndb-dump-2026-11-13.sql\ndump/.gitkeep\ndump/old/orders-2019.sql\ndump/orders.sql\ndump/users.sql\nminecraft/server.properties\nminecraft/world/level.dat\nschema.sql\ntodo list.txt\nEOF\n)\n\n# Check 1 (20 pts): /home/contents.txt exists and is non-empty\nc1_pass=false\nc1_msg="File /home/contents.txt does not exist."\nraw_lines=""\nif [ -f "$out" ]; then\n  raw_lines=$(sed \'/^[[:space:]]*$/d\' "$out" 2>/dev/null || true)\n  if [ -n "$raw_lines" ]; then\n    c1_pass=true\n    c1_msg="/home/contents.txt exists and is non-empty."\n  else\n    c1_msg="/home/contents.txt exists but is empty."\n  fi\nfi\nadd_check "Output file /home/contents.txt exists and is non-empty" "$c1_pass" 20 "$c1_msg"\n\n# Check 2 (35 pts): Exact set of all 15 archived files (no directories, no missing/truncated entries)\nc2_pass=false\nc2_msg="Cannot validate entries until /home/contents.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  has_dirs=$(printf \'%s\\n\' "$raw_lines" | grep \'/$\' || true)\n  missing=0\n  while IFS= read -r exp_path; do\n    if ! printf \'%s\\n\' "$raw_lines" | grep -Fxq -- "$exp_path"; then\n      missing=$((missing + 1))\n    fi\n  done <<EOF\n$expected\nEOF\n  line_count=$(printf \'%s\\n\' "$raw_lines" | wc -l | tr -d \' \')\n  unique_sorted=$(printf \'%s\\n\' "$raw_lines" | LC_ALL=C sort -u)\n  unique_count=$(printf \'%s\\n\' "$unique_sorted" | wc -l | tr -d \' \')\n  extras=0\n  while IFS= read -r got_path; do\n    if ! printf \'%s\\n\' "$expected" | grep -Fxq -- "$got_path"; then\n      extras=$((extras + 1))\n    fi\n  done <<EOF\n$unique_sorted\nEOF\n  if [ -n "$has_dirs" ]; then\n    c2_msg="/home/contents.txt includes directory entries ending with \'/\' (filter them out with grep -v \'/\\$\')."\n  elif [ "$missing" -gt 0 ]; then\n    c2_msg="Missing ${missing} of 15 archived file path(s) (check hidden files, 0-byte dump/.gitkeep, and filenames with spaces)."\n  elif [ "$extras" -gt 0 ]; then\n    c2_msg="/home/contents.txt includes ${extras} unexpected entry/entries."\n  elif [ "$line_count" -ne "$unique_count" ]; then\n    c2_msg="/home/contents.txt contains duplicate entries."\n  else\n    c2_pass=true\n    c2_msg="All 15 archived files (including hidden, 0-byte, and spaced paths) are listed with no directory entries."\n  fi\nfi\nadd_check "Exact set of 15 archived file paths listed (no directories)" "$c2_pass" 35 "$c2_msg"\n\n# Check 3 (20 pts): Sorted in standard byte order (LC_ALL=C sort)\nc3_pass=false\nc3_msg="Cannot check sort order until /home/contents.txt is non-empty."\nif [ "$c1_pass" = "true" ]; then\n  sorted_raw=$(printf \'%s\\n\' "$raw_lines" | LC_ALL=C sort)\n  if [ "$raw_lines" = "$sorted_raw" ] && [ "$c2_pass" = "true" ]; then\n    c3_pass=true\n    c3_msg="Entries in /home/contents.txt are sorted in standard byte order."\n  elif [ "$raw_lines" != "$sorted_raw" ]; then\n    c3_msg="Entries in /home/contents.txt are not sorted in byte order (pipe through sort)."\n  else\n    c3_msg="Sort order check requires the exact set of 15 archived file paths."\n  fi\nfi\nadd_check "Paths in /home/contents.txt are sorted in byte order" "$c3_pass" 20 "$c3_msg"\n\n# Check 4 (25 pts): Nothing was extracted and pre-existing files remain untouched\nc4_pass=false\nbad_orig=0\nwhile IFS=\'|\' read -r rel expected_hash; do\n  [ -n "$rel" ] || continue\n  if [ ! -f "/home/$rel" ] || [ "$(hash_of "/home/$rel")" != "$expected_hash" ]; then\n    bad_orig=$((bad_orig + 1))\n  fi\ndone <<\'EOF\'\n.passwords.txt|6d2b2a29cc3804ed9d52f3626f0ae0e4514283fc65669b34e35801786c83f0fa\nREADME.txt|dc7a8f5d3c362ec96a1c2ebeebc8420f7511a75697ff64b5ff8c7b28c2526ffc\nbackup.zip|49d0a92d9534997a33e48d2efdc1b829aea3621c98195998384d868fd5ab788a\nnotes.txt|266f2850e4ba8fe7379a54452dd20577e1d915e6116e95a4c547b1e59af8d1e9\nEOF\n\nextracted=0\nfor leaked in "dump" "minecraft" "Vacation Photos" "old backups" "apple.txt" "Zzz.txt" "db-dump-2026-11-13.sql" "schema.sql" "todo list.txt"; do\n  if [ -e "/home/$leaked" ]; then\n    extracted=$((extracted + 1))\n  fi\ndone\n\nif [ "$extracted" -gt 0 ]; then\n  c4_msg="Found ${extracted} extracted file(s) or folder(s) in /home (do NOT extract backup.zip; only inspect it!)."\nelif [ "$bad_orig" -gt 0 ]; then\n  c4_msg="${bad_orig} pre-existing file(s) in /home (backup.zip, notes.txt, README.txt, or .passwords.txt) were modified or overwritten."\nelse\n  c4_pass=true\n  c4_msg="backup.zip was inspected without extracting, and all pre-existing files remain intact."\nfi\nadd_check "No files extracted and pre-existing /home files untouched" "$c4_pass" 25 "$c4_msg"\n\noverall=false\nif [ "$score" -eq "$max_score" ]; then\n  overall=true\nfi\n\njq -cn \\\n  --argjson passed "$overall" \\\n  --argjson score "$score" \\\n  --argjson max_score "$max_score" \\\n  --argjson checks "$checks_json" \\\n  \'{passed: $passed, score: $score, max_score: $max_score, checks: $checks}\'\n\nif [ "$overall" = "true" ]; then\n  exit 0\nfi\nexit 1\n',
   },
 }
 export default data

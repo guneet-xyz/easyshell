@@ -1,42 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "snail-mail"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const log = await readFile(`${testcaseDir(SLUG, id)}/access.log`, "utf-8")
-  const requests = log
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const fields = line.split(" ")
-      const ms = fields[10]!
-      // The method field still has the opening quote of the request line.
-      return {
-        ms: Number(ms),
-        text: `${ms} ${fields[5]!.slice(1)} ${fields[6]}`,
-      }
-    })
-
-  return {
-    id: id,
-    public: isPublic,
-    // toSorted is stable: ties keep their log order.
-    expected_stdout: requests
-      .toSorted((a, b) => b.ms - a.ms)
-      .slice(0, 5)
-      .map((r) => r.text)
-      .join("\n"),
-  }
-}
 
 const config: ProblemConfig = {
   id: 55,
@@ -45,45 +9,49 @@ const config: ProblemConfig = {
   description: `Some requests are slower than a snail carrying a fridge. 🐌`,
   difficulty: "medium",
   tags: ["logs", "text-processing"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -s -k1,1nr | head -n 5`,
+      input: `awk '{print $NF, substr($6, 2), $7}' /home/access.log | sort -s -k1,1nr | head -n 5 > /home/slowest.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '{print $NF, $6, $7}' access.log | tr -d '"' | sort -s -rn -k1,1 | head -5`,
+      input: `awk '{print $NF, $6, $7}' access.log | tr -d '"' | sort -s -rn -k1,1 | head -5 > slowest.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '{print NR, $NF, substr($6, 2), $7}' access.log | sort -k2,2nr -k1,1n | head -n 5 | cut -d' ' -f2-`,
+      input: `awk '{print NR, $NF, substr($6, 2), $7}' access.log | sort -k2,2nr -k1,1n | head -n 5 | cut -d' ' -f2- > /home/slowest.txt`,
     },
     {
-      // Sorts the times as text.
+      // Trap: sorts response times as text (9950 comes before 12000).
       testcase: "all",
       pass: false,
-      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -r | head -n 5`,
+      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -r | head -n 5 > slowest.txt`,
     },
     {
-      // Without -s, sort orders ties by the rest of the line.
-      testcase: [2, 5],
+      // Trap: without -s, sort breaks 4200 ms ties lexicographically instead of keeping log order.
+      testcase: "all",
       pass: false,
-      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -k1,1nr | head -n 5`,
+      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -k1,1nr | head -n 5 > slowest.txt`,
     },
     {
-      testcase: [2, 5],
+      // Trap: plain sort -nr also breaks ties lexicographically.
+      testcase: "all",
       pass: false,
-      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -nr | head -n 5`,
+      input: `awk '{print $NF, substr($6, 2), $7}' access.log | sort -nr | head -n 5 > slowest.txt`,
+    },
+    {
+      // Trap: forgets to strip opening double quote from method ("POST, "GET).
+      testcase: "all",
+      pass: false,
+      input: `awk '{print $NF, $6, $7}' access.log | sort -s -k1,1nr | head -n 5 > slowest.txt`,
     },
   ],
 }

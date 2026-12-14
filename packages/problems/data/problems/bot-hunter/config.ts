@@ -1,36 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "bot-hunter"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const log = await readFile(`${testcaseDir(SLUG, id)}/access.log`, "utf-8")
-  const perMinute = new Map<string, number>()
-  const bots = new Set<string>()
-  for (const line of log.split("\n").filter(Boolean)) {
-    const fields = line.split(" ")
-    const ip = fields[0]!
-    // [14/Nov/2026:03:12:45 -> 14/Nov/2026:03:12
-    const key = `${ip} ${fields[3]!.slice(1, 18)}`
-    const count = (perMinute.get(key) ?? 0) + 1
-    perMinute.set(key, count)
-    if (count > 20) bots.add(ip)
-  }
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: [...bots].toSorted().join("\n"),
-  }
-}
 
 const config: ProblemConfig = {
   id: 58,
@@ -39,46 +9,49 @@ const config: ProblemConfig = {
   description: `Someone's hammering your API at 3 a.m. Unmask the bots. 🤖`,
   difficulty: "hard",
   tags: ["logs", "text-processing"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `awk '{print $1, substr($4, 2, 17)}' access.log | sort | uniq -c | awk '$1 > 20 {print $2}' | sort -u`,
+      input: `awk '{print $1, substr($4, 2, 17)}' /home/access.log | sort | uniq -c | awk '$1 > 20 {print $2}' | sort -u > /home/bots.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '{k = $1 " " substr($4, 2, 17); if (++c[k] == 21) print $1}' access.log | sort | uniq`,
+      input: `awk '{k = $1 " " substr($4, 2, 17); if (++c[k] == 21) print $1}' access.log | sort | uniq > bots.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `sed 's/:[0-9][0-9] +0000.*//' access.log | cut -d' ' -f1,4 | sort | uniq -c | awk '$1 >= 21 {print $2}' | sort -u`,
+      input: `sed 's/:[0-9][0-9] +0000.*//' access.log | cut -d' ' -f1,4 | sort | uniq -c | awk '$1 >= 21 {print $2}' | sort -u > /home/bots.txt`,
     },
     {
-      // Counts requests over the whole log, not per minute.
+      // Trap: counts requests over the whole log instead of per calendar minute (falsely bans Grandma).
       testcase: "all",
       pass: false,
-      input: `awk '{print $1}' access.log | sort | uniq -c | awk '$1 > 20 {print $2}'`,
+      input: `awk '{print $1}' access.log | sort | uniq -c | awk '$1 > 20 {print $2}' | sort -u > bots.txt`,
     },
     {
-      // Exactly 20 requests in a minute is still human.
-      testcase: [3],
+      // Trap: uses >= 20 instead of > 20 (falsely bans 203.0.113.20 with exactly 20 reqs/min).
+      testcase: "all",
       pass: false,
-      input: `awk '{print $1, substr($4, 2, 17)}' access.log | sort | uniq -c | awk '$1 >= 20 {print $2}' | sort -u`,
+      input: `awk '{print $1, substr($4, 2, 17)}' access.log | sort | uniq -c | awk '$1 >= 20 {print $2}' | sort -u > bots.txt`,
     },
     {
-      // Merges the same minute of different days.
-      testcase: [5],
+      // Trap: merges same clock minute (HH:MM) across different days (falsely bans 192.0.2.77).
+      testcase: "all",
       pass: false,
-      input: `awk '{print $1, substr($4, 14, 5)}' access.log | sort | uniq -c | awk '$1 > 20 {print $2}' | sort -u`,
+      input: `awk '{print $1, substr($4, 14, 5)}' access.log | sort | uniq -c | awk '$1 > 20 {print $2}' | sort -u > bots.txt`,
+    },
+    {
+      // Trap: forgets final sort -u (203.0.113.66 appears twice because it bursts in two minutes).
+      testcase: "all",
+      pass: false,
+      input: `awk '{print $1, substr($4, 2, 17)}' access.log | sort | uniq -c | awk '$1 > 20 {print $2}' > bots.txt`,
     },
   ],
 }

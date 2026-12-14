@@ -1,34 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "rush-hour"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const log = await readFile(`${testcaseDir(SLUG, id)}/access.log`, "utf-8")
-  const counts = new Map<string, number>()
-  for (const line of log.split("\n").filter(Boolean)) {
-    // The timestamp field looks like [14/Nov/2026:03:12:45
-    const hour = line.split(" ")[3]!.slice(13, 15)
-    counts.set(hour, (counts.get(hour) ?? 0) + 1)
-  }
-  const [hour, count] = [...counts.entries()].toSorted(
-    (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1),
-  )[0]!
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: `${hour} ${count}`,
-  }
-}
 
 const config: ProblemConfig = {
   id: 53,
@@ -37,46 +9,49 @@ const config: ProblemConfig = {
   description: `When does everyone doomscroll? Find the busiest hour. ⏰`,
   difficulty: "medium",
   tags: ["logs", "text-processing"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `awk '{print substr($4, 14, 2)}' access.log | sort | uniq -c | sort -k1,1nr -k2,2n | head -n 1 | awk '{print $2, $1}'`,
+      input: `awk '{print substr($4, 14, 2)}' /home/access.log | sort | uniq -c | sort -k1,1nr -k2,2n | head -n 1 | awk '{print $2, $1}' > /home/rush-hour.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `cut -d'[' -f2 access.log | cut -d: -f2 | sort | uniq -c | sort -k1,1nr -k2,2 | head -n 1 | awk '{print $2, $1}'`,
+      input: `cut -d'[' -f2 access.log | cut -d: -f2 | sort | uniq -c | sort -k1,1nr -k2,2 | head -n 1 | awk '{print $2, $1}' > rush-hour.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk '{h = substr($4, 14, 2); c[h]++} END {for (h in c) if (c[h] > max || (c[h] == max && h < best)) {max = c[h]; best = h}; print best, max}' access.log`,
+      input: `awk '{h = substr($4, 14, 2); c[h]++} END {for (h in c) if (c[h] > max || (c[h] == max && h < best)) {max = c[h]; best = h}; printf "%s %d", best, max}' access.log > /home/rush-hour.txt`,
     },
     {
-      // Groups by day and hour instead of by hour.
-      testcase: [3],
+      // Trap: groups by day and hour instead of hour-of-day (picks 14/Nov/2026:03 spike).
+      testcase: "all",
       pass: false,
-      input: `awk '{print substr($4, 2, 14)}' access.log | sort | uniq -c | sort -k1,1nr -k2,2 | head -n 1 | awk '{print substr($2, 13, 2), $1}'`,
+      input: `awk '{print substr($4, 2, 14)}' access.log | sort | uniq -c | sort -k1,1nr -k2,2 | head -n 1 | awk '{print substr($2, 13, 2), $1}' > rush-hour.txt`,
     },
     {
-      // On a tie, the latest hour wins.
-      testcase: [4],
+      // Trap: plain sort -nr breaks ties in favor of the latest hour (21 instead of 07).
+      testcase: "all",
       pass: false,
-      input: `awk '{print substr($4, 14, 2)}' access.log | sort | uniq -c | sort -nr | head -n 1 | awk '{print $2, $1}'`,
+      input: `awk '{print substr($4, 14, 2)}' access.log | sort | uniq -c | sort -nr | head -n 1 | awk '{print $2, $1}' > rush-hour.txt`,
     },
     {
-      // IPv6 addresses contain colons too.
-      testcase: [5],
+      // Trap: splitting the whole line on ':' hits colons in IPv6 addresses.
+      testcase: "all",
       pass: false,
-      input: `cut -d: -f2 access.log | sort | uniq -c | sort -k1,1nr -k2,2n | head -n 1 | awk '{print $2, $1}'`,
+      input: `cut -d: -f2 access.log | sort | uniq -c | sort -k1,1nr -k2,2n | head -n 1 | awk '{print $2, $1}' > rush-hour.txt`,
+    },
+    {
+      // Trap: strips leading zero from hour ("7 96" instead of "07 96").
+      testcase: "all",
+      pass: false,
+      input: `awk '{h = substr($4, 14, 2) + 0; c[h]++} END {for (h in c) if (c[h] > max || (c[h] == max && h < best)) {max = c[h]; best = h}; print best, max}' access.log > rush-hour.txt`,
     },
   ],
 }

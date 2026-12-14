@@ -21,6 +21,6 @@ find . -type f -name '*.log' -delete
 
 ## Common Pitfalls
 
-- **Using `rm **/_.log`**: BusyBox `sh`does not enable recursive`**`globbing;`**/_.log`only matches one directory level deep and misses top-level, deeply nested, and hidden`.log` files.
+- **Relying on recursive globbing**: BusyBox `sh` does not enable recursive globstar; `rm **/*.log` only matches one directory level deep and misses top-level, deeply nested, and hidden `.log` files.
 - **Using `rm $(find ...)`**: Unquoted command substitution splits `logs/2024/crash report.log` into two arguments and fails to remove it.
 - **Forgetting quotes around `'*.log'`**: Always quote the pattern so `find` receives `*.log` rather than a shell-expanded list from `/home`.

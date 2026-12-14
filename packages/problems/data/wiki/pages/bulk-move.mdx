@@ -28,4 +28,4 @@ done
 - **Unquoted glob `*.log`**: Writing `-name *.log` lets the shell expand `*.log` in `/home` before `find` sees it. Always quote `'*.log'`.
 - **Using `mv $(find ...)`**: Unquoted command substitution breaks filenames containing spaces like `user/auth debug.log`.
 - **Using `mv *.log logs/`**: Only moves `.log` files in `/home` and misses every nested `.log` file in subdirectories.
-- **Relying on `**/\*.log`**: Alpine's default shell is BusyBox `sh`, which does not support Bash's recursive `globstar` (`\*\*`).
+- **Relying on recursive globbing**: Alpine's default shell is BusyBox `sh`, which does not support Bash's recursive `globstar` (`**/*.log`).

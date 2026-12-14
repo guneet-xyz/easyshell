@@ -68,8 +68,8 @@ export default async function Page() {
                   Terminal Font
                 </p>
                 <p className="text-sm text-gray-500">
-                  Choose your preferred monospace font for the live PTY
-                  terminal. Saved in this browser and synced across open tabs.
+                  Choose your preferred monospace font for the live terminal.
+                  Saved in this browser and synced across open tabs.
                 </p>
               </div>
               <TerminalFontSelector />

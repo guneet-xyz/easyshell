@@ -365,7 +365,7 @@ export function PtyTerminal({
       if (activeTerm.options.fontFamily !== resolvedFontFamily) {
         activeTerm.options.fontFamily = resolvedFontFamily
         try {
-          activeTerm.clearTextureAtlas()
+          activeTerm.clearTextureAtlas?.()
         } catch {
           // Non-fatal if renderer texture atlas is unavailable.
         }
@@ -658,18 +658,22 @@ export function PtyTerminal({
           term.options.fontSize = fontSizeRef.current
         }
         if (fontFamilyRef.current !== initialFontFamilyId) {
+          const latestFontFamilyId = fontFamilyRef.current
           const latestFontFamily = resolvePtyFontFamily({
-            fontId: fontFamilyRef.current,
+            fontId: latestFontFamilyId,
           })
           await waitForPtyFontLoaded(latestFontFamily, {
             fontSize: fontSizeRef.current,
             doc: document,
           })
-          if (disposed) return
-          if (term.options.fontFamily !== latestFontFamily) {
+          if (disposed || termRef.current !== term) return
+          if (
+            fontFamilyRef.current === latestFontFamilyId &&
+            term.options.fontFamily !== latestFontFamily
+          ) {
             term.options.fontFamily = latestFontFamily
             try {
-              term.clearTextureAtlas()
+              term.clearTextureAtlas?.()
             } catch {
               // Non-fatal if renderer texture atlas is unavailable.
             }

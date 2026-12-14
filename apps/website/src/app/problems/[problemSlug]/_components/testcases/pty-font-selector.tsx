@@ -26,6 +26,7 @@ export function PtyFontSelector({
   onRestoreFocus?: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const popoverContentRef = useRef<HTMLDivElement>(null)
   const shouldRestoreTerminalFocusRef = useRef(false)
   const activeOption = getPtyFontOption(value)
   const isDefault = activeOption.id === DEFAULT_PTY_FONT_FAMILY
@@ -96,8 +97,19 @@ export function PtyFontSelector({
       </PopoverTrigger>
 
       <PopoverContent
+        ref={popoverContentRef}
         align="end"
         sideOffset={6}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          const container = popoverContentRef.current
+          const targetOption =
+            container?.querySelector<HTMLButtonElement>(
+              'button[role="option"][aria-selected="true"]',
+            ) ??
+            container?.querySelector<HTMLButtonElement>('button[role="option"]')
+          targetOption?.focus()
+        }}
         onCloseAutoFocus={(event) => {
           if (shouldRestoreTerminalFocusRef.current) {
             event.preventDefault()
@@ -137,11 +149,12 @@ export function PtyFontSelector({
                 type="button"
                 role="option"
                 aria-selected={isSelected}
+                tabIndex={isSelected ? 0 : -1}
                 data-testid={`pty-font-option-${option.id}`}
                 onClick={() => handleSelect(option.id)}
                 onKeyDown={(e) => handleOptionKeyDown(e, index)}
                 className={cn(
-                  "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
+                  "group flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
                   isSelected
                     ? "bg-emerald-500/12 text-foreground ring-1 ring-emerald-500/35"
                     : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
@@ -154,14 +167,26 @@ export function PtyFontSelector({
                   >
                     {option.label}
                   </div>
-                  <div className="truncate text-[11px] text-muted-foreground">
+                  <div
+                    className={cn(
+                      "truncate text-[11px]",
+                      isSelected
+                        ? "text-foreground/80"
+                        : "text-muted-foreground group-hover:text-accent-foreground/80",
+                    )}
+                  >
                     {option.description}
                   </div>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   <span
-                    className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                    className={cn(
+                      "rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px]",
+                      isSelected
+                        ? "text-foreground/80"
+                        : "text-muted-foreground group-hover:text-accent-foreground/80",
+                    )}
                     style={{ fontFamily: option.previewFontFamily }}
                     aria-hidden="true"
                   >

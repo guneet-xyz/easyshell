@@ -1,19 +1,27 @@
 ## Approach
 
-Run `./fortune-teller.sh` and redirect only file descriptor `2` (standard error) to `/dev/null`, leaving file descriptor `1` (standard output) untouched.
+Run `./fortune-teller.sh` while redirecting file descriptor `1` (standard output) to `/home/fortunes.txt` and file descriptor `2` (standard error) to `/dev/null`.
 
 ## Verified Solution
 
-```bash
-./fortune-teller.sh 2>/dev/null
+```sh
+./fortune-teller.sh > fortunes.txt 2>/dev/null
+```
+
+An equivalent command using absolute paths:
+
+```sh
+/home/fortune-teller.sh > /home/fortunes.txt 2>/dev/null
 ```
 
 ## Step-by-Step Breakdown
 
-- File descriptor `1` is stdout (the fortunes) and file descriptor `2` is stderr (the complaints).
-- `2>/dev/null` discards everything written to stderr while allowing every line of stdout to pass straight through unchanged.
+- File descriptor `1` is stdout (Madame Shellena's 8 fortunes) and file descriptor `2` is stderr (her complaints and fake fortunes).
+- `> fortunes.txt` captures stdout cleanly into `/home/fortunes.txt`.
+- `2>/dev/null` discards everything written to stderr so no complaints clutter your terminal or leak into the file.
 
 ## Common Pitfalls
 
-- **Redirecting stdout (`>/dev/null`)**: Without the `2`, `>` redirects stdout instead of stderr, discarding the fortunes and keeping the errors.
-- **Filtering text with `grep -v`**: Some fortunes legitimately contain words like `WARNING`, and some stderr lines look like fortunes. Always separate streams by file descriptor rather than text content.
+- **Merging streams with `2>&1`**: Running `./fortune-teller.sh > fortunes.txt 2>&1` mixes stderr complaints directly into `/home/fortunes.txt`.
+- **Redirecting stderr into the file (`2> fortunes.txt`)**: Captures the complaints instead of the fortunes.
+- **Filtering text with `grep -v`**: Real fortunes legitimately contain `WARNING` and `ERROR`, while stderr contains fake `🔮` fortunes. Always separate streams by file descriptor rather than text content.

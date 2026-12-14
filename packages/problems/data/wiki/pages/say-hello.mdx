@@ -1,20 +1,27 @@
 ## Approach
 
-To print a fixed line of text to standard output in POSIX `sh`, use the built-in `echo` command (or `printf`). Quoting the string ensures spaces and punctuation like `!` are passed cleanly as a single argument.
+Use the POSIX `echo` command (or `printf`) to output the exact string `Hello, World!` and redirect standard output with `>` into `/home/greeting.txt`.
 
 ## Verified Solution
 
-```bash
-echo "Hello, World!"
+```sh
+echo "Hello, World!" > greeting.txt
+```
+
+An equivalent command using `printf` and an absolute path:
+
+```sh
+printf 'Hello, World!\n' > /home/greeting.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `echo` writes its arguments separated by spaces followed by a trailing newline to stdout.
-- Wrapping `Hello, World!` in double quotes (`"Hello, World!"`) preserves the exact spacing and prevents the shell from interpreting punctuation.
-- You can also use single quotes (`echo 'Hello, World!'`) or `printf 'Hello, World!\n'`, which avoids any shell expansion inside the text.
+- `echo "Hello, World!"` writes `Hello, World!` followed by a trailing newline to standard output.
+- Double quotes (or single quotes like `'Hello, World!'`) preserve the space and punctuation cleanly.
+- `> greeting.txt` creates `/home/greeting.txt` (from your `/home` working directory) or overwrites it if you ran an earlier attempt.
 
 ## Common Pitfalls
 
-- **Capitalization and punctuation**: Output must match `Hello, World!` character for character—missing the comma, space, or exclamation mark fails the check.
-- **Extra output**: Avoid printing anything else before or after the greeting.
+- **Capitalization and punctuation**: The file must contain `Hello, World!` character for character—missing the comma, space, or exclamation mark fails the check.
+- **Using `>>` multiple times**: Appending repeatedly puts multiple lines into `/home/greeting.txt`; single `>` always writes a clean single-line file.
+- **Forgetting to redirect**: Running `echo "Hello, World!"` prints to the screen, which is great for testing, but you need `> greeting.txt` to save it for evaluation.

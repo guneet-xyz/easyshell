@@ -1,39 +1,48 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { PROBLEMS_DIR } from "@easyshell/utils/build"
 
 const SLUG = "cat-out-loud"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}) {
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: (
-      await readFile(`${PROBLEMS_DIR}/${SLUG}/testcases/${id}/notes.txt`)
-    ).toString(),
-  }
-}
 
 const config: ProblemConfig = {
   id: 2,
   slug: SLUG,
   title: "Read a File",
-  description: `Bring the contents of any file right into your terminal view. No GUIs allowed! 🖥️`,
+  description: `Bring the contents of notes.txt into your terminal view and save an exact transcript—no GUIs allowed! 🖥️`,
   difficulty: "easy",
   tags: ["shell-basics", "files"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
+  tests: [
+    {
+      testcase: "all",
+      pass: true,
+      input: `cat notes.txt > transcript.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `cat /home/notes.txt > /home/transcript.txt`,
+    },
+    {
+      // Trap: echoing the filename instead of reading its contents
+      testcase: "all",
+      pass: false,
+      input: `echo notes.txt > transcript.txt`,
+    },
+    {
+      // Trap: partial copy with head
+      testcase: "all",
+      pass: false,
+      input: `head -n 5 notes.txt > transcript.txt`,
+    },
+    {
+      // Trap: moving notes.txt destroys the original file
+      testcase: "all",
+      pass: false,
+      input: `mv notes.txt transcript.txt`,
+    },
   ],
-  tests: [{ testcase: "all", pass: true, input: "cat notes.txt" }],
 }
 
 export default config

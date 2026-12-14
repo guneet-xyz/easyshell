@@ -1,29 +1,6 @@
-import { existsSync } from "fs"
-
-import type { FsType, ProblemConfig } from "@easyshell/problems/schema"
-import { getFs, testcaseDir } from "@easyshell/utils/build"
+import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "dear-diary"
-const ENTRY = "Dear Diary, today I learned redirection.\n"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  // Testcase 1 starts with an empty home, which git can't store as a folder.
-  const dir = testcaseDir(SLUG, id)
-  const originalFs: FsType = existsSync(dir) ? await getFs(dir) : {}
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: "",
-    expected_fs: { ...originalFs, "diary.txt": ENTRY },
-  }
-}
 
 const config: ProblemConfig = {
   id: 26,
@@ -32,11 +9,10 @@ const config: ProblemConfig = {
   description: `Your feelings deserve a file, not just a terminal. 📔`,
   difficulty: "easy",
   tags: ["shell-basics", "files"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
@@ -46,7 +22,7 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `printf 'Dear Diary, today I learned redirection.\\n' > diary.txt`,
+      input: `printf 'Dear Diary, today I learned redirection.\\n' > /home/diary.txt`,
     },
     {
       testcase: "all",
@@ -54,14 +30,22 @@ const config: ProblemConfig = {
       input: `rm -f diary.txt\necho 'Dear Diary, today I learned redirection.' >> diary.txt`,
     },
     {
-      testcase: [2, 3],
+      // Trap: appending with >> preserves Kevin's teenage poetry
+      testcase: "all",
       pass: false,
       input: `echo "Dear Diary, today I learned redirection." >> diary.txt`,
     },
     {
+      // Trap: modifying/deleting sibling file
       testcase: "all",
       pass: false,
-      input: `echo "Dear Diary, today I learned redirection." > diary.txt\ncat diary.txt`,
+      input: `echo "Dear Diary, today I learned redirection." > diary.txt && rm grocery-list.txt`,
+    },
+    {
+      // Trap: wrong capitalization
+      testcase: "all",
+      pass: false,
+      input: `echo "dear diary, today i learned redirection." > diary.txt`,
     },
   ],
 }

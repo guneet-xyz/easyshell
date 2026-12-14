@@ -1,33 +1,6 @@
-import { readFile } from "fs/promises"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "traffic-light"
-
-const ACTIONS: Record<string, string> = {
-  red: "STOP",
-  yellow: "SLOW DOWN",
-  green: "GO",
-}
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const light = (
-    await readFile(`${testcaseDir(SLUG, id)}/light.txt`, "utf-8")
-  ).trimEnd()
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: `${ACTIONS[light] ?? "CALL A MECHANIC"}\n`,
-  }
-}
 
 const config: ProblemConfig = {
   id: 35,
@@ -36,42 +9,62 @@ const config: ProblemConfig = {
   description: `The intern wrote the city's traffic light controller and quit. Red means stop. Purple means panic. 🚥`,
   difficulty: "easy",
   tags: ["shell-basics", "scripting"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-    await testcaseConfig({ id: 5, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `case $(cat light.txt) in red) echo STOP;; yellow) echo 'SLOW DOWN';; green) echo GO;; *) echo 'CALL A MECHANIC';; esac`,
+      input: `while IFS= read -r light; do
+  case "$light" in
+    red)    echo "STOP" ;;
+    yellow) echo "SLOW DOWN" ;;
+    green)  echo "GO" ;;
+    *)      echo "CALL A MECHANIC" ;;
+  esac
+done < signals.txt > actions.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `c=$(cat light.txt)
-if [ "$c" = red ]; then
-  echo STOP
-elif [ "$c" = yellow ]; then
-  echo "SLOW DOWN"
-elif [ "$c" = green ]; then
-  echo GO
-else
-  echo "CALL A MECHANIC"
-fi`,
+      input: `while IFS= read -r c; do
+  if [ "$c" = red ]; then
+    echo STOP
+  elif [ "$c" = yellow ]; then
+    echo "SLOW DOWN"
+  elif [ "$c" = green ]; then
+    echo GO
+  else
+    echo "CALL A MECHANIC"
+  fi
+done < /home/signals.txt > /home/actions.txt`,
     },
     {
-      testcase: [4, 5],
+      // Trap: omitting the *) default branch drops purple, Red, and GREEN
+      testcase: "all",
       pass: false,
-      input: `case $(cat light.txt) in red) echo STOP;; yellow) echo 'SLOW DOWN';; green) echo GO;; esac`,
+      input: `while IFS= read -r light; do
+  case "$light" in
+    red) echo STOP ;;
+    yellow) echo 'SLOW DOWN' ;;
+    green) echo GO ;;
+  esac
+done < signals.txt > actions.txt`,
     },
     {
-      testcase: 5,
+      // Trap: lowercasing input treats Red and GREEN as valid instead of CALL A MECHANIC
+      testcase: "all",
       pass: false,
-      input: `case $(tr A-Z a-z < light.txt) in red) echo STOP;; yellow) echo 'SLOW DOWN';; green) echo GO;; *) echo 'CALL A MECHANIC';; esac`,
+      input: `tr A-Z a-z < signals.txt | while IFS= read -r light; do
+  case "$light" in
+    red) echo STOP ;;
+    yellow) echo 'SLOW DOWN' ;;
+    green) echo GO ;;
+    *) echo 'CALL A MECHANIC' ;;
+  esac
+done > actions.txt`,
     },
   ],
 }

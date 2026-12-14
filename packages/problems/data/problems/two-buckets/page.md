@@ -6,15 +6,23 @@ Your boss has discovered "paper trails" and now wants one for every deploy. His 
 
 He will not read the bad one. He has been very clear about that. The bad news file exists purely so that, when something breaks, he can say "well, it was in the logs".
 
-Luckily `./deploy.sh` already does half the work: progress messages go to **standard output**, and warnings and errors go to **standard error**. Remember Madame Shellena? Same two streams, except this time you're keeping both of them, each in its own bucket.
+Luckily `/home/deploy.sh` already does half the work: progress messages go to **standard output**, and warnings and errors go to **standard error**. Remember Madame Shellena? Same two streams, except this time you're keeping both of them, each in its own bucket—and replacing the stale `deploy.out` and `deploy.err` left behind from yesterday's deploy.
+
+Run the deploy redirection in your live terminal, then click **Evaluate Environment** to grade your work.
 
 # Instructions
 
-1. Run `./deploy.sh` from the current directory.
-2. Save everything it prints on standard output to `deploy.out`.
-3. Save everything it prints on standard error to `deploy.err`.
-4. Both files must exist afterwards, even if a stream printed nothing (the file is then empty).
-5. If `deploy.out` or `deploy.err` already exists from a previous deploy, replace its contents. Don't append.
-6. Print nothing to the terminal, and leave every other file (including `deploy.sh`) untouched.
+1. Run `/home/deploy.sh` (i.e. `./deploy.sh` from `/home`).
+2. Save everything it prints on **standard output** to `/home/deploy.out`.
+3. Save everything it prints on **standard error** to `/home/deploy.err`.
+4. Replace the stale contents already in `/home/deploy.out` and `/home/deploy.err` completely—do **not** append with `>>` or `2>>`.
+5. Leave `/home/deploy.sh` and `/home/deploy-checklist.txt` completely untouched.
 
-> **Note:** `deploy.sh` may exit with a non-zero status when the deploy goes badly. That's fine. Your job is the buckets, not the deploy.
+> **Note:** `/home/deploy.sh` exits with a non-zero status (`1`) because the deploy had hiccups. That's completely normal—your job is filling the two buckets cleanly, not fixing the deploy.
+
+# Verification Checklist
+
+Before clicking **Evaluate Environment**, inspect both buckets right in the terminal:
+
+- `cat /home/deploy.out`
+- `cat /home/deploy.err`

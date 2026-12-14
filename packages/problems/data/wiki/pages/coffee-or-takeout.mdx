@@ -1,21 +1,30 @@
 ## Approach
 
-Use short-circuit boolean operators `&&` and `||` so `./brew-coffee.sh` runs only if `./boil-water.sh` exits with `0`, and the takeout fallback prints whenever either command fails.
+Use short-circuit boolean operators `&&` and `||` so `brew-coffee.sh` runs only if `boil-water.sh` exits `0`, and `Ordering takeout 🍜` prints whenever either script fails. Group the chain with `{ ...; } > "$d/result.txt"` so every script's output lands in each morning's `result.txt`.
 
 ## Verified Solution
 
-```bash
-./boil-water.sh && ./brew-coffee.sh || echo 'Ordering takeout 🍜'
+```sh
+for d in mornings/*; do
+  { "$d/boil-water.sh" && "$d/brew-coffee.sh" || echo 'Ordering takeout 🍜'; } > "$d/result.txt"
+done
+```
+
+You can also run the same grouped one-liner inside each folder individually:
+
+```sh
+{ ./boil-water.sh && ./brew-coffee.sh || echo 'Ordering takeout 🍜'; } > result.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `./boil-water.sh && ./brew-coffee.sh`: If boiling fails (non-zero exit), `&&` skips `./brew-coffee.sh` and preserves the non-zero status. If boiling succeeds (`0`), `./brew-coffee.sh` runs.
-- `|| echo 'Ordering takeout 🍜'`: Runs only if the preceding `&&` chain ended with a non-zero exit status (either boiling failed or brewing failed).
-- Neither script's output is redirected, so all progress messages pass through untouched.
+- `"$d/boil-water.sh" && "$d/brew-coffee.sh"`: If boiling fails (`02-tuesday`), `&&` skips `brew-coffee.sh` so the coffee machine never runs on cold water, and propagates the non-zero status. If boiling succeeds, `brew-coffee.sh` runs.
+- `|| echo 'Ordering takeout 🍜'`: Runs only when the preceding `&&` chain exited non-zero (`02-tuesday` kettle failure or `03-wednesday` descaling error), and is skipped on successful mornings (`01-monday`, `04-thursday`).
+- `{ ...; } > "$d/result.txt"`: Redirects stdout from the entire command group into each morning's `result.txt`.
 
 ## Common Pitfalls
 
-- **Using `;` instead of `&&`**: Writing `./boil-water.sh; ./brew-coffee.sh` always brews coffee even when the kettle failed.
-- **Using `;` before `echo`**: Always prints `Ordering takeout 🍜` even when both scripts succeeded.
-- **Wrong operator order (`||` before `&&`)**: In `./boil-water.sh || echo ... && ./brew-coffee.sh`, when boiling fails, `echo` succeeds (exit `0`), which then triggers `&& ./brew-coffee.sh` on cold water!
+- **Using `;` instead of `&&`**: Always brews coffee on `02-tuesday` even though the kettle failed.
+- **Using `;` before `echo`**: Always prints `Ordering takeout 🍜` even on `01-monday` and `04-thursday` when both scripts succeeded.
+- **Wrong operator order (`||` before `&&`)**: When boiling fails on `02-tuesday`, `echo` succeeds (exit `0`), which then triggers `&& brew-coffee.sh` on cold water.
+- **Omitting `{ ...; }` around `> result.txt`**: Writing `a && b || echo ... > result.txt` only redirects `echo`, dropping the kettle and coffee messages.

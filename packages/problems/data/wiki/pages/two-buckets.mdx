@@ -1,20 +1,27 @@
 ## Approach
 
-Redirect stdout (`1>` or `>`) to `deploy.out` and stderr (`2>`) to `deploy.err` independently in a single command so each stream lands in its own overwritten file.
+Redirect standard output (`>` or `1>`) to `/home/deploy.out` and standard error (`2>`) to `/home/deploy.err` independently in a single command so each stream overwrites its own file cleanly.
 
 ## Verified Solution
 
-```bash
+```sh
 ./deploy.sh > deploy.out 2> deploy.err
+```
+
+An equivalent command using explicit file descriptor numbers and absolute paths:
+
+```sh
+/home/deploy.sh 1>/home/deploy.out 2>/home/deploy.err
 ```
 
 ## Step-by-Step Breakdown
 
-- `> deploy.out` truncates or creates `deploy.out` and routes stdout there.
-- `2> deploy.err` truncates or creates `deploy.err` and routes stderr there.
-- Because the shell opens both files before starting `./deploy.sh`, both files are always created (even if one stream produces no output) and any previous contents are replaced.
+- `> deploy.out` truncates the stale `/home/deploy.out` and routes stdout (progress messages) there.
+- `2> deploy.err` truncates the stale `/home/deploy.err` and routes stderr (warnings and errors) there.
+- Even though `./deploy.sh` exits with status `1`, both redirections still capture every byte written before it exits.
 
 ## Common Pitfalls
 
-- **Merging streams with `2>&1`**: Running `./deploy.sh > deploy.out 2>&1` puts both stdout and stderr into `deploy.out` and never creates `deploy.err`.
-- **Appending with `>>` and `2>>`**: If `deploy.out` or `deploy.err` already exists from an earlier deploy, append mode keeps stale lines instead of replacing them.
+- **Merging streams with `2>&1`**: Running `./deploy.sh > deploy.out 2>&1` puts both stdout and stderr into `/home/deploy.out` and leaves the stale `/home/deploy.err` untouched.
+- **Appending with `>>` and `2>>`**: Keeps yesterday's stale lines (`Flawless victory.` / `everything is on fire`) at the top of the logs instead of replacing them.
+- **Swapping redirections**: Sending stdout to `deploy.err` and stderr to `deploy.out` puts the bad news in the boss's bucket.

@@ -1,14 +1,14 @@
 # Problem Statement
 
-Your startup has 14 employees, 0 customers and a payroll process that is, technically, a shell script. Your boss wants a fresh copy of `pay-day.sh` in the home folder, and since you never leave the terminal, you'll write it from the terminal.
+Your startup has 14 employees, 0 customers and a payroll process that is, technically, a shell script. Your boss wants a fresh copy of `/home/pay-day.sh`, and since you never leave the terminal, you'll write it from the terminal.
 
-You've tried this before. You `echo`ed the script into a file, and the shell "helpfully" expanded everything on the way in. `$USER` became `root`. `$(date +%A)` became `Thursday`, forever. `$1,000,000` became `,000,000`, which the bank did not appreciate. And Grandma's `$5` cut vanished completely. She noticed. She always notices.
+You've tried this before—the botched copy is still sitting in `/home/pay-day.sh` right now. Last time, the shell "helpfully" expanded everything on the way in: `$USER` became `root`, `$(date +%A)` became `Thursday` forever, `$1,000,000` became `,000,000` (which the bank did not appreciate), and Grandma's `\$5` cut lost its backslash. She noticed. She always notices.
 
-This time, the dollars stay dollars. Every single character goes into the file exactly as written.
+This time, the dollars stay dollars. Replace `/home/pay-day.sh` cleanly inside your live terminal, then click **Evaluate Environment** to grade your work.
 
 # Instructions
 
-1. Create a file named `pay-day.sh` in the current directory with **exactly** this content:
+1. Overwrite `/home/pay-day.sh` (i.e. `pay-day.sh` in `/home`) with **exact** content:
 
    ```sh
    #!/bin/sh
@@ -19,8 +19,15 @@ This time, the dollars stay dollars. Every single character goes into the file e
    echo "Grandma's cut: \$5 (she insisted)"
    ```
 
-2. The file must match byte for byte: every `$`, backtick, backslash, quote and space stays exactly as shown. The file has exactly 6 lines, and every line ends with a newline, including the last one.
-3. If `pay-day.sh` already exists, replace it completely.
-4. Leave every other file untouched.
+2. The file must match byte-for-byte: every `$`, backtick, backslash, quote, and space stays exactly as shown, with 6 lines and a trailing newline.
+3. Replace the old botched `/home/pay-day.sh` completely (do not append).
+4. Leave `/home/notes.txt` and `/home/timesheet.csv` untouched.
 
-> **Note:** You don't need to make the script executable, and please don't run it. It pays whoever runs it.
+> **Note:** You don't need to make `pay-day.sh` executable, and please don't run it. It pays whoever runs it.
+
+# Verification Checklist
+
+Before clicking **Evaluate Environment**, inspect `/home/pay-day.sh` right in the terminal:
+
+- `cat /home/pay-day.sh`
+- `wc -l /home/pay-day.sh`

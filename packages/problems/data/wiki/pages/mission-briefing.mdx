@@ -1,20 +1,36 @@
 ## Approach
 
-Source `mission.env` into the current shell using the POSIX dot built-in (`.`) so the shell natively parses comments, blank lines, quotes, and spaces inside variable assignments, then interpolate `$AGENT`, `$TARGET`, and `$DEADLINE`.
+Iterate through `/home/missions/*.env` in alphabetical order, source each file into the shell using the POSIX dot built-in (`.`) so the shell natively handles comments, blank lines, and quoted values with spaces, interpolate `$AGENT`, `$TARGET`, and `$DEADLINE`, and redirect the output to `/home/briefing.txt`.
 
 ## Verified Solution
 
-```bash
-. ./mission.env && echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."
+```sh
+for f in missions/*.env; do
+  . "./$f"
+  echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."
+done > briefing.txt
+```
+
+An equivalent version using a subshell per file (so extra variables never leak between files) and absolute paths:
+
+```sh
+for f in /home/missions/*.env; do
+  (
+    . "$f"
+    printf 'Agent %s, your target is %s. You have until %s.\n' "$AGENT" "$TARGET" "$DEADLINE"
+  )
+done > /home/briefing.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `. ./mission.env` executes `mission.env` in the _current_ shell process (not a subshell), setting `AGENT`, `TARGET`, and `DEADLINE` with shell quoting already stripped.
-- Double quotes around the `echo` string allow `$AGENT`, `$TARGET`, and `$DEADLINE` to expand while preserving all spacing and punctuation.
+- `for f in missions/*.env` expands the mission files in sorted alphabetical order (`01-nightshade.env` through `04-bagel.env`).
+- `. "./$f"` executes the `.env` file in the current shell process, setting `AGENT`, `TARGET`, and `DEADLINE` with shell quoting already stripped and `#` comments ignored.
+- Double quotes around `"Agent $AGENT, your target is $TARGET. You have until $DEADLINE."` expand all three variables cleanly while preserving spaces and apostrophes.
+- `> briefing.txt` after `done` writes all four lines cleanly into `/home/briefing.txt`.
 
 ## Common Pitfalls
 
-- **Manual `grep`/`cut` parsing**: Parsing `.env` files with `cut -d= -f2` breaks on quoted values like `TARGET="the Golden Rubber Duck"` (leaving literal quotes) or values containing `=`.
-- **Running `sh mission.env` instead of sourcing**: Running it in a child process discards the variables as soon as the subshell exits.
-- **Using `source` without care**: POSIX `sh` guarantees `.` (with `./mission.env` so it does not search `$PATH`), whereas `source` is a shell extension (supported by BusyBox `ash`, but `.` is universally portable).
+- **Manual `grep`/`cut` parsing**: Splitting on `=` leaves literal quotation marks around `TARGET="the Golden Rubber Duck"` and `DEADLINE='Friday at 5pm'`.
+- **Running `sh "$f"` instead of sourcing**: Running the `.env` file in a child process discards all variable assignments the moment the child shell exits.
+- **Sourcing without `./` on bare filenames**: In POSIX `sh`, `. file` searches `$PATH` when there is no `/` in the path; always include a path like `./$f` or `/home/missions/...`.

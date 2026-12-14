@@ -127,6 +127,82 @@ export interface ActivityHeatmapData {
   endDate: string
 }
 
+export interface DailySubmissionAggregateRow {
+  activityDate: string
+  submissionsCount: number
+  solvesCount: number
+}
+
+/**
+ * Merges daily activity rows (persisted solves) with SQL-aggregated per-UTC-date
+ * submission and solve counts to produce per-UTC-date activity counts (for the
+ * heatmap) and the complete list of active solve dates (for streak calculation).
+ */
+export function mergeAggregatedDailyActivityCounts(
+  dailySolveRows: ReadonlyArray<{ activityDate: string; solvesCount: number }>,
+  dailySubmissionRows: ReadonlyArray<DailySubmissionAggregateRow>,
+): {
+  byDate: Map<string, DailyActivityDetail>
+  solveDates: Array<string>
+} {
+  const persistedSolves = new Map<string, number>()
+  for (const row of dailySolveRows) {
+    if (parseUtcDayNumber(row.activityDate) === null) continue
+    if (row.solvesCount > 0) {
+      const prev = persistedSolves.get(row.activityDate) ?? 0
+      persistedSolves.set(row.activityDate, Math.max(prev, row.solvesCount))
+    }
+  }
+
+  const submissionsByDate = new Map<string, number>()
+  const solvesFromSubsByDate = new Map<string, number>()
+
+  for (const row of dailySubmissionRows) {
+    if (parseUtcDayNumber(row.activityDate) === null) continue
+    const subs = Math.max(0, Math.floor(row.submissionsCount || 0))
+    const solves = Math.max(0, Math.floor(row.solvesCount || 0))
+    if (subs > 0) {
+      submissionsByDate.set(
+        row.activityDate,
+        (submissionsByDate.get(row.activityDate) ?? 0) + subs,
+      )
+    }
+    if (solves > 0) {
+      solvesFromSubsByDate.set(
+        row.activityDate,
+        Math.max(solvesFromSubsByDate.get(row.activityDate) ?? 0, solves),
+      )
+    }
+  }
+
+  const allDates = new Set<string>([
+    ...persistedSolves.keys(),
+    ...submissionsByDate.keys(),
+    ...solvesFromSubsByDate.keys(),
+  ])
+
+  const byDate = new Map<string, DailyActivityDetail>()
+  const solveDates: Array<string> = []
+
+  for (const dateStr of allDates) {
+    const submissions = submissionsByDate.get(dateStr) ?? 0
+    const solvesFromSubs = solvesFromSubsByDate.get(dateStr) ?? 0
+    const solvesFromTable = persistedSolves.get(dateStr) ?? 0
+    const solves = Math.max(solvesFromSubs, solvesFromTable)
+    const total = Math.max(submissions, solves)
+
+    if (total > 0) {
+      byDate.set(dateStr, { submissions, solves, total })
+    }
+    if (solves > 0) {
+      solveDates.push(dateStr)
+    }
+  }
+
+  solveDates.sort()
+  return { byDate, solveDates }
+}
+
 /**
  * Merges daily activity rows (persisted solves) with graded submission records
  * to produce per-UTC-date activity counts (for the heatmap) and the complete

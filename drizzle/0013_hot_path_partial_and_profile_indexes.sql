@@ -1,0 +1,3 @@
+CREATE INDEX "submission_testcase_queue_status_updated_at_idx" ON "easyshell_submission_testcase_queue" USING btree ("status","updated_at") WHERE "easyshell_submission_testcase_queue"."status" IN ('pending', 'running');--> statement-breakpoint
+CREATE INDEX "submissions_user_submitted_at_id_idx" ON "easyshell_submissions" USING btree ("user_id","submitted_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);--> statement-breakpoint
+CREATE INDEX "terminal_session_active_expires_at_idx" ON "easyshell_terminal_session" USING btree ("expires_at") WHERE "easyshell_terminal_session"."deleted_at" IS NULL;

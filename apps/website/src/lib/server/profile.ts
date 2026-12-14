@@ -12,7 +12,7 @@ import {
   buildActivityHeatmap,
   computeDifficultyBreakdown,
   computeSeriesProgress,
-  mergeDailyActivityCounts,
+  mergeAggregatedDailyActivityCounts,
   summarizeExamAttempts,
   type ActivityHeatmapData,
   type DifficultyBreakdown,
@@ -23,6 +23,7 @@ import {
 import {
   calculateStreak,
   getUtcDateString,
+  parseUtcDayNumber,
   type StreakSummary,
 } from "@/lib/server/daily-challenge"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
@@ -35,6 +36,10 @@ import {
 } from "@/lib/tracks"
 
 export const PROFILE_SUBMISSIONS_PAGE_SIZE = 20
+// 53 full weeks covers every Sunday-aligned 52-week heatmap window with margin.
+export const PROFILE_HEATMAP_LOOKBACK_DAYS = 371
+
+const MS_PER_DAY = 86_400_000
 
 export type SubmissionFilterStatus = "all" | "passed" | "failed"
 
@@ -73,76 +78,221 @@ async function loadProblemCatalog() {
   return { slugs, infos, byId }
 }
 
-async function queryGradedSubmissions(
+/**
+ * Builds the SQL query for a single page of graded user submissions.
+ *
+ * - For `status === "all"`, `ORDER BY submitted_at DESC, id DESC LIMIT ... OFFSET ...`
+ *   is pushed into the `profile_user_submissions` CTE (with an `EXISTS` check
+ *   excluding 0-testcase ungraded rows) so Postgres uses
+ *   `submissions_user_submitted_at_id_idx` and only joins `submission_testcase`
+ *   for the requested page (`limit` rows) instead of scanning full history.
+ * - For `status === "passed"` and `status === "failed"`, correlated `EXISTS` /
+ *   `NOT EXISTS` predicates against `submission_testcase`'s PK allow Postgres to
+ *   stream `submissions_user_submitted_at_id_idx` and stop after `offset + limit`
+ *   matching rows without grouping or sorting historical submissions.
+ */
+export function buildProfileSubmissionsPageQuery(
   userId: string,
-  options?: {
-    offset?: number
-    limit?: number
-    status?: SubmissionFilterStatus
+  options: {
+    offset: number
+    limit: number
+    status: SubmissionFilterStatus
   },
+  dbClient: typeof db = db,
 ) {
-  const userSubmissions = db.$with("profile_user_submissions").as(
-    db
+  if (options.status === "passed") {
+    return dbClient
+      .select({
+        submissionId: submissions.id,
+        problemId: submissions.problemId,
+        submittedAt: submissions.submittedAt,
+        passed: sql<boolean>`true`.as("passed"),
+      })
+      .from(submissions)
+      .where(
+        and(
+          eq(submissions.userId, userId),
+          sql`exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id})`,
+          sql`not exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id} and ${submissionTestcases.passed} = false)`,
+        ),
+      )
+      .orderBy(desc(submissions.submittedAt), desc(submissions.id))
+      .limit(options.limit)
+      .offset(options.offset)
+  }
+
+  if (options.status === "failed") {
+    return dbClient
+      .select({
+        submissionId: submissions.id,
+        problemId: submissions.problemId,
+        submittedAt: submissions.submittedAt,
+        passed: sql<boolean>`false`.as("passed"),
+      })
+      .from(submissions)
+      .where(
+        and(
+          eq(submissions.userId, userId),
+          sql`exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id} and ${submissionTestcases.passed} = false)`,
+        ),
+      )
+      .orderBy(desc(submissions.submittedAt), desc(submissions.id))
+      .limit(options.limit)
+      .offset(options.offset)
+  }
+
+  const userSubmissions = dbClient.$with("profile_user_submissions").as(
+    dbClient
       .select({
         submissionId: submissions.id,
         problemId: submissions.problemId,
         submittedAt: submissions.submittedAt,
       })
       .from(submissions)
-      .where(eq(submissions.userId, userId)),
-  )
-
-  const gradedSubmissions = db.$with("profile_graded_submissions").as(
-    db
-      .with(userSubmissions)
-      .select({
-        submissionId: userSubmissions.submissionId,
-        problemId: userSubmissions.problemId,
-        submittedAt: userSubmissions.submittedAt,
-        passed:
-          sql<boolean>`cast(bool_and(${submissionTestcases.passed}) as boolean)`.as(
-            "passed",
-          ),
-      })
-      .from(userSubmissions)
-      .innerJoin(
-        submissionTestcases,
-        eq(userSubmissions.submissionId, submissionTestcases.submissionId),
+      .where(
+        and(
+          eq(submissions.userId, userId),
+          sql`exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id})`,
+        ),
       )
-      .groupBy(
-        userSubmissions.submissionId,
-        userSubmissions.problemId,
-        userSubmissions.submittedAt,
-      ),
+      .orderBy(desc(submissions.submittedAt), desc(submissions.id))
+      .limit(options.limit)
+      .offset(options.offset),
   )
 
-  const baseQuery = db
+  return dbClient
+    .with(userSubmissions)
+    .select({
+      submissionId: userSubmissions.submissionId,
+      problemId: userSubmissions.problemId,
+      submittedAt: userSubmissions.submittedAt,
+      passed:
+        sql<boolean>`coalesce(bool_and(${submissionTestcases.passed}), false)`.as(
+          "passed",
+        ),
+    })
+    .from(userSubmissions)
+    .innerJoin(
+      submissionTestcases,
+      eq(userSubmissions.submissionId, submissionTestcases.submissionId),
+    )
+    .groupBy(
+      userSubmissions.submissionId,
+      userSubmissions.problemId,
+      userSubmissions.submittedAt,
+    )
+    .orderBy(
+      desc(userSubmissions.submittedAt),
+      desc(userSubmissions.submissionId),
+    )
+}
+
+/**
+ * Builds the SQL aggregate query returning per-problem submission counts and
+ * solve status (at most one row per attempted problem instead of all historical
+ * submissions).
+ */
+export function buildProfileProblemSummaryQuery(
+  userId: string,
+  dbClient: typeof db = db,
+) {
+  const gradedSubmissions = dbClient
+    .$with("profile_summary_graded_submissions")
+    .as(
+      dbClient
+        .select({
+          submissionId: submissions.id,
+          problemId: submissions.problemId,
+          passed:
+            sql<boolean>`coalesce(bool_and(${submissionTestcases.passed}), false)`.as(
+              "passed",
+            ),
+        })
+        .from(submissions)
+        .innerJoin(
+          submissionTestcases,
+          eq(submissions.id, submissionTestcases.submissionId),
+        )
+        .where(eq(submissions.userId, userId))
+        .groupBy(submissions.id, submissions.problemId),
+    )
+
+  return dbClient
     .with(gradedSubmissions)
     .select({
-      submissionId: gradedSubmissions.submissionId,
       problemId: gradedSubmissions.problemId,
-      submittedAt: gradedSubmissions.submittedAt,
-      passed: gradedSubmissions.passed,
+      totalSubmissions: sql<number>`count(*)::int`.as("total_submissions"),
+      acceptedSubmissions:
+        sql<number>`count(*) filter (where ${gradedSubmissions.passed})::int`.as(
+          "accepted_submissions",
+        ),
+      solved:
+        sql<boolean>`coalesce(bool_or(${gradedSubmissions.passed}), false)`.as(
+          "solved",
+        ),
     })
     .from(gradedSubmissions)
+    .groupBy(gradedSubmissions.problemId)
+}
 
-  const filteredQuery =
-    options?.status === "passed"
-      ? baseQuery.where(eq(gradedSubmissions.passed, true))
-      : options?.status === "failed"
-        ? baseQuery.where(eq(gradedSubmissions.passed, false))
-        : baseQuery
+/**
+ * Builds the SQL aggregate query returning per-UTC-date submission counts
+ * (bounded to the 52-week heatmap lookback window) and all-time distinct solve
+ * counts (preserving exact all-time streak calculation).
+ */
+export function buildProfileDailyActivityQuery(
+  userId: string,
+  heatmapCutoff: Date,
+  dbClient: typeof db = db,
+) {
+  const cutoffIso = heatmapCutoff.toISOString()
 
-  const orderedQuery = filteredQuery.orderBy(
-    desc(gradedSubmissions.submittedAt),
-    desc(gradedSubmissions.submissionId),
-  )
+  const gradedSubmissions = dbClient
+    .$with("profile_daily_graded_submissions")
+    .as(
+      dbClient
+        .select({
+          submissionId: submissions.id,
+          problemId: submissions.problemId,
+          submittedAt: submissions.submittedAt,
+          passed:
+            sql<boolean>`coalesce(bool_and(${submissionTestcases.passed}), false)`.as(
+              "passed",
+            ),
+        })
+        .from(submissions)
+        .innerJoin(
+          submissionTestcases,
+          eq(submissions.id, submissionTestcases.submissionId),
+        )
+        .where(eq(submissions.userId, userId))
+        .groupBy(
+          submissions.id,
+          submissions.problemId,
+          submissions.submittedAt,
+        ),
+    )
 
-  if (options?.limit !== undefined) {
-    return orderedQuery.limit(options.limit).offset(options.offset ?? 0)
-  }
+  const activityDateExpr = sql<string>`to_char(${gradedSubmissions.submittedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`
 
-  return orderedQuery
+  return dbClient
+    .with(gradedSubmissions)
+    .select({
+      activityDate: activityDateExpr.as("activity_date"),
+      submissionsCount:
+        sql<number>`count(*) filter (where ${gradedSubmissions.submittedAt} >= ${cutoffIso}::timestamptz)::int`.as(
+          "submissions_count",
+        ),
+      solvesCount:
+        sql<number>`count(distinct ${gradedSubmissions.problemId}) filter (where ${gradedSubmissions.passed})::int`.as(
+          "solves_count",
+        ),
+    })
+    .from(gradedSubmissions)
+    .where(
+      sql`${gradedSubmissions.submittedAt} >= ${cutoffIso}::timestamptz or ${gradedSubmissions.passed} = true`,
+    )
+    .groupBy(activityDateExpr)
 }
 
 function buildTrackSummary(
@@ -174,77 +324,92 @@ export async function getProfileData(
   },
 ): Promise<ProfileData> {
   const todayStr = options.todayStr ?? getUtcDateString()
+  const todayDay = parseUtcDayNumber(todayStr)
+  if (todayDay === null) {
+    throw new Error(`Invalid UTC date string: ${todayStr}`)
+  }
+  const heatmapCutoff = new Date(
+    (todayDay - PROFILE_HEATMAP_LOOKBACK_DAYS) * MS_PER_DAY,
+  )
 
-  const [catalog, allSeries, gradedRows, dailyActivityRows, examRows] =
-    await Promise.all([
-      loadProblemCatalog(),
-      getAllSeries(),
-      queryGradedSubmissions(userId),
-      db
-        .select({
-          activityDate: userDailyActivity.activityDate,
-          solvesCount: userDailyActivity.solvesCount,
-        })
-        .from(userDailyActivity)
-        .where(
-          and(
-            eq(userDailyActivity.userId, userId),
-            gt(userDailyActivity.solvesCount, 0),
-          ),
+  const [
+    catalog,
+    allSeries,
+    problemSummaryRows,
+    dailySubmissionRows,
+    recentPage,
+    dailyActivityRows,
+    examRows,
+  ] = await Promise.all([
+    loadProblemCatalog(),
+    getAllSeries(),
+    buildProfileProblemSummaryQuery(userId),
+    buildProfileDailyActivityQuery(userId, heatmapCutoff),
+    getProfileSubmissionsPage({
+      userId,
+      offset: 0,
+      limit: PROFILE_SUBMISSIONS_PAGE_SIZE,
+      status: "all",
+    }),
+    db
+      .select({
+        activityDate: userDailyActivity.activityDate,
+        solvesCount: userDailyActivity.solvesCount,
+      })
+      .from(userDailyActivity)
+      .where(
+        and(
+          eq(userDailyActivity.userId, userId),
+          gt(userDailyActivity.solvesCount, 0),
         ),
-      options.isOwnProfile
-        ? db
-            .select({
-              id: examAttempts.id,
-              title: examAttempts.title,
-              status: examAttempts.status,
-              totalScore: examAttempts.totalScore,
-              maxScore: examAttempts.maxScore,
-              passingScore: examAttempts.passingScore,
-              startedAt: examAttempts.startedAt,
-            })
-            .from(examAttempts)
-            .where(eq(examAttempts.userId, userId))
-            .orderBy(desc(examAttempts.startedAt))
-            .limit(20)
-        : Promise.resolve([]),
-    ])
+      ),
+    options.isOwnProfile
+      ? db
+          .select({
+            id: examAttempts.id,
+            title: examAttempts.title,
+            status: examAttempts.status,
+            totalScore: examAttempts.totalScore,
+            maxScore: examAttempts.maxScore,
+            passingScore: examAttempts.passingScore,
+            startedAt: examAttempts.startedAt,
+          })
+          .from(examAttempts)
+          .where(eq(examAttempts.userId, userId))
+          .orderBy(desc(examAttempts.startedAt))
+          .limit(20)
+      : Promise.resolve([]),
+  ])
 
   const solvedSlugs = new Set<string>()
-  const knownSubmissionItems: Array<RecentSubmissionItem> = []
+  let totalSubmissions = 0
   let acceptedSubmissions = 0
 
-  for (const row of gradedRows) {
-    if (row.passed) {
-      acceptedSubmissions++
-    }
+  for (const row of problemSummaryRows) {
+    totalSubmissions += Number(row.totalSubmissions) || 0
+    acceptedSubmissions += Number(row.acceptedSubmissions) || 0
+
     const info = catalog.byId.get(row.problemId)
     if (!info) continue
 
-    if (row.passed) {
+    if (Boolean(row.solved)) {
       solvedSlugs.add(info.slug)
     }
-    knownSubmissionItems.push({
-      submissionId: row.submissionId,
-      problemId: row.problemId,
-      problemSlug: info.slug,
-      problemTitle: info.title,
-      difficulty: info.difficulty,
-      passed: row.passed,
-      submittedAtIso: row.submittedAt.toISOString(),
-    })
   }
 
-  const totalSubmissions = gradedRows.length
   const passRate =
     totalSubmissions > 0
       ? Math.round((acceptedSubmissions / totalSubmissions) * 100)
       : 0
 
   const difficulty = computeDifficultyBreakdown(catalog.infos, solvedSlugs)
-  const { byDate, solveDates } = mergeDailyActivityCounts(
+  const { byDate, solveDates } = mergeAggregatedDailyActivityCounts(
     dailyActivityRows,
-    gradedRows,
+    dailySubmissionRows.map((row) => ({
+      activityDate: row.activityDate,
+      submissionsCount: Number(row.submissionsCount) || 0,
+      solvesCount: Number(row.solvesCount) || 0,
+    })),
   )
   const streak = calculateStreak(solveDates, todayStr)
   const heatmap = buildActivityHeatmap(byDate, { weeks: 52, todayStr })
@@ -254,13 +419,6 @@ export async function getProfileData(
     catalog.slugs,
     solvedSlugs,
   )
-
-  const recentSubmissions = knownSubmissionItems.slice(
-    0,
-    PROFILE_SUBMISSIONS_PAGE_SIZE,
-  )
-  const hasMoreSubmissions =
-    knownSubmissionItems.length > PROFILE_SUBMISSIONS_PAGE_SIZE
 
   const examSummary = options.isOwnProfile
     ? summarizeExamAttempts(examRows)
@@ -275,8 +433,8 @@ export async function getProfileData(
     totalSubmissions,
     acceptedSubmissions,
     passRate,
-    recentSubmissions,
-    hasMoreSubmissions,
+    recentSubmissions: recentPage.items,
+    hasMoreSubmissions: recentPage.hasMore,
     examSummary,
   }
 }
@@ -304,7 +462,7 @@ export async function getProfileSubmissionsPage({
 
   const [catalog, rows] = await Promise.all([
     loadProblemCatalog(),
-    queryGradedSubmissions(userId, {
+    buildProfileSubmissionsPageQuery(userId, {
       offset: safeOffset,
       limit: safeLimit + 1,
       status,
@@ -324,7 +482,7 @@ export async function getProfileSubmissionsPage({
       problemSlug: info.slug,
       problemTitle: info.title,
       difficulty: info.difficulty,
-      passed: row.passed,
+      passed: Boolean(row.passed),
       submittedAtIso: row.submittedAt.toISOString(),
     })
   }

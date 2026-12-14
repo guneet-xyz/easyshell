@@ -47,7 +47,9 @@ export function WorkspaceView({
   }, [router])
 
   if (isDesktop === null) {
-    return <div className="h-full w-full" />
+    return (
+      <div className="h-[calc(100dvh-3.5rem-1px)] w-full overflow-hidden" />
+    )
   }
 
   if (isDesktop) {

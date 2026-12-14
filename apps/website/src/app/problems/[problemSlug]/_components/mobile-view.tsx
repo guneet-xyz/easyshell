@@ -35,7 +35,7 @@ export function MobileView({
   onAnonymousSessionStarted: () => void
 }) {
   return (
-    <div className="flex h-[calc(100vh-57px)] min-h-0 flex-col p-2">
+    <div className="flex h-[calc(100dvh-3.5rem-1px)] min-h-0 flex-col overflow-hidden p-2">
       {isAnonymous ? <GuestSessionBanner /> : null}
       <Suspense fallback={<div className="h-full w-full" />}>
         <ProblemPageTabs
@@ -43,11 +43,13 @@ export function MobileView({
             {
               title: "Problem",
               value: "problem",
+              scrollable: false,
               content: problemContent,
             },
             {
               title: "Testcases",
               value: "testcases",
+              scrollable: false,
               content: (
                 <Suspense fallback={<div>Loading</div>}>
                   <TestcaseTabs
@@ -66,6 +68,7 @@ export function MobileView({
             {
               title: "Submissions",
               value: "submissions",
+              scrollable: true,
               content: (
                 <Suspense fallback={<div>Loading</div>}>
                   <Submissions

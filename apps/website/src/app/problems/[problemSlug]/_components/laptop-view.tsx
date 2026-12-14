@@ -37,55 +37,56 @@ export function LaptopView({
   onAnonymousSessionStarted: () => void
 }) {
   return (
-    <ResizablePanelGroup
-      direction="horizontal"
-      className="h-[calc(100vh-57px)]"
-    >
-      <CollapsibleProblemPanel>{problemContent}</CollapsibleProblemPanel>
-      <ResizablePanel className="flex h-full min-h-0 w-full flex-col p-2">
-        {isAnonymous ? <GuestSessionBanner /> : null}
-        <Suspense fallback={<div className="h-full w-full" />}>
-          <ProblemPageTabs
-            tabs={[
-              {
-                title: "Testcases",
-                value: "testcases",
-                content: (
-                  <Suspense fallback={<div>Loading</div>}>
-                    <TestcaseTabs
-                      problemId={problemId}
-                      problemSlug={problemSlug}
-                      testcases={testcaseIds}
-                      terminalMode={terminalMode}
-                      gradingMode={gradingMode}
-                      isAuthenticated={isAuthenticated}
-                      isAnonymous={isAnonymous}
-                      onAnonymousSessionStarted={onAnonymousSessionStarted}
-                    />
-                  </Suspense>
-                ),
-              },
-              {
-                title: "Submissions",
-                value: "submissions",
-                content: (
-                  <Suspense fallback={<div>Loading</div>}>
-                    <Submissions
-                      problemId={problemId}
-                      problemSlug={problemSlug}
-                      pastSubmissions={submissions}
-                      gradingMode={gradingMode}
-                      isAuthenticated={isAuthenticated}
-                      onAnonymousSessionStarted={onAnonymousSessionStarted}
-                    />
-                  </Suspense>
-                ),
-              },
-            ]}
-            defaultValue="testcases"
-          />
-        </Suspense>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+    <div className="flex h-[calc(100dvh-3.5rem-1px)] min-h-0 w-full flex-col overflow-hidden">
+      <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
+        <CollapsibleProblemPanel>{problemContent}</CollapsibleProblemPanel>
+        <ResizablePanel className="flex h-full min-h-0 w-full flex-col overflow-hidden p-2">
+          {isAnonymous ? <GuestSessionBanner /> : null}
+          <Suspense fallback={<div className="h-full w-full" />}>
+            <ProblemPageTabs
+              tabs={[
+                {
+                  title: "Testcases",
+                  value: "testcases",
+                  scrollable: false,
+                  content: (
+                    <Suspense fallback={<div>Loading</div>}>
+                      <TestcaseTabs
+                        problemId={problemId}
+                        problemSlug={problemSlug}
+                        testcases={testcaseIds}
+                        terminalMode={terminalMode}
+                        gradingMode={gradingMode}
+                        isAuthenticated={isAuthenticated}
+                        isAnonymous={isAnonymous}
+                        onAnonymousSessionStarted={onAnonymousSessionStarted}
+                      />
+                    </Suspense>
+                  ),
+                },
+                {
+                  title: "Submissions",
+                  value: "submissions",
+                  scrollable: true,
+                  content: (
+                    <Suspense fallback={<div>Loading</div>}>
+                      <Submissions
+                        problemId={problemId}
+                        problemSlug={problemSlug}
+                        pastSubmissions={submissions}
+                        gradingMode={gradingMode}
+                        isAuthenticated={isAuthenticated}
+                        onAnonymousSessionStarted={onAnonymousSessionStarted}
+                      />
+                    </Suspense>
+                  ),
+                },
+              ]}
+              defaultValue="testcases"
+            />
+          </Suspense>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>
   )
 }

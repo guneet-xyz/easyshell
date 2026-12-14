@@ -59,6 +59,18 @@ func TestSplitValidUTF8(t *testing.T) {
 	}
 }
 
+func TestAppendEnvDefault(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "LANG=en_US.UTF-8", "PAGER="}
+	got := appendEnvDefault(base, "LANG", "C.UTF-8")
+	if len(got) != 3 {
+		t.Fatalf("expected existing non-empty LANG to be preserved, got %v", got)
+	}
+	got = appendEnvDefault(got, "PAGER", "less")
+	if len(got) != 4 || got[3] != "PAGER=less" {
+		t.Fatalf("expected PAGER=less to be appended when empty, got %v", got)
+	}
+}
+
 func sendClientFrame(t *testing.T, conn net.Conn, frame ClientFrame) {
 	t.Helper()
 	b, err := json.Marshal(frame)
@@ -72,6 +84,8 @@ func sendClientFrame(t *testing.T, conn net.Conn, frame ClientFrame) {
 }
 
 func TestPtyServerEndToEnd(t *testing.T) {
+	t.Setenv("PAGER", "")
+	t.Setenv("LANG", "")
 	tmpDir := t.TempDir()
 	sockPath := filepath.Join(tmpDir, "pty.sock")
 
@@ -144,9 +158,11 @@ func TestPtyServerEndToEnd(t *testing.T) {
 	sendClientFrame(t, conn, ClientFrame{Type: "input", Data: "stty size\n"})
 	waitForOutput("40 120", 3*time.Second)
 
-	// 2. Verify interactive command execution.
+	// 2. Verify interactive command execution and PTY defaults (TERM, PAGER, LANG).
 	sendClientFrame(t, conn, ClientFrame{Type: "input", Data: "echo PTY_HELLO_449\n"})
 	waitForOutput("PTY_HELLO_449", 3*time.Second)
+	sendClientFrame(t, conn, ClientFrame{Type: "input", Data: "echo \"PTY_ENV:$TERM|$PAGER|$LANG\"\n"})
+	waitForOutput("PTY_ENV:xterm-256color|less|C.UTF-8", 3*time.Second)
 
 	// 3. Verify Ctrl-C (0x03) interrupts a blocking foreground command.
 	sendClientFrame(t, conn, ClientFrame{Type: "input", Data: "sleep 30\n"})

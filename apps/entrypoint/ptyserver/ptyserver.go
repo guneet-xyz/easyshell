@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -216,6 +217,23 @@ func (s *Server) Close() {
 	}
 }
 
+func hasNonEmptyEnv(env []string, key string) bool {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) && len(entry) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendEnvDefault(env []string, key, value string) []string {
+	if hasNonEmptyEnv(env, key) {
+		return env
+	}
+	return append(env, key+"="+value)
+}
+
 func (s *Server) ensureShellLocked() (*os.File, error) {
 	if s.closed {
 		return nil, errors.New("pty server closed")
@@ -232,6 +250,8 @@ func (s *Server) ensureShellLocked() (*os.File, error) {
 
 	env := append([]string(nil), os.Environ()...)
 	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
+	env = appendEnvDefault(env, "LANG", "C.UTF-8")
+	env = appendEnvDefault(env, "PAGER", "less")
 	if cmd.Dir != "" {
 		env = append(env, "HOME="+cmd.Dir)
 	}

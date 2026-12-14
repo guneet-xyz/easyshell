@@ -74,12 +74,14 @@ export function PtyFontSelector({
           aria-haspopup="listbox"
           aria-expanded={open}
           title={`Terminal font: ${activeOption.label}`}
-          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-800 hover:text-white focus-visible:ring-1 focus-visible:ring-emerald-500/60 focus-visible:outline-hidden"
+          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-2 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-1 focus-visible:ring-emerald-500/60 focus-visible:outline-hidden dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:hover:text-white"
         >
           <Type
             className={cn(
               "h-3.5 w-3.5 shrink-0",
-              isDefault ? "text-neutral-400" : "text-emerald-400",
+              isDefault
+                ? "text-neutral-500 dark:text-neutral-400"
+                : "text-emerald-700 dark:text-emerald-400",
             )}
             aria-hidden="true"
           />
@@ -88,7 +90,7 @@ export function PtyFontSelector({
           </span>
           <ChevronDown
             className={cn(
-              "h-3 w-3 shrink-0 text-neutral-400 transition-transform",
+              "h-3 w-3 shrink-0 text-neutral-500 transition-transform dark:text-neutral-400",
               open && "rotate-180",
             )}
             aria-hidden="true"
@@ -196,7 +198,7 @@ export function PtyFontSelector({
                     className={cn(
                       "flex size-4 items-center justify-center rounded-full",
                       isSelected
-                        ? "bg-emerald-500 text-neutral-950"
+                        ? "bg-emerald-700 text-white dark:bg-emerald-500 dark:text-neutral-950"
                         : "text-transparent",
                     )}
                     aria-hidden="true"

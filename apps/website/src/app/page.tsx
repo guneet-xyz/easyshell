@@ -537,7 +537,7 @@ export default async function HomePage() {
 
       {/* Bottom CTA */}
       <section className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 lg:py-20">
-        <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-neutral-200 bg-neutral-950 px-6 py-10 text-white sm:px-10 md:flex-row md:items-center dark:border-neutral-800 gruvbox:border-neutral-700">
+        <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-neutral-800 bg-neutral-950 px-6 py-10 text-white sm:px-10 md:flex-row md:items-center gruvbox:border-neutral-700">
           <div className="max-w-xl">
             <h2 className="font-clash-display text-2xl font-semibold sm:text-3xl">
               Ready to get faster in the terminal?

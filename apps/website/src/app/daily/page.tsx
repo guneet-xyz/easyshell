@@ -76,12 +76,11 @@ export default async function DailyPage() {
 
   return (
     <div className="flex min-h-full flex-col items-center gap-8">
-      <div
-        className="w-full bg-gray-50 p-10 dark:bg-emerald-950"
-        style={{
-          backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'%3E%3Cpath fill='%239C92AC' fill-opacity='0.4' d='M1 3h1v1H1V3zm2-2h1v1H3V1z'%3E%3C/path%3E%3C/svg%3E")`,
-        }}
-      >
+      <section className="relative isolate w-full overflow-hidden border-b border-neutral-200/80 bg-card/60 p-10 dark:border-neutral-800/80 dark:bg-emerald-950">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.14),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(34,197,94,0.08),transparent_50%)] dark:hidden"
+        />
         <div className="flex flex-col items-center gap-2 text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300 bg-emerald-100/80 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200">
             <PiCalendarCheckDuotone className="size-4" />
@@ -95,7 +94,7 @@ export default async function DailyPage() {
             share your solve.
           </p>
         </div>
-      </div>
+      </section>
 
       <div className="mb-auto flex w-[90%] max-w-4xl flex-col gap-6">
         <div className="grid gap-6 md:grid-cols-3">
@@ -110,7 +109,7 @@ export default async function DailyPage() {
                     className={cn("capitalize", {
                       "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/60 dark:text-emerald-300":
                         problem.difficulty === "easy",
-                      "bg-orange-100 text-orange-700 hover:bg-orange-100 dark:bg-orange-900/60 dark:text-orange-300":
+                      "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-50 dark:border-transparent dark:bg-orange-900/60 dark:text-orange-300":
                         problem.difficulty === "medium",
                       "bg-rose-100 text-rose-700 hover:bg-rose-100 dark:bg-rose-900/60 dark:text-rose-300":
                         problem.difficulty === "hard",
@@ -179,14 +178,14 @@ export default async function DailyPage() {
 
           <Card className="flex flex-col justify-between gap-4 p-6">
             <div className="flex items-center gap-2 font-clash-display text-lg font-semibold">
-              <PiFlameDuotone className="size-5 text-orange-500" />
+              <PiFlameDuotone className="size-5 text-orange-700 dark:text-orange-400" />
               <span>Your Streak</span>
             </div>
 
             {user && streak ? (
               <div className="flex flex-col gap-4">
                 <div className="flex items-baseline gap-2">
-                  <span className="font-clash-display text-5xl font-bold text-orange-500">
+                  <span className="font-clash-display text-5xl font-bold text-orange-700 dark:text-orange-400">
                     {streak.currentStreak}
                   </span>
                   <span className="text-sm text-neutral-500">
@@ -251,7 +250,7 @@ export default async function DailyPage() {
                 key={item.date}
                 href={`/problems/${item.problem.slug}`}
                 prefetch={true}
-                className="flex flex-col justify-between gap-2 rounded-lg border p-3 transition-colors hover:bg-neutral-100/70 dark:hover:bg-neutral-900"
+                className="flex flex-col justify-between gap-2 rounded-lg border bg-card p-3 transition-colors hover:bg-neutral-100/70 dark:bg-transparent dark:hover:bg-neutral-900"
               >
                 <div className="flex items-center justify-between text-xs text-neutral-500">
                   <span className="font-geist-mono">{item.date}</span>
@@ -262,11 +261,11 @@ export default async function DailyPage() {
                 </div>
                 <div
                   className={cn("text-xs font-medium capitalize", {
-                    "text-emerald-600 dark:text-emerald-400":
+                    "text-emerald-700 dark:text-emerald-400":
                       item.problem.difficulty === "easy",
-                    "text-orange-600 dark:text-orange-400":
+                    "text-amber-700 dark:text-orange-400":
                       item.problem.difficulty === "medium",
-                    "text-rose-600 dark:text-rose-400":
+                    "text-rose-700 dark:text-rose-400":
                       item.problem.difficulty === "hard",
                   })}
                 >

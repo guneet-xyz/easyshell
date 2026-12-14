@@ -197,7 +197,7 @@ export default async function TracksPage() {
                       <Link
                         href={`/tracks/${track.slug}`}
                         prefetch={true}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
                       >
                         {submissionStats && progress.solved > 0
                           ? `Continue ${track.code} Track`

@@ -42,11 +42,11 @@ export async function ProblemHeading({
   return (
     <div
       className={cn(
-        "mx-2 rounded-t-md rounded-b-xl border-2 border-black bg-neutral-100 px-4 py-2 shadow-sm dark:bg-neutral-950 dark:text-neutral-200 gruvbox:border-neutral-700",
+        "mx-2 rounded-t-md rounded-b-xl border border-neutral-200/90 bg-neutral-100 px-4 py-2 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200 gruvbox:border-neutral-700",
         {
           "bg-linear-to-b from-emerald-100 via-emerald-50 via-10% to-neutral-100 dark:from-emerald-500/20 dark:via-emerald-300/10 dark:to-neutral-900":
             difficulty === "easy",
-          "bg-linear-to-b from-orange-100 via-orange-50 via-10% to-neutral-100 dark:from-orange-500/20 dark:via-orange-300/10 dark:to-neutral-900":
+          "bg-linear-to-b from-amber-100 via-amber-50 via-10% to-neutral-100 dark:from-orange-500/20 dark:via-orange-300/10 dark:to-neutral-900":
             difficulty === "medium",
           "bg-linear-to-b from-rose-100 via-rose-50 via-10% to-neutral-100 dark:from-rose-500/20 dark:via-rose-300/10 dark:to-neutral-900":
             difficulty === "hard",
@@ -62,7 +62,7 @@ export async function ProblemHeading({
               <Link
                 href="/daily"
                 prefetch={true}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
               >
                 <PiCalendarCheckDuotone className="size-3.5" />
                 <span>Daily Challenge</span>

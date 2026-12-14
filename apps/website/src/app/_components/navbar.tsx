@@ -25,7 +25,9 @@ function Logo() {
       prefetch={true}
     >
       <span className="font-bold">easy</span>
-      <span className="font-bold text-green-500">shell</span>
+      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+        shell
+      </span>
     </Link>
   )
 }

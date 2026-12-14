@@ -30,14 +30,14 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     label: "Light",
     description: "Clean bright workspace",
     isDark: false,
-    swatches: ["#ffffff", "#e5e5e5", "#10b981"],
+    swatches: ["#f8f8f6", "#e4e4e7", "#047857"],
     preview: {
-      surface: "#ffffff",
-      panel: "#f5f5f5",
-      border: "#d4d4d4",
+      surface: "#f8f8f6",
+      panel: "#ffffff",
+      border: "#e4e4e7",
       text: "#171717",
-      muted: "#737373",
-      accent: "#059669",
+      muted: "#616161",
+      accent: "#047857",
     },
   },
   {
@@ -109,8 +109,39 @@ export type CompletePtyTerminalTheme = ITheme &
   >
 
 /**
- * Standard high-contrast terminal palette used for Light and Dark themes.
- * Explicitly specifies all 16 ANSI colors so switching away from Gruvbox
+ * Dedicated WCAG AA-tuned 16-color ANSI Light terminal palette (`#fafafa`
+ * canvas + `#171717` ink). Every foreground, cursor, selection, and ANSI color
+ * slot achieves >= 4.5:1 contrast against its background.
+ */
+export const LIGHT_PTY_TERMINAL_THEME: Readonly<CompletePtyTerminalTheme> = {
+  background: "#fafafa",
+  foreground: "#171717",
+  cursor: "#047857",
+  cursorAccent: "#fafafa",
+  selectionBackground: "#bbf7d0",
+  selectionForeground: "#171717",
+  selectionInactiveBackground: "#e4e4e7",
+  black: "#171717",
+  red: "#b91c1c",
+  green: "#047857",
+  yellow: "#9a6700",
+  blue: "#1d4ed8",
+  magenta: "#7e22ce",
+  cyan: "#0e7490",
+  white: "#404040",
+  brightBlack: "#525252",
+  brightRed: "#991b1b",
+  brightGreen: "#065f46",
+  brightYellow: "#854d0e",
+  brightBlue: "#1e40af",
+  brightMagenta: "#6b21a8",
+  brightCyan: "#155e75",
+  brightWhite: "#262626",
+}
+
+/**
+ * Standard high-contrast terminal palette used for the Dark theme.
+ * Explicitly specifies all 16 ANSI colors so switching between themes
  * deterministically restores every xterm.js color slot.
  */
 export const STANDARD_PTY_TERMINAL_THEME: Readonly<CompletePtyTerminalTheme> = {
@@ -171,7 +202,7 @@ export const GRUVBOX_PTY_TERMINAL_THEME: Readonly<CompletePtyTerminalTheme> = {
 export const PTY_TERMINAL_THEMES: Readonly<
   Record<AppTheme, Readonly<CompletePtyTerminalTheme>>
 > = {
-  light: STANDARD_PTY_TERMINAL_THEME,
+  light: LIGHT_PTY_TERMINAL_THEME,
   dark: STANDARD_PTY_TERMINAL_THEME,
   gruvbox: GRUVBOX_PTY_TERMINAL_THEME,
 }

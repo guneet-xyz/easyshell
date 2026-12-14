@@ -8,13 +8,15 @@ export const customComponents: MDXComponents = {
     <h1 className="mt-6 text-xl font-bold first:mt-0">{children}</h1>
   ),
   p: ({ children }) => (
-    <p className="text-md my-2 dark:text-neutral-300">{children}</p>
+    <p className="text-md my-2 text-neutral-700 dark:text-neutral-300">
+      {children}
+    </p>
   ),
   pre: ({ children, ...props }) => <CodeBlock {...props}>{children}</CodeBlock>,
   code: ({ children, className, ...props }) => (
     <code
       className={cn(
-        "rounded-md bg-neutral-200 px-1.5 py-0.5 font-geist-mono text-sm text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100",
+        "rounded-md border border-neutral-200/90 bg-neutral-100 px-1.5 py-0.5 font-geist-mono text-sm text-neutral-900 dark:border-transparent dark:bg-neutral-800 dark:text-neutral-100",
         className,
       )}
       {...props}
@@ -23,7 +25,7 @@ export const customComponents: MDXComponents = {
     </code>
   ),
   li: ({ children }) => (
-    <li className="my-1 dark:text-neutral-300">{children}</li>
+    <li className="my-1 text-neutral-700 dark:text-neutral-300">{children}</li>
   ),
   ul: ({ children }) => <ul className="list-disc pl-4">{children}</ul>,
   ol: ({ children }) => <ol className="list-decimal pl-4">{children}</ol>,

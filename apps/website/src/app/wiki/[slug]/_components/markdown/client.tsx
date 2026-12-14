@@ -11,7 +11,7 @@ const wikiComponents: typeof customComponents = {
   a: ({ children, href }) => (
     <a
       href={href}
-      className="font-medium text-emerald-600 underline decoration-emerald-500/40 underline-offset-4 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+      className="font-medium text-emerald-700 underline decoration-emerald-700/40 underline-offset-4 transition-colors hover:text-emerald-800 dark:text-emerald-400 dark:decoration-emerald-500/40 dark:hover:text-emerald-300"
     >
       {children}
     </a>

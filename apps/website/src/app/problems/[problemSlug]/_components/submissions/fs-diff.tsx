@@ -115,10 +115,10 @@ export function FsDiff({
       selectedFile={selectedFile}
     >
       <div className="divide-y overflow-hidden rounded-md border">
-        <div className="group flex items-center dark:bg-neutral-800">
+        <div className="group flex items-center bg-neutral-100/80 text-neutral-900 dark:bg-neutral-800 dark:text-inherit">
           <EasyTooltip tip={prevFile ?? undefined}>
             <button
-              className="flex h-7 w-8 cursor-pointer items-center justify-center disabled:cursor-not-allowed dark:bg-black dark:hover:bg-neutral-900"
+              className="flex h-7 w-8 cursor-pointer items-center justify-center bg-white text-neutral-700 transition-colors hover:bg-neutral-200/70 hover:text-neutral-950 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-black dark:text-inherit dark:hover:bg-neutral-900 dark:hover:text-inherit"
               disabled={!prevFile}
               onClick={() => {
                 if (prevFile) setSelectedFile(prevFile)
@@ -131,12 +131,12 @@ export function FsDiff({
           <div className="h-full border-l px-2 py-1 font-mono text-sm">
             {selectedFile}
           </div>
-          <p className="ml-2 border-l border-neutral-200 px-4 text-sm dark:border-neutral-700 dark:text-neutral-300">
+          <p className="ml-2 border-l border-neutral-200 px-4 text-sm text-neutral-600 dark:border-neutral-700 dark:text-neutral-300">
             {heading}
           </p>
           <EasyTooltip tip={nextFile ?? undefined}>
             <button
-              className="ml-auto flex h-7 w-8 cursor-pointer items-center justify-center disabled:cursor-not-allowed dark:bg-black dark:hover:bg-neutral-900"
+              className="ml-auto flex h-7 w-8 cursor-pointer items-center justify-center bg-white text-neutral-700 transition-colors hover:bg-neutral-200/70 hover:text-neutral-950 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-black dark:text-inherit dark:hover:bg-neutral-900 dark:hover:text-inherit"
               disabled={!nextFile}
               onClick={() => {
                 if (nextFile) setSelectedFile(nextFile)

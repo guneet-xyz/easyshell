@@ -100,11 +100,13 @@ export function TerminalFontSelector() {
             )}
           >
             <div
-              className="flex h-11 w-full items-center gap-1.5 overflow-hidden rounded-md border border-neutral-800 bg-neutral-950 px-2.5 text-xs text-neutral-200"
+              className="flex h-11 w-full items-center gap-1.5 overflow-hidden rounded-md border border-neutral-200 bg-[#fafafa] px-2.5 text-xs text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200"
               style={{ fontFamily: option.previewFontFamily }}
               aria-hidden="true"
             >
-              <span className="shrink-0 text-emerald-400">$</span>
+              <span className="shrink-0 text-emerald-700 dark:text-emerald-400">
+                $
+              </span>
               <span className="truncate">
                 grep -E &quot;0O|1lI&quot; app.log
               </span>
@@ -124,7 +126,7 @@ export function TerminalFontSelector() {
                     {option.label}
                   </span>
                 </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">
+                <p className="mt-0.5 text-xs leading-snug whitespace-normal text-muted-foreground">
                   {option.description}
                 </p>
               </div>
@@ -132,7 +134,7 @@ export function TerminalFontSelector() {
                 className={cn(
                   "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
                   isSelected
-                    ? "border-emerald-500 bg-emerald-500 text-neutral-950"
+                    ? "border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-neutral-950"
                     : "border-border",
                 )}
                 aria-hidden="true"

@@ -303,7 +303,7 @@ export function ExamWorkspace({
             size="sm"
             disabled={finishing}
             onClick={() => setConfirmOpen(true)}
-            className="gap-1.5 bg-emerald-600 font-semibold text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+            className="gap-1.5 bg-emerald-700 font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
           >
             {finishing ? (
               <>
@@ -644,7 +644,7 @@ export function ExamWorkspace({
               data-testid="confirm-finish-exam-btn"
               disabled={finishing}
               onClick={() => void handleFinishExam(false)}
-              className="gap-2 bg-emerald-600 font-semibold text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+              className="gap-2 bg-emerald-700 font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
             >
               {finishing ? (
                 <>

@@ -58,7 +58,7 @@ export default async function ExamAttemptPage({
               prefetch={true}
               className="flex-1"
             >
-              <Button className="w-full bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400">
+              <Button className="w-full bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400">
                 Sign In
               </Button>
             </Link>

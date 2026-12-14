@@ -131,7 +131,7 @@ export function CodeBlock({
       <pre
         ref={preRef}
         className={cn(
-          "overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 p-4 font-geist-mono text-sm leading-relaxed text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 gruvbox:border-neutral-700/80 [&>code]:block [&>code]:rounded-none [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit dark:[&>code]:bg-transparent dark:[&>code]:text-inherit",
+          "overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 p-4 font-geist-mono text-sm leading-relaxed text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 gruvbox:border-neutral-700/80 [&>code]:block [&>code]:rounded-none [&>code]:border-0 [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit dark:[&>code]:border-0 dark:[&>code]:bg-transparent dark:[&>code]:text-inherit",
           className,
         )}
         {...props}

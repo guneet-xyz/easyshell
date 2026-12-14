@@ -99,10 +99,7 @@ export function EasyTooltip({
         onPointerDownOutside={
           dontInterceptClick ? undefined : (e) => e.preventDefault()
         }
-        className={cn(
-          "text-neutral-400 dark:text-neutral-600",
-          contentClassName,
-        )}
+        className={contentClassName}
         arrowClassName={arrowClassName}
       >
         {tip}

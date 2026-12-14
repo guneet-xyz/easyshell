@@ -207,7 +207,7 @@ export function ExamScriptSubmitBox({
           data-testid="exam-script-submit-btn"
           disabled={busy}
           onClick={() => void handleSubmit()}
-          className="h-auto shrink-0 gap-1.5 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 sm:self-stretch dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+          className="h-auto shrink-0 gap-1.5 bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 sm:self-stretch dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
         >
           {phase === "submitting" ? (
             <>

@@ -65,7 +65,7 @@ function difficultyBadgeClass(difficulty: "easy" | "medium" | "hard"): string {
     case "easy":
       return "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/60 dark:text-emerald-300"
     case "medium":
-      return "bg-orange-100 text-orange-700 hover:bg-orange-100 dark:bg-orange-900/60 dark:text-orange-300"
+      return "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-50 dark:border-transparent dark:bg-orange-900/60 dark:text-orange-300"
     case "hard":
       return "bg-rose-100 text-rose-700 hover:bg-rose-100 dark:bg-rose-900/60 dark:text-rose-300"
   }

@@ -16,7 +16,9 @@ export function Footer({ className }: { className?: string }) {
       <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 sm:flex-row">
         <div className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300">
           <span>easy</span>
-          <span className="-ml-1.5 text-green-500">shell</span>
+          <span className="-ml-1.5 text-emerald-700 dark:text-emerald-400">
+            shell
+          </span>
           <span className="text-neutral-400 dark:text-neutral-600">·</span>
           <span className="font-normal text-neutral-500 dark:text-neutral-400">
             Interactive Linux, Shell &amp; DevOps practice

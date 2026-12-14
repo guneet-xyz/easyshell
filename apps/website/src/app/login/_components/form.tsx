@@ -38,17 +38,19 @@ export function LoginForm({
   const [email, setEmail] = useState("")
   const [sending, setSending] = useState(false)
   return (
-    <div className="flex flex-col items-center justify-center gap-4 rounded-xl border p-8 shadow-xl">
+    <div className="flex flex-col items-center justify-center gap-4 rounded-xl border bg-card p-8 shadow-xl dark:bg-transparent">
       <div>
         <h1 className="text-center text-2xl font-semibold">easyshell.sh</h1>
-        <h2 className="text-center font-semibold text-gray-500">Login</h2>
+        <h2 className="text-center font-semibold text-neutral-600 dark:text-neutral-400">
+          Login
+        </h2>
       </div>
       {methods.social.length > 0 && (
         <div className="w-full px-8 py-4">
           <Card className="flex w-full flex-col gap-4 p-4">
             {methods.social.includes("google") && (
               <Button
-                className="group flex items-center gap-2 hover:bg-gray-200 dark:hover:bg-neutral-200 dark:hover:text-black"
+                className="group flex items-center gap-2 hover:bg-neutral-200 dark:hover:bg-neutral-200 dark:hover:text-black"
                 variant="secondary"
                 onClick={async () => {
                   await authClient.signIn.social({
@@ -66,7 +68,7 @@ export function LoginForm({
             )}
             {methods.social.includes("github") && (
               <Button
-                className="group flex items-center gap-2 hover:bg-gray-200 dark:hover:bg-neutral-200 dark:hover:text-black"
+                className="group flex items-center gap-2 hover:bg-neutral-200 dark:hover:bg-neutral-200 dark:hover:text-black"
                 variant="secondary"
                 onClick={async () => {
                   await authClient.signIn.social({
@@ -84,7 +86,7 @@ export function LoginForm({
             )}
             {methods.social.includes("discord") && (
               <Button
-                className="group flex items-center gap-4 hover:bg-gray-200 dark:hover:bg-neutral-200 dark:hover:text-black"
+                className="group flex items-center gap-4 hover:bg-neutral-200 dark:hover:bg-neutral-200 dark:hover:text-black"
                 variant="secondary"
                 onClick={async () => {
                   await authClient.signIn.social({
@@ -105,7 +107,7 @@ export function LoginForm({
       )}
       {methods.social.length > 0 && methods.email && (
         <Separator>
-          <p className="bg-white p-2 text-xs font-semibold text-neutral-400 dark:bg-neutral-900 dark:text-neutral-600">
+          <p className="bg-card p-2 text-xs font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
             OR
           </p>
         </Separator>
@@ -125,7 +127,7 @@ export function LoginForm({
               />
             </div>
             <Button
-              className="group flex items-center gap-2 hover:bg-gray-200 dark:hover:bg-neutral-200 dark:hover:text-black"
+              className="group flex items-center gap-2 hover:bg-neutral-200 dark:hover:bg-neutral-200 dark:hover:text-black"
               variant="secondary"
               disabled={sending}
               onClick={async () => {
@@ -159,7 +161,7 @@ export function LoginForm({
         </div>
       )}
       <div
-        className={cn("text-sm text-neutral-400 dark:text-neutral-600", {
+        className={cn("text-sm text-neutral-600 dark:text-neutral-400", {
           hidden: callback === "/",
         })}
       >

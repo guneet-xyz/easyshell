@@ -11,8 +11,10 @@ import {
   checkAndRecordAnonymousSessionIpRateLimit,
   checkSessionCreationRateLimit,
   parseTrustedProxies,
+  releaseAnonymousSessionIpRateLimitAudit,
   resolveClientIp,
 } from "@/lib/server/rate-limit"
+import { classifyTerminalSessionError } from "@/lib/terminal-capacity"
 
 export async function getTerminalSession({
   problemId,
@@ -37,6 +39,7 @@ export async function getTerminalSession({
     }
   }
 
+  let ipRateLimitAuditId: string | undefined
   if (isAnonymous) {
     const clientIp = resolveClientIp(await headers(), {
       ipAddressHeaders: AUTH_IP_ADDRESS_HEADERS,
@@ -51,13 +54,29 @@ export async function getTerminalSession({
         retryAfterSeconds: ipRateLimit.retryAfterSeconds,
       }
     }
+    ipRateLimitAuditId = ipRateLimit.auditId
   }
 
-  const session = await _getTerminalSession({
-    userId: user.id,
-    problemId,
-    testcaseId,
-    isAnonymous,
-  })
-  return session
+  try {
+    const session = await _getTerminalSession({
+      userId: user.id,
+      problemId,
+      testcaseId,
+      isAnonymous,
+    })
+    return session
+  } catch (err) {
+    const capacityError = classifyTerminalSessionError(err)
+    if (capacityError) {
+      if (ipRateLimitAuditId) {
+        try {
+          await releaseAnonymousSessionIpRateLimitAudit(ipRateLimitAuditId)
+        } catch {
+          // Best-effort rollback: never mask the capacity_reached response.
+        }
+      }
+      return capacityError
+    }
+    throw err
+  }
 }

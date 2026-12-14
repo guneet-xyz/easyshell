@@ -55,7 +55,7 @@ import {
   runnerExecTimeoutMs,
   type ExecSessionOutput,
 } from "../services/runner-client"
-import { pickRunner } from "../services/runner-picker"
+import { pickRunnerWithReason } from "../services/runner-picker"
 
 const log = createLogger("coordinator:terminal-sessions")
 
@@ -105,6 +105,31 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+function isRunnerCapacityError(err: unknown): boolean {
+  if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
+    return true
+  }
+  if (err && typeof err === "object") {
+    const record = err as {
+      code?: unknown
+      data?: { code?: unknown; httpStatus?: unknown }
+      shape?: { data?: { code?: unknown; httpStatus?: unknown } }
+    }
+    if (
+      record.code === "TOO_MANY_REQUESTS" ||
+      record.data?.code === "TOO_MANY_REQUESTS" ||
+      record.data?.httpStatus === 429 ||
+      record.shape?.data?.code === "TOO_MANY_REQUESTS" ||
+      record.shape?.data?.httpStatus === 429
+    ) {
+      return true
+    }
+  }
+  return /\b(runner at session capacity|too_many_requests|no_capacity)\b/i.test(
+    errMessage(err),
+  )
+}
+
 export const terminalSessionsRouter = router({
   create: websiteProcedure
     .input(CreateTerminalSessionInputSchema)
@@ -120,13 +145,20 @@ export const terminalSessionsRouter = router({
         "session",
       )
 
-      const runner = await pickRunner("session", runtime)
-      if (!runner) {
+      const picked = await pickRunnerWithReason("session", runtime)
+      if (picked.status === "no_capacity") {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: `all session-capable runners are at capacity for runtime "${runtime}"`,
+        })
+      }
+      if (picked.status === "no_matching_runtime") {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `no session-capable runner available for runtime "${runtime}"`,
         })
       }
+      const runner = picked.runner
 
       const jobId = crypto.randomUUID()
       const containerName = generateContainerName()
@@ -170,6 +202,21 @@ export const terminalSessionsRouter = router({
             finishedAt: new Date(),
           })
           .where(eq(executionJobs.id, jobId))
+        if (isRunnerCapacityError(err)) {
+          log.warn(
+            {
+              terminal_session_id: input.terminal_session_id,
+              runner_id: runner.id,
+              container_name: containerName,
+              err: msg,
+            },
+            "terminal-session.create.runner-at-capacity",
+          )
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: `runner at session capacity: ${msg}`,
+          })
+        }
         log.error(
           {
             terminal_session_id: input.terminal_session_id,

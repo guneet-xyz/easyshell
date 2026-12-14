@@ -24,6 +24,8 @@ export type RateLimitResult =
       remaining: number
       limit: number
       windowMs: number
+      /** Inserted audit row id when the limiter persisted a per-IP row. */
+      auditId?: string
     }
   | {
       allowed: false
@@ -885,8 +887,9 @@ async function checkAndRecordIpAuditRateLimit(
       }
     }
 
+    const auditId = crypto.randomUUID()
     await tx.insert(verification).values({
-      id: crypto.randomUUID(),
+      id: auditId,
       identifier,
       value: JSON.stringify({ ip: normalizedIp }),
       createdAt: currentNow,
@@ -899,6 +902,7 @@ async function checkAndRecordIpAuditRateLimit(
       remaining: Math.max(0, effectiveConfig.max - ipCount - 1),
       limit: effectiveConfig.max,
       windowMs: effectiveConfig.windowMs,
+      auditId,
     }
   })
 }
@@ -929,6 +933,30 @@ export async function checkAndRecordAnonymousSessionIpRateLimit(
     messageBuilder: (retryAfterSeconds) =>
       `Too many guest terminal sessions from your network recently. Please wait about ${formatWaitTime(retryAfterSeconds)} or sign in to continue.`,
   })
+}
+
+/**
+ * Releases a previously recorded anonymous session per-IP rate-limit audit row
+ * when sandbox creation fails due to global runner capacity exhaustion so
+ * auto-retries do not consume a guest's per-IP quota.
+ */
+export async function releaseAnonymousSessionIpRateLimitAudit(
+  auditId: string,
+  options?: {
+    executor?: Pick<typeof db, "delete">
+  },
+): Promise<void> {
+  const trimmedId = auditId.trim()
+  if (!trimmedId) return
+  const dbExecutor = options?.executor ?? db
+  await dbExecutor
+    .delete(verification)
+    .where(
+      and(
+        eq(verification.id, trimmedId),
+        eq(verification.identifier, ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER),
+      ),
+    )
 }
 
 /**

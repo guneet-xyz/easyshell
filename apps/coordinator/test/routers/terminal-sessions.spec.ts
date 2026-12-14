@@ -60,11 +60,17 @@ const mockRunnerClient = {
   },
 }
 
-const pickRunnerSpy = vi.fn().mockResolvedValue({
-  id: "r-1",
-  publicUrl: "http://localhost:4200",
-  secretCiphertext: "abc",
-  secretNonce: "plaintext",
+// Note (#541): terminalSessions.create uses pickRunnerWithReason to preserve
+// TOO_MANY_REQUESTS when all compatible runners are at capacity vs
+// INTERNAL_SERVER_ERROR when no compatible runner exists.
+const pickRunnerWithReasonSpy = vi.fn().mockResolvedValue({
+  status: "picked",
+  runner: {
+    id: "r-1",
+    publicUrl: "http://localhost:4200",
+    secretCiphertext: "abc",
+    secretNonce: "plaintext",
+  },
 })
 const createRunnerClientFromDbSpy = vi.fn().mockResolvedValue(mockRunnerClient)
 const createRunnerClientFromCredsSpy = vi.fn().mockReturnValue(mockRunnerClient)
@@ -76,7 +82,7 @@ const findProblemInfoByImageSpy = vi.fn().mockResolvedValue(null)
 const findProblemEntryByIdSpy = vi.fn().mockResolvedValue(null)
 
 vi.mock("../../src/services/runner-picker", () => ({
-  pickRunner: pickRunnerSpy,
+  pickRunnerWithReason: pickRunnerWithReasonSpy,
 }))
 // Note (#345): terminalSessions.{create,exec,evaluate} pass explicit longer
 // per-client timeouts via createRunnerClientFromDb so image pulls (120s) and
@@ -244,11 +250,14 @@ beforeEach(() => {
   updateWhereThenSpy.mockReset().mockResolvedValue([])
   transactionSpy.mockReset()
 
-  pickRunnerSpy.mockReset().mockResolvedValue({
-    id: "r-1",
-    publicUrl: "http://localhost:4200",
-    secretCiphertext: "abc",
-    secretNonce: "plaintext",
+  pickRunnerWithReasonSpy.mockReset().mockResolvedValue({
+    status: "picked",
+    runner: {
+      id: "r-1",
+      publicUrl: "http://localhost:4200",
+      secretCiphertext: "abc",
+      secretNonce: "plaintext",
+    },
   })
   createRunnerClientFromDbSpy.mockReset().mockResolvedValue(mockRunnerClient)
   insertExecutionJobSpy.mockReset().mockResolvedValue(undefined)
@@ -291,7 +300,10 @@ describe("terminalSessions.create", () => {
     expect(insertExecutionJobSpy).toHaveBeenCalledTimes(1)
     const [, params] = insertExecutionJobSpy.mock.calls[0] ?? []
     // The runner tracks the session under the coordinator's job id.
-    expect(pickRunnerSpy).toHaveBeenCalledWith("session", "alpine-shell")
+    expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(
+      "session",
+      "alpine-shell",
+    )
     expect(runnerClientCreateMutate).toHaveBeenCalledWith({
       container_name: "easyshell-test-uuid",
       image: "easyshell-problems/list-files-1",
@@ -330,7 +342,10 @@ describe("terminalSessions.create", () => {
   })
 
   it("throws INTERNAL_SERVER_ERROR with runtime details when no runner matches", async () => {
-    pickRunnerSpy.mockResolvedValueOnce(null)
+    pickRunnerWithReasonSpy.mockResolvedValueOnce({
+      status: "no_matching_runtime",
+      totalActiveRunners: 1,
+    })
 
     const caller = terminalSessionsRouter.createCaller(websiteCtx)
     await expect(
@@ -339,12 +354,40 @@ describe("terminalSessions.create", () => {
         image: "easyshell-problems/ckad-pod-1",
         runtime: "k8s-cluster",
       }),
-    ).rejects.toThrow(
-      /no session-capable runner available for runtime "k8s-cluster"/,
-    )
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: 'no session-capable runner available for runtime "k8s-cluster"',
+    })
 
-    expect(pickRunnerSpy).toHaveBeenCalledWith("session", "k8s-cluster")
+    expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(
+      "session",
+      "k8s-cluster",
+    )
     // No DB writes when the picker fails.
+    expect(transactionSpy).not.toHaveBeenCalled()
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("throws TOO_MANY_REQUESTS when all compatible runners are at session capacity", async () => {
+    pickRunnerWithReasonSpy.mockResolvedValueOnce({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await expect(
+      caller.create({
+        terminal_session_id: 100,
+        image: "easyshell-problems/list-files-1",
+        runtime: "alpine-shell",
+      }),
+    ).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+      message:
+        'all session-capable runners are at capacity for runtime "alpine-shell"',
+    })
+
     expect(transactionSpy).not.toHaveBeenCalled()
     expect(insertTableSpy).not.toHaveBeenCalled()
     expect(updateTableSpy).not.toHaveBeenCalled()
@@ -364,7 +407,10 @@ describe("terminalSessions.create", () => {
       },
     })
 
-    expect(pickRunnerSpy).toHaveBeenCalledWith("session", "linux-systemd")
+    expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(
+      "session",
+      "linux-systemd",
+    )
     expect(runnerClientCreateMutate).toHaveBeenCalledWith(
       expect.objectContaining({
         runtime: "linux-systemd",
@@ -379,7 +425,30 @@ describe("terminalSessions.create", () => {
     )
   })
 
-  it("marks the job failed and rethrows when runner.create rejects", async () => {
+  it("preserves TOO_MANY_REQUESTS when runner.create rejects due to session capacity", async () => {
+    const capacityErr = Object.assign(new Error("runner at session capacity"), {
+      data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 },
+    })
+    runnerClientCreateMutate.mockRejectedValueOnce(capacityErr)
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await expect(
+      caller.create({
+        terminal_session_id: 100,
+        image: "easyshell-problems/list-files-1",
+      }),
+    ).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+      message: "runner at session capacity: runner at session capacity",
+    })
+
+    expect(updateTableSpy).toHaveBeenCalledTimes(1)
+    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(setArg.status).toBe("failed")
+    expect(setArg.errorMessage).toBe("runner at session capacity")
+  })
+
+  it("marks the job failed and rethrows INTERNAL_SERVER_ERROR when runner.create rejects with a generic error", async () => {
     runnerClientCreateMutate.mockRejectedValueOnce(
       new Error("container exists"),
     )
@@ -390,7 +459,10 @@ describe("terminalSessions.create", () => {
         terminal_session_id: 100,
         image: "easyshell-problems/list-files-1",
       }),
-    ).rejects.toThrow(/runner create failed: container exists/)
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "runner create failed: container exists",
+    })
 
     expect(updateTableSpy).toHaveBeenCalledTimes(1)
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>

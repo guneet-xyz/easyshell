@@ -19,7 +19,11 @@ const checkAndRecordAnonymousSessionIpRateLimitMock = vi
     remaining: 9,
     limit: 10,
     windowMs: 10 * 60 * 1000,
+    auditId: "audit-row-1",
   })
+const releaseAnonymousSessionIpRateLimitAuditMock = vi
+  .fn()
+  .mockResolvedValue(undefined)
 const headersMock = vi.fn(
   async () => new Headers({ "x-real-ip": "203.0.113.25" }),
 )
@@ -54,6 +58,8 @@ vi.mock("@/lib/server/rate-limit", async (importOriginal) => {
     checkSessionCreationRateLimit: checkSessionCreationRateLimitMock,
     checkAndRecordAnonymousSessionIpRateLimit:
       checkAndRecordAnonymousSessionIpRateLimitMock,
+    releaseAnonymousSessionIpRateLimitAudit:
+      releaseAnonymousSessionIpRateLimitAuditMock,
   }
 })
 
@@ -123,7 +129,9 @@ beforeEach(() => {
     remaining: 9,
     limit: 10,
     windowMs: 10 * 60 * 1000,
+    auditId: "audit-row-1",
   })
+  releaseAnonymousSessionIpRateLimitAuditMock.mockResolvedValue(undefined)
   headersMock.mockResolvedValue(new Headers({ "x-real-ip": "203.0.113.25" }))
 })
 
@@ -165,6 +173,7 @@ describe("getTerminalSession", () => {
       testcaseId: 1,
       isAnonymous: true,
     })
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).not.toHaveBeenCalled()
   })
 
   // #524: Without TRUSTED_PROXIES, spoofed forwarded headers must not be trusted
@@ -261,5 +270,96 @@ describe("getTerminalSession", () => {
       retryAfterSeconds: 180,
     })
     expect(coordinatorGetTerminalSessionMock).not.toHaveBeenCalled()
+  })
+
+  it("returns a structured capacity_reached error when coordinator reports TOO_MANY_REQUESTS", async () => {
+    const capacityErr = Object.assign(
+      new Error(
+        'all session-capable runners are at capacity for runtime "alpine-shell"',
+      ),
+      { data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 } },
+    )
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(capacityErr)
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "capacity_reached",
+      message:
+        "All live sandboxes are currently busy. Slots free up automatically as learners finish.",
+    })
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).not.toHaveBeenCalled()
+  })
+
+  it("rolls back the anonymous per-IP audit row when capacity_reached occurs", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    const capacityErr = Object.assign(
+      new Error("all session-capable runners are at capacity"),
+      { data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 } },
+    )
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(capacityErr)
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "capacity_reached",
+      message:
+        "All live sandboxes are currently busy. Slots free up automatically as learners finish.",
+    })
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).toHaveBeenCalledTimes(1)
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).toHaveBeenCalledWith(
+      "audit-row-1",
+    )
+  })
+
+  it("still returns capacity_reached if rolling back the anonymous per-IP audit row throws", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(
+      new Error("runner at session capacity"),
+    )
+    releaseAnonymousSessionIpRateLimitAuditMock.mockRejectedValueOnce(
+      new Error("db connection lost"),
+    )
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "capacity_reached",
+      message:
+        "All live sandboxes are currently busy. Slots free up automatically as learners finish.",
+    })
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).toHaveBeenCalledWith(
+      "audit-row-1",
+    )
+  })
+
+  it("returns capacity_reached when runner reports session capacity exhaustion", async () => {
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(
+      new Error("runner at session capacity"),
+    )
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toMatchObject({
+      error: "capacity_reached",
+    })
+  })
+
+  it("rethrows non-capacity coordinator errors without rolling back anonymous per-IP audit row", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(
+      new Error("ECONNREFUSED"),
+    )
+
+    await expect(
+      getTerminalSession({ problemId: 1, testcaseId: 1 }),
+    ).rejects.toThrow("ECONNREFUSED")
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).not.toHaveBeenCalled()
   })
 })

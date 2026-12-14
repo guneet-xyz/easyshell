@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const selectWhereSpy = vi.fn()
 const joinWhereSpy = vi.fn()
+const deleteWhereSpy = vi.fn().mockResolvedValue([])
 const txExecuteSpy = vi.fn().mockResolvedValue([])
 const txDeleteWhereSpy = vi.fn().mockResolvedValue([])
 const txSelectWhereSpy = vi.fn().mockResolvedValue([])
@@ -54,6 +55,9 @@ vi.mock("@/db", () => ({
         })),
       })),
     })),
+    delete: vi.fn(() => ({
+      where: deleteWhereSpy,
+    })),
     transaction: vi.fn(
       async <T>(fn: (tx: typeof mockTx) => Promise<T>): Promise<T> =>
         fn(mockTx),
@@ -78,6 +82,7 @@ const {
   checkSubmissionRateLimit,
   checkTerminalCommandRateLimit,
   parseTrustedProxies,
+  releaseAnonymousSessionIpRateLimitAudit,
   resolveClientIp,
 } = await import("@/lib/server/rate-limit")
 
@@ -87,6 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   selectWhereSpy.mockResolvedValue([{ total: 0, oldest: null }])
   joinWhereSpy.mockResolvedValue([{ total: 0, oldest: null }])
+  deleteWhereSpy.mockResolvedValue([])
   txExecuteSpy.mockResolvedValue([])
   txDeleteWhereSpy.mockResolvedValue([])
   txSelectWhereSpy.mockResolvedValue([])
@@ -336,12 +342,21 @@ describe("fail-closed IP audit rate limits for null/unresolvable client IPs (#52
       now: NOW,
     })
 
+    // Note (#541/#546): checkAndRecordIpAuditRateLimit now returns the inserted
+    // auditId so callers can roll back the row on runner capacity exhaustion.
     expect(first).toEqual({
       allowed: true,
       remaining: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.max - 1,
       limit: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.max,
       windowMs: ANONYMOUS_SESSION_UNKNOWN_IP_RATE_LIMIT.windowMs,
+      auditId: expect.any(String),
     })
+    const insertedRow = txInsertValuesSpy.mock.calls[0]?.[0] as {
+      id: string
+      identifier: string
+      value: string
+    }
+    expect(first.allowed && first.auditId).toBe(insertedRow.id)
     expect(txInsertValuesSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         identifier: ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER,
@@ -404,6 +419,26 @@ describe("fail-closed IP audit rate limits for null/unresolvable client IPs (#52
         value: JSON.stringify({ ip: UNKNOWN_CLIENT_IP }),
       }),
     )
+  })
+  it("releases only the matching anon-session-rl:ip audit row and skips blank audit ids (#541)", async () => {
+    await releaseAnonymousSessionIpRateLimitAudit("   ")
+    expect(deleteWhereSpy).not.toHaveBeenCalled()
+
+    await releaseAnonymousSessionIpRateLimitAudit("audit-uuid-123")
+    expect(deleteWhereSpy).toHaveBeenCalledTimes(1)
+
+    // Inspect the Drizzle SQL AST chunks to verify both id AND identifier are enforced
+    const flatten = (node: unknown): unknown[] => {
+      if (node == null) return []
+      if (typeof node !== "object") return [node]
+      const chunks = (node as { queryChunks?: unknown[] }).queryChunks
+      if (Array.isArray(chunks)) return chunks.flatMap(flatten)
+      if ("value" in node) return [(node as { value: unknown }).value]
+      return [node]
+    }
+    const tokens = flatten(deleteWhereSpy.mock.calls[0]?.[0])
+    expect(tokens).toContain("audit-uuid-123")
+    expect(tokens).toContain(ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER)
   })
 })
 

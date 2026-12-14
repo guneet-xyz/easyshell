@@ -94,6 +94,7 @@ export function PtyTerminal({
   restarting,
   closing,
   onSessionReplaced,
+  onCapacityReached,
   onEvaluated,
   hideSubmissionLink = false,
   disableCelebration = false,
@@ -111,6 +112,7 @@ export function PtyTerminal({
   restarting: boolean
   closing: boolean
   onSessionReplaced?: (nextSession: ReplacedTerminalSession) => void
+  onCapacityReached?: (message: string) => void
   onEvaluated?: (payload: {
     submissionId: number
     result: LiveVerifyResult
@@ -441,6 +443,23 @@ export function PtyTerminal({
       }
 
       if ("error" in nextSession) {
+        if (nextSession.error === "capacity_reached") {
+          recordDiagnosticError(
+            "terminal",
+            `Reset sandbox at capacity: ${nextSession.message}`,
+          )
+          trackEvent("terminal.error", {
+            problemSlug,
+            properties: { sessionId, reason: "capacity_reached" },
+          })
+          if (onCapacityReached) {
+            onCapacityReached(nextSession.message)
+          } else {
+            setStatus("error")
+            setErrorMessage(nextSession.message)
+          }
+          return
+        }
         setStatus("error")
         setErrorMessage(nextSession.message)
         recordDiagnosticError(
@@ -478,6 +497,7 @@ export function PtyTerminal({
     }
   }, [
     closing,
+    onCapacityReached,
     onSessionReplaced,
     problemId,
     problemSlug,

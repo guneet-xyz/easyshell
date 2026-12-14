@@ -1,20 +1,77 @@
 {
-  "title": "Captain Shellbeard's Treasure Map (the easy one)",
+  "title": "Captain Shellbeard's Master Treasure Map (do NOT trust the parrot)",
+  "warning": "Arr. Ye be needin' more than grep fer this one.",
   "gold": 50,
-  "islands": [
-    {
-      "name": "Bash Island",
-      "gold": 100,
-      "dangers": ["crabs", "unquoted variables"]
-    },
-    {
-      "name": "Zsh Atoll",
-      "gold": 250,
-      "rum": 3
+  "golden_rule": "Only count real gold, ye scallywag.",
+  "gold_count": 3,
+  "sea": {
+    "name": "The Sea of Pipes",
+    "islands": [
+      {
+        "name": "Skull Island",
+        "gold": 10,
+        "golden": 1000,
+        "Gold": 5000,
+        "cave": {
+          "entrance": "behind the waterfall",
+          "gold": 20,
+          "chamber": {
+            "torches": 4,
+            "chest": {
+              "lock": "rusty",
+              "gold": 300,
+              "chest": {
+                "lock": "suspiciously shiny",
+                "chest": {
+                  "note": "Ye be close now.",
+                  "gold": 5000,
+                  "chest": {
+                    "note": "Told ye. Enjoy, matey.",
+                    "gold": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "Fool's Reef",
+        "gold": "fool's gold, worth nothing",
+        "pyrite": 999
+      },
+      {
+        "name": "Looted Lagoon",
+        "gold": null,
+        "note": "Kevin got here first."
+      },
+      {
+        "name": "Parrot Perch",
+        "parrot_says": "SQUAWK! \"gold\": 1000000! SQUAWK!",
+        "what the parrot calls \"gold": 2000000,
+        "gold_coins": 77,
+        "gold": {"fake": 999},
+        "chests": [
+          {"gold": 80, "goldfish": 2},
+          {"label": "gold", "gold": 15}
+        ]
+      },
+      {
+        "name": "Isle of Cron",
+        "x_marks_the_spot": [
+          [3, 4],
+          {"dig_here": true, "gold" : 7},
+          [[[{"gold":   1000}]]]
+        ]
+      }
+    ]
+  },
+  "fleet":[{"ship":"The Segfault","crew":[{"name":"One-Eyed Pete","gold":12},{"name":"Polly the Parrot","gold":3,"crackers":40}],"cargo":[[{"crate":1,"gold":100}],[{"crate":2,"gold":200},{"crate":3,"contents":[{"gold":30},{"gold":30},{"gold":40}]}]]},{"ship":"The Dangling Pointer","crew":[],"cargo":[{"crate":4,"gold":500},{"crate":5,"gold":[10,20]}]}],
+  "captains_log": {
+    "entry": "Buried the rest under the palm tree.",
+    "palm_tree": {
+      "gold" : 300,
+      "golden_coconut": 1
     }
-  ],
-  "ship": {
-    "name": "The Segfault",
-    "gold": 75
   }
 }

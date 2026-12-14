@@ -1,10 +1,10 @@
 ## Approach
 
-Since BusyBox has no `join` command, use a classic two-file `awk` hash join: load `customer_id -> name` from `customers.csv` while `NR == FNR`, then sum order amounts per `customer_id` while reading `orders.csv`, print `<name>,<total>` formatted to two decimal places for every customer who placed at least one order, and sort by total descending then name ascending.
+Since BusyBox has no `join` command, use a classic two-file `awk` hash join: load `customer_id -> name` from `/home/customers.csv` while `NR == FNR`, sum order amounts per `customer_id` while reading `/home/orders.csv`, print `<name>,<total>` formatted to two decimal places for every customer who placed at least one order, sort by total descending then name ascending, and save the result to `/home/leaderboard.csv`.
 
 ## Verified Solution
 
-```bash
+```sh
 awk -F, '
   FNR == 1 { next }
   NR == FNR { name[$1] = $2; next }
@@ -14,7 +14,7 @@ awk -F, '
       printf "%s,%.2f\n", name[id], total[id]
     }
   }
-' customers.csv orders.csv | sort -t, -k2,2nr -k1,1
+' customers.csv orders.csv | sort -t, -k2,2nr -k1,1 > leaderboard.csv
 ```
 
 ## Step-by-Step Breakdown
@@ -22,12 +22,14 @@ awk -F, '
 - `FNR == 1 { next }` skips the header row in _both_ files (`FNR` resets to 1 on each new input file).
 - `NR == FNR { name[$1] = $2; next }` executes only for the first file (`customers.csv`), building an in-memory map from `customer_id` to customer name.
 - `{ total[$2] += $3 }` executes for the second file (`orders.csv`), summing `amount` (`$3`) by `customer_id` (`$2`).
-- Iterating `for (id in total)` (not `for (id in name)`) automatically omits customers with zero orders.
-- `printf "%s,%.2f\n"` formats every total with exactly two decimal places (`421.00`, `7.50`).
+- Iterating `for (id in total)` (not `for (id in name)`) automatically omits customers with zero orders (`Kevin`, `The Intern`, `Agent X`).
+- `printf "%s,%.2f\n"` formats every total with exactly two decimal places (`421.00`, `100.00`, `10.00`).
 - `sort -t, -k2,2nr -k1,1` sorts by column 2 numerically descending, breaking ties alphabetically by customer name.
+- `> leaderboard.csv` writes the sorted leaderboard to `/home/leaderboard.csv` without modifying `/home/customers.csv` or `/home/orders.csv`.
 
 ## Common Pitfalls
 
 - **Forgetting `FNR == 1 { next }`**: Causes the header row `customer_id,amount` to appear in the output as a fake customer with total `0.00`.
-- **Iterating over `name` instead of `total`**: Includes customers with zero orders, who should not be printed.
-- **Using `print` instead of `printf "%.2f"`**: Prints `421` or `7.5` instead of `421.00` or `7.50`.
+- **Iterating over `name` instead of `total`**: Includes zero-order customers who must not appear in `/home/leaderboard.csv`.
+- **Using `print` instead of `printf "%.2f"`**: Prints `421` or `10` instead of `421.00` or `10.00`.
+- **Omitting `-k1,1` tie-breaking**: Tied totals (like `100.00` or `50.00`) may come out in non-alphabetical order.

@@ -46,6 +46,12 @@ export interface ResolveProblemRelationsInput {
   requestedSeriesSlug?: string | null
   requestedTrackSlug?: string | null
   problemStatuses?: Readonly<Record<string, ProblemSolveStatus>> | null
+  /**
+   * Whether the learner has solved the current problem. When false (default),
+   * tag-naming reason cues (`Shared: <tags>`) are masked as `"Similar topic"`
+   * to stay consistent with `#185` problem tag spoiler protection.
+   */
+  isSolved?: boolean
   maxPrerequisites?: number
   maxRelated?: number
 }
@@ -733,7 +739,13 @@ export function resolveProblemRelations(
       score += 3
     }
 
-    // Concise, human-readable reason cue
+    // Concise, human-readable reason cue.
+    // Mask tag-naming cues (`Shared: <tags>`) until the current problem is
+    // solved so hidden `#185` tags are never leaked on unsolved problems.
+    const revealTagReasons = Boolean(input.isSolved)
+    const formatTagReason = (tags: ReadonlyArray<string>): string =>
+      revealTagReasons ? `Shared: ${tags.join(", ")}` : "Similar topic"
+
     let reason: string
     const bothAreMetaTrackLabs = sharedMetaTags.length > 0
     if (
@@ -743,7 +755,7 @@ export function resolveProblemRelations(
     ) {
       reason = `Same ${matchedTrackSameDomain.track.code} domain`
     } else if (sharedSpecificTags.length >= 2) {
-      reason = `Shared: ${sharedSpecificTags.slice(0, 2).join(", ")}`
+      reason = formatTagReason(sharedSpecificTags.slice(0, 2))
     } else if (
       matchedTrackSameDomain &&
       (bothAreMetaTrackLabs ||
@@ -757,9 +769,9 @@ export function resolveProblemRelations(
     } else if (matchedTrackSameDomain) {
       reason = `Same ${matchedTrackSameDomain.track.code} domain`
     } else if (sharedSpecificTags.length === 1) {
-      reason = `Shared: ${sharedSpecificTags[0]}`
+      reason = formatTagReason([sharedSpecificTags[0]!])
     } else {
-      reason = `Shared: ${sharedMetaTags[0]}`
+      reason = formatTagReason([sharedMetaTags[0]!])
     }
 
     scoredRelated.push({

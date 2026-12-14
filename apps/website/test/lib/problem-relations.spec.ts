@@ -405,12 +405,15 @@ describe("resolveProblemRelations", () => {
     expect(guarded.prerequisites.map((p) => p.slug)).toEqual(["filter-logs"])
   })
 
-  it("ranks related problems by weighted canonical tag similarity and emits Shared reason cues", () => {
+  it("ranks related problems by weighted canonical tag similarity and emits Shared reason cues when solved", () => {
+    // Deliberate #185 spoiler behavior: Shared:<tags> cues are revealed only
+    // when the learner has solved the current problem (isSolved: true).
     const result = resolveProblemRelations({
       currentSlug: "grep-version-2",
       problems: PROBLEMS,
       seriesList: SERIES,
       tracks: TRACKS,
+      isSolved: true,
     })
 
     // grep-version, grep-hard-detour, grep-mail precede grep-version-2 in Parsing
@@ -430,6 +433,73 @@ describe("resolveProblemRelations", () => {
     )
     expect(
       result.related.find((p) => p.slug === "between-the-lines")?.reason,
+    ).toBe("Shared: regex, text-processing")
+  })
+
+  it("masks tag-naming Shared reason cues as 'Similar topic' on unsolved problems while preserving structural cues (#185)", () => {
+    const unsolved = resolveProblemRelations({
+      currentSlug: "grep-version-2",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+      isSolved: false,
+    })
+
+    // Structural prerequisite cues remain visible even when unsolved
+    expect(unsolved.prerequisites[0]?.reason).toBe("Earlier in Parsing")
+
+    // Tag-naming related cues must NOT leak hidden canonical tags before solve
+    expect(
+      unsolved.related.find((p) => p.slug === "between-the-lines")?.reason,
+    ).toBe("Similar topic")
+    expect(unsolved.related.every((p) => !p.reason.startsWith("Shared:"))).toBe(
+      true,
+    )
+
+    // Omitting isSolved defaults safely to masked (false)
+    const defaultUnsolved = resolveProblemRelations({
+      currentSlug: "grep-version-2",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+    })
+    expect(
+      defaultUnsolved.related.find((p) => p.slug === "between-the-lines")
+        ?.reason,
+    ).toBe("Similar topic")
+
+    // Structural series and LFCS domain cues remain visible when unsolved
+    const seriesStructural = resolveProblemRelations({
+      currentSlug: "say-hello",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+      isSolved: false,
+    })
+    expect(seriesStructural.related[0]?.reason).toBe("More in Shell Basics")
+
+    const lfcsStructural = resolveProblemRelations({
+      currentSlug: "lfcs-nginx-tls-self-signed",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+      requestedTrackSlug: "lfcs",
+      isSolved: false,
+    })
+    expect(
+      lfcsStructural.related.some((p) => p.reason === "Same LFCS domain"),
+    ).toBe(true)
+
+    // Once solved, Shared: <tags> cues are revealed
+    const solved = resolveProblemRelations({
+      currentSlug: "grep-version-2",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+      isSolved: true,
+    })
+    expect(
+      solved.related.find((p) => p.slug === "between-the-lines")?.reason,
     ).toBe("Shared: regex, text-processing")
   })
 

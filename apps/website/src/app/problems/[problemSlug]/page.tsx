@@ -14,8 +14,8 @@ import {
   getPublicTestcaseInfo,
 } from "@/lib/server/problems"
 import {
+  getUserProblemStatuses,
   getUserSubmissions,
-  getUserSubmissionStats,
 } from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
 import { getAllTracks } from "@/lib/tracks"
@@ -91,27 +91,61 @@ export default async function Page({
     requestedTrackSlug,
   })
 
-  const user = session?.user
-  const testcaseIds = testcases.map((testcase) => testcase.id)
-  const [submissions, submissionStats] = user
-    ? await Promise.all([
-        getUserSubmissions({ problemId, userId: user.id }),
-        getUserSubmissionStats(user.id),
-      ])
-    : [
-        { submissions: [], totalCount: 0, hasMore: false },
-        { problems: {} as Record<string, "solved" | "attempted"> },
-      ]
-
-  const relations = resolveProblemRelations({
+  // Compute recommendations first (candidate selection is pure & status-independent)
+  // so we only query statuses for the bounded set of <= 8 displayed problem IDs.
+  const baseRelations = resolveProblemRelations({
     currentSlug: problemSlug,
     problems: allProblemInfos,
     seriesList: allSeries,
     tracks,
     requestedSeriesSlug,
     requestedTrackSlug,
-    problemStatuses: submissionStats.problems,
   })
+
+  const targetProblemIds = [
+    problemId,
+    ...baseRelations.prerequisites.map((p) => p.id),
+    ...baseRelations.related.map((p) => p.id),
+  ]
+
+  const user = session?.user
+  const testcaseIds = testcases.map((testcase) => testcase.id)
+  const [submissions, statusByProblemId] = user
+    ? await Promise.all([
+        getUserSubmissions({ problemId, userId: user.id }),
+        getUserProblemStatuses(user.id, targetProblemIds),
+      ])
+    : [
+        { submissions: [], totalCount: 0, hasMore: false },
+        {} as Record<number, "solved" | "attempted">,
+      ]
+
+  const currentProblemStatus = statusByProblemId[problemId] ?? null
+  const isCurrentSolved = currentProblemStatus === "solved"
+
+  const relations = user
+    ? (() => {
+        const slugById = new Map(allProblemInfos.map((p) => [p.id, p.slug]))
+        const problemStatusesBySlug: Record<string, "solved" | "attempted"> = {}
+        for (const id of targetProblemIds) {
+          const slug = slugById.get(id)
+          const status = statusByProblemId[id]
+          if (slug && status) {
+            problemStatusesBySlug[slug] = status
+          }
+        }
+        return resolveProblemRelations({
+          currentSlug: problemSlug,
+          problems: allProblemInfos,
+          seriesList: allSeries,
+          tracks,
+          requestedSeriesSlug,
+          requestedTrackSlug,
+          problemStatuses: problemStatusesBySlug,
+          isSolved: isCurrentSolved,
+        })
+      })()
+    : baseRelations
 
   return (
     <WorkspaceView
@@ -122,7 +156,7 @@ export default async function Page({
           slug={problemSlug}
           navigation={navigation}
           relations={relations}
-          problemStatus={submissionStats.problems[problemSlug] ?? null}
+          problemStatus={currentProblemStatus}
         />
       }
       testcaseIds={testcaseIds}

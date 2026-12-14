@@ -2,19 +2,25 @@ import Link from "next/link"
 import { PiCalendarCheckDuotone } from "react-icons/pi"
 
 import { AlternativeProblemStatus } from "@/components/problem-status"
+import type { ProblemSolveStatus } from "@/lib/series"
 import { auth } from "@/lib/server/auth"
 import { getDailyChallengeForDate } from "@/lib/server/daily-activity"
+import { getProblemDifficulty, getProblemInfo } from "@/lib/server/problems"
 import {
-  getProblemDifficulty,
-  getProblemInfo,
-  getProblemStatus,
-} from "@/lib/server/problems"
-import { isProblemBookmarked } from "@/lib/server/queries"
+  getUserProblemStatuses,
+  isProblemBookmarked,
+} from "@/lib/server/queries"
 import { cn } from "@/lib/utils"
 
 import { ProblemBookmark } from "./bookmark"
 
-export async function ProblemHeading({ slug }: { slug: string }) {
+export async function ProblemHeading({
+  slug,
+  problemStatus,
+}: {
+  slug: string
+  problemStatus?: ProblemSolveStatus | null
+}) {
   const session = await auth()
   const user = session?.user
   const [{ id, title, description }, daily] = await Promise.all([
@@ -22,11 +28,17 @@ export async function ProblemHeading({ slug }: { slug: string }) {
     getDailyChallengeForDate(),
   ])
   const isDailyChallenge = daily.problem.slug === slug
-  const isBookmarked = user
-    ? await isProblemBookmarked({ userId: user.id, problemId: id })
-    : false
-  const difficulty = await getProblemDifficulty(slug)
-  const status = user ? await getProblemStatus(slug, user.id) : undefined
+  const [isBookmarked, difficulty, fallbackStatus] = await Promise.all([
+    user
+      ? isProblemBookmarked({ userId: user.id, problemId: id })
+      : Promise.resolve(false),
+    getProblemDifficulty(slug),
+    problemStatus === undefined && user
+      ? getUserProblemStatuses(user.id, [id]).then((map) => map[id])
+      : Promise.resolve(undefined),
+  ])
+  const status =
+    problemStatus !== undefined ? (problemStatus ?? undefined) : fallbackStatus
   return (
     <div
       className={cn(

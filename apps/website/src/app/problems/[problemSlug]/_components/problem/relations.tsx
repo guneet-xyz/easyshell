@@ -29,44 +29,35 @@ function difficultyPillClass(difficulty: Difficulty): string {
 function RelationStatusIcon({ status }: { status?: ProblemSolveStatus }) {
   if (status === "solved") {
     return (
-      <span
-        className="inline-flex shrink-0 items-center"
-        title="Solved"
-        aria-label="Solved"
-      >
+      <span className="inline-flex shrink-0 items-center" title="Solved">
         <CheckCircle2
           className="size-4 text-emerald-700 dark:text-emerald-400"
           aria-hidden="true"
         />
+        <span className="sr-only">Solved</span>
       </span>
     )
   }
 
   if (status === "attempted") {
     return (
-      <span
-        className="inline-flex shrink-0 items-center"
-        title="Attempted"
-        aria-label="Attempted"
-      >
+      <span className="inline-flex shrink-0 items-center" title="Attempted">
         <CircleDot
           className="size-4 text-amber-700 dark:text-amber-400"
           aria-hidden="true"
         />
+        <span className="sr-only">Attempted</span>
       </span>
     )
   }
 
   return (
-    <span
-      className="inline-flex shrink-0 items-center"
-      title="Unsolved"
-      aria-label="Unsolved"
-    >
+    <span className="inline-flex shrink-0 items-center" title="Unsolved">
       <Circle
-        className="size-4 text-neutral-400 dark:text-neutral-600"
+        className="size-4 text-neutral-500 dark:text-neutral-500"
         aria-hidden="true"
       />
+      <span className="sr-only">Unsolved</span>
     </span>
   )
 }
@@ -76,11 +67,13 @@ function RelationList({
   title,
   icon,
   items,
+  isSolved,
 }: {
   headingId: string
   title: string
   icon: React.ReactNode
   items: ReadonlyArray<RecommendedProblem>
+  isSolved: boolean
 }) {
   if (items.length === 0) return null
 
@@ -107,46 +100,53 @@ function RelationList({
       </div>
 
       <ul className="divide-y divide-neutral-300 overflow-hidden rounded-md border border-neutral-300 bg-neutral-50 dark:divide-neutral-700 dark:border-neutral-700 dark:bg-neutral-950/60">
-        {items.map((item) => (
-          <li key={item.slug}>
-            <Link
-              href={item.href}
-              prefetch={true}
-              className="group flex items-center gap-2.5 px-3 py-2.5 transition-colors hover:bg-neutral-100/90 focus-visible:ring-2 focus-visible:ring-emerald-600/70 focus-visible:outline-none focus-visible:ring-inset dark:hover:bg-neutral-800/70 dark:focus-visible:ring-emerald-400/70"
-            >
-              <RelationStatusIcon status={item.status} />
+        {items.map((item) => {
+          const displayReason =
+            !isSolved && item.reason.startsWith("Shared:")
+              ? "Similar topic"
+              : item.reason
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="shrink-0 font-geist-mono text-xs text-neutral-600 tabular-nums dark:text-neutral-400 gruvbox:text-neutral-300">
-                    #{item.id}
-                  </span>
-                  <span className="truncate text-sm font-medium text-neutral-900 transition-colors group-hover:text-emerald-700 dark:text-neutral-100 dark:group-hover:text-emerald-300">
-                    {item.title}
-                  </span>
+          return (
+            <li key={item.slug}>
+              <Link
+                href={item.href}
+                prefetch={true}
+                className="group flex items-center gap-2.5 px-3 py-2.5 transition-colors hover:bg-neutral-100/90 focus-visible:ring-2 focus-visible:ring-emerald-600/70 focus-visible:outline-none focus-visible:ring-inset dark:hover:bg-neutral-800/70 dark:focus-visible:ring-emerald-400/70"
+              >
+                <RelationStatusIcon status={item.status} />
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="shrink-0 font-geist-mono text-xs text-neutral-600 tabular-nums dark:text-neutral-400 gruvbox:text-neutral-300">
+                      #{item.id}
+                    </span>
+                    <span className="truncate text-sm font-medium text-neutral-900 transition-colors group-hover:text-emerald-700 dark:text-neutral-100 dark:group-hover:text-emerald-300">
+                      {item.title}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-neutral-600 dark:text-neutral-300">
+                    {displayReason}
+                  </p>
                 </div>
-                <p className="mt-0.5 truncate text-xs text-neutral-600 dark:text-neutral-300">
-                  {item.reason}
-                </p>
-              </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded-md border px-2 py-0.5 font-geist-mono text-[11px] font-medium capitalize",
-                    difficultyPillClass(item.difficulty),
-                  )}
-                >
-                  {item.difficulty}
-                </span>
-                <ChevronRight
-                  className="size-4 shrink-0 text-neutral-500 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-800 dark:text-neutral-400 dark:group-hover:text-neutral-100"
-                  aria-hidden="true"
-                />
-              </div>
-            </Link>
-          </li>
-        ))}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-md border px-2 py-0.5 font-geist-mono text-[11px] font-medium capitalize",
+                      difficultyPillClass(item.difficulty),
+                    )}
+                  >
+                    {item.difficulty}
+                  </span>
+                  <ChevronRight
+                    className="size-4 shrink-0 text-neutral-500 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-800 dark:text-neutral-400 dark:group-hover:text-neutral-100"
+                    aria-hidden="true"
+                  />
+                </div>
+              </Link>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
@@ -154,8 +154,10 @@ function RelationList({
 
 export function ProblemRelations({
   relations,
+  isSolved = false,
 }: {
   relations: ProblemRelationsData | null
+  isSolved?: boolean
 }) {
   if (
     !relations ||
@@ -187,6 +189,7 @@ export function ProblemRelations({
             />
           }
           items={relations.prerequisites}
+          isSolved={isSolved}
         />
         <RelationList
           headingId="problem-related-heading"
@@ -198,6 +201,7 @@ export function ProblemRelations({
             />
           }
           items={relations.related}
+          isSolved={isSolved}
         />
       </div>
     </section>

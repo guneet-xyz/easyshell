@@ -24,14 +24,18 @@ const headersMock = vi.fn(
   async () => new Headers({ "x-real-ip": "203.0.113.25" }),
 )
 
+const { envState } = vi.hoisted(() => ({
+  envState: {
+    TRUSTED_PROXIES: "127.0.0.1" as string | undefined,
+  },
+}))
+
 vi.mock("next/headers", () => ({
   headers: headersMock,
 }))
 
 vi.mock("@/env", () => ({
-  env: {
-    TRUSTED_PROXIES: undefined,
-  },
+  env: envState,
 }))
 
 vi.mock("@/lib/server/auth", () => ({
@@ -105,6 +109,7 @@ const sampleSession = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  envState.TRUSTED_PROXIES = "127.0.0.1"
   authMock.mockResolvedValue({ user: { id: "u-1", isAnonymous: false } })
   coordinatorGetTerminalSessionMock.mockResolvedValue(sampleSession)
   checkSessionCreationRateLimitMock.mockResolvedValue({
@@ -160,6 +165,28 @@ describe("getTerminalSession", () => {
       testcaseId: 1,
       isAnonymous: true,
     })
+  })
+
+  // #524: Without TRUSTED_PROXIES, spoofed forwarded headers must not be trusted
+  // and must pass null to checkAndRecordAnonymousSessionIpRateLimit (fail-closed bucket).
+  it("ignores spoofed forwarded headers for anonymous users when TRUSTED_PROXIES is unset", async () => {
+    envState.TRUSTED_PROXIES = undefined
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    headersMock.mockResolvedValueOnce(
+      new Headers({
+        "x-forwarded-for": "1.1.1.1, 2.2.2.2",
+        "x-real-ip": "203.0.113.25",
+      }),
+    )
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual(sampleSession)
+    expect(checkAndRecordAnonymousSessionIpRateLimitMock).toHaveBeenCalledWith(
+      null,
+    )
   })
 
   it("blocks anonymous session creation when the per-IP rate limit rejects", async () => {

@@ -148,9 +148,11 @@ const {
   ANONYMOUS_SESSION_IP_RATE_LIMIT_IDENTIFIER,
   ANONYMOUS_SIGN_IN_IP_RATE_LIMIT,
   ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER,
+  ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT,
   ANONYMOUS_SUBMISSION_RATE_LIMIT,
   SESSION_CREATION_RATE_LIMIT,
   SUBMISSION_RATE_LIMIT,
+  UNKNOWN_CLIENT_IP,
   checkAndRecordAnonymousSessionIpRateLimit,
   checkAndRecordAnonymousSignInIpRateLimit,
   checkSessionCreationRateLimit,
@@ -299,13 +301,27 @@ describe("anonymous vs. registered user quotas", () => {
     expect(txInsertValuesSpy).not.toHaveBeenCalled()
   })
 
-  it("enforces per-IP rate limiting for anonymous sign-in and skips when IP is null", async () => {
+  // #524: Null IP must fail closed into the shared UNKNOWN_CLIENT_IP fallback
+  // bucket rather than skipping rate limiting.
+  it("enforces per-IP rate limiting for anonymous sign-in and fails closed into shared fallback bucket when IP is null", async () => {
+    txSelectWhereSpy.mockResolvedValueOnce([])
     const noIp = await checkAndRecordAnonymousSignInIpRateLimit(null, {
       now: NOW,
     })
-    expect(noIp.allowed).toBe(true)
-    expect(txExecuteSpy).not.toHaveBeenCalled()
+    expect(noIp).toMatchObject({
+      allowed: true,
+      limit: ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT.max,
+      remaining: ANONYMOUS_SIGN_IN_UNKNOWN_IP_RATE_LIMIT.max - 1,
+    })
+    expect(txExecuteSpy).toHaveBeenCalledTimes(1)
+    expect(txInsertValuesSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identifier: ANONYMOUS_SIGN_IN_IP_RATE_LIMIT_IDENTIFIER,
+        value: JSON.stringify({ ip: UNKNOWN_CLIENT_IP }),
+      }),
+    )
 
+    txInsertValuesSpy.mockClear()
     txSelectWhereSpy.mockResolvedValueOnce([])
     const allowed = await checkAndRecordAnonymousSignInIpRateLimit(
       "198.51.100.22",

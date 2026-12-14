@@ -843,7 +843,15 @@ function LoadedTestcaseTerminal({
     try {
       const resp = await evaluateLiveSession({ sessionId: session.id })
       if (resp.status === "error") {
-        toast.error("Evaluation failed", { description: resp.message })
+        if (resp.type === "rate_limited") {
+          toast.error("Slow down", { description: resp.message })
+        } else if (resp.type === "evaluation_in_progress") {
+          toast.warning("Evaluation already running", {
+            description: resp.message,
+          })
+        } else {
+          toast.error("Evaluation failed", { description: resp.message })
+        }
         return
       }
       setEvaluation({

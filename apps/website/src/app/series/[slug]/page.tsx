@@ -12,6 +12,10 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 
+import {
+  getBadgeAccentStyles,
+  SeriesBadgeEmblem,
+} from "@/components/series-badge-emblem"
 import { Progress } from "@/components/ui/progress"
 import { buildProblemHref } from "@/lib/problem-navigation"
 import { buildSeriesMetadata, stripInlineMarkdown } from "@/lib/seo"
@@ -23,6 +27,11 @@ import {
   type ProblemSolveStatus,
   type SeriesLevel,
 } from "@/lib/series"
+import {
+  getFallbackSeriesBadgeDefinition,
+  getSeriesBadgeDefinition,
+  type BadgeStatus,
+} from "@/lib/series-badges"
 import { auth } from "@/lib/server/auth"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
@@ -124,6 +133,19 @@ export default async function Page({
   const hasSession = submissionStats !== null
   const isCompleted = hasSession && progress.status === "completed"
   const isInProgress = hasSession && progress.status === "in_progress"
+  const badgeDef =
+    getSeriesBadgeDefinition(series.slug) ??
+    getFallbackSeriesBadgeDefinition(series)
+  const badgeStatus: BadgeStatus = isCompleted
+    ? "earned"
+    : hasSession && progress.solved > 0
+      ? "in_progress"
+      : "locked"
+  const badgeStyles = getBadgeAccentStyles(badgeDef.accent)
+  const profileHref =
+    session?.user && !isAnonymous && session.user.username
+      ? `/profile/${encodeURIComponent(session.user.username.toLowerCase())}`
+      : null
 
   return (
     <div className="flex flex-1 flex-col">
@@ -182,16 +204,37 @@ export default async function Page({
                   {series.sections.length === 1 ? "section" : "sections"}
                 </span>
                 {isCompleted ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="size-3.5" />
-                    Completed
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border py-0.5 pr-3 pl-1.5 font-geist-mono text-xs font-semibold shadow-2xs",
+                      badgeStyles.pill,
+                    )}
+                  >
+                    <SeriesBadgeEmblem
+                      icon={badgeDef.icon}
+                      accent={badgeDef.accent}
+                      status="earned"
+                      tier={badgeDef.tier}
+                      size="xs"
+                    />
+                    <span>Badge Earned &middot; {badgeDef.title}</span>
                   </span>
                 ) : null}
               </div>
 
-              <h1 className="mt-3 font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
-                {series.name}
-              </h1>
+              <div className="mt-3 flex items-center gap-3.5">
+                <SeriesBadgeEmblem
+                  icon={badgeDef.icon}
+                  accent={badgeDef.accent}
+                  status={badgeStatus}
+                  tier={badgeDef.tier}
+                  size="lg"
+                  showCheck={isCompleted}
+                />
+                <h1 className="font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
+                  {series.name}
+                </h1>
+              </div>
 
               <p className="mt-3 max-w-2xl text-sm leading-relaxed text-neutral-600 sm:text-base dark:text-neutral-300">
                 {stripInlineMarkdown(series.description)}
@@ -279,14 +322,72 @@ export default async function Page({
                     <Play className="size-4 fill-current" />
                     {isInProgress ? "Continue next unsolved" : "Start series"}
                   </Link>
+
+                  <div className="mt-3.5 flex items-center gap-2.5 rounded-xl border border-neutral-200/80 bg-neutral-50/70 px-3 py-2 text-xs dark:border-neutral-800 dark:bg-neutral-900/50">
+                    <SeriesBadgeEmblem
+                      icon={badgeDef.icon}
+                      accent={badgeDef.accent}
+                      status={badgeStatus}
+                      tier={badgeDef.tier}
+                      size="xs"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                        {badgeDef.title}
+                      </span>
+                      <span className="ml-1.5 font-geist-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+                        {hasSession && progress.solved > 0
+                          ? `${progress.total - progress.solved} left to unlock`
+                          : "Solve all to unlock"}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               ) : isCompleted ? (
                 <div className="mt-5 space-y-3 border-t border-neutral-200/80 pt-4 dark:border-neutral-800/80">
-                  <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-                    <span>
-                      All {progress.total} problems in this series completed!
-                    </span>
+                  <div
+                    className={cn(
+                      "flex items-start gap-3 rounded-xl border p-3.5",
+                      badgeStyles.card,
+                    )}
+                  >
+                    <SeriesBadgeEmblem
+                      icon={badgeDef.icon}
+                      accent={badgeDef.accent}
+                      status="earned"
+                      tier={badgeDef.tier}
+                      size="md"
+                      showCheck
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={cn(
+                          "font-geist-mono text-[11px] font-semibold tracking-wide uppercase",
+                          badgeStyles.text,
+                        )}
+                      >
+                        Badge Earned
+                      </div>
+                      <div className="mt-0.5 font-clash-display text-sm font-semibold text-neutral-950 dark:text-white">
+                        {badgeDef.title}
+                      </div>
+                      <p className="mt-0.5 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+                        {badgeDef.description}
+                      </p>
+                      {profileHref ? (
+                        <Link
+                          href={`${profileHref}#series-badges-heading`}
+                          prefetch={true}
+                          className={cn(
+                            "mt-2 inline-flex items-center gap-1 text-xs font-semibold underline-offset-4 hover:underline",
+                            badgeStyles.text,
+                          )}
+                        >
+                          View on profile
+                          <ArrowRight className="size-3" aria-hidden="true" />
+                        </Link>
+                      ) : null}
+                    </div>
                   </div>
                   {firstProblem ? (
                     <Link

@@ -17,6 +17,7 @@ import { DifficultyBreakdownCard } from "./_components/difficulty-breakdown-card
 import { EditProfileDialog } from "./_components/edit-profile-dialog"
 import { ExamSummaryCard } from "./_components/exam-summary-card"
 import { RecentSubmissionsCard } from "./_components/recent-submissions-card"
+import { SeriesBadgesCard } from "./_components/series-badges-card"
 import { TracksSeriesProgressCard } from "./_components/tracks-series-progress-card"
 
 export async function generateMetadata({
@@ -132,6 +133,19 @@ export default async function ProfilePage({
                     <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white/80 px-2.5 py-0.5 font-geist-mono text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/80 dark:text-neutral-400">
                       Best: {profileData.streak.longestStreak}d
                     </span>
+                  ) : null}
+
+                  {profileData.badges.earnedCount > 0 ? (
+                    <a
+                      href="#series-badges-heading"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/15 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/20"
+                    >
+                      <Award className="size-3.5" aria-hidden="true" />
+                      {profileData.badges.earnedCount}{" "}
+                      {profileData.badges.earnedCount === 1
+                        ? "badge"
+                        : "badges"}
+                    </a>
                   ) : null}
                 </div>
               </div>
@@ -267,7 +281,13 @@ export default async function ProfilePage({
           </div>
         </div>
 
-        {/* Row 2: Activity Heatmap & Streaks */}
+        {/* Row 2: Earned Series & Mastery Badges */}
+        <SeriesBadgesCard
+          badgesSummary={profileData.badges}
+          isOwnProfile={isOwnProfile}
+        />
+
+        {/* Row 3: Activity Heatmap & Streaks */}
         <ActivityHeatmapCard
           heatmap={profileData.heatmap}
           streak={profileData.streak}

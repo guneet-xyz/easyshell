@@ -21,6 +21,10 @@ import {
   type SeriesProgressItem,
 } from "@/lib/profile-stats"
 import {
+  computeSeriesBadges,
+  type SeriesBadgesSummary,
+} from "@/lib/series-badges"
+import {
   calculateStreak,
   getUtcDateString,
   parseUtcDayNumber,
@@ -57,6 +61,7 @@ export interface ProfileData {
   streak: StreakSummary
   heatmap: ActivityHeatmapData
   series: Array<SeriesProgressItem>
+  badges: SeriesBadgesSummary
   lfcsTrack: ProfileTrackSummary | null
   totalSubmissions: number
   acceptedSubmissions: number
@@ -414,6 +419,9 @@ export async function getProfileData(
   const streak = calculateStreak(solveDates, todayStr)
   const heatmap = buildActivityHeatmap(byDate, { weeks: 52, todayStr })
   const series = computeSeriesProgress(allSeries, catalog.slugs, solvedSlugs)
+  const badges = computeSeriesBadges(allSeries, solvedSlugs, {
+    availableSlugs: catalog.slugs,
+  })
   const lfcsTrack = buildTrackSummary(
     getTrackBySlug("lfcs"),
     catalog.slugs,
@@ -429,6 +437,7 @@ export async function getProfileData(
     streak,
     heatmap,
     series,
+    badges,
     lfcsTrack,
     totalSubmissions,
     acceptedSubmissions,

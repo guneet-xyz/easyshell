@@ -1,29 +1,6 @@
-import { execa } from "execa"
-
 import type { ProblemConfig } from "@easyshell/problems/schema"
-import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "shhh-errors"
-
-async function testcaseConfig({
-  id,
-  isPublic,
-}: {
-  id: number
-  isPublic: boolean
-}): Promise<ProblemConfig["testcases"][number]> {
-  const { stdout } = await execa("sh", ["fortune-teller.sh"], {
-    cwd: testcaseDir(SLUG, id),
-    stripFinalNewline: false,
-  })
-
-  return {
-    id: id,
-    public: isPublic,
-    expected_stdout: stdout,
-    expected_stderr: "",
-  }
-}
 
 const config: ProblemConfig = {
   id: 28,
@@ -32,26 +9,49 @@ const config: ProblemConfig = {
   description: `A fortune teller who won't stop complaining. Keep the fortunes, silence the drama. 🤫`,
   difficulty: "easy",
   tags: ["shell-basics"],
-  testcases: [
-    await testcaseConfig({ id: 1, isPublic: true }),
-    await testcaseConfig({ id: 2, isPublic: true }),
-    await testcaseConfig({ id: 3, isPublic: false }),
-    await testcaseConfig({ id: 4, isPublic: false }),
-  ],
+  runtime: "alpine-shell",
+  terminal_mode: "pty",
+  grading_mode: "live_verify",
+  testcases: [{ id: 1, public: true }],
   tests: [
-    { testcase: "all", pass: true, input: `./fortune-teller.sh 2>/dev/null` },
-    { testcase: "all", pass: true, input: `sh fortune-teller.sh 2> /dev/null` },
     {
       testcase: "all",
       pass: true,
-      input: `exec 2>/dev/null\n./fortune-teller.sh`,
+      input: `./fortune-teller.sh > fortunes.txt 2>/dev/null`,
     },
-    { testcase: "all", pass: false, input: `./fortune-teller.sh` },
-    { testcase: "all", pass: false, input: `./fortune-teller.sh >/dev/null` },
     {
-      testcase: [3, 4],
+      testcase: "all",
+      pass: true,
+      input: `sh /home/fortune-teller.sh 2>/dev/null > /home/fortunes.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `exec 2>/dev/null\n./fortune-teller.sh > fortunes.txt`,
+    },
+    {
+      // Trap: running without saving stdout to fortunes.txt
+      testcase: "all",
       pass: false,
-      input: `./fortune-teller.sh 2>&1 | grep -v -e WARNING -e ERROR`,
+      input: `./fortune-teller.sh`,
+    },
+    {
+      // Trap: merging stderr into fortunes.txt with 2>&1
+      testcase: "all",
+      pass: false,
+      input: `./fortune-teller.sh > fortunes.txt 2>&1`,
+    },
+    {
+      // Trap: redirecting stderr into fortunes.txt and discarding stdout
+      testcase: "all",
+      pass: false,
+      input: `./fortune-teller.sh 2> fortunes.txt >/dev/null`,
+    },
+    {
+      // Trap: filtering by text instead of separating streams
+      testcase: "all",
+      pass: false,
+      input: `./fortune-teller.sh 2>&1 | grep -v -e WARNING -e ERROR > fortunes.txt`,
     },
   ],
 }

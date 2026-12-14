@@ -1,34 +1,34 @@
 ## Approach
 
-Run `./flaky-command.sh` with both stdout and stderr redirected to `/dev/null`, inspect its exit status (either directly in an `if` statement or via `$?`), and print `Passed` on exit code `0` or `Failed` otherwise.
+Use a POSIX `until` (or `while !`) retry loop that runs `./flaky.sh`, overwrites `/home/result.txt` with stdout (`>`), discards stderr (`2>/dev/null`), and stops as soon as `./flaky.sh` exits with status `0`.
 
 ## Verified Solution
 
-```bash
-if ./flaky-command.sh >/dev/null 2>&1; then
-  echo "Passed"
-else
-  echo "Failed"
-fi
+```sh
+until ./flaky.sh > result.txt 2>/dev/null; do
+  :
+done
 ```
 
-An explicit `$?` version works identically:
+An equivalent `while` loop checking `$?` explicitly:
 
-```bash
-./flaky-command.sh > /dev/null 2>&1
-if [ $? -eq 0 ]; then
-  echo "Passed"
-else
-  echo "Failed"
-fi
+```sh
+while true; do
+  ./flaky.sh > result.txt 2>/dev/null
+  if [ $? -eq 0 ]; then
+    break
+  fi
+done
 ```
 
 ## Step-by-Step Breakdown
 
-- `>/dev/null 2>&1` redirects standard output (fd 1) to `/dev/null` and then redirects standard error (fd 2) to the same destination, silencing all output from the flaky script.
-- `if ./flaky-command.sh ...` tests the script's exit code directly: `0` enters the `then` branch (`Passed`), any non-zero exit enters `else` (`Failed`).
+- `until ./flaky.sh ...; do :; done` executes `./flaky.sh` repeatedly until its exit status is `0` (`:` is the POSIX no-op built-in).
+- `> result.txt` truncates `/home/result.txt` on every attempt so failure messages from attempts 1–5 are replaced when attempt 6 succeeds.
+- `2>/dev/null` discards stderr (including the `DEBUG:` line emitted on the successful run) so `/home/result.txt` holds only `TOKEN: flaky-finally-flew-4829`.
 
 ## Common Pitfalls
 
-- **Reversing redirection order (`2>&1 >/dev/null`)**: Redirections are evaluated left to right. Putting `2>&1` first sends stderr to the original stdout (the terminal) instead of `/dev/null`.
-- **Forgetting `2>&1`**: Redirecting only `>/dev/null` lets error messages from stderr leak into the output.
+- **Running `./flaky.sh` only once**: Fails immediately on attempt 1 with exit code `1` before the token is ever emitted.
+- **Using `>>` instead of `>`**: Appends output from failed attempts 1–5 ahead of the token in `/home/result.txt`.
+- **Using `2>&1` instead of `2>/dev/null`**: Leaks the `DEBUG:` stderr line into `/home/result.txt`.

@@ -1,10 +1,10 @@
 ## Approach
 
-Use a **quoted heredoc** (`<<'EOF'`) with `cat > pay-day.sh`. Quoting the delimiter disables all parameter expansion (`$USER`, `$1`), command substitution (`$(date +%A)`, backticks), and backslash escaping inside the body so every character is written verbatim.
+Use a **quoted here-document** (`<<'EOF'`) with `cat > pay-day.sh`. Quoting the delimiter disables all parameter expansion (`$USER`, `$1`), command substitution (`$(date +%A)`, backticks), and backslash escaping inside the body so every byte is written verbatim.
 
 ## Verified Solution
 
-```bash
+```sh
 cat > pay-day.sh <<'EOF'
 #!/bin/sh
 # pay-day.sh: pays whoever runs it. What could possibly go wrong?
@@ -17,11 +17,11 @@ EOF
 
 ## Step-by-Step Breakdown
 
-- `cat > pay-day.sh` overwrites (or creates) `pay-day.sh` cleanly.
-- `<<'EOF'` starts a literal here-document. Because `EOF` is quoted (single quotes, double quotes, or `\EOF`), the shell copies every line byte-for-byte until a line containing only `EOF`.
-- `$USER`, `$(date +%A)`, backticks, `\n`, and `\$5` are never expanded or unescaped.
+- `cat > pay-day.sh` truncates and replaces the old botched `/home/pay-day.sh`.
+- `<<'EOF'` begins a literal here-document. Because `EOF` is quoted (single quotes, double quotes, or `\EOF`), the shell copies every character byte-for-byte until a line containing only `EOF`.
+- `$USER`, `$(date +%A)`, backticks, `\n`, and `\$5` are preserved literally without expansion.
 
 ## Common Pitfalls
 
-- **Unquoted `<<EOF`**: Without quotes around `EOF`, the shell expands `$USER`, executes `$(date +%A)` and backticks, and strips the backslash in `\$5`.
-- **Using `>>` instead of `>`**: Fails if an older `pay-day.sh` already exists because old content remains at the top.
+- **Unquoted `<<EOF`**: Without quotes around `EOF`, the shell expands `$USER`, runs `$(date +%A)` and `` `whoami` ``, eats `$1`, and strips the backslash in `\$5`.
+- **Using `>>` instead of `>`**: Appends below the old broken `/home/pay-day.sh` instead of replacing it.

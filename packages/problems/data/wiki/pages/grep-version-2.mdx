@@ -81,3 +81,21 @@ cat "$(find <options>)" | grep -P '^\s*__version__\s*=\s*.*' | tail -n 1 | grep 
 ```
 
 Notice how we escape `'` in the expression.
+
+### Portability Note (`grep -P`)
+
+`-P` (Perl-compatible regex, including `\s` and lookbehind/lookahead assertions like `(?<=...)` and `(?=...)`) is a **GNU `grep` extension**. It is not supported by macOS/BSD `grep` or BusyBox/Alpine's default `grep`, and some GNU `grep` builds omit PCRE support.
+
+POSIX Extended Regular Expressions (`grep -E`) do not support lookarounds, so on Alpine containers, macOS, or portable scripts you can pair `grep -E` (using `[[:space:]]` instead of `\s`) with `sed -E`:
+
+```bash
+grep -E '^[[:space:]]*__version__[[:space:]]*=' "$(find . -name __about__.py)" \
+  | tail -n 1 \
+  | sed -E "s/^[^'\"]*['\"]([^'\"]*)['\"].*/\1/"
+```
+
+Or extract the last assignment in a single portable `awk` command:
+
+```bash
+awk -F '["'\'']' '/^[[:space:]]*__version__[[:space:]]*=/ { v = $2 } END { print v }' "$(find . -name __about__.py)"
+```

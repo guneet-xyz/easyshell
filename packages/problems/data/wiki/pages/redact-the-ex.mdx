@@ -1,21 +1,23 @@
 ## Approach
 
-Use `sed -i` with a global substitution (`g` flag) to replace every occurrence of `Kevin` with `[REDACTED]` in place inside `speech.txt`, leaving no extra files behind.
+Use `sed -i` with a global substitution (`g` flag) to replace every occurrence of `Kevin` with `[REDACTED]` in place inside `/home/speech.txt`, leaving `/home/seating-chart.txt` untouched and leaving no temporary files behind.
 
 ## Verified Solution
 
-```bash
+```sh
 sed -i 's/Kevin/[REDACTED]/g' speech.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `-i` edits `speech.txt` in place without creating leftover temporary files.
-- `s/Kevin/[REDACTED]/g` substitutes every exact `Kevin` substring on every line—including multiple occurrences on one line and substrings like `Kevin's` or `#TeamKevin`.
+- `-i` edits `/home/speech.txt` in place without creating leftover temporary files.
+- `s/Kevin/[REDACTED]/g` substitutes every exact `Kevin` substring on every line—including multiple occurrences on one line (`Kevin, Kevin, Kevin`) and substrings inside longer words (`Kevin's`, `#TeamKevin`, `Kevinators`, `Kevinology`, `KevinCon`).
+- Targeting `speech.txt` explicitly keeps `/home/seating-chart.txt` completely intact.
 
 ## Common Pitfalls
 
 - **Omitting the `g` flag**: `s/Kevin/[REDACTED]/` only replaces the _first_ `Kevin` on each line.
-- **Omitting `-i`**: Prints the redacted speech to stdout without modifying `speech.txt`.
-- **Adding word boundaries (`\bKevin\b`)**: Fails to redact `#TeamKevin` (where `m` is a word character directly before `Kevin`).
-- **Leaving a temp file behind**: Writing to `redacted.txt` without replacing `speech.txt` leaves extra files in the directory.
+- **Omitting `-i`**: Prints the redacted speech to stdout without modifying `/home/speech.txt`.
+- **Adding word boundaries (`\bKevin\b`)**: Fails to redact `#TeamKevin`, `Kevinators`, `Kevinology`, and `KevinCon`.
+- **Running `sed -i` on `*.txt`**: Corrupts sibling file `/home/seating-chart.txt`.
+- **Leaving a temp file behind**: Writing to `redacted.txt` without replacing `speech.txt` leaves extra files in `/home`.

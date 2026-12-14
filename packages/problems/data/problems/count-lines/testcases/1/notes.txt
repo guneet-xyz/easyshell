@@ -1,3 +1,61 @@
-Line 1
-Line 2
-Line 3
+# Engineering Field Notes — Q4 Incident & Release Log
+
+## Monday — Deployment Prep
+Checked container base images across all staging nodes.
+Verified Alpine 3.21 package pins and checksums.
+Confirmed rollback snapshots exist before touching production.
+
+Left two blank lines below on purpose while drafting:
+
+
+## Tuesday — Cache Warmup
+Redis hit rate climbed from 64% to 91% after fixing key prefixes.
+Observed brief latency bump during the 09:00 UTC traffic spike.
+Added connection pool metrics to the ops dashboard.
+Reviewed three pull requests from the platform team.
+Documented the retry backoff policy in the runbook.
+
+## Wednesday — Database Maintenance
+Ran VACUUM ANALYZE on the sessions table during low traffic.
+Disk usage dropped by 14 GB on the primary replica.
+Verified replica lag stayed under 120 ms throughout the window.
+Updated slow-query alert threshold from 1000 ms to 500 ms.
+
+Note to self: blank lines still count as lines!
+
+
+
+## Thursday — On-Call Handoff
+02:14 UTC — Brief DNS hiccup on eu-west-2 resolver, auto-recovered.
+05:40 UTC — Worker queue depth crossed 500 jobs, autoscaler added 2 pods.
+08:15 UTC — Cleared stale lockfile from nightly archive job.
+09:30 UTC — Synced with SRE team on disk alert noise reduction.
+11:05 UTC — Verified TLS cert renewal cron ran cleanly.
+14:22 UTC — Rotated staging API signing key.
+16:45 UTC — Confirmed zero 5xx responses over the last 6 hours.
+
+## Friday — Release Checklist
+- Tag release candidate v2.14.0-rc1
+- Run integration suite against ephemeral Postgres
+- Confirm migrations are idempotent
+- Smoke-test interactive terminal sessions
+- Check Prometheus scrape targets
+- Notify support channel before promoting to production
+- Archive weekly build artifacts
+
+## Backlog Ideas
+- Automate stale worktree cleanup on build runners
+- Benchmark gzip vs zstd for log rotation
+- Add synthetic latency probe from ap-south-1
+- Trim verbose debug logs in the auth middleware
+- Write onboarding guide for new interns
+
+## Random Scratchpad
+Line 1 of scratchpad
+Line 2 of scratchpad
+Line 3 of scratchpad
+
+Only one line in this section.
+
+Final reminder: count every newline, including blank lines.
+End of notes.

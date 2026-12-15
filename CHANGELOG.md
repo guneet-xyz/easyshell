@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/guneet-xyz/easyshell/compare/v0.15.0...v0.15.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **runner:** fall back to locally cached Docker image when registry pull fails ([#599](https://github.com/guneet-xyz/easyshell/issues/599)) ([a120ed4](https://github.com/guneet-xyz/easyshell/commit/a120ed42f062d5399467899098dc3a39fc8f238e))
+
 ## [0.15.0](https://github.com/guneet-xyz/easyshell/compare/v0.14.0...v0.15.0) (2026-12-15)
 
 

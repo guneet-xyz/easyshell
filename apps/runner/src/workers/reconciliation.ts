@@ -22,7 +22,9 @@ import { dockerInspect, dockerKill, listExpiredSessions } from "../docker/cli"
 import { env } from "../env"
 import { isInFlight } from "../services/in-flight"
 import { endSession } from "../services/session-lifecycle"
-import { drainCleanupQueue } from "./recovery"
+import { drainCleanupQueue, sweepOrphanedManagedNetworks } from "./recovery"
+
+export { sweepOrphanedManagedNetworks }
 
 const log = createLogger("runner:reconciliation")
 
@@ -32,13 +34,15 @@ interface ActiveJobRow {
   job_id: string
   container_name: string
   mode: "session" | "submission"
+  sidecar_name: string | null
+  network_name: string | null
 }
 
 export async function scanOnce(): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
   const active = db
     .prepare(
-      "SELECT job_id, container_name, mode FROM accepted_job WHERE status IN ('accepted','starting','running')",
+      "SELECT job_id, container_name, mode, sidecar_name, network_name FROM accepted_job WHERE status IN ('accepted','starting','running')",
     )
     .all() as ActiveJobRow[]
 
@@ -49,7 +53,29 @@ export async function scanOnce(): Promise<void> {
     if (isInFlight(row.job_id)) continue
     try {
       const inspect = await dockerInspect(row.container_name)
-      if (inspect.exists && inspect.running && row.mode === "session") continue
+      if (inspect.exists && inspect.running && row.mode === "session") {
+        if (!row.sidecar_name) continue
+        const sidecarInspect = await dockerInspect(row.sidecar_name)
+        if (sidecarInspect.exists && sidecarInspect.running) continue
+        // Sidecar died while session was running — kill learner and mark lost.
+        await dockerKill(row.container_name)
+        endSession(
+          db,
+          row.container_name,
+          "lost",
+          "orphaned",
+          "sidecar container gone during reconciliation",
+        )
+        log.warn(
+          {
+            job_id: row.job_id,
+            container_name: row.container_name,
+            sidecar_name: row.sidecar_name,
+          },
+          "reconciliation.sidecar-orphan-marked-lost",
+        )
+        continue
+      }
 
       if (row.mode === "session") {
         // Also releases the session capacity slot.
@@ -79,8 +105,16 @@ export async function scanOnce(): Promise<void> {
         ).changes
       if (changed === 0) continue
       db.prepare(
-        "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
-      ).run(row.container_name, "orphaned", Date.now())
+        `INSERT OR IGNORE INTO cleanup_pending
+          (container_name, reason, queued_at, sidecar_name, network_name)
+          VALUES (?,?,?,?,?)`,
+      ).run(
+        row.container_name,
+        "orphaned",
+        Date.now(),
+        row.sidecar_name,
+        row.network_name,
+      )
       log.warn(
         { job_id: row.job_id, container_name: row.container_name },
         "reconciliation.orphan-marked-lost",
@@ -101,7 +135,13 @@ export async function scanOnce(): Promise<void> {
 export async function reapExpiredSessions(): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
   for (const name of await listExpiredSessions()) {
+    const jobMeta = db
+      .prepare("SELECT sidecar_name FROM accepted_job WHERE container_name=?")
+      .get(name) as { sidecar_name: string | null } | undefined
     await dockerKill(name)
+    if (jobMeta?.sidecar_name) {
+      await dockerKill(jobMeta.sidecar_name)
+    }
     endSession(db, name, "cancelled", "cancelled")
     log.info({ container_name: name }, "reconciliation.session-expired")
   }
@@ -110,6 +150,7 @@ export async function reapExpiredSessions(): Promise<void> {
 interface IdleSessionRow {
   job_id: string
   container_name: string
+  sidecar_name: string | null
   created_at: number
   last_exec_at: number | null
 }
@@ -126,7 +167,7 @@ export async function reapIdleSessions(now = Date.now()): Promise<number> {
   const cutoff = now - env.SESSION_IDLE_TIMEOUT_MS
   const idle = db
     .prepare(
-      `SELECT ts.job_id, ts.container_name, ts.created_at, ts.last_exec_at
+      `SELECT ts.job_id, ts.container_name, aj.sidecar_name, ts.created_at, ts.last_exec_at
          FROM terminal_session ts
          JOIN accepted_job aj ON aj.job_id = ts.job_id
          JOIN container c ON c.container_name = ts.container_name
@@ -142,6 +183,9 @@ export async function reapIdleSessions(now = Date.now()): Promise<number> {
     if (isInFlight(row.job_id)) continue
     try {
       await dockerKill(row.container_name)
+      if (row.sidecar_name) {
+        await dockerKill(row.sidecar_name)
+      }
       const ended = endSession(
         db,
         row.container_name,
@@ -179,9 +223,12 @@ async function tick(): Promise<void> {
   await scanOnce()
   await reapExpiredSessions()
   await reapIdleSessions()
-  // Remove finished containers' working directories during normal operation,
-  // not only at boot, so the shared work volume does not fill up.
-  await drainCleanupQueue(getDb(env.RUNNER_DB_PATH))
+  // Remove finished containers' working directories, sidecars, and managed
+  // networks during normal operation, not only at boot, so the shared work
+  // volume and Docker address pool never fill up.
+  const db = getDb(env.RUNNER_DB_PATH)
+  await drainCleanupQueue(db)
+  await sweepOrphanedManagedNetworks(db)
 }
 
 export function startReconciliation(): void {

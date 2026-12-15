@@ -41,10 +41,14 @@ import {
   dockerInspect,
   dockerIsOomKilled,
   dockerKill,
+  dockerNetworkCreateInternal,
+  dockerNetworkRm,
   dockerPull,
   dockerRm,
   dockerRun,
   isSafeContainerName,
+  MANAGED_LABEL,
+  OWNER_LABEL,
 } from "../docker/cli"
 import { env } from "../env"
 import {
@@ -71,6 +75,22 @@ import {
   validateAndClampResourceLimits,
   type NetworkMode,
 } from "../services/resource-limits"
+import {
+  managedNetworkName,
+  SidecarConfigError,
+  sidecarContainerName,
+  validateAndClampSidecarSpec,
+  waitForSidecarReady,
+  type ValidatedSidecarSpec,
+} from "../services/sidecar-lifecycle"
+import {
+  combineVerifyResults,
+  DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS,
+  SIDECAR_ADMIN_MOUNT_PATH,
+  sidecarAdminSocketPath,
+  sidecarSocketDir,
+  verifyViaAdminSocket,
+} from "../services/sidecar-verify"
 
 const log = createLogger("runner:jobs")
 
@@ -253,6 +273,9 @@ function runSubmissionJob(params: {
   networkMode: NetworkMode
   timeoutMs: number
   runtime?: string
+  sidecar?: ValidatedSidecarSpec
+  sidecarName?: string | null
+  networkName?: string | null
 }): void {
   const {
     jobId,
@@ -265,6 +288,9 @@ function runSubmissionJob(params: {
     networkMode,
     timeoutMs,
     runtime,
+    sidecar,
+    sidecarName,
+    networkName,
   } = params
   const db = getDb(env.RUNNER_DB_PATH)
   markInFlight(jobId)
@@ -275,7 +301,12 @@ function runSubmissionJob(params: {
       "submissions",
       containerName,
     )
+    const sidecarDir = sidecar
+      ? sidecarSocketDir(env.WORKING_DIR, containerName)
+      : null
     const inputPath = path.join(containerDir, "input.sh")
+    let networkCreated = false
+    let sidecarAttempted = false
     let containerAttempted = false
 
     try {
@@ -299,6 +330,75 @@ function runSubmissionJob(params: {
       const pulled = await dockerPull(image, IMAGE_PULL_TIMEOUT_MS)
       if (!pulled.ok) throw new Error(`image pull failed: ${pulled.error}`)
 
+      if (sidecar && sidecarName && networkName && sidecarDir) {
+        const sidecarPulled = await dockerPull(
+          sidecar.image,
+          IMAGE_PULL_TIMEOUT_MS,
+        )
+        if (!sidecarPulled.ok) {
+          throw new Error(`sidecar image pull failed: ${sidecarPulled.error}`)
+        }
+
+        if (isJobCancelled(db, jobId)) {
+          log.info({ job_id: jobId }, "job.submission.cancelled")
+          return
+        }
+
+        const netRes = await dockerNetworkCreateInternal(
+          networkName,
+          containerName,
+        )
+        if (!netRes.ok) {
+          throw new Error(`sidecar network create failed: ${netRes.error}`)
+        }
+        networkCreated = true
+
+        fs.mkdirSync(sidecarDir, { recursive: true })
+        // Runner-only sidecar socket dir — NEVER mounted into learner container.
+        fs.chmodSync(sidecarDir, 0o777)
+
+        sidecarAttempted = true
+        const sidecarStart = await dockerRun({
+          containerName: sidecarName,
+          image: sidecar.image,
+          mode: "sidecar",
+          passEntrypointMode: false,
+          autoRemove: false,
+          detach: true,
+          managedNetwork: networkName,
+          networkAlias: sidecar.alias,
+          memoryMb: sidecar.memoryMb,
+          cpus: sidecar.cpus,
+          pidsLimit: sidecar.pidsLimit,
+          readOnly: sidecar.readOnly,
+          extraVolumes: [`${sidecarDir}:${SIDECAR_ADMIN_MOUNT_PATH}`],
+          labels: {
+            [MANAGED_LABEL]: "true",
+            [OWNER_LABEL]: containerName,
+          },
+          timeoutMs: CONTAINER_START_TIMEOUT_MS,
+          pull: false,
+        })
+
+        if (isJobCancelled(db, jobId)) {
+          log.info({ job_id: jobId }, "job.submission.cancelled")
+          return
+        }
+
+        if (sidecarStart.exitCode !== 0) {
+          throw new Error(
+            `sidecar docker run failed (exit ${sidecarStart.exitCode}): ${sidecarStart.stderr.slice(0, 500)}`,
+          )
+        }
+
+        await waitForSidecarReady({
+          containerName,
+          sidecarName,
+          workingDir: env.WORKING_DIR,
+          verifyViaAdminSock: sidecar.verifyViaAdminSock,
+        })
+      }
+
       if (isJobCancelled(db, jobId)) {
         log.info({ job_id: jobId }, "job.submission.cancelled")
         return
@@ -317,7 +417,7 @@ function runSubmissionJob(params: {
         autoRemove: false,
         memoryMb,
         cpus,
-        networkMode,
+        ...(networkName ? { managedNetwork: networkName } : { networkMode }),
         labels: runtime ? { "easyshell.runtime": runtime } : undefined,
         extraVolumes: [`${inputPath}:/input.sh:ro`],
         timeoutMs: CONTAINER_START_TIMEOUT_MS,
@@ -524,6 +624,41 @@ function runSubmissionJob(params: {
         }
       }
 
+      // 5b. Optional runner-only sidecar `admin.sock` verification.
+      if (sidecar?.verifyViaAdminSock) {
+        const adminOutcome = await verifyViaAdminSocket(
+          sidecarAdminSocketPath(env.WORKING_DIR, containerName),
+          {
+            timeoutMs: Math.min(timeoutMs, DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS),
+          },
+        )
+
+        if (isJobCancelled(db, jobId)) {
+          log.info({ job_id: jobId }, "job.submission.cancelled")
+          return
+        }
+
+        const adminResult: LiveVerifyResult =
+          adminOutcome.status === "success"
+            ? adminOutcome.result
+            : {
+                passed: false,
+                score: 0,
+                max_score: 1,
+                checks: [
+                  {
+                    name: "Sidecar Verification",
+                    passed: false,
+                    message: adminOutcome.message,
+                  },
+                ],
+              }
+
+        verifyResult = verifyResult
+          ? combineVerifyResults(verifyResult, adminResult)
+          : adminResult
+      }
+
       const finishedAt = Date.now()
       db.prepare(
         `UPDATE accepted_job SET
@@ -553,9 +688,25 @@ function runSubmissionJob(params: {
       ).run(Date.now(), message, jobId)
       log.error({ job_id: jobId, error: message }, "job.submission.error")
     } finally {
+      // Strict teardown order: ALWAYS remove learner + sidecar containers
+      // BEFORE removing the managed `--internal` network and temp dirs.
       if (containerAttempted) {
         try {
           await dockerRm(containerName)
+        } catch {
+          // Best-effort; cleanup_pending below will retry if removal fails.
+        }
+      }
+      if (sidecarAttempted && sidecarName) {
+        try {
+          await dockerRm(sidecarName)
+        } catch {
+          // Best-effort; cleanup_pending below will retry if removal fails.
+        }
+      }
+      if (networkCreated && networkName) {
+        try {
+          await dockerNetworkRm(networkName)
         } catch {
           // Best-effort; cleanup_pending below will retry if removal fails.
         }
@@ -574,13 +725,30 @@ function runSubmissionJob(params: {
       } catch {
         // cleanup_pending will retry directory GC.
       }
+      if (sidecarDir) {
+        try {
+          if (fs.existsSync(sidecarDir)) {
+            fs.rmSync(sidecarDir, { recursive: true, force: true })
+          }
+        } catch {
+          // cleanup_pending will retry directory GC.
+        }
+      }
       clearInFlight(jobId)
       // Decrement exactly once, after the docker lifecycle is fully done.
       decrementSubmission()
       // Enqueue cleanup for the cleanup worker as belt-and-suspenders GC.
       db.prepare(
-        "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
-      ).run(containerName, "finished", Date.now())
+        `INSERT OR IGNORE INTO cleanup_pending
+          (container_name, reason, queued_at, sidecar_name, network_name)
+          VALUES (?,?,?,?,?)`,
+      ).run(
+        containerName,
+        "finished",
+        Date.now(),
+        sidecarName ?? null,
+        networkName ?? null,
+      )
     }
   })().catch((err: unknown) => {
     // Belt-and-suspenders: the inner try/catch/finally should catch everything,
@@ -632,6 +800,22 @@ export const jobsRouter = router({
           throw err
         }
 
+        // 1c. Validate & clamp optional sidecar spec before reserving capacity.
+        let validatedSidecar: ValidatedSidecarSpec | undefined
+        if (input.sidecar) {
+          try {
+            validatedSidecar = validateAndClampSidecarSpec(input.sidecar)
+          } catch (err: unknown) {
+            if (err instanceof SidecarConfigError) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: err.message,
+              })
+            }
+            throw err
+          }
+        }
+
         // 2. Capacity gate — only submission mode is implemented in T19.
         //    Session mode (T20) will get its own counter.
         const submissionUsed = getCapacity().submission_used
@@ -658,11 +842,16 @@ export const jobsRouter = router({
           input.mode === "submission" ? "submissions" : "sessions",
           input.container_name,
         )
+        const sidecarName = validatedSidecar
+          ? sidecarContainerName(input.container_name)
+          : null
+        const networkName = validatedSidecar ? managedNetworkName() : null
+
         db.transaction(() => {
           db.prepare(
             `INSERT INTO accepted_job
-              (job_id, container_name, image, mode, input, status, accepted_at)
-              VALUES (?,?,?,?,?,?,?)`,
+              (job_id, container_name, image, mode, input, status, accepted_at, sidecar_name, network_name)
+              VALUES (?,?,?,?,?,?,?,?,?)`,
           ).run(
             input.job_id,
             input.container_name,
@@ -671,6 +860,8 @@ export const jobsRouter = router({
             input.input ?? null,
             "accepted",
             now,
+            sidecarName,
+            networkName,
           )
           db.prepare(
             `INSERT INTO container
@@ -694,6 +885,9 @@ export const jobsRouter = router({
             networkMode: validatedLimits.networkMode,
             timeoutMs: validatedLimits.timeoutMs,
             runtime: input.runtime,
+            ...(validatedSidecar
+              ? { sidecar: validatedSidecar, sidecarName, networkName }
+              : {}),
           })
         }
         // Session-mode dispatch happens in T20 (terminalSessions router).
@@ -783,10 +977,15 @@ export const jobsRouter = router({
         const db = getDb(env.RUNNER_DB_PATH)
         const row = db
           .prepare(
-            "SELECT status, container_name FROM accepted_job WHERE job_id=?",
+            "SELECT status, container_name, sidecar_name FROM accepted_job WHERE job_id=?",
           )
           .get(input.job_id) as
-          { status: string; container_name: string } | undefined
+          | {
+              status: string
+              container_name: string
+              sidecar_name: string | null
+            }
+          | undefined
 
         if (!row) {
           log.info({ job_id: input.job_id }, "job.cancel.unknown")
@@ -801,6 +1000,9 @@ export const jobsRouter = router({
           "UPDATE accepted_job SET status='cancelled' WHERE job_id=?",
         ).run(input.job_id)
         await dockerKill(row.container_name)
+        if (row.sidecar_name) {
+          await dockerKill(row.sidecar_name)
+        }
         log.info(
           { job_id: input.job_id, was_running: wasRunning },
           "job.cancelled",

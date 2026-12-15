@@ -32,7 +32,10 @@ import { initTRPC, TRPCError } from "@trpc/server"
 import type { z } from "zod"
 
 import { createLogger } from "@easyshell/logger"
-import { DEFAULT_VERIFY_COMMAND } from "@easyshell/problems/schema"
+import {
+  DEFAULT_VERIFY_COMMAND,
+  type LiveVerifyResult,
+} from "@easyshell/problems/schema"
 
 import { type Context } from "../context"
 import { getDb } from "../db/sqlite"
@@ -40,9 +43,12 @@ import {
   dockerExec,
   dockerInspect,
   dockerKill,
+  dockerNetworkCreateInternal,
   dockerRun,
   isSafeContainerName,
   isSafeVerifyCommand,
+  MANAGED_LABEL,
+  OWNER_LABEL,
   SESSION_EXPIRES_LABEL,
 } from "../docker/cli"
 import { env } from "../env"
@@ -71,6 +77,23 @@ import {
   validateAndClampResourceLimits,
 } from "../services/resource-limits"
 import { endSession } from "../services/session-lifecycle"
+import {
+  cleanupSidecarResources,
+  managedNetworkName,
+  SidecarConfigError,
+  sidecarContainerName,
+  validateAndClampSidecarSpec,
+  waitForSidecarReady,
+  type ValidatedSidecarSpec,
+} from "../services/sidecar-lifecycle"
+import {
+  combineVerifyResults,
+  DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS,
+  SIDECAR_ADMIN_MOUNT_PATH,
+  sidecarAdminSocketPath,
+  sidecarSocketDir,
+  verifyViaAdminSocket,
+} from "../services/sidecar-verify"
 
 const log = createLogger("runner:terminal-sessions")
 
@@ -327,6 +350,21 @@ export const terminalSessionsRouter = router({
           throw err
         }
 
+        let validatedSidecar: ValidatedSidecarSpec | undefined
+        if (input.sidecar) {
+          try {
+            validatedSidecar = validateAndClampSidecarSpec(input.sidecar)
+          } catch (err: unknown) {
+            if (err instanceof SidecarConfigError) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: err.message,
+              })
+            }
+            throw err
+          }
+        }
+
         if (!tryReserveSession()) {
           const capacity = getCapacity()
           log.warn(
@@ -344,6 +382,45 @@ export const terminalSessionsRouter = router({
         }
 
         let slotHeld = true
+        const sidecarName = validatedSidecar
+          ? sidecarContainerName(input.container_name)
+          : null
+        const networkName = validatedSidecar ? managedNetworkName() : null
+        let networkCreated = false
+        let sidecarAttempted = false
+        let learnerAttempted = false
+
+        const rollbackFailedCreate = async (
+          reasonMsg: string,
+        ): Promise<void> => {
+          if (learnerAttempted || sidecarAttempted || networkCreated) {
+            await cleanupSidecarResources({
+              ...(learnerAttempted
+                ? { containerName: input.container_name }
+                : {}),
+              ...(sidecarAttempted && sidecarName ? { sidecarName } : {}),
+              ...(networkCreated && networkName ? { networkName } : {}),
+              workingDir: env.WORKING_DIR,
+            })
+          }
+          db.prepare(
+            "UPDATE accepted_job SET status='failed', error_message=?, finished_at=? WHERE job_id=? AND status='starting'",
+          ).run(reasonMsg.slice(0, 500), Date.now(), jobId)
+          db.prepare(
+            "UPDATE container SET docker_state='removed' WHERE container_name=?",
+          ).run(input.container_name)
+          db.prepare(
+            `INSERT OR IGNORE INTO cleanup_pending
+              (container_name, reason, queued_at, sidecar_name, network_name)
+              VALUES (?,?,?,?,?)`,
+          ).run(
+            input.container_name,
+            "finished",
+            Date.now(),
+            sidecarName,
+            networkName,
+          )
+        }
 
         // Until create settles, reconciliation leaves this job alone.
         markInFlight(jobId)
@@ -363,8 +440,8 @@ export const terminalSessionsRouter = router({
           db.transaction(() => {
             db.prepare(
               `INSERT OR IGNORE INTO accepted_job
-              (job_id, container_name, image, mode, status, accepted_at)
-              VALUES (?,?,?,?,?,?)`,
+              (job_id, container_name, image, mode, status, accepted_at, sidecar_name, network_name)
+              VALUES (?,?,?,?,?,?,?,?)`,
             ).run(
               jobId,
               input.container_name,
@@ -372,6 +449,8 @@ export const terminalSessionsRouter = router({
               "session",
               "starting",
               now,
+              sidecarName,
+              networkName,
             )
             db.prepare(
               `INSERT OR IGNORE INTO container
@@ -385,8 +464,121 @@ export const terminalSessionsRouter = router({
             ).run(input.container_name, jobId, socketPath, now)
           })()
 
+          if (validatedSidecar && sidecarName && networkName) {
+            const netRes = await dockerNetworkCreateInternal(
+              networkName,
+              input.container_name,
+            )
+            if (!netRes.ok) {
+              const errMsg = `sidecar network create failed: ${netRes.error ?? "unknown error"}`
+              await rollbackFailedCreate(errMsg)
+              log.error(
+                { container_name: input.container_name, error: netRes.error },
+                "terminal-session.sidecar-network-failed",
+              )
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: errMsg,
+              })
+            }
+            networkCreated = true
+
+            const sidecarDir = sidecarSocketDir(
+              env.WORKING_DIR,
+              input.container_name,
+            )
+            fs.mkdirSync(sidecarDir, { recursive: true })
+            // Never mounted into the learner container; writable by the
+            // userns-remapped sidecar process to bind `/run/easyshell-admin/admin.sock`.
+            fs.chmodSync(sidecarDir, 0o777)
+
+            sidecarAttempted = true
+            let sidecarRun: Awaited<ReturnType<typeof dockerRun>>
+            try {
+              sidecarRun = await dockerRun({
+                containerName: sidecarName,
+                image: validatedSidecar.image,
+                mode: "sidecar",
+                passEntrypointMode: false,
+                autoRemove: false,
+                detach: true,
+                managedNetwork: networkName,
+                networkAlias: validatedSidecar.alias,
+                memoryMb: validatedSidecar.memoryMb,
+                cpus: validatedSidecar.cpus,
+                pidsLimit: validatedSidecar.pidsLimit,
+                readOnly: validatedSidecar.readOnly,
+                extraVolumes: [`${sidecarDir}:${SIDECAR_ADMIN_MOUNT_PATH}`],
+                labels: {
+                  [MANAGED_LABEL]: "true",
+                  [OWNER_LABEL]: input.container_name,
+                },
+                timeoutMs: 120_000,
+              })
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : String(err)
+              await rollbackFailedCreate(`sidecar docker run failed: ${msg}`)
+              log.error(
+                {
+                  container_name: input.container_name,
+                  sidecar_name: sidecarName,
+                  error: msg,
+                },
+                "terminal-session.sidecar-create-error",
+              )
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: `sidecar docker run failed: ${msg}`,
+              })
+            }
+
+            if (sidecarRun.exitCode !== 0) {
+              await rollbackFailedCreate(
+                `sidecar docker run failed: ${sidecarRun.stderr}`,
+              )
+              log.error(
+                {
+                  container_name: input.container_name,
+                  sidecar_name: sidecarName,
+                  exit_code: sidecarRun.exitCode,
+                  stderr: sidecarRun.stderr,
+                },
+                "terminal-session.sidecar-create-failed",
+              )
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: `sidecar docker run failed: ${sidecarRun.stderr}`,
+              })
+            }
+
+            try {
+              await waitForSidecarReady({
+                containerName: input.container_name,
+                sidecarName,
+                workingDir: env.WORKING_DIR,
+                verifyViaAdminSock: validatedSidecar.verifyViaAdminSock,
+              })
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : String(err)
+              await rollbackFailedCreate(`sidecar readiness failed: ${msg}`)
+              log.error(
+                {
+                  container_name: input.container_name,
+                  sidecar_name: sidecarName,
+                  error: msg,
+                },
+                "terminal-session.sidecar-not-ready",
+              )
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: `sidecar readiness failed: ${msg}`,
+              })
+            }
+          }
+
           // docker run -d --rm --name {name} -m 64m --cpus 0.1
           //            -v {sessionDir}:/tmp/easyshell {image} -mode session
+          learnerAttempted = true
           let result: Awaited<ReturnType<typeof dockerRun>>
           try {
             result = await dockerRun({
@@ -395,7 +587,9 @@ export const terminalSessionsRouter = router({
               mode: "session",
               memoryMb: validatedLimits.memoryMb,
               cpus: validatedLimits.cpus,
-              networkMode: validatedLimits.networkMode,
+              ...(networkName
+                ? { managedNetwork: networkName }
+                : { networkMode: validatedLimits.networkMode }),
               extraVolumes: [`${sessionDir}:/tmp/easyshell`],
               detach: true,
               labels: {
@@ -411,15 +605,7 @@ export const terminalSessionsRouter = router({
             })
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err)
-            db.prepare(
-              "UPDATE accepted_job SET status='failed', error_message=?, finished_at=? WHERE job_id=? AND status='starting'",
-            ).run(`docker run failed: ${msg.slice(0, 500)}`, Date.now(), jobId)
-            db.prepare(
-              "UPDATE container SET docker_state='removed' WHERE container_name=?",
-            ).run(input.container_name)
-            db.prepare(
-              "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
-            ).run(input.container_name, "finished", Date.now())
+            await rollbackFailedCreate(`docker run failed: ${msg}`)
             log.error(
               { container_name: input.container_name, error: msg },
               "terminal-session.create-error",
@@ -431,19 +617,7 @@ export const terminalSessionsRouter = router({
           }
 
           if (result.exitCode !== 0) {
-            db.prepare(
-              "UPDATE accepted_job SET status='failed', error_message=?, finished_at=? WHERE job_id=? AND status='starting'",
-            ).run(
-              `docker run failed: ${result.stderr.slice(0, 500)}`,
-              Date.now(),
-              jobId,
-            )
-            db.prepare(
-              "UPDATE container SET docker_state='removed' WHERE container_name=?",
-            ).run(input.container_name)
-            db.prepare(
-              "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
-            ).run(input.container_name, "finished", Date.now())
+            await rollbackFailedCreate(`docker run failed: ${result.stderr}`)
             log.error(
               {
                 container_name: input.container_name,
@@ -476,9 +650,25 @@ export const terminalSessionsRouter = router({
           })()
           if (promoted === 0) {
             await dockerKill(input.container_name)
+            if (sidecarName || networkName) {
+              await cleanupSidecarResources({
+                containerName: input.container_name,
+                sidecarName,
+                networkName,
+                workingDir: env.WORKING_DIR,
+              })
+            }
             db.prepare(
-              "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
-            ).run(input.container_name, "cancelled", Date.now())
+              `INSERT OR IGNORE INTO cleanup_pending
+                (container_name, reason, queued_at, sidecar_name, network_name)
+                VALUES (?,?,?,?,?)`,
+            ).run(
+              input.container_name,
+              "cancelled",
+              Date.now(),
+              sidecarName,
+              networkName,
+            )
             log.warn(
               { container_name: input.container_name },
               "terminal-session.ended-while-starting",
@@ -594,11 +784,28 @@ export const terminalSessionsRouter = router({
     .mutation(
       async ({ input }): Promise<z.infer<typeof KillSessionOutputSchema>> => {
         const db = getDb(env.RUNNER_DB_PATH)
+        const jobMeta = db
+          .prepare(
+            "SELECT sidecar_name, network_name FROM accepted_job WHERE container_name=?",
+          )
+          .get(input.container_name) as
+          | { sidecar_name: string | null; network_name: string | null }
+          | undefined
         // docker container kill is idempotent at the cli adapter level —
         // it returns ok:false if the container is already gone but does
         // not throw. We swallow that and continue to the SQLite updates
         // because the desired terminal state is the same either way.
         await dockerKill(input.container_name)
+        if (jobMeta?.sidecar_name || jobMeta?.network_name) {
+          // Strictly remove learner + sidecar containers BEFORE removing the
+          // managed `--internal` network and sidecar socket dir.
+          await cleanupSidecarResources({
+            containerName: input.container_name,
+            sidecarName: jobMeta.sidecar_name,
+            networkName: jobMeta.network_name,
+            workingDir: env.WORKING_DIR,
+          })
+        }
         endSession(db, input.container_name, "cancelled", "cancelled")
 
         log.info(
@@ -620,9 +827,16 @@ export const terminalSessionsRouter = router({
           })
         }
 
+        const useAdminSock = input.verify_via_admin_sock === true
         const useStdinScript = input.verifyScript !== undefined
+        const runContainerVerify =
+          useStdinScript || !useAdminSock || input.verify_command !== undefined
         const verifyCommand = input.verify_command ?? DEFAULT_VERIFY_COMMAND
-        if (!useStdinScript && !isSafeVerifyCommand(verifyCommand)) {
+        if (
+          runContainerVerify &&
+          !useStdinScript &&
+          !isSafeVerifyCommand(verifyCommand)
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "invalid verify command",
@@ -655,51 +869,109 @@ export const terminalSessionsRouter = router({
 
         const timeoutMs = clampExecTimeoutMs(input.timeout_ms ?? 15_000)
         const startedAt = new Date()
-        const execResult = useStdinScript
-          ? await dockerExec({
-              containerName: input.container_name,
-              command: ["sh", "-s"],
-              stdin: input.verifyScript,
-              timeoutMs,
-            })
-          : await dockerExec({
-              containerName: input.container_name,
-              command: [verifyCommand],
-              timeoutMs,
-            })
+
+        let combinedResult: LiveVerifyResult | undefined
+        let stdout = ""
+        let stderr = ""
+        let exitCode = 0
+
+        if (runContainerVerify) {
+          const execResult = useStdinScript
+            ? await dockerExec({
+                containerName: input.container_name,
+                command: ["sh", "-s"],
+                stdin: input.verifyScript,
+                timeoutMs,
+              })
+            : await dockerExec({
+                containerName: input.container_name,
+                command: [verifyCommand],
+                timeoutMs,
+              })
+
+          if (execResult.timedOut) {
+            db.prepare(
+              "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
+            ).run(Date.now(), input.container_name)
+            return {
+              status: "error",
+              type: "took_too_long",
+              message: "verification timed out",
+            }
+          }
+
+          if (execResult.outputTooLarge) {
+            db.prepare(
+              "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
+            ).run(Date.now(), input.container_name)
+            return {
+              status: "error",
+              type: "session_error",
+              message: "verification output exceeded maximum size",
+            }
+          }
+
+          combinedResult = parseLiveVerifyOutput({
+            stdout: execResult.stdout,
+            stderr: execResult.stderr,
+            exitCode: execResult.exitCode,
+          })
+          stdout = execResult.stdout
+          stderr = execResult.stderr
+          exitCode = execResult.exitCode
+        }
+
+        if (useAdminSock) {
+          const adminOutcome = await verifyViaAdminSocket(
+            sidecarAdminSocketPath(env.WORKING_DIR, input.container_name),
+            {
+              timeoutMs: Math.min(timeoutMs, DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS),
+            },
+          )
+          if (adminOutcome.status === "error") {
+            db.prepare(
+              "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
+            ).run(Date.now(), input.container_name)
+            return {
+              status: "error",
+              type:
+                adminOutcome.type === "timeout"
+                  ? "took_too_long"
+                  : "session_error",
+              message: adminOutcome.message,
+            }
+          }
+          combinedResult = combinedResult
+            ? combineVerifyResults(combinedResult, adminOutcome.result)
+            : adminOutcome.result
+          if (!runContainerVerify) {
+            stdout = adminOutcome.rawBody
+            exitCode = adminOutcome.result.passed ? 0 : 1
+          }
+        }
+
         const finishedAt = new Date()
 
         db.prepare(
           "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
         ).run(finishedAt.getTime(), input.container_name)
 
-        if (execResult.timedOut) {
-          return {
-            status: "error",
-            type: "took_too_long",
-            message: "verification timed out",
-          }
-        }
-
-        if (execResult.outputTooLarge) {
-          return {
-            status: "error",
-            type: "session_error",
-            message: "verification output exceeded maximum size",
-          }
-        }
-
-        const parsed = parseLiveVerifyOutput({
-          stdout: execResult.stdout,
-          stderr: execResult.stderr,
-          exitCode: execResult.exitCode,
-        })
+        const parsed = combinedResult!
 
         log.info(
           {
             container_name: input.container_name,
-            delivery: useStdinScript ? "stdin" : "command",
-            ...(useStdinScript ? {} : { verify_command: verifyCommand }),
+            delivery:
+              useAdminSock && runContainerVerify
+                ? "combined"
+                : useAdminSock
+                  ? "admin_sock"
+                  : useStdinScript
+                    ? "stdin"
+                    : "command",
+            ...(runContainerVerify && !useStdinScript
+              ? { verify_command: verifyCommand }
+              : {}),
             passed: parsed.passed,
             score: parsed.score,
             max_score: parsed.max_score,
@@ -710,9 +982,9 @@ export const terminalSessionsRouter = router({
         return {
           status: "success",
           result: parsed,
-          stdout: execResult.stdout,
-          stderr: execResult.stderr,
-          exit_code: execResult.exitCode,
+          stdout,
+          stderr,
+          exit_code: exitCode,
           started_at: startedAt.toISOString(),
           finished_at: finishedAt.toISOString(),
         }

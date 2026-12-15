@@ -17,25 +17,32 @@ import type { ProblemRuntime } from "@easyshell/problems/schema"
 
 import { migrate } from "../../src/db/migrations"
 
-const { TEST_WORKING_DIR, dockerState, dbHolder, capacityState } = vi.hoisted(
-  () => {
-    const dir = `/tmp/easyshell-test-jobs-${process.pid}`
-    return {
-      TEST_WORKING_DIR: dir,
-      dockerState: {
-        run: vi.fn(),
-        exec: vi.fn(),
-        kill: vi.fn(),
-        rm: vi.fn(),
-        inspect: vi.fn(),
-        isOomKilled: vi.fn(),
-        pull: vi.fn(),
-      },
-      dbHolder: { db: null as Database.Database | null },
-      capacityState: { submission_used: 0 },
-    }
-  },
-)
+const {
+  TEST_WORKING_DIR,
+  dockerState,
+  dbHolder,
+  capacityState,
+  sidecarVerifyMock,
+} = vi.hoisted(() => {
+  const dir = `/tmp/easyshell-test-jobs-${process.pid}`
+  return {
+    TEST_WORKING_DIR: dir,
+    dockerState: {
+      run: vi.fn(),
+      exec: vi.fn(),
+      kill: vi.fn(),
+      rm: vi.fn(),
+      inspect: vi.fn(),
+      isOomKilled: vi.fn(),
+      pull: vi.fn(),
+      networkCreateInternal: vi.fn(),
+      networkRm: vi.fn(),
+    },
+    dbHolder: { db: null as Database.Database | null },
+    capacityState: { submission_used: 0 },
+    sidecarVerifyMock: vi.fn(),
+  }
+})
 
 vi.mock("../../src/env", () => ({
   env: {
@@ -81,10 +88,32 @@ vi.mock("../../src/docker/cli", () => ({
   dockerRm: (...args: unknown[]) => dockerState.rm(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
   dockerIsOomKilled: (...args: unknown[]) => dockerState.isOomKilled(...args),
+  dockerNetworkCreateInternal: (...args: unknown[]) =>
+    dockerState.networkCreateInternal(...args),
+  dockerNetworkRm: (...args: unknown[]) => dockerState.networkRm(...args),
+  expandImageName: (image: string) => image,
   isSafeContainerName: (name: string) =>
     /^[a-z0-9][a-z0-9_.-]{0,127}$/.test(name),
+  isSafeImage: (image: string) =>
+    /^[a-z0-9][a-z0-9._/:@-]{0,254}$/.test(image) && !image.includes(".."),
+  isSafeNetworkAlias: (alias: string) =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(alias) &&
+    alias !== "localhost",
+  MANAGED_NETWORK_PREFIX: "easyshell-net-",
+  MANAGED_LABEL: "easyshell.managed",
+  OWNER_LABEL: "easyshell.owner",
   SESSION_EXPIRES_LABEL: "easyshell.session-expires",
 }))
+
+vi.mock("../../src/services/sidecar-verify", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../src/services/sidecar-verify")>()
+  return {
+    ...actual,
+    verifyViaAdminSocket: (...args: unknown[]) => sidecarVerifyMock(...args),
+    openAdminSocket: () => fs.openSync("/dev/null", "r"),
+  }
+})
 
 vi.mock("../../src/db/sqlite", () => ({
   getDb: () => {
@@ -135,6 +164,16 @@ function buildInput(overrides: {
     network_mode?: "none" | "bridge"
     timeout_ms?: number
   }
+  sidecar?: {
+    image: string
+    alias: string
+    memory_mb?: number
+    cpus?: number
+    pids_limit?: number
+    read_only?: boolean
+    ready_port?: number
+    verify_via_admin_sock?: boolean
+  }
 }) {
   return {
     job_id: overrides.job_id,
@@ -150,6 +189,7 @@ function buildInput(overrides: {
       memory: "64m",
       cpus: "0.1",
     },
+    ...(overrides.sidecar !== undefined ? { sidecar: overrides.sidecar } : {}),
   }
 }
 
@@ -227,6 +267,11 @@ describe("routers/jobs", () => {
       .mockResolvedValue({ exists: true, running: true })
     dockerState.isOomKilled.mockReset().mockResolvedValue(false)
     dockerState.pull.mockReset().mockResolvedValue({ ok: true })
+    dockerState.networkCreateInternal
+      .mockReset()
+      .mockResolvedValue({ ok: true })
+    dockerState.networkRm.mockReset().mockResolvedValue({ ok: true })
+    sidecarVerifyMock.mockReset()
     capacityState.submission_used = 0
     dbHolder.db = makeMemDb()
     fs.mkdirSync(TEST_WORKING_DIR, { recursive: true })
@@ -936,6 +981,154 @@ describe("routers/jobs", () => {
       expect(row.status).toBe("failed")
       expect(row.error_message).toContain("failed to parse fs snapshot")
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-bad-snap")
+    })
+
+    it("runs sidecar on --internal network, verifies via admin.sock, and removes containers BEFORE network in finally", async () => {
+      const cleanupOrder: string[] = []
+      dockerState.rm.mockImplementation(async (name: string) => {
+        cleanupOrder.push(`rm:${name}`)
+      })
+      dockerState.networkRm.mockImplementation(async (net: string) => {
+        cleanupOrder.push(`netrm:${net}`)
+        return { ok: true }
+      })
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({ stdout: "secret-post\n", exitCode: 0, fs: {} })
+      const adminVerifyResult = {
+        passed: true,
+        score: 1,
+        max_score: 1,
+        checks: [{ name: "GET /most-recent-post seen", passed: true }],
+      }
+      sidecarVerifyMock.mockResolvedValueOnce({
+        status: "success",
+        result: adminVerifyResult,
+        rawBody: JSON.stringify(adminVerifyResult),
+        httpStatus: 200,
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-sidecar",
+          sidecar: {
+            image: "easyshell-problems/get-it-curl-1-sidecar",
+            alias: "api",
+            memory_mb: 32,
+            cpus: 0.1,
+            pids_limit: 64,
+            read_only: true,
+            verify_via_admin_sock: true,
+          },
+        }),
+      )
+      const row = await settle("j-sidecar")
+
+      expect(row.status).toBe("succeeded")
+      expect(row.sidecar_name).toBe("cnt-j-sidecar-sidecar")
+      expect(row.network_name).toMatch(/^easyshell-net-[0-9a-f]{16}$/)
+      expect(JSON.parse(row.verify_result as string)).toEqual(adminVerifyResult)
+
+      const netName = row.network_name as string
+      expect(dockerState.pull).toHaveBeenCalledWith("easyshell-foo", 120_000)
+      expect(dockerState.pull).toHaveBeenCalledWith(
+        "easyshell-problems/get-it-curl-1-sidecar",
+        120_000,
+      )
+      expect(dockerState.networkCreateInternal).toHaveBeenCalledWith(
+        netName,
+        "cnt-j-sidecar",
+      )
+
+      // 1st dockerRun: sidecar container with --network-alias, --read-only, admin mount
+      expect(dockerState.run).toHaveBeenCalledTimes(2)
+      const sidecarRunArg = dockerState.run.mock.calls[0]?.[0] as Record<
+        string,
+        unknown
+      >
+      expect(sidecarRunArg).toMatchObject({
+        containerName: "cnt-j-sidecar-sidecar",
+        image: "easyshell-problems/get-it-curl-1-sidecar",
+        mode: "sidecar",
+        passEntrypointMode: false,
+        managedNetwork: netName,
+        networkAlias: "api",
+        memoryMb: 32,
+        cpus: 0.1,
+        pidsLimit: 64,
+        readOnly: true,
+      })
+      expect(
+        (sidecarRunArg.extraVolumes as string[]).some((v) =>
+          v.endsWith(":/run/easyshell-admin"),
+        ),
+      ).toBe(true)
+
+      // 2nd dockerRun: learner container on same --internal network, NEVER mounting sidecar dir!
+      const learnerRunArg = dockerState.run.mock.calls[1]?.[0] as Record<
+        string,
+        unknown
+      >
+      expect(learnerRunArg).toMatchObject({
+        containerName: "cnt-j-sidecar",
+        mode: "submission",
+        managedNetwork: netName,
+      })
+      expect(
+        (learnerRunArg.extraVolumes as string[]).some((v) =>
+          v.includes("sidecars"),
+        ),
+      ).toBe(false)
+
+      // Strict cleanup ordering: learner -> sidecar -> network
+      expect(cleanupOrder).toEqual([
+        "rm:cnt-j-sidecar",
+        "rm:cnt-j-sidecar-sidecar",
+        `netrm:${netName}`,
+      ])
+    })
+
+    it("rolls back sidecar and --internal network when learner container start fails", async () => {
+      const cleanupOrder: string[] = []
+      dockerState.rm.mockImplementation(async (name: string) => {
+        cleanupOrder.push(`rm:${name}`)
+      })
+      dockerState.networkRm.mockImplementation(async (net: string) => {
+        cleanupOrder.push(`netrm:${net}`)
+        return { ok: true }
+      })
+      dockerState.run
+        .mockResolvedValueOnce({ stdout: "sc-cid", stderr: "", exitCode: 0 }) // sidecar succeeds
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "learner failed",
+          exitCode: 125,
+        }) // learner fails
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-sidecar-rollback",
+          sidecar: {
+            image: "easyshell-problems/get-it-curl-1-sidecar",
+            alias: "api",
+          },
+        }),
+      )
+      const row = await settle("j-sidecar-rollback")
+
+      expect(row.status).toBe("failed")
+      expect(row.error_message).toContain("docker run failed (exit 125)")
+      const netName = row.network_name as string
+      expect(cleanupOrder).toEqual([
+        "rm:cnt-j-sidecar-rollback",
+        "rm:cnt-j-sidecar-rollback-sidecar",
+        `netrm:${netName}`,
+      ])
     })
   })
 

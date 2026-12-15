@@ -122,7 +122,7 @@ CREATE INDEX idx_queue_status_attempts ON easyshell_submission_testcase_queue (s
 
 ## Protocol — Runner SQLite schema
 
-> Single file at `RUNNER_DB_PATH` (default `/var/lib/easyshell-runner/runner.db`). Migrated by runner binary on boot using `better-sqlite3` synchronous PRAGMA + DDL execution. Schema version tracked in `schema_version` table; current version = 2.
+> Single file at `RUNNER_DB_PATH` (default `/var/lib/easyshell-runner/runner.db`). Migrated by runner binary on boot using `better-sqlite3` synchronous PRAGMA + DDL execution. Schema version tracked in `schema_version` table; current version = 3.
 
 ```sql
 CREATE TABLE schema_version (
@@ -145,6 +145,8 @@ CREATE TABLE accepted_job (
   stderr           TEXT,
   fs               TEXT,                -- JSON map of /home contents (submission only)
   verify_result    TEXT,                -- optional JSON-serialized LiveVerifyResult (submission only; v2)
+  sidecar_name     TEXT,                -- optional `<container_name>-sidecar` when problem declares a sidecar (v3)
+  network_name     TEXT,                -- optional managed `--internal` bridge network `easyshell-net-*` (v3)
   error_message    TEXT,
   push_attempts    INTEGER NOT NULL DEFAULT 0,
   last_push_at     INTEGER,
@@ -191,7 +193,9 @@ CREATE TABLE cleanup_pending (
   reason           TEXT NOT NULL CHECK (reason IN ('finished','cancelled','orphaned','startup_recovery')),
   queued_at        INTEGER NOT NULL,
   last_attempt_at  INTEGER,
-  attempts         INTEGER NOT NULL DEFAULT 0
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  sidecar_name     TEXT,                -- optional sidecar container removed before network (v3)
+  network_name     TEXT                 -- optional managed network removed after both containers (v3)
 );
 ```
 
@@ -546,6 +550,18 @@ input = z.object({
       timeout_ms: z.number().int().positive().optional(),
     })
     .optional(),
+  sidecar: z
+    .object({
+      image: z.string().min(1),
+      alias: z.string().min(1), // validated lowercase DNS label (`--network-alias`)
+      memory_mb: z.number().int().min(16).max(128).default(32),
+      cpus: z.number().min(0.05).max(0.5).default(0.1),
+      pids_limit: z.number().int().min(8).max(256).default(64),
+      read_only: z.boolean().default(true),
+      ready_port: z.number().int().min(1).max(65_535).optional(),
+      verify_via_admin_sock: z.boolean().default(false),
+    })
+    .optional(),
 })
 output = z.discriminatedUnion("status", [
   z.object({ status: z.literal("accepted") }),
@@ -590,7 +606,13 @@ input = z.object({
   image: z.string().min(1),
   job_id: z.string().min(1).max(64).optional(),
   runtime: z
-    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .enum([
+      "alpine-shell",
+      "linux-container",
+      "linux-systemd",
+      "docker-dind",
+      "k8s-cluster",
+    ])
     .optional(),
   resource_limits: z
     .object({
@@ -599,6 +621,18 @@ input = z.object({
       cpus: z.union([z.number().positive(), z.string()]).optional(),
       network_mode: z.enum(["none", "bridge"]).optional(),
       timeout_ms: z.number().int().positive().optional(),
+    })
+    .optional(),
+  sidecar: z
+    .object({
+      image: z.string().min(1),
+      alias: z.string().min(1),
+      memory_mb: z.number().int().min(16).max(128).default(32),
+      cpus: z.number().min(0.05).max(0.5).default(0.1),
+      pids_limit: z.number().int().min(8).max(256).default(64),
+      read_only: z.boolean().default(true),
+      ready_port: z.number().int().min(1).max(65_535).optional(),
+      verify_via_admin_sock: z.boolean().default(false),
     })
     .optional(),
 })
@@ -637,20 +671,28 @@ input = z.object({ container_name: z.string() })
 output = z.object({ ok: z.literal(true) })
 
 // terminalSessions.verify — auth: per-runner bearer
-// Two delivery modes (argv-only `docker exec`, bounded timeout & 1 MiB output cap):
+// Three delivery modes (combinable when a problem uses both container checks
+// and sidecar server-side verification):
 //   1. Out-of-container stdin delivery (preferred when `verifyScript` is supplied):
 //      runs `docker exec -i <container> sh -s` and pipes `verifyScript` (max 64 KiB
 //      UTF-8) to stdin, then closes stdin. Because the script is never baked into
 //      the container image, root/sudo users inside the sandbox cannot inspect it.
-//   2. In-container command fallback (when `verifyScript` is omitted):
+//   2. In-container command fallback (when `verifyScript` is omitted and
+//      `verify_via_admin_sock` is not standalone):
 //      runs `verify_command` (default `/verify.sh`, validated as a safe absolute path)
 //      via `docker exec <container> <verify_command>`.
-// Both paths parse `LiveVerifyResultSchema` JSON from stdout (falling back to a
-// single check from exit code + stderr if non-JSON) and bump `last_exec_at`.
+//   3. Runner-only sidecar `admin.sock` verification (when `verify_via_admin_sock: true`):
+//      opens `{WORKING_DIR}/sidecars/{container_name}/admin.sock` with
+//      `O_PATH | O_NOFOLLOW` + `fstatSync(fd).isSocket()` and queries
+//      `GET http://localhost/_verify` over `/proc/self/fd/${fd}` (64 KiB response
+//      cap, 5s bounded timeout, fail-closed on malformed JSON). Never mounted into
+//      the learner container.
+// All paths produce a structured `LiveVerifyResult` and bump `last_exec_at`.
 input = z.object({
   container_name: z.string(),
   verify_command: z.string().min(1).optional(),
   verifyScript: z.string().min(1).max(65_536).optional(), // max 64 KiB UTF-8
+  verify_via_admin_sock: z.boolean().optional(),
   timeout_ms: z.number().int().positive().optional(),
 })
 output = z.discriminatedUnion("status", [
@@ -738,5 +780,5 @@ output = z.object({
 ## Protocol — Runner-side periodic loops
 
 - **Heartbeat loop** — every 5s: call `coordinator.runners.heartbeat`. If response = `drain` → stop accepting jobs but finish in-flight. If `deregister` → exit 0 after in-flight drain.
-- **Reconciliation loop** — every 30s: enumerate SQLite `accepted_job` in `{accepted, running}`; `docker inspect`; reconcile state. Cleanup `cleanup_pending` rows (docker rm; remove `WORKING_DIR/.../{container_name}`).
+- **Reconciliation loop** — every 30s: enumerate SQLite `accepted_job` in `{accepted, starting, running}`; `docker inspect` learner (and sidecar when present); reconcile state. Cleanup `cleanup_pending` rows in strict order (learner container → sidecar container → managed `easyshell-net-*` network → `WORKING_DIR/{sessions,submissions,sidecars}/{container_name}`), then sweep leaked 0-container `easyshell.managed=true` networks not owned by active/in-flight jobs.
 - **Push retry loop** — every 10s: for each `accepted_job` with `status IN ('succeeded','failed','cancelled')` AND `push_acked=0`, re-push `jobs.reportResult` (exponential backoff with jitter up to 5min between attempts; never gives up).

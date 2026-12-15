@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { problemSidecarImageName } from "@easyshell/problems/image"
+import {
+  DEFAULT_SIDECAR_CONFIG,
+  ProblemConfigSchema,
+  ProblemInfoSchema,
+  resolveSidecarSpec,
+  SidecarConfigSchema,
+} from "@easyshell/problems/schema"
+
 import {
   ALPINE_APK_PACKAGES,
   ALPINE_BASE_STAGE,
   ENTRYPOINT_BUILD_STAGE,
   generateProblemDockerfile,
+  generateSidecarDockerfile,
   LFCS_APT_PACKAGES,
   UBUNTU_BASE_STAGE,
   UBUNTU_MAN_REINSTALL_PACKAGES,
@@ -409,5 +419,111 @@ describe("waitForDaemonReady (test.ts)", () => {
       "/daemon in container test-container did not start listening on port 4000 within 300ms",
     )
     expect(sleepFn).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe("sidecar schema, image naming, and Dockerfile generation", () => {
+  it("computes problemSidecarImageName consistently with testcase images", () => {
+    expect(problemSidecarImageName("get-it-curl", 1)).toBe(
+      "easyshell-problems/get-it-curl-1-sidecar",
+    )
+  })
+
+  it("validates SidecarConfigSchema and resolves defaults via resolveSidecarSpec", () => {
+    const parsed = SidecarConfigSchema.parse({
+      alias: "api",
+      verify_via_admin_sock: true,
+    })
+    const resolved = resolveSidecarSpec(
+      parsed,
+      problemSidecarImageName("get-it-curl", 2),
+    )
+
+    expect(resolved).toEqual({
+      image: "easyshell-problems/get-it-curl-2-sidecar",
+      alias: "api",
+      memory_mb: DEFAULT_SIDECAR_CONFIG.memory_mb,
+      cpus: DEFAULT_SIDECAR_CONFIG.cpus,
+      pids_limit: DEFAULT_SIDECAR_CONFIG.pids_limit,
+      read_only: true,
+      verify_via_admin_sock: true,
+    })
+
+    // Rejects invalid DNS labels, localhost, path traversal images, and out-of-range limits.
+    expect(SidecarConfigSchema.safeParse({ alias: "localhost" }).success).toBe(
+      false,
+    )
+    expect(SidecarConfigSchema.safeParse({ alias: "BAD_ALIAS" }).success).toBe(
+      false,
+    )
+    expect(
+      SidecarConfigSchema.safeParse({ alias: "api", memory_mb: 512 }).success,
+    ).toBe(false)
+    expect(
+      SidecarConfigSchema.safeParse({ alias: "api", cpus: 2 }).success,
+    ).toBe(false)
+    expect(
+      SidecarConfigSchema.safeParse({
+        alias: "api",
+        image: "bad/../image",
+      }).success,
+    ).toBe(false)
+  })
+
+  it("keeps ProblemInfoSchema public-safe (strips sidecar config from website cache)", () => {
+    const config = ProblemConfigSchema.parse({
+      id: 999,
+      slug: "sidecar-demo",
+      title: "Sidecar Demo",
+      description: "Demo",
+      difficulty: "easy",
+      tags: ["http"],
+      sidecar: { alias: "api", verify_via_admin_sock: true },
+      testcases: [{ id: 1, public: true }],
+    })
+    expect(config.sidecar?.alias).toBe("api")
+
+    const publicInfo = ProblemInfoSchema.parse(config)
+    expect(publicInfo).not.toHaveProperty("sidecar")
+  })
+
+  it("generates minimal FROM scratch static Go sidecar Dockerfile from buildSteps", () => {
+    const df = generateSidecarDockerfile({
+      buildSteps: [
+        "RUN apk add --no-cache go",
+        "COPY sidecar /src/sidecar",
+        "RUN CGO_ENABLED=0 go build -C /src/sidecar -o /sidecar",
+      ].join("\n"),
+    })
+
+    expect(df).toContain("FROM alpine:3.21 AS sidecar-build")
+    expect(df).toContain("CGO_ENABLED=0 go build -C /src/sidecar -o /sidecar")
+    expect(df).toContain("FROM scratch")
+    expect(df).toContain("COPY --from=sidecar-build /sidecar /sidecar")
+    expect(df).toContain('ENTRYPOINT ["/sidecar"]')
+  })
+
+  it("supports custom non-scratch sidecar Dockerfiles and rejects invalid inputs", () => {
+    const custom = generateSidecarDockerfile({
+      customDockerfile: "FROM redis:7-alpine\nCOPY redis.conf /etc/redis.conf",
+    })
+    expect(custom).toBe(
+      "FROM redis:7-alpine\nCOPY redis.conf /etc/redis.conf\n",
+    )
+
+    expect(() =>
+      generateSidecarDockerfile({
+        customDockerfile: "RUN echo missing-from",
+      }),
+    ).toThrow(/FROM/)
+
+    expect(() => generateSidecarDockerfile({})).toThrow(/requires either/)
+
+    expect(() =>
+      generateSidecarDockerfile({
+        buildSteps: "RUN true",
+        customDockerfile: "FROM scratch",
+      }),
+    ).toThrow(/both buildSteps and customDockerfile/)
   })
 })

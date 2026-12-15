@@ -77,9 +77,8 @@ const createRunnerClientFromCredsSpy = vi.fn().mockReturnValue(mockRunnerClient)
 const decryptSecretSpy = vi.fn().mockReturnValue("plaintext-secret")
 const generateContainerNameSpy = vi.fn().mockReturnValue("easyshell-test-uuid")
 const insertExecutionJobSpy = vi.fn().mockResolvedValue(undefined)
-const findProblemInfoByIdSpy = vi.fn().mockResolvedValue(null)
-const findProblemInfoByImageSpy = vi.fn().mockResolvedValue(null)
 const findProblemEntryByIdSpy = vi.fn().mockResolvedValue(null)
+const findProblemEntryByImageSpy = vi.fn().mockResolvedValue(null)
 
 vi.mock("../../src/services/runner-picker", () => ({
   pickRunnerWithReason: pickRunnerWithReasonSpy,
@@ -104,10 +103,23 @@ vi.mock("../../src/services/job-name", () => ({
 vi.mock("../../src/services/jobs", () => ({
   insertExecutionJob: insertExecutionJobSpy,
 }))
+// Note (#584): terminalSessions.create resolves full cached problem entries
+// (info + sidecars) via findProblemEntryById / findProblemEntryByImage so
+// optional per-testcase sidecar specs are forwarded to runner.terminalSessions.create.
 vi.mock("../../src/services/problems", () => ({
-  findProblemInfoById: findProblemInfoByIdSpy,
-  findProblemInfoByImage: findProblemInfoByImageSpy,
   findProblemEntryById: findProblemEntryByIdSpy,
+  findProblemEntryByImage: findProblemEntryByImageSpy,
+  extractTestcaseIdFromImage: (image: string) => {
+    const match = /-(\d+)$/.exec(image.split(":")[0] ?? image)
+    return match?.[1] ? Number.parseInt(match[1], 10) : null
+  },
+  getSidecarForTestcase: (
+    entry: { sidecars?: Record<string, unknown> } | null | undefined,
+    testcaseId: number | null | undefined,
+  ) =>
+    entry?.sidecars && testcaseId != null
+      ? entry.sidecars[String(testcaseId)]
+      : undefined,
 }))
 
 // ── Drizzle chain mock ──────────────────────────────────────────────────────
@@ -261,9 +273,8 @@ beforeEach(() => {
   })
   createRunnerClientFromDbSpy.mockReset().mockResolvedValue(mockRunnerClient)
   insertExecutionJobSpy.mockReset().mockResolvedValue(undefined)
-  findProblemInfoByIdSpy.mockReset().mockResolvedValue(null)
-  findProblemInfoByImageSpy.mockReset().mockResolvedValue(null)
   findProblemEntryByIdSpy.mockReset().mockResolvedValue(null)
+  findProblemEntryByImageSpy.mockReset().mockResolvedValue(null)
 
   runnerClientCreateMutate.mockReset().mockResolvedValue({ status: "accepted" })
   runnerClientExecMutate
@@ -468,6 +479,39 @@ describe("terminalSessions.create", () => {
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("failed")
     expect(setArg.errorMessage).toBe("container exists")
+  })
+
+  it("forwards per-testcase sidecar spec from problem cache to runner.terminalSessions.create", async () => {
+    const sidecarSpec = {
+      image: "easyshell-problems/get-it-curl-2-sidecar",
+      alias: "api",
+      memory_mb: 32,
+      cpus: 0.1,
+      pids_limit: 64,
+      read_only: true,
+      verify_via_admin_sock: true,
+    }
+    findProblemEntryByImageSpy.mockResolvedValueOnce({
+      info: {
+        id: 10,
+        slug: "get-it-curl",
+        runtime: "alpine-shell",
+      },
+      sidecars: { "2": sidecarSpec },
+    })
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await caller.create({
+      terminal_session_id: 102,
+      image: "easyshell-problems/get-it-curl-2",
+    })
+
+    expect(runnerClientCreateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        image: "easyshell-problems/get-it-curl-2",
+        sidecar: sidecarSpec,
+      }),
+    )
   })
 })
 
@@ -1176,6 +1220,81 @@ describe("terminalSessions.evaluate", () => {
     expect(runnerClientVerifyMutate).toHaveBeenCalledWith({
       container_name: "easyshell-test-uuid",
       verify_command: "/usr/local/bin/custom-verify.sh",
+    })
+  })
+
+  it("passes verify_via_admin_sock: true without forcing /verify.sh when sidecar verifies via admin.sock", async () => {
+    const verifyResult = {
+      passed: true,
+      score: 1,
+      max_score: 1,
+      checks: [{ name: "sidecar /_verify", passed: true }],
+    }
+
+    findProblemEntryByIdSpy.mockResolvedValueOnce({
+      info: {
+        id: 44,
+        slug: "get-it-curl",
+        title: "Get it Curl",
+        description: "",
+        tags: [],
+        testcases: [],
+      },
+      sidecars: {
+        "1": {
+          image: "easyshell-problems/get-it-curl-1-sidecar",
+          alias: "api",
+          memory_mb: 32,
+          cpus: 0.1,
+          pids_limit: 64,
+          read_only: true,
+          verify_via_admin_sock: true,
+        },
+      },
+    })
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 202,
+          userId: "u-1",
+          problemId: 44,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 202,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-4",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: verifyResult,
+      stdout: JSON.stringify(verifyResult),
+      stderr: "",
+      exit_code: 0,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([{ id: 603 }])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 202,
+      user_id: "u-1",
+    })
+
+    expect(res.status).toBe("success")
+    expect(runnerClientVerifyMutate).toHaveBeenCalledWith({
+      container_name: "easyshell-test-uuid",
+      verify_via_admin_sock: true,
     })
   })
 })

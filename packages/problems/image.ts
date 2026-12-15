@@ -13,3 +13,16 @@ export function problemImageName(
 ): string {
   return `${PROBLEM_IMAGE_PROJECT}/${problemSlug}-${testcaseId}`
 }
+
+/**
+ * Image name for a problem testcase's isolated sidecar container, e.g.
+ * `easyshell-problems/get-it-curl-1-sidecar`. Built alongside the learner
+ * testcase image when the problem declares a custom sidecar build hook or
+ * `Dockerfile.sidecar`, and published as `cr.guneet.dev/<name>:latest`.
+ */
+export function problemSidecarImageName(
+  problemSlug: string,
+  testcaseId: number | string,
+): string {
+  return `${PROBLEM_IMAGE_PROJECT}/${problemSlug}-${testcaseId}-sidecar`
+}

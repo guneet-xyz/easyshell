@@ -4,7 +4,10 @@ import { pathToFileURL } from "url"
 import { $ } from "execa"
 
 import { getProblemInfo, getProblems } from "@easyshell/problems"
-import { problemImageName } from "@easyshell/problems/image"
+import {
+  problemImageName,
+  problemSidecarImageName,
+} from "@easyshell/problems/image"
 import {
   DEFAULT_PROBLEM_RUNTIME,
   type ProblemRuntime,
@@ -244,6 +247,61 @@ export function generateProblemDockerfile(
   return `${sections.join("\n\n")}\n`
 }
 
+export type GenerateSidecarDockerfileOptions = {
+  /**
+   * Builder steps executed in `FROM alpine:3.21 AS sidecar-build` that produce
+   * a statically linked executable at `/sidecar` (copied into `FROM scratch`).
+   */
+  buildSteps?: string
+  /**
+   * Complete custom Dockerfile for non-scratch sidecars (e.g. preconfigured
+   * Postgres, Redis, or Nginx images). Mutually exclusive with `buildSteps`.
+   */
+  customDockerfile?: string
+}
+
+/**
+ * Generates a self-contained Dockerfile for a problem testcase's isolated
+ * sidecar container. Pure function so unit tests can validate generated
+ * sidecar Dockerfiles without invoking Docker.
+ */
+export function generateSidecarDockerfile(
+  options: GenerateSidecarDockerfileOptions,
+): string {
+  const buildSteps = options.buildSteps?.trim()
+  const customDockerfile = options.customDockerfile?.trim()
+
+  if (buildSteps && customDockerfile) {
+    throw new Error(
+      "Sidecar Dockerfile options cannot specify both buildSteps and customDockerfile",
+    )
+  }
+
+  if (customDockerfile) {
+    if (!/^FROM\s+\S+/im.test(customDockerfile)) {
+      throw new Error("Custom sidecar Dockerfile must contain a FROM directive")
+    }
+    return `${customDockerfile}\n`
+  }
+
+  if (!buildSteps) {
+    throw new Error(
+      "Sidecar Dockerfile requires either buildSteps or customDockerfile",
+    )
+  }
+
+  return (
+    [
+      `FROM alpine:3.21 AS sidecar-build\n${buildSteps}`,
+      [
+        "FROM scratch",
+        "COPY --from=sidecar-build /sidecar /sidecar",
+        'ENTRYPOINT ["/sidecar"]',
+      ].join("\n"),
+    ].join("\n\n") + "\n"
+  )
+}
+
 async function _existsAndIsDir(path: string) {
   try {
     return (await stat(path)).isDirectory()
@@ -273,6 +331,7 @@ const RESERVED_TESTCASE_FILES = new Set([
   "setup.sh",
   "boot.sh",
   "Dockerfile.extra",
+  "Dockerfile.sidecar",
   "verify.sh",
 ])
 
@@ -284,6 +343,9 @@ async function prepareProblemContexts(
   const PROBLEM_DIR = `${PROBLEMS_DIR}/${problem}`
   const problemDockerfileExtra = await _readOptionalFile(
     `${PROBLEM_DIR}/Dockerfile.extra`,
+  )
+  const problemSidecarDockerfile = await _readOptionalFile(
+    `${PROBLEM_DIR}/Dockerfile.sidecar`,
   )
   const hasProblemSetup = await _existsAndIsFile(`${PROBLEM_DIR}/setup.sh`)
   const hasProblemBoot = await _existsAndIsFile(`${PROBLEM_DIR}/boot.sh`)
@@ -402,6 +464,77 @@ async function prepareProblemContexts(
       image,
       context: IMAGE_DIR,
     })
+
+    // Optional per-testcase isolated sidecar image (`<slug>-<tc>-sidecar`).
+    const testcaseSidecarDockerfile = await _readOptionalFile(
+      `${TESTCASE_DIR}/Dockerfile.sidecar`,
+    )
+    const hasSidecarBuilder =
+      testcase.sidecarSetup !== undefined ||
+      testcase.sidecarDockerfile !== undefined ||
+      testcaseSidecarDockerfile !== undefined ||
+      problemSidecarDockerfile !== undefined
+
+    if (hasSidecarBuilder) {
+      const effectiveSidecar = testcase.sidecar ?? info.sidecar
+      if (!effectiveSidecar) {
+        throw new Error(
+          `Problem "${problem}" testcase ${testcase.id} defines a sidecar build hook/Dockerfile without a sidecar config`,
+        )
+      }
+      if (
+        testcase.sidecarSetup !== undefined &&
+        testcase.sidecarDockerfile !== undefined
+      ) {
+        throw new Error(
+          `Problem "${problem}" testcase ${testcase.id} cannot define both sidecarSetup and sidecarDockerfile`,
+        )
+      }
+
+      const sidecarImage = problemSidecarImageName(problem, testcase.id)
+      const SIDECAR_IMAGE_DIR = `${WORKING_DIR}/images/${problem}-${testcase.id}-sidecar`
+      await mkdir(SIDECAR_IMAGE_DIR, { recursive: true })
+
+      let sidecarDockerfileContent: string
+      if (testcase.sidecarSetup !== undefined) {
+        const buildSteps = await testcase.sidecarSetup({
+          image_dir: SIDECAR_IMAGE_DIR,
+          testcase_dir: TESTCASE_DIR,
+          problem_dir: PROBLEM_DIR,
+        })
+        sidecarDockerfileContent = generateSidecarDockerfile({ buildSteps })
+      } else if (testcase.sidecarDockerfile !== undefined) {
+        const customDockerfile =
+          typeof testcase.sidecarDockerfile === "function"
+            ? await testcase.sidecarDockerfile({
+                image_dir: SIDECAR_IMAGE_DIR,
+                testcase_dir: TESTCASE_DIR,
+                problem_dir: PROBLEM_DIR,
+              })
+            : testcase.sidecarDockerfile
+        sidecarDockerfileContent = generateSidecarDockerfile({
+          customDockerfile,
+        })
+      } else {
+        const fileDockerfile =
+          testcaseSidecarDockerfile ?? problemSidecarDockerfile
+        sidecarDockerfileContent = generateSidecarDockerfile({
+          customDockerfile: fileDockerfile,
+        })
+      }
+
+      await writeFile(
+        `${SIDECAR_IMAGE_DIR}/Dockerfile`,
+        sidecarDockerfileContent,
+      )
+
+      contexts.push({
+        problem,
+        testcase: testcase.id,
+        image: sidecarImage,
+        context: SIDECAR_IMAGE_DIR,
+      })
+    }
   }
   return contexts
 }

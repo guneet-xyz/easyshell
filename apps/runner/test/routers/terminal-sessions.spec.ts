@@ -29,22 +29,32 @@ import {
 
 import { migrate } from "../../src/db/migrations"
 
-const { TEST_WORKING_DIR, dockerState, dbHolder, httpRequestMock, capState } =
-  vi.hoisted(() => ({
-    TEST_WORKING_DIR: `/tmp/easyshell-test-terminals-${process.pid}`,
-    dockerState: {
-      run: vi.fn(),
-      exec: vi.fn(),
-      kill: vi.fn(),
-      inspect: vi.fn(),
-    },
-    dbHolder: { db: null as Database.Database | null },
-    httpRequestMock: vi.fn(),
-    capState: {
-      sessionUsed: 0,
-      sessionMax: 64,
-    },
-  }))
+const {
+  TEST_WORKING_DIR,
+  dockerState,
+  dbHolder,
+  httpRequestMock,
+  capState,
+  sidecarVerifyMock,
+} = vi.hoisted(() => ({
+  TEST_WORKING_DIR: `/tmp/easyshell-test-terminals-${process.pid}`,
+  dockerState: {
+    run: vi.fn(),
+    exec: vi.fn(),
+    kill: vi.fn(),
+    rm: vi.fn(),
+    inspect: vi.fn(),
+    networkCreateInternal: vi.fn(),
+    networkRm: vi.fn(),
+  },
+  dbHolder: { db: null as Database.Database | null },
+  httpRequestMock: vi.fn(),
+  capState: {
+    sessionUsed: 0,
+    sessionMax: 64,
+  },
+  sidecarVerifyMock: vi.fn(),
+}))
 
 vi.mock("../../src/env", () => ({
   env: {
@@ -87,13 +97,36 @@ vi.mock("../../src/docker/cli", () => ({
   dockerRun: (...args: unknown[]) => dockerState.run(...args),
   dockerExec: (...args: unknown[]) => dockerState.exec(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
+  dockerRm: (...args: unknown[]) => dockerState.rm(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
+  dockerNetworkCreateInternal: (...args: unknown[]) =>
+    dockerState.networkCreateInternal(...args),
+  dockerNetworkRm: (...args: unknown[]) => dockerState.networkRm(...args),
+  expandImageName: (image: string) => image,
   isSafeContainerName: (name: string) =>
     /^[a-z0-9][a-z0-9_.-]{0,127}$/.test(name),
+  isSafeImage: (image: string) =>
+    /^[a-z0-9][a-z0-9._/:@-]{0,254}$/.test(image) && !image.includes(".."),
+  isSafeNetworkAlias: (alias: string) =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(alias) &&
+    alias !== "localhost",
   isSafeVerifyCommand: (cmd: string) =>
     /^\/[a-zA-Z0-9._/@-]{1,255}$/.test(cmd) && !cmd.includes(".."),
+  MANAGED_NETWORK_PREFIX: "easyshell-net-",
+  MANAGED_LABEL: "easyshell.managed",
+  OWNER_LABEL: "easyshell.owner",
   SESSION_EXPIRES_LABEL: "easyshell.session-expires",
 }))
+
+vi.mock("../../src/services/sidecar-verify", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../src/services/sidecar-verify")>()
+  return {
+    ...actual,
+    verifyViaAdminSocket: (...args: unknown[]) => sidecarVerifyMock(...args),
+    openAdminSocket: () => fs.openSync("/dev/null", "r"),
+  }
+})
 
 vi.mock("../../src/db/sqlite", () => ({
   getDb: () => {
@@ -211,7 +244,13 @@ describe("routers/terminal-sessions", () => {
     dockerState.run.mockReset()
     dockerState.exec.mockReset()
     dockerState.kill.mockReset()
+    dockerState.rm.mockReset().mockResolvedValue(undefined)
     dockerState.inspect.mockReset()
+    dockerState.networkCreateInternal
+      .mockReset()
+      .mockResolvedValue({ ok: true })
+    dockerState.networkRm.mockReset().mockResolvedValue({ ok: true })
+    sidecarVerifyMock.mockReset()
     httpRequestMock.mockReset()
     capState.sessionUsed = 0
     capState.sessionMax = 64
@@ -542,6 +581,115 @@ describe("routers/terminal-sessions", () => {
 
       expect(capState.sessionUsed).toBe(0)
       expect(dockerState.run).not.toHaveBeenCalled()
+    })
+
+    it("starts sidecar + learner on a private --internal network and persists sidecar_name/network_name", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.create({
+        container_name: "easyshell-sess-sc",
+        image: "easyshell-problems/get-it-curl-1",
+        sidecar: {
+          image: "easyshell-problems/get-it-curl-1-sidecar",
+          alias: "api",
+          memory_mb: 32,
+          cpus: 0.1,
+          pids_limit: 64,
+          read_only: true,
+          verify_via_admin_sock: true,
+        },
+      })
+
+      expect(res).toEqual({ ok: true })
+      const job = dbHolder
+        .db!.prepare(
+          "SELECT sidecar_name, network_name, status FROM accepted_job WHERE container_name=?",
+        )
+        .get("easyshell-sess-sc") as {
+        sidecar_name: string
+        network_name: string
+        status: string
+      }
+      expect(job.status).toBe("running")
+      expect(job.sidecar_name).toBe("easyshell-sess-sc-sidecar")
+      expect(job.network_name).toMatch(/^easyshell-net-[0-9a-f]{16}$/)
+
+      expect(dockerState.networkCreateInternal).toHaveBeenCalledWith(
+        job.network_name,
+        "easyshell-sess-sc",
+      )
+      expect(dockerState.run).toHaveBeenCalledTimes(2)
+      expect(dockerState.run.mock.calls[0]?.[0]).toMatchObject({
+        containerName: "easyshell-sess-sc-sidecar",
+        mode: "sidecar",
+        managedNetwork: job.network_name,
+        networkAlias: "api",
+        readOnly: true,
+        pidsLimit: 64,
+        passEntrypointMode: false,
+      })
+      const learnerArgs = dockerState.run.mock.calls[1]?.[0] as {
+        managedNetwork: string
+        extraVolumes: string[]
+      }
+      expect(learnerArgs.managedNetwork).toBe(job.network_name)
+      expect(learnerArgs.extraVolumes.some((v) => v.includes("sidecars"))).toBe(
+        false,
+      )
+    })
+
+    it("rolls back sidecar and --internal network in order when learner start fails", async () => {
+      const cleanupOrder: string[] = []
+      dockerState.rm.mockImplementation(async (name: string) => {
+        cleanupOrder.push(`rm:${name}`)
+      })
+      dockerState.networkRm.mockImplementation(async (net: string) => {
+        cleanupOrder.push(`netrm:${net}`)
+        return { ok: true }
+      })
+      dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+      dockerState.run
+        .mockResolvedValueOnce({ stdout: "sc-id", stderr: "", exitCode: 0 })
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "image missing",
+          exitCode: 125,
+        })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-rb",
+          image: "easyshell-problems/get-it-curl-1",
+          sidecar: {
+            image: "easyshell-problems/get-it-curl-1-sidecar",
+            alias: "api",
+          },
+        }),
+      ).rejects.toThrow(/docker run failed: image missing/)
+
+      expect(capState.sessionUsed).toBe(0)
+      const job = dbHolder
+        .db!.prepare(
+          "SELECT status, network_name FROM accepted_job WHERE container_name=?",
+        )
+        .get("easyshell-sess-rb") as { status: string; network_name: string }
+      expect(job.status).toBe("failed")
+      expect(cleanupOrder).toEqual([
+        "rm:easyshell-sess-rb",
+        "rm:easyshell-sess-rb-sidecar",
+        `netrm:${job.network_name}`,
+      ])
     })
   })
 
@@ -928,6 +1076,54 @@ describe("routers/terminal-sessions", () => {
         .get(containerName) as { status: string }
       expect(job.status).toBe("cancelled")
     })
+
+    it("removes learner + sidecar containers BEFORE removing managed network on kill", async () => {
+      const cleanupOrder: string[] = []
+      dockerState.kill.mockResolvedValue({ ok: true })
+      dockerState.rm.mockImplementation(async (name: string) => {
+        cleanupOrder.push(`rm:${name}`)
+      })
+      dockerState.networkRm.mockImplementation(async (net: string) => {
+        cleanupOrder.push(`netrm:${net}`)
+        return { ok: true }
+      })
+
+      const now = Date.now()
+      const containerName = "easyshell-sess-kill-sc"
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at, sidecar_name, network_name)
+           VALUES (?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          `session-${containerName}`,
+          containerName,
+          "easyshell-foo",
+          "session",
+          "running",
+          now,
+          `${containerName}-sidecar`,
+          "easyshell-net-kill1234",
+        )
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO container (container_name, job_id, docker_state, working_dir, created_at) VALUES (?,?,?,?,?)`,
+        )
+        .run(containerName, `session-${containerName}`, "running", "/tmp", now)
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      expect(await caller.kill({ container_name: containerName })).toEqual({
+        ok: true,
+      })
+
+      expect(cleanupOrder).toEqual([
+        `rm:${containerName}`,
+        `rm:${containerName}-sidecar`,
+        "netrm:easyshell-net-kill1234",
+      ])
+    })
   })
 
   describe("verify", () => {
@@ -1252,6 +1448,132 @@ describe("routers/terminal-sessions", () => {
         command: ["sh", "-s"],
         stdin: "sleep 999\n",
         timeoutMs: 3_000,
+      })
+    })
+
+    it("verifies purely via sidecar admin.sock when verify_via_admin_sock is true and no verifyScript/verify_command is passed", async () => {
+      seedVerifySession("easyshell-verify-admin")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      const adminPayload = {
+        passed: true,
+        score: 2,
+        max_score: 2,
+        checks: [{ name: "sidecar request logged", passed: true }],
+      }
+      sidecarVerifyMock.mockResolvedValueOnce({
+        status: "success",
+        result: adminPayload,
+        rawBody: JSON.stringify(adminPayload),
+        httpStatus: 200,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-admin",
+        verify_via_admin_sock: true,
+      })
+
+      expect(dockerState.exec).not.toHaveBeenCalled()
+      expect(sidecarVerifyMock).toHaveBeenCalledWith(
+        `${TEST_WORKING_DIR}/sidecars/easyshell-verify-admin/admin.sock`,
+        { timeoutMs: 5_000 },
+      )
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.result).toEqual(adminPayload)
+        expect(res.exit_code).toBe(0)
+      }
+    })
+
+    it("combines verifyScript and sidecar admin.sock results when both are enabled", async () => {
+      seedVerifySession("easyshell-verify-combo")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: JSON.stringify({
+          passed: true,
+          score: 1,
+          max_score: 1,
+          checks: [{ name: "local file ok", passed: true }],
+        }),
+        stderr: "",
+        exitCode: 0,
+      })
+      sidecarVerifyMock.mockResolvedValueOnce({
+        status: "success",
+        result: {
+          passed: false,
+          score: 0,
+          max_score: 1,
+          checks: [
+            { name: "sidecar saw POST", passed: false, message: "no POST" },
+          ],
+        },
+        rawBody: "{}",
+        httpStatus: 200,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-combo",
+        verifyScript: "#!/bin/sh\necho ok\n",
+        verify_via_admin_sock: true,
+      })
+
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.result).toEqual({
+          passed: false,
+          score: 1,
+          max_score: 2,
+          checks: [
+            { name: "local file ok", passed: true },
+            { name: "sidecar saw POST", passed: false, message: "no POST" },
+          ],
+        })
+      }
+    })
+
+    it("maps admin.sock timeout to took_too_long and socket errors to session_error", async () => {
+      seedVerifySession("easyshell-verify-admin-err")
+      dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+      sidecarVerifyMock
+        .mockResolvedValueOnce({
+          status: "error",
+          type: "timeout",
+          message: "sidecar /_verify timed out after 5000ms",
+        })
+        .mockResolvedValueOnce({
+          status: "error",
+          type: "socket_unavailable",
+          message: "sidecar admin socket unavailable",
+        })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      expect(
+        await caller.verify({
+          container_name: "easyshell-verify-admin-err",
+          verify_via_admin_sock: true,
+        }),
+      ).toEqual({
+        status: "error",
+        type: "took_too_long",
+        message: "sidecar /_verify timed out after 5000ms",
+      })
+      expect(
+        await caller.verify({
+          container_name: "easyshell-verify-admin-err",
+          verify_via_admin_sock: true,
+        }),
+      ).toEqual({
+        status: "error",
+        type: "session_error",
+        message: "sidecar admin socket unavailable",
       })
     })
   })

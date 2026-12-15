@@ -15,7 +15,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { migrate } from "../../src/db/migrations"
 
 const { dockerState, dbHolder } = vi.hoisted(() => ({
-  dockerState: { inspect: vi.fn(), kill: vi.fn(), expired: vi.fn() },
+  dockerState: {
+    inspect: vi.fn(),
+    kill: vi.fn(),
+    rm: vi.fn(),
+    networkRm: vi.fn(),
+    networkListManaged: vi.fn(),
+    expired: vi.fn(),
+  },
   dbHolder: { db: null as Database.Database | null },
 }))
 
@@ -53,6 +60,9 @@ vi.mock("@easyshell/logger", () => ({
 vi.mock("../../src/docker/cli", () => ({
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
+  dockerRm: (...args: unknown[]) => dockerState.rm(...args),
+  dockerNetworkRm: (...args: unknown[]) => dockerState.networkRm(...args),
+  dockerNetworkListManaged: () => dockerState.networkListManaged(),
   listExpiredSessions: () => dockerState.expired(),
 }))
 
@@ -88,7 +98,7 @@ function seedAcceptedJob(
   )
 }
 
-const { scanOnce, startReconciliation } =
+const { scanOnce, startReconciliation, sweepOrphanedManagedNetworks } =
   await import("../../src/workers/reconciliation")
 const { markInFlight, clearInFlight } =
   await import("../../src/services/in-flight")
@@ -96,6 +106,10 @@ const { markInFlight, clearInFlight } =
 describe("workers/reconciliation", () => {
   beforeEach(() => {
     dockerState.inspect.mockReset()
+    dockerState.kill.mockReset().mockResolvedValue({ ok: true })
+    dockerState.rm.mockReset().mockResolvedValue(undefined)
+    dockerState.networkRm.mockReset().mockResolvedValue({ ok: true })
+    dockerState.networkListManaged.mockReset().mockResolvedValue([])
     dbHolder.db = makeMemDb()
   })
 
@@ -342,6 +356,71 @@ describe("workers/reconciliation", () => {
         .db!.prepare("SELECT status FROM accepted_job WHERE job_id=?")
         .get("job-7") as { status: string }
       expect(job7.status).toBe("lost")
+    })
+
+    it("marks a running session lost and kills learner when its sidecar container dies", async () => {
+      const now = Date.now()
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at, sidecar_name, network_name)
+           VALUES (?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          "job-sess-sc",
+          "easyshell-sess-sc",
+          "img",
+          "session",
+          "running",
+          now,
+          "easyshell-sess-sc-sidecar",
+          "easyshell-net-sc1",
+        )
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO container (container_name, job_id, docker_state, working_dir, created_at)
+           VALUES (?,?,?,?,?)`,
+        )
+        .run("easyshell-sess-sc", "job-sess-sc", "running", "/tmp", now)
+
+      dockerState.inspect
+        .mockResolvedValueOnce({ exists: true, running: true }) // learner up
+        .mockResolvedValueOnce({ exists: false, running: false }) // sidecar dead
+
+      await scanOnce()
+
+      expect(dockerState.kill).toHaveBeenCalledWith("easyshell-sess-sc")
+      const job = dbHolder
+        .db!.prepare(
+          "SELECT status, error_message FROM accepted_job WHERE job_id=?",
+        )
+        .get("job-sess-sc") as { status: string; error_message: string }
+      expect(job.status).toBe("lost")
+      expect(job.error_message).toContain("sidecar")
+
+      const pending = dbHolder
+        .db!.prepare(
+          "SELECT sidecar_name, network_name FROM cleanup_pending WHERE container_name=?",
+        )
+        .get("easyshell-sess-sc") as {
+        sidecar_name: string
+        network_name: string
+      }
+      expect(pending).toEqual({
+        sidecar_name: "easyshell-sess-sc-sidecar",
+        network_name: "easyshell-net-sc1",
+      })
+    })
+
+    it("re-exports sweepOrphanedManagedNetworks and skips networks owned by in-flight jobs", async () => {
+      dockerState.networkListManaged.mockResolvedValueOnce([
+        {
+          name: "easyshell-net-stale",
+          owner: "easyshell-gone",
+          containerCount: 0,
+        },
+      ])
+      expect(await sweepOrphanedManagedNetworks(dbHolder.db!)).toBe(1)
+      expect(dockerState.networkRm).toHaveBeenCalledWith("easyshell-net-stale")
     })
   })
 

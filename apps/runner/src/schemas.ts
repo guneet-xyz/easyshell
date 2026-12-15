@@ -5,9 +5,15 @@ import {
   LiveVerifyResultSchema,
   NetworkModeSchema,
   ProblemRuntimeSchema,
+  SidecarSpecSchema,
 } from "@easyshell/problems/schema"
 
-export { LiveVerifyCheckSchema, LiveVerifyResultSchema, NetworkModeSchema }
+export {
+  LiveVerifyCheckSchema,
+  LiveVerifyResultSchema,
+  NetworkModeSchema,
+  SidecarSpecSchema,
+}
 
 // ─── Shared runtime & resource-limit primitives ──────────────────────────────
 
@@ -47,6 +53,7 @@ export const AcceptJobInputSchema = z.object({
   verify_script: VerifyScriptSchema.optional(),
   runtime: RuntimeSchema.optional(),
   resource_limits: RunnerResourceLimitsInputSchema.optional(),
+  sidecar: SidecarSpecSchema.optional(),
 })
 export const AcceptJobOutputSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("accepted") }),
@@ -90,6 +97,7 @@ export const CreateSessionInputSchema = z.object({
   job_id: z.string().min(1).max(64).optional(),
   runtime: RuntimeSchema.optional(),
   resource_limits: RunnerResourceLimitsInputSchema.optional(),
+  sidecar: SidecarSpecSchema.optional(),
 })
 export const CreateSessionOutputSchema = z.object({ ok: z.literal(true) })
 
@@ -133,6 +141,7 @@ export const VerifySessionInputSchema = z.object({
       message: `verifyScript must not exceed ${MAX_VERIFY_SCRIPT_BYTES} bytes`,
     })
     .optional(),
+  verify_via_admin_sock: z.boolean().optional(),
   timeout_ms: z.number().int().positive().optional(),
 })
 export const VerifySessionOutputSchema = z.discriminatedUnion("status", [

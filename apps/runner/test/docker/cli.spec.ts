@@ -38,6 +38,9 @@ const {
   dockerInspect,
   dockerIsOomKilled,
   dockerKill,
+  dockerNetworkCreateInternal,
+  dockerNetworkListManaged,
+  dockerNetworkRm,
   dockerPing,
   dockerPull,
   dockerRm,
@@ -45,6 +48,8 @@ const {
   expandImageName,
   isSafeContainerName,
   isSafeImage,
+  isSafeManagedNetworkName,
+  isSafeNetworkAlias,
   listExpiredSessions,
   pullArgs,
 } = await import("../../src/docker/cli")
@@ -932,6 +937,204 @@ describe("docker CLI adapter", () => {
         ok: false,
         error: "docker version timed out after 1500ms",
       })
+    })
+  })
+
+  describe("isolated --internal sidecar networks & dockerRun extensions", () => {
+    it("validates managed network names and RFC 1123 network aliases", () => {
+      expect(isSafeManagedNetworkName("easyshell-net-abc123")).toBe(true)
+      expect(isSafeManagedNetworkName("bridge")).toBe(false)
+      expect(isSafeManagedNetworkName("easyshell")).toBe(false)
+      expect(isSafeManagedNetworkName("easyshell-net-bad;id")).toBe(false)
+
+      expect(isSafeNetworkAlias("api")).toBe(true)
+      expect(isSafeNetworkAlias("mock-db-1")).toBe(true)
+      expect(isSafeNetworkAlias("localhost")).toBe(false)
+      expect(isSafeNetworkAlias("-bad")).toBe(false)
+      expect(isSafeNetworkAlias("BAD")).toBe(false)
+    })
+
+    it("dockerNetworkCreateInternal creates a labeled --internal bridge network", async () => {
+      execFileMock.mockResolvedValue({ stdout: "netid\n", stderr: "" })
+
+      const res = await dockerNetworkCreateInternal(
+        "easyshell-net-deadbeef",
+        "easyshell-sess-1",
+      )
+
+      expect(res).toEqual({ ok: true })
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        [
+          "network",
+          "create",
+          "--driver",
+          "bridge",
+          "--internal",
+          "--label",
+          "easyshell.managed=true",
+          "--label",
+          "easyshell.owner=easyshell-sess-1",
+          "easyshell-net-deadbeef",
+        ],
+        expect.objectContaining({ killSignal: "SIGKILL" }),
+      )
+    })
+
+    it("dockerNetworkCreateInternal refuses unsafe names without invoking docker", async () => {
+      expect(
+        await dockerNetworkCreateInternal("bridge", "easyshell-sess-1"),
+      ).toEqual({
+        ok: false,
+        error: "invalid network or owner name",
+      })
+      expect(
+        await dockerNetworkCreateInternal("easyshell-net-ok", "bad;owner"),
+      ).toEqual({
+        ok: false,
+        error: "invalid network or owner name",
+      })
+      expect(execFileMock).not.toHaveBeenCalled()
+    })
+
+    it("dockerNetworkRm is idempotent on missing networks and refuses non-managed names", async () => {
+      execFileMock.mockResolvedValueOnce({ stdout: "", stderr: "" })
+      expect(await dockerNetworkRm("easyshell-net-1")).toEqual({ ok: true })
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        ["network", "rm", "easyshell-net-1"],
+        expect.objectContaining({ killSignal: "SIGKILL" }),
+      )
+
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("exit 1"), {
+          stderr:
+            "Error response from daemon: network easyshell-net-2 not found",
+        }),
+      )
+      expect(await dockerNetworkRm("easyshell-net-2")).toEqual({ ok: true })
+
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("exit 1"), {
+          stderr: "network easyshell-net-3 has active endpoints",
+        }),
+      )
+      expect(await dockerNetworkRm("easyshell-net-3")).toEqual({
+        ok: false,
+        error: "network easyshell-net-3 has active endpoints",
+      })
+
+      execFileMock.mockClear()
+      expect(await dockerNetworkRm("bridge")).toEqual({
+        ok: false,
+        error: "invalid managed network name",
+      })
+      expect(execFileMock).not.toHaveBeenCalled()
+    })
+
+    it("dockerNetworkListManaged parses owner label and live container count", async () => {
+      execFileMock
+        .mockResolvedValueOnce({
+          stdout: "easyshell-net-a\neasyshell-net-b\nignored-net\n",
+          stderr: "",
+        })
+        .mockResolvedValueOnce({
+          stdout: [
+            JSON.stringify({
+              Name: "easyshell-net-a",
+              Labels: {
+                "easyshell.managed": "true",
+                "easyshell.owner": "easyshell-1",
+              },
+              Containers: {},
+            }),
+            JSON.stringify({
+              Name: "easyshell-net-b",
+              Labels: {
+                "easyshell.managed": "true",
+                "easyshell.owner": "easyshell-2",
+              },
+              Containers: { c1: {}, c2: {} },
+            }),
+          ].join("\n"),
+          stderr: "",
+        })
+
+      const nets = await dockerNetworkListManaged()
+      expect(nets).toEqual([
+        { name: "easyshell-net-a", owner: "easyshell-1", containerCount: 0 },
+        { name: "easyshell-net-b", owner: "easyshell-2", containerCount: 2 },
+      ])
+    })
+
+    it("dockerNetworkListManaged returns [] without calling inspect when no managed networks exist", async () => {
+      execFileMock.mockResolvedValueOnce({ stdout: "\n", stderr: "" })
+      expect(await dockerNetworkListManaged()).toEqual([])
+      expect(execFileMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("dockerRun supports sidecar options (managedNetwork, networkAlias, readOnly, pidsLimit, passEntrypointMode: false)", async () => {
+      execFileMock.mockResolvedValue({ stdout: "sc-id\n", stderr: "" })
+
+      const res = await dockerRun({
+        containerName: "easyshell-1-sidecar",
+        image: "easyshell-problems/get-it-curl-1-sidecar",
+        mode: "sidecar",
+        passEntrypointMode: false,
+        autoRemove: false,
+        detach: true,
+        managedNetwork: "easyshell-net-abcd1234",
+        networkAlias: "api",
+        memoryMb: 32,
+        cpus: 0.1,
+        pidsLimit: 64,
+        readOnly: true,
+        extraVolumes: ["/tmp/work/sidecars/easyshell-1:/run/easyshell-admin"],
+        labels: {
+          "easyshell.managed": "true",
+          "easyshell.owner": "easyshell-1",
+        },
+      })
+
+      expect(res.exitCode).toBe(0)
+      const [, argv] = execFileMock.mock.calls[0] as [string, string[]]
+      expect(argv).toContain("--network")
+      expect(argv[argv.indexOf("--network") + 1]).toBe("easyshell-net-abcd1234")
+      expect(argv[argv.indexOf("--network-alias") + 1]).toBe("api")
+      expect(argv[argv.indexOf("--pids-limit") + 1]).toBe("64")
+      expect(argv).toContain("--read-only")
+      expect(argv).toContain("easyshell.mode=sidecar")
+      expect(argv).not.toContain("--rm")
+      expect(argv).not.toContain("-mode")
+      expect(argv[argv.length - 1]).toBe(
+        "easyshell-problems/get-it-curl-1-sidecar",
+      )
+    })
+
+    it("dockerRun refuses invalid managedNetwork, networkAlias without managedNetwork, and invalid pidsLimit", async () => {
+      const badNet = await dockerRun({
+        containerName: "easyshell-1",
+        image: "img",
+        mode: "session",
+        managedNetwork: "host",
+      })
+      const orphanAlias = await dockerRun({
+        containerName: "easyshell-1",
+        image: "img",
+        mode: "session",
+        networkAlias: "api",
+      })
+      const badPids = await dockerRun({
+        containerName: "easyshell-1",
+        image: "img",
+        mode: "sidecar",
+        pidsLimit: 9999,
+      })
+
+      expect(badNet.exitCode).toBe(1)
+      expect(orphanAlias.exitCode).toBe(1)
+      expect(badPids.exitCode).toBe(1)
+      expect(execFileMock).not.toHaveBeenCalled()
     })
   })
 })

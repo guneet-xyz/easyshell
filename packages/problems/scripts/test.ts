@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto"
+import fs from "fs"
 import {
   chmod,
   mkdir,
@@ -8,17 +9,23 @@ import {
   stat,
   writeFile,
 } from "fs/promises"
+import http from "http"
 import { resolve } from "path"
 import { pathToFileURL } from "url"
 import { $ } from "execa"
 
 import { getProblemInfo, getProblems } from "@easyshell/problems"
-import { problemImageName } from "@easyshell/problems/image"
+import {
+  problemImageName,
+  problemSidecarImageName,
+} from "@easyshell/problems/image"
 import {
   LiveVerifyResultSchema,
   resolveProblemResourceLimits,
+  resolveSidecarSpec,
   type LiveVerifyResult,
   type ParsedProblemConfig,
+  type SidecarSpec,
 } from "@easyshell/problems/schema"
 import { neverThrow, sleep } from "@easyshell/utils"
 import { PROBLEMS_DIR, WIKI_DIR } from "@easyshell/utils/build"
@@ -337,15 +344,22 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
             const problemInfo = await getProblemInfo(slug)
 
             if (problemInfo.grading_mode === "live_verify") {
-              tests.push({
-                name: `(${slug}) assert verify.sh exists`,
-                callable: async () => {
-                  const { error } = await neverThrow(
-                    assertFileExists(`${PROBLEM_DIR}/verify.sh`),
-                  )
-                  if (error) return error.message
-                },
-              })
+              const usesAdminSockOnly =
+                problemInfo.sidecar?.verify_via_admin_sock === true ||
+                problemInfo.testcases.some(
+                  (tc) => tc.sidecar?.verify_via_admin_sock === true,
+                )
+              if (!usesAdminSockOnly) {
+                tests.push({
+                  name: `(${slug}) assert verify.sh exists`,
+                  callable: async () => {
+                    const { error } = await neverThrow(
+                      assertFileExists(`${PROBLEM_DIR}/verify.sh`),
+                    )
+                    if (error) return error.message
+                  },
+                })
+              }
             }
 
             // Every problem must also reject an empty submission.
@@ -432,6 +446,218 @@ async function _waitForBootScriptsDone(containerName: string): Promise<void> {
   )
 }
 
+const SIDECAR_ADMIN_MOUNT_PATH = "/run/easyshell-admin"
+const SIDECAR_ADMIN_SOCKET_NAME = "admin.sock"
+const SIDECAR_READY_TIMEOUT_MS = 5_000
+const SIDECAR_VERIFY_TIMEOUT_MS = 5_000
+const SIDECAR_VERIFY_MAX_BYTES = 64 * 1024
+// Linux O_PATH (not exported by node:fs); same value on x86_64 and arm64.
+const O_PATH = 0o10000000
+
+function _openAdminSocket(socketPath: string): number | null {
+  let fd: number
+  try {
+    fd = fs.openSync(socketPath, O_PATH | fs.constants.O_NOFOLLOW)
+  } catch {
+    return null
+  }
+  try {
+    if (!fs.fstatSync(fd).isSocket()) {
+      fs.closeSync(fd)
+      return null
+    }
+    return fd
+  } catch {
+    try {
+      fs.closeSync(fd)
+    } catch {
+      // Ignore close error.
+    }
+    return null
+  }
+}
+
+function _combineVerifyResults(
+  primary: LiveVerifyResult,
+  secondary: LiveVerifyResult,
+): LiveVerifyResult {
+  return {
+    passed: primary.passed && secondary.passed,
+    score: primary.score + secondary.score,
+    max_score: primary.max_score + secondary.max_score,
+    checks: [...primary.checks, ...secondary.checks],
+  }
+}
+
+async function _querySidecarAdminVerify(
+  socketPath: string,
+): Promise<LiveVerifyResult> {
+  return new Promise<LiveVerifyResult>((resolve, reject) => {
+    const fd = _openAdminSocket(socketPath)
+    if (fd === null) {
+      reject(new Error(`sidecar admin socket unavailable at ${socketPath}`))
+      return
+    }
+    let settled = false
+    let deadline: NodeJS.Timeout | undefined
+    const settle = (err: Error | null, res?: LiveVerifyResult) => {
+      if (settled) return
+      settled = true
+      clearTimeout(deadline)
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // Ignore close error.
+      }
+      if (err) reject(err)
+      else resolve(res!)
+    }
+
+    const req = http.request(
+      {
+        socketPath: `/proc/self/fd/${fd}`,
+        host: "localhost",
+        path: "/_verify",
+        method: "GET",
+        agent: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        let received = 0
+        res.on("data", (chunk: Buffer) => {
+          received += chunk.length
+          if (received > SIDECAR_VERIFY_MAX_BYTES) {
+            req.destroy()
+            settle(new Error("sidecar /_verify response exceeded 64 KiB"))
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8")
+          const status = res.statusCode ?? 0
+          if (status >= 500 || status === 0) {
+            settle(new Error(`sidecar /_verify returned HTTP ${status}`))
+            return
+          }
+          const direct = tryParseLiveVerifyJson(body.trim())
+          if (!direct) {
+            settle(
+              new Error(
+                `sidecar /_verify returned invalid LiveVerifyResult JSON (HTTP ${status})`,
+              ),
+            )
+            return
+          }
+          settle(
+            null,
+            parseLiveVerifyOutput({
+              stdout: body,
+              stderr: "",
+              exitCode: status >= 200 && status < 300 ? 0 : 1,
+            }),
+          )
+        })
+        res.on("error", (err) => settle(err))
+      },
+    )
+
+    deadline = setTimeout(() => {
+      req.destroy()
+      settle(
+        new Error(
+          `sidecar /_verify timed out after ${SIDECAR_VERIFY_TIMEOUT_MS}ms`,
+        ),
+      )
+    }, SIDECAR_VERIFY_TIMEOUT_MS)
+
+    req.on("error", (err) => settle(err))
+    req.end()
+  })
+}
+
+async function _waitForSidecarReady(
+  sidecarContainerName: string,
+  sidecarDir: string,
+  spec: SidecarSpec,
+): Promise<void> {
+  const deadline = Date.now() + SIDECAR_READY_TIMEOUT_MS
+  const adminSocketPath = `${sidecarDir}/${SIDECAR_ADMIN_SOCKET_NAME}`
+  while (true) {
+    if (spec.verify_via_admin_sock) {
+      const fd = _openAdminSocket(adminSocketPath)
+      if (fd !== null) {
+        fs.closeSync(fd)
+        return
+      }
+    } else if (await defaultIsContainerRunning(sidecarContainerName)) {
+      return
+    }
+    if (!(await defaultIsContainerRunning(sidecarContainerName))) {
+      const logs = await defaultGetContainerLogs(sidecarContainerName)
+      throw new Error(
+        `sidecar container ${sidecarContainerName} exited before becoming ready: ${logs}`,
+      )
+    }
+    if (Date.now() >= deadline) break
+    await sleep(50)
+  }
+  throw new Error(
+    `sidecar container ${sidecarContainerName} did not become ready within ${SIDECAR_READY_TIMEOUT_MS}ms`,
+  )
+}
+
+type ActiveSidecarHarness = {
+  networkName: string
+  sidecarContainerName: string
+  sidecarDir: string
+  adminSocketPath: string
+}
+
+async function _startSidecarHarness(
+  containerName: string,
+  spec: SidecarSpec,
+  timeoutMs: number,
+): Promise<ActiveSidecarHarness> {
+  const networkName = `easyshell-net-${randomBytes(8).toString("hex")}`
+  const sidecarContainerName = `${containerName}-sidecar`
+  const sidecarDir = await mkdtemp(`${env.WORKING_DIR}/sidecar-`)
+  await chmod(sidecarDir, 0o777)
+
+  let networkCreated = false
+  let sidecarStarted = false
+  try {
+    await $({
+      timeout: 15_000,
+    })`docker network create --driver bridge --internal --label easyshell.managed=true --label ${`easyshell.owner=${containerName}`} ${networkName}`
+    networkCreated = true
+
+    const readOnlyArgs = spec.read_only ? ["--read-only"] : []
+    sidecarStarted = true
+    await $({
+      timeout: timeoutMs,
+    })`docker run -d --pull=never --name ${sidecarContainerName} --network ${networkName} --network-alias ${spec.alias} --pids-limit ${String(spec.pids_limit)} --ulimit core=0 -m ${`${spec.memory_mb}m`} --cpus ${String(spec.cpus)} ${readOnlyArgs} --label easyshell.mode=sidecar --label easyshell.managed=true --label ${`easyshell.owner=${containerName}`} -v ${`${sidecarDir}:${SIDECAR_ADMIN_MOUNT_PATH}`} ${spec.image}`
+
+    await _waitForSidecarReady(sidecarContainerName, sidecarDir, spec)
+
+    return {
+      networkName,
+      sidecarContainerName,
+      sidecarDir,
+      adminSocketPath: `${sidecarDir}/${SIDECAR_ADMIN_SOCKET_NAME}`,
+    }
+  } catch (err) {
+    if (sidecarStarted) {
+      await $({ reject: false })`docker rm --force ${sidecarContainerName}`
+    }
+    if (networkCreated) {
+      await $({ reject: false })`docker network rm ${networkName}`
+    }
+    await rm(sidecarDir, { recursive: true, force: true })
+    throw err
+  }
+}
+
 /**
  * Runs a submission against the locally available testcase image the way the
  * runner does (see apps/runner/src/routers/jobs.ts), and checks that the
@@ -443,15 +669,26 @@ async function _runSubmissionTest(
   input: string,
   pass: boolean,
 ): Promise<string | undefined> {
-  const testcase = (await getProblemInfo(slug)).testcases.find(
-    (t) => t.id === testcaseId,
-  )
+  const problemInfo = await getProblemInfo(slug)
+  const testcase = problemInfo.testcases.find((t) => t.id === testcaseId)
   if (!testcase) return `testcase ${testcaseId} not found`
 
   const verifyScript = await _readOptionalVerifyScript(slug)
+  const sidecarConfig = testcase.sidecar ?? problemInfo.sidecar
+  const sidecarSpec = sidecarConfig
+    ? resolveSidecarSpec(
+        sidecarConfig,
+        problemSidecarImageName(slug, testcaseId),
+      )
+    : undefined
 
   const { error, data } = await neverThrow(
-    _runSubmission(problemImageName(slug, testcaseId), input, verifyScript),
+    _runSubmission(
+      problemImageName(slug, testcaseId),
+      input,
+      verifyScript,
+      sidecarSpec,
+    ),
   )
   if (error) return error.message
   if (!data) return "no output"
@@ -480,20 +717,32 @@ async function _runSubmission(
   image: string,
   input: string,
   verifyScript?: string,
+  sidecarSpec?: SidecarSpec,
 ): Promise<{ output: ContainerOutput; verifyResult?: LiveVerifyResult }> {
   await mkdir(env.WORKING_DIR, { recursive: true })
   const dir = await mkdtemp(`${env.WORKING_DIR}/test-`)
   const inputPath = `${dir}/input.sh`
   const containerName = `easyshell-test-${randomBytes(8).toString("hex")}`
+  let sidecar: ActiveSidecarHarness | undefined
   try {
     await writeFile(inputPath, input)
     await chmod(inputPath, 0o444)
+
+    if (sidecarSpec) {
+      sidecar = await _startSidecarHarness(
+        containerName,
+        sidecarSpec,
+        SUBMISSION_TIMEOUT_MS,
+      )
+    }
+
+    const networkArg = sidecar ? sidecar.networkName : "none"
 
     // Tests use the image as built or pulled, never a registry copy.
     // Run detached in `-mode hold` with `/input.sh:ro` (zero writable `/output.json`).
     await $({
       timeout: SUBMISSION_TIMEOUT_MS,
-    })`docker run -d --pull=never --name ${containerName} --network none --pids-limit 256 --ulimit core=0 -m ${SUBMISSION_MEMORY} --cpus ${SUBMISSION_CPUS} -v ${inputPath}:/input.sh:ro ${image} -mode hold`
+    })`docker run -d --pull=never --name ${containerName} --network ${networkArg} --pids-limit 256 --ulimit core=0 -m ${SUBMISSION_MEMORY} --cpus ${SUBMISSION_CPUS} -v ${inputPath}:/input.sh:ro ${image} -mode hold`
 
     await _waitForBootScriptsDone(containerName)
     await waitForDaemonReady(containerName)
@@ -549,6 +798,15 @@ async function _runSubmission(
       }
     }
 
+    if (sidecar && sidecarSpec?.verify_via_admin_sock) {
+      const adminResult = await _querySidecarAdminVerify(
+        sidecar.adminSocketPath,
+      )
+      verifyResult = verifyResult
+        ? _combineVerifyResults(verifyResult, adminResult)
+        : adminResult
+    }
+
     return {
       output: {
         stdout: execRes.stdout,
@@ -560,6 +818,13 @@ async function _runSubmission(
     }
   } finally {
     await $({ reject: false })`docker rm --force ${containerName}`
+    if (sidecar) {
+      await $({
+        reject: false,
+      })`docker rm --force ${sidecar.sidecarContainerName}`
+      await $({ reject: false })`docker network rm ${sidecar.networkName}`
+      await rm(sidecar.sidecarDir, { recursive: true, force: true })
+    }
     await rm(dir, { recursive: true, force: true })
   }
 }
@@ -778,12 +1043,17 @@ async function _runLiveVerifyTest(
   const testcase = problemInfo.testcases.find((t) => t.id === testcaseId)
   if (!testcase) return `testcase ${testcaseId} not found`
 
-  const verifyScriptPath = `${PROBLEMS_DIR}/${slug}/verify.sh`
-  const { error: readErr, data: verifyScript } = await neverThrow(
-    readFile(verifyScriptPath, "utf8"),
-  )
-  if (readErr || verifyScript === undefined) {
-    return `failed to read verify.sh for ${slug}: ${readErr?.message ?? "missing"}`
+  const sidecarConfig = testcase.sidecar ?? problemInfo.sidecar
+  const sidecarSpec = sidecarConfig
+    ? resolveSidecarSpec(
+        sidecarConfig,
+        problemSidecarImageName(slug, testcaseId),
+      )
+    : undefined
+
+  const verifyScript = await _readOptionalVerifyScript(slug)
+  if (verifyScript === undefined && !sidecarSpec?.verify_via_admin_sock) {
+    return `failed to read verify.sh for ${slug}: missing`
   }
 
   const image = problemImageName(slug, testcaseId)
@@ -806,13 +1076,26 @@ async function _runLiveVerifyTest(
   await mkdir(env.WORKING_DIR, { recursive: true })
   const socketDir = await mkdtemp(`${env.WORKING_DIR}/live-verify-`)
   const containerName = `easyshell-test-${randomBytes(8).toString("hex")}`
+  let sidecar: ActiveSidecarHarness | undefined
 
   try {
     await chmod(socketDir, 0o777)
 
+    if (sidecarSpec) {
+      sidecar = await _startSidecarHarness(
+        containerName,
+        sidecarSpec,
+        timeoutMs,
+      )
+    }
+
+    const networkArg = sidecar
+      ? sidecar.networkName
+      : resolvedLimits.network_mode
+
     await $({
       timeout: timeoutMs,
-    })`docker run -d --pull=never --name ${containerName} --network ${resolvedLimits.network_mode} --pids-limit 256 --ulimit core=0 -m ${`${memoryMb}m`} --cpus ${String(cpus)} -v ${socketDir}:/tmp/easyshell ${image} -mode session`
+    })`docker run -d --pull=never --name ${containerName} --network ${networkArg} --pids-limit 256 --ulimit core=0 -m ${`${memoryMb}m`} --cpus ${String(cpus)} -v ${socketDir}:/tmp/easyshell ${image} -mode session`
 
     await _waitForSessionReady(containerName, socketDir)
     await waitForDaemonReady(containerName)
@@ -828,28 +1111,46 @@ async function _runLiveVerifyTest(
       }
     }
 
-    const verifyRes = await $({
-      input: verifyScript,
-      timeout: timeoutMs,
-      reject: false,
-    })`docker exec -i ${containerName} sh -s`
-    if (verifyRes.timedOut) {
-      return `verifier timed out after ${timeoutMs}ms`
+    let result: LiveVerifyResult | undefined
+    let verifyStdout = ""
+    let verifyStderr = ""
+
+    if (verifyScript !== undefined) {
+      const verifyRes = await $({
+        input: verifyScript,
+        timeout: timeoutMs,
+        reject: false,
+      })`docker exec -i ${containerName} sh -s`
+      if (verifyRes.timedOut) {
+        return `verifier timed out after ${timeoutMs}ms`
+      }
+      verifyStdout = verifyRes.stdout
+      verifyStderr = verifyRes.stderr
+      result = parseLiveVerifyOutput({
+        stdout: verifyRes.stdout,
+        stderr: verifyRes.stderr,
+        exitCode: verifyRes.exitCode ?? 1,
+      })
     }
 
-    const result = parseLiveVerifyOutput({
-      stdout: verifyRes.stdout,
-      stderr: verifyRes.stderr,
-      exitCode: verifyRes.exitCode ?? 1,
-    })
+    if (sidecar && sidecarSpec?.verify_via_admin_sock) {
+      const adminResult = await _querySidecarAdminVerify(
+        sidecar.adminSocketPath,
+      )
+      result = result ? _combineVerifyResults(result, adminResult) : adminResult
+    }
+
+    if (!result) {
+      return `no verification mechanism configured for ${slug}`
+    }
 
     if (result.passed !== pass) {
       if (process.env.DEBUG_STDOUT) {
         console.debug(
-          `live_verify (${slug}-${testcaseId} stdout): ${verifyRes.stdout}`,
+          `live_verify (${slug}-${testcaseId} stdout): ${verifyStdout}`,
         )
         console.debug(
-          `live_verify (${slug}-${testcaseId} stderr): ${verifyRes.stderr}`,
+          `live_verify (${slug}-${testcaseId} stderr): ${verifyStderr}`,
         )
       }
       return `expected to ${pass ? "pass" : "fail"} (got passed=${result.passed}, score=${result.score}/${result.max_score}) with input: ${input}`
@@ -858,6 +1159,13 @@ async function _runLiveVerifyTest(
     return err instanceof Error ? err.message : String(err)
   } finally {
     await $({ reject: false })`docker rm --force ${containerName}`
+    if (sidecar) {
+      await $({
+        reject: false,
+      })`docker rm --force ${sidecar.sidecarContainerName}`
+      await $({ reject: false })`docker network rm ${sidecar.networkName}`
+      await rm(sidecar.sidecarDir, { recursive: true, force: true })
+    }
     await rm(socketDir, { recursive: true, force: true })
   }
 }

@@ -7,6 +7,11 @@
 // `dockerExec`, snapshots `/home` via `/entrypoint -mode snapshot`, optionally
 // pipes `verify_script` over stdin via `dockerExec`, and removes the container
 // unconditionally via `dockerRm` in `finally`.
+//
+// Behavior update (#598): image pulls in `runSubmissionJob` now use
+// `ensureImageAvailable` (best-effort pull with local-cache fallback) for both
+// learner and sidecar images, passing `pull: false` to `dockerRun` so images
+// are never double-pulled.
 // ==========================================
 
 import fs from "node:fs"
@@ -34,7 +39,7 @@ const {
       rm: vi.fn(),
       inspect: vi.fn(),
       isOomKilled: vi.fn(),
-      pull: vi.fn(),
+      ensureImageAvailable: vi.fn(),
       networkCreateInternal: vi.fn(),
       networkRm: vi.fn(),
     },
@@ -83,7 +88,8 @@ vi.mock("@easyshell/logger", () => ({
 vi.mock("../../src/docker/cli", () => ({
   dockerRun: (...args: unknown[]) => dockerState.run(...args),
   dockerExec: (...args: unknown[]) => dockerState.exec(...args),
-  dockerPull: (...args: unknown[]) => dockerState.pull(...args),
+  ensureImageAvailable: (...args: unknown[]) =>
+    dockerState.ensureImageAvailable(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
   dockerRm: (...args: unknown[]) => dockerState.rm(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
@@ -266,7 +272,9 @@ describe("routers/jobs", () => {
       .mockReset()
       .mockResolvedValue({ exists: true, running: true })
     dockerState.isOomKilled.mockReset().mockResolvedValue(false)
-    dockerState.pull.mockReset().mockResolvedValue({ ok: true })
+    dockerState.ensureImageAvailable
+      .mockReset()
+      .mockResolvedValue({ source: "pulled" })
     dockerState.networkCreateInternal
       .mockReset()
       .mockResolvedValue({ ok: true })
@@ -517,7 +525,11 @@ describe("routers/jobs", () => {
       await caller.accept(buildInput({ job_id: "j-detached" }))
       const row = await settle("j-detached")
 
-      expect(dockerState.pull).toHaveBeenCalledWith("easyshell-foo", 120_000)
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledTimes(1)
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledWith(
+        "easyshell-foo",
+        { coldPullTimeoutMs: 120_000 },
+      )
       expect(dockerState.run).toHaveBeenCalledWith(
         expect.objectContaining({
           containerName: "cnt-j-detached",
@@ -838,8 +850,10 @@ describe("routers/jobs", () => {
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-bigsnap")
     })
 
-    it("fails (for retry) when the image cannot be pulled", async () => {
-      dockerState.pull.mockResolvedValue({ ok: false, error: "not found" })
+    it("fails (for retry) when the image cannot be pulled and is not cached locally", async () => {
+      dockerState.ensureImageAvailable.mockRejectedValueOnce(
+        new Error("not found"),
+      )
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
       await caller.accept(buildInput({ job_id: "j-nopull" }))
       const row = await settle("j-nopull")
@@ -847,6 +861,36 @@ describe("routers/jobs", () => {
       expect(row.error_message).toContain("image pull failed: not found")
       expect(dockerState.run).not.toHaveBeenCalled()
       expect(dockerState.rm).not.toHaveBeenCalled()
+      expect(capacityState.submission_used).toBe(0)
+    })
+
+    it("succeeds cleanly when learner image pull falls back to local cache", async () => {
+      dockerState.ensureImageAvailable.mockResolvedValueOnce({
+        source: "cache",
+      })
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({ stdout: "cached-ok\n", exitCode: 0, fs: {} })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-cache-hit" }))
+      const row = await settle("j-cache-hit")
+
+      expect(row).toMatchObject({
+        status: "succeeded",
+        exit_code: 0,
+        stdout: "cached-ok\n",
+      })
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledTimes(1)
+      expect(dockerState.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          containerName: "cnt-j-cache-hit",
+          pull: false,
+        }),
+      )
     })
 
     it("reports learner exec exit 137 (OOM) as a user result, not an infra retry", async () => {
@@ -1034,10 +1078,14 @@ describe("routers/jobs", () => {
       expect(JSON.parse(row.verify_result as string)).toEqual(adminVerifyResult)
 
       const netName = row.network_name as string
-      expect(dockerState.pull).toHaveBeenCalledWith("easyshell-foo", 120_000)
-      expect(dockerState.pull).toHaveBeenCalledWith(
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledTimes(2)
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledWith(
+        "easyshell-foo",
+        { coldPullTimeoutMs: 120_000 },
+      )
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledWith(
         "easyshell-problems/get-it-curl-1-sidecar",
-        120_000,
+        { coldPullTimeoutMs: 120_000 },
       )
       expect(dockerState.networkCreateInternal).toHaveBeenCalledWith(
         netName,
@@ -1129,6 +1177,65 @@ describe("routers/jobs", () => {
         "rm:cnt-j-sidecar-rollback-sidecar",
         `netrm:${netName}`,
       ])
+    })
+
+    it("succeeds cleanly when sidecar image pull falls back to local cache", async () => {
+      dockerState.ensureImageAvailable
+        .mockResolvedValueOnce({ source: "pulled" })
+        .mockResolvedValueOnce({ source: "cache" })
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({ stdout: "ok-with-cached-sidecar\n", exitCode: 0, fs: {} })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-sidecar-cache",
+          sidecar: {
+            image: "easyshell-problems/get-it-curl-1-sidecar",
+            alias: "api",
+          },
+        }),
+      )
+      const row = await settle("j-sidecar-cache")
+
+      expect(row).toMatchObject({
+        status: "succeeded",
+        stdout: "ok-with-cached-sidecar\n",
+      })
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledTimes(2)
+      expect(dockerState.run).toHaveBeenCalledTimes(2)
+      expect(dockerState.run.mock.calls[0]?.[0]).toMatchObject({ pull: false })
+      expect(dockerState.run.mock.calls[1]?.[0]).toMatchObject({ pull: false })
+    })
+
+    it("fails cleanly without creating network or containers when uncached sidecar image pull fails", async () => {
+      dockerState.ensureImageAvailable
+        .mockResolvedValueOnce({ source: "pulled" })
+        .mockRejectedValueOnce(new Error("502 Bad Gateway"))
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-sidecar-nopull",
+          sidecar: {
+            image: "easyshell-problems/get-it-curl-1-sidecar",
+            alias: "api",
+          },
+        }),
+      )
+      const row = await settle("j-sidecar-nopull")
+
+      expect(row.status).toBe("failed")
+      expect(row.error_message).toContain(
+        "sidecar image pull failed: 502 Bad Gateway",
+      )
+      expect(dockerState.networkCreateInternal).not.toHaveBeenCalled()
+      expect(dockerState.run).not.toHaveBeenCalled()
+      expect(capacityState.submission_used).toBe(0)
     })
   })
 

@@ -8,7 +8,11 @@
 //
 // `vi.hoisted` lets us mutate the mocked env across tests so we can cover
 // both the DOCKER_REGISTRY-set and unset branches of expandImageName /
-// pullArgs from a single mock factory.
+// ensureImageAvailable / dockerRun from a single mock factory.
+//
+// Behavior update (#598): replaced unconditional `--pull=always` (`pullArgs`)
+// with `dockerImageExists` + `ensureImageAvailable` best-effort pull with
+// local-cache fallback and `--pull=never` on `docker run`.
 // ==========================================
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -34,7 +38,10 @@ vi.mock("@easyshell/logger", () => ({
 }))
 
 const {
+  DEFAULT_CACHED_PULL_TIMEOUT_MS,
+  DEFAULT_COLD_PULL_TIMEOUT_MS,
   dockerExec,
+  dockerImageExists,
   dockerInspect,
   dockerIsOomKilled,
   dockerKill,
@@ -45,13 +52,13 @@ const {
   dockerPull,
   dockerRm,
   dockerRun,
+  ensureImageAvailable,
   expandImageName,
   isSafeContainerName,
   isSafeImage,
   isSafeManagedNetworkName,
   isSafeNetworkAlias,
   listExpiredSessions,
-  pullArgs,
 } = await import("../../src/docker/cli")
 
 describe("docker CLI adapter", () => {
@@ -88,20 +95,214 @@ describe("docker CLI adapter", () => {
     })
   })
 
-  describe("pullArgs", () => {
-    it("returns empty array when no registry", () => {
+  describe("dockerImageExists", () => {
+    it("returns true when docker image inspect exits 0 with non-empty image ID", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      execFileMock.mockResolvedValue({
+        stdout: "sha256:abcdef1234567890\n",
+        stderr: "",
+      })
+
+      const exists = await dockerImageExists("easyshell-problems/foo-7")
+
+      expect(exists).toBe(true)
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        [
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "cr.example/easyshell-problems/foo-7",
+        ],
+        {
+          timeout: 5_000,
+          maxBuffer: 64 * 1024,
+          killSignal: "SIGKILL",
+        },
+      )
+    })
+
+    it("returns false when docker image inspect returns empty stdout", async () => {
+      execFileMock.mockResolvedValue({ stdout: "   \n", stderr: "" })
+      expect(await dockerImageExists("easyshell-problems/foo-7")).toBe(false)
+    })
+
+    it("returns false when image is missing or inspect fails/times out", async () => {
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("exit 1"), {
+          stderr: "Error: No such image: easyshell-problems/foo-7",
+        }),
+      )
+      expect(await dockerImageExists("easyshell-problems/foo-7")).toBe(false)
+
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("killed"), { killed: true, signal: "SIGKILL" }),
+      )
+      expect(await dockerImageExists("easyshell-problems/foo-7")).toBe(false)
+    })
+
+    it("returns false without invoking docker for unsafe image names", async () => {
+      expect(await dockerImageExists("--privileged")).toBe(false)
+      expect(await dockerImageExists("a/../b")).toBe(false)
+      expect(execFileMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("ensureImageAvailable", () => {
+    it("skips pull and returns { source: 'local' } when DOCKER_REGISTRY is unset", async () => {
       envState.DOCKER_REGISTRY = ""
-      expect(pullArgs()).toEqual([])
-    })
-
-    it("returns empty array when registry is undefined", () => {
+      expect(await ensureImageAvailable("easyshell-problems/foo-7")).toEqual({
+        source: "local",
+      })
       envState.DOCKER_REGISTRY = undefined
-      expect(pullArgs()).toEqual([])
+      expect(await ensureImageAvailable("easyshell-problems/foo-7")).toEqual({
+        source: "local",
+      })
+      expect(execFileMock).not.toHaveBeenCalled()
     })
 
-    it("returns --pull=always when registry is set", () => {
-      envState.DOCKER_REGISTRY = "ghcr.io/myorg"
-      expect(pullArgs()).toEqual(["--pull=always"])
+    it("pulls fresh uncached image using coldPullTimeoutMs (120_000) and returns { source: 'pulled' }", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      execFileMock
+        .mockRejectedValueOnce(new Error("No such image")) // docker image inspect
+        .mockResolvedValueOnce({ stdout: "", stderr: "" }) // docker pull
+
+      const res = await ensureImageAvailable("easyshell-problems/foo-7")
+
+      expect(res).toEqual({ source: "pulled" })
+      expect(execFileMock).toHaveBeenCalledTimes(2)
+      expect(execFileMock).toHaveBeenNthCalledWith(
+        1,
+        "docker",
+        [
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "cr.example/easyshell-problems/foo-7",
+        ],
+        expect.objectContaining({ timeout: 5_000, killSignal: "SIGKILL" }),
+      )
+      expect(execFileMock).toHaveBeenNthCalledWith(
+        2,
+        "docker",
+        ["pull", "--quiet", "cr.example/easyshell-problems/foo-7"],
+        { timeout: DEFAULT_COLD_PULL_TIMEOUT_MS, killSignal: "SIGKILL" },
+      )
+      expect(DEFAULT_COLD_PULL_TIMEOUT_MS).toBe(120_000)
+    })
+
+    it("uses snappy cachedPullTimeoutMs (15_000) when image exists locally and pull succeeds", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      execFileMock
+        .mockResolvedValueOnce({ stdout: "sha256:cached123\n", stderr: "" }) // docker image inspect
+        .mockResolvedValueOnce({ stdout: "", stderr: "" }) // docker pull
+
+      const res = await ensureImageAvailable("easyshell-problems/foo-7")
+
+      expect(res).toEqual({ source: "pulled" })
+      expect(execFileMock).toHaveBeenNthCalledWith(
+        2,
+        "docker",
+        ["pull", "--quiet", "cr.example/easyshell-problems/foo-7"],
+        { timeout: DEFAULT_CACHED_PULL_TIMEOUT_MS, killSignal: "SIGKILL" },
+      )
+      expect(DEFAULT_CACHED_PULL_TIMEOUT_MS).toBe(15_000)
+    })
+
+    it("falls back to local cache with structured warning when pull fails with 502 Bad Gateway", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      execFileMock
+        .mockResolvedValueOnce({ stdout: "sha256:cached123\n", stderr: "" }) // docker image inspect
+        .mockRejectedValueOnce(
+          Object.assign(new Error("Command failed"), {
+            stderr:
+              "Error response from daemon: received unexpected HTTP status: 502 Bad Gateway\n",
+          }),
+        )
+
+      const res = await ensureImageAvailable("easyshell-problems/foo-7")
+
+      expect(res).toEqual({ source: "cache" })
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        {
+          image: "cr.example/easyshell-problems/foo-7",
+          error:
+            "Error response from daemon: received unexpected HTTP status: 502 Bad Gateway",
+          timeout_ms: 15_000,
+        },
+        "runner.docker.pull-fallback-to-cache",
+      )
+    })
+
+    it("falls back to local cache when pull times out against an unreachable registry", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      execFileMock
+        .mockResolvedValueOnce({ stdout: "sha256:cached123\n", stderr: "" }) // docker image inspect
+        .mockRejectedValueOnce(
+          Object.assign(new Error("killed"), {
+            killed: true,
+            signal: "SIGKILL",
+          }),
+        )
+
+      const res = await ensureImageAvailable("easyshell-problems/foo-7", {
+        cachedPullTimeoutMs: 8_000,
+      })
+
+      expect(res).toEqual({ source: "cache" })
+      expect(execFileMock).toHaveBeenNthCalledWith(
+        2,
+        "docker",
+        ["pull", "--quiet", "cr.example/easyshell-problems/foo-7"],
+        { timeout: 8_000, killSignal: "SIGKILL" },
+      )
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        {
+          image: "cr.example/easyshell-problems/foo-7",
+          error: "image pull timed out after 8000ms",
+          timeout_ms: 8_000,
+        },
+        "runner.docker.pull-fallback-to-cache",
+      )
+    })
+
+    it("throws the pull error cleanly when pull fails and image is NOT cached locally", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      execFileMock
+        .mockRejectedValueOnce(new Error("No such image")) // docker image inspect
+        .mockRejectedValueOnce(
+          Object.assign(new Error("Command failed"), {
+            stderr:
+              "Error response from daemon: received unexpected HTTP status: 502 Bad Gateway\n",
+          }),
+        )
+
+      await expect(
+        ensureImageAvailable("easyshell-problems/missing-7", {
+          coldPullTimeoutMs: 60_000,
+        }),
+      ).rejects.toThrow(/502 Bad Gateway/)
+
+      expect(execFileMock).toHaveBeenNthCalledWith(
+        2,
+        "docker",
+        ["pull", "--quiet", "cr.example/easyshell-problems/missing-7"],
+        { timeout: 60_000, killSignal: "SIGKILL" },
+      )
+      expect(loggerMock.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        "runner.docker.pull-fallback-to-cache",
+      )
+    })
+
+    it("rejects unsafe image names without invoking docker when registry is set", async () => {
+      envState.DOCKER_REGISTRY = "cr.example"
+      await expect(ensureImageAvailable("a/../b")).rejects.toThrow(
+        /invalid image name/,
+      )
+      expect(execFileMock).not.toHaveBeenCalled()
     })
   })
 
@@ -297,21 +498,119 @@ describe("docker CLI adapter", () => {
       expect(argv[argv.length - 1]).toBe("submission")
     })
 
-    it("inserts --pull=always and registry-prefixed image when DOCKER_REGISTRY is set", async () => {
+    it("ensures image via best-effort pull and runs with --pull=never (never --pull=always) when DOCKER_REGISTRY is set", async () => {
       envState.DOCKER_REGISTRY = "ghcr.io/myorg"
-      execFileMock.mockResolvedValue({ stdout: "", stderr: "" })
+      execFileMock
+        .mockRejectedValueOnce(new Error("No such image")) // docker image inspect (cold)
+        .mockResolvedValueOnce({ stdout: "", stderr: "" }) // docker pull
+        .mockResolvedValueOnce({ stdout: "cid\n", stderr: "" }) // docker run
 
-      await dockerRun({
+      const res = await dockerRun({
         containerName: "easyshell-session-x",
         image: "easyshell-problems/foo-7",
         mode: "session",
         detach: true,
       })
 
-      const [, argv] = execFileMock.mock.calls[0] as [string, string[]]
-      expect(argv).toContain("--pull=always")
-      expect(argv).toContain("ghcr.io/myorg/easyshell-problems/foo-7")
-      expect(argv).not.toContain("easyshell-problems/foo-7")
+      expect(res.exitCode).toBe(0)
+      expect(execFileMock).toHaveBeenCalledTimes(3)
+      const [, runArgv] = execFileMock.mock.calls[2] as [string, string[]]
+      expect(runArgv).toContain("--pull=never")
+      expect(runArgv).not.toContain("--pull=always")
+      expect(runArgv).toContain("ghcr.io/myorg/easyshell-problems/foo-7")
+      expect(runArgv).not.toContain("easyshell-problems/foo-7")
+    })
+
+    it("falls back to locally cached image and starts container cleanly when registry pull fails with 502", async () => {
+      envState.DOCKER_REGISTRY = "ghcr.io/myorg"
+      execFileMock
+        .mockResolvedValueOnce({ stdout: "sha256:cached123\n", stderr: "" }) // docker image inspect (cached)
+        .mockRejectedValueOnce(
+          Object.assign(new Error("pull failed"), {
+            stderr: "502 Bad Gateway\n",
+          }),
+        ) // docker pull fails
+        .mockResolvedValueOnce({ stdout: "cid-from-cache\n", stderr: "" }) // docker run succeeds
+
+      const res = await dockerRun({
+        containerName: "easyshell-session-cached",
+        image: "easyshell-problems/foo-7",
+        mode: "session",
+        detach: true,
+      })
+
+      expect(res).toEqual({
+        stdout: "cid-from-cache\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          image: "ghcr.io/myorg/easyshell-problems/foo-7",
+          error: "502 Bad Gateway",
+        }),
+        "runner.docker.pull-fallback-to-cache",
+      )
+      const [, runArgv] = execFileMock.mock.calls[2] as [string, string[]]
+      expect(runArgv).toContain("--pull=never")
+      expect(runArgv).not.toContain("--pull=always")
+    })
+
+    it("falls back to locally cached sidecar image when registry pull fails", async () => {
+      envState.DOCKER_REGISTRY = "ghcr.io/myorg"
+      execFileMock
+        .mockResolvedValueOnce({ stdout: "sha256:sidecar123\n", stderr: "" }) // docker image inspect (cached)
+        .mockRejectedValueOnce(
+          Object.assign(new Error("pull failed"), {
+            stderr: "502 Bad Gateway\n",
+          }),
+        ) // docker pull fails
+        .mockResolvedValueOnce({ stdout: "sc-cid\n", stderr: "" }) // docker run succeeds
+
+      const res = await dockerRun({
+        containerName: "easyshell-1-sidecar",
+        image: "easyshell-problems/get-it-curl-1-sidecar",
+        mode: "sidecar",
+        passEntrypointMode: false,
+        autoRemove: false,
+        detach: true,
+        managedNetwork: "easyshell-net-abcd1234",
+        networkAlias: "api",
+      })
+
+      expect(res.exitCode).toBe(0)
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          image: "ghcr.io/myorg/easyshell-problems/get-it-curl-1-sidecar",
+        }),
+        "runner.docker.pull-fallback-to-cache",
+      )
+      const [, runArgv] = execFileMock.mock.calls[2] as [string, string[]]
+      expect(runArgv).toContain("--pull=never")
+      expect(runArgv).not.toContain("--pull=always")
+    })
+
+    it("throws cleanly without invoking docker run when pull fails and image is NOT cached locally", async () => {
+      envState.DOCKER_REGISTRY = "ghcr.io/myorg"
+      execFileMock
+        .mockRejectedValueOnce(new Error("No such image")) // docker image inspect (miss)
+        .mockRejectedValueOnce(
+          Object.assign(new Error("pull failed"), {
+            stderr: "manifest unknown\n",
+          }),
+        ) // docker pull fails
+
+      await expect(
+        dockerRun({
+          containerName: "easyshell-session-miss",
+          image: "easyshell-problems/missing-7",
+          mode: "session",
+          detach: true,
+        }),
+      ).rejects.toThrow(/manifest unknown/)
+
+      // Must NOT invoke `docker run` after uncached pull failure.
+      expect(execFileMock).toHaveBeenCalledTimes(2)
     })
 
     it("returns non-zero exit code and captures stderr on docker failure", async () => {
@@ -553,7 +852,7 @@ describe("docker CLI adapter", () => {
       expect(execFileMock).toHaveBeenCalledWith(
         "docker",
         ["pull", "--quiet", "cr.example/easyshell-problems/foo-7"],
-        { timeout: 1000 },
+        { timeout: 1000, killSignal: "SIGKILL" },
       )
       await dockerRun({
         containerName: "easyshell-x",

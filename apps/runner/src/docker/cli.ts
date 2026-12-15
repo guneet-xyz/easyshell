@@ -8,11 +8,14 @@
 // run-submission}/*.go), which build a shell string with fmt.Sprintf and
 // hand it to `exec.Command("sh", "-c", cmd)`.
 //
-// Image-name expansion:
+// Image-name expansion & pull policy:
 //   - if env.DOCKER_REGISTRY is set: `{DOCKER_REGISTRY}/{image}`, where
-//     `{image}` already names its project (`easyshell-problems/...`), and
-//     the docker invocation gets `--pull=always`
-//   - otherwise: `{image}` as-is, no pull policy
+//     `{image}` already names its project (`easyshell-problems/...`).
+//     Images are ensured via `ensureImageAvailable` (best-effort `docker pull`
+//     with local-cache fallback and snappy 15s cached / 120s cold timeouts),
+//     and `docker run` always gets `--pull=never` so it never makes a
+//     redundant failing registry call.
+//   - otherwise: `{image}` as-is, no pull policy (local-dev behavior).
 //
 // Every command is logged at debug level on entry. Non-zero exits are
 // logged at warn level with stdout / stderr / exit_code attached.
@@ -66,6 +69,12 @@ const MAX_FILE_SIZE_BYTES = 16 * 1024 * 1024
 const MAX_CLI_OUTPUT_BYTES = 1024 * 1024
 /** Default timeout for short Docker network control commands. */
 const NETWORK_CLI_TIMEOUT_MS = 15_000
+/** Default timeout for `docker image inspect` local-cache probes. */
+const IMAGE_INSPECT_TIMEOUT_MS = 5_000
+/** Default pull timeout when the image is NOT cached locally (cold pull). */
+export const DEFAULT_COLD_PULL_TIMEOUT_MS = 120_000
+/** Default pull timeout when the image IS cached locally (fast failover). */
+export const DEFAULT_CACHED_PULL_TIMEOUT_MS = 15_000
 
 /** Label on every session container: unix seconds after which it is reaped. */
 export const SESSION_EXPIRES_LABEL = "easyshell.session-expires"
@@ -98,13 +107,86 @@ export function expandImageName(image: string): string {
   return image
 }
 
+export interface EnsureImageOptions {
+  coldPullTimeoutMs?: number
+  cachedPullTimeoutMs?: number
+}
+
+export interface EnsureImageResult {
+  source: "pulled" | "cache" | "local"
+}
+
 /**
- * Returns `["--pull=always"]` when DOCKER_REGISTRY is set, else `[]`.
- * Matches logic in apps/session-manager/handlers/create/create.go:35-38
- * and apps/session-manager/handlers/run-submission/run-submission.go:197-200.
+ * Checks whether an image is present in the local Docker image cache via
+ * `docker image inspect --format {{.Id}} <image>` (argv-only, bounded timeout).
+ * Returns `true` iff exit code is 0 and trimmed stdout is non-empty.
  */
-export function pullArgs(): string[] {
-  return env.DOCKER_REGISTRY ? ["--pull=always"] : []
+export async function dockerImageExists(
+  image: string,
+  timeoutMs = IMAGE_INSPECT_TIMEOUT_MS,
+): Promise<boolean> {
+  const fullImage = expandImageName(image)
+  if (!isSafeImage(fullImage)) {
+    return false
+  }
+  log.debug({ image: fullImage }, "docker.image.inspect")
+  try {
+    const { stdout } = await execFileAsync(
+      "docker",
+      ["image", "inspect", "--format", "{{.Id}}", fullImage],
+      {
+        timeout: timeoutMs,
+        maxBuffer: 64 * 1024,
+        killSignal: "SIGKILL",
+      },
+    )
+    return stdout.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Ensures an image is available locally before `docker run`:
+ * - When `DOCKER_REGISTRY` is unset: skips pull and returns `{ source: "local" }`.
+ * - When `DOCKER_REGISTRY` is set:
+ *   1. Probes local cache with `dockerImageExists(image)`.
+ *   2. Attempts `dockerPull` with a snappy `cachedPullTimeoutMs` (default 15s)
+ *      when cached so a hung/unreachable registry fails over quickly, or
+ *      `coldPullTimeoutMs` (default 120s) when uncached.
+ *   3. Returns `{ source: "pulled" }` on pull success.
+ *   4. On pull failure with a locally cached image, logs a structured warning
+ *      (`runner.docker.pull-fallback-to-cache`) and returns `{ source: "cache" }`.
+ *   5. On pull failure without a local cache, throws the pull error cleanly.
+ */
+export async function ensureImageAvailable(
+  image: string,
+  opts?: EnsureImageOptions,
+): Promise<EnsureImageResult> {
+  if (!env.DOCKER_REGISTRY) {
+    return { source: "local" }
+  }
+  const fullImage = expandImageName(image)
+  if (!isSafeImage(fullImage)) {
+    throw new Error("invalid image name")
+  }
+  const cached = await dockerImageExists(image)
+  const timeoutMs = cached
+    ? (opts?.cachedPullTimeoutMs ?? DEFAULT_CACHED_PULL_TIMEOUT_MS)
+    : (opts?.coldPullTimeoutMs ?? DEFAULT_COLD_PULL_TIMEOUT_MS)
+  const pulled = await dockerPull(image, { timeoutMs })
+  if (pulled.ok) {
+    return { source: "pulled" }
+  }
+  const error = pulled.error ?? "image pull failed"
+  if (cached) {
+    log.warn(
+      { image: fullImage, error, timeout_ms: timeoutMs },
+      "runner.docker.pull-fallback-to-cache",
+    )
+    return { source: "cache" }
+  }
+  throw new Error(error)
 }
 
 export interface DockerRunArgs {
@@ -291,6 +373,10 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
   }
   const cpusFlag = String(cpusNumber)
 
+  if (pull) {
+    await ensureImageAvailable(image)
+  }
+
   const argv: string[] = [
     "run",
     ...(autoRemove ? ["--rm"] : []),
@@ -318,7 +404,7 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     "--label",
     `easyshell.mode=${mode}`,
     ...Object.entries(labels).flatMap(([k, v]) => ["--label", `${k}=${v}`]),
-    ...(pull ? pullArgs() : ["--pull=never"]),
+    ...(env.DOCKER_REGISTRY || !pull ? ["--pull=never"] : []),
     ...(detach ? ["-d"] : []),
     ...extraVolumes.flatMap((v) => ["-v", v]),
     ...extraEnv.flatMap((e) => ["--env", e]),
@@ -398,22 +484,37 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
  */
 export async function dockerPull(
   image: string,
-  timeoutMs: number,
+  timeoutMsOrOpts:
+    number | { timeoutMs?: number } = DEFAULT_COLD_PULL_TIMEOUT_MS,
 ): Promise<{ ok: boolean; error?: string }> {
   if (!env.DOCKER_REGISTRY) return { ok: true }
   const fullImage = expandImageName(image)
   if (!isSafeImage(fullImage)) return { ok: false, error: "invalid image name" }
+  const timeoutMs =
+    typeof timeoutMsOrOpts === "number"
+      ? timeoutMsOrOpts
+      : (timeoutMsOrOpts.timeoutMs ?? DEFAULT_COLD_PULL_TIMEOUT_MS)
   try {
     await execFileAsync("docker", ["pull", "--quiet", fullImage], {
       timeout: timeoutMs,
+      killSignal: "SIGKILL",
     })
     return { ok: true }
   } catch (err: unknown) {
-    const e = err as { stderr?: string; message?: string; killed?: boolean }
-    const error = e.killed
-      ? "image pull timed out"
-      : (e.stderr || e.message || "image pull failed").slice(0, 500)
-    log.warn({ image: fullImage, error }, "docker.pull.failed")
+    const e = err as {
+      stderr?: string
+      message?: string
+      killed?: boolean
+      signal?: string
+    }
+    const error =
+      e.killed || e.signal
+        ? `image pull timed out after ${timeoutMs}ms`
+        : (e.stderr?.trim() || e.message || "image pull failed").slice(0, 500)
+    log.warn(
+      { image: fullImage, timeout_ms: timeoutMs, error },
+      "docker.pull.failed",
+    )
     return { ok: false, error }
   }
 }

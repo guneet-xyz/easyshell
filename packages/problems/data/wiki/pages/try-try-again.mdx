@@ -1,11 +1,11 @@
 ## Approach
 
-Repeatedly send `GET http://localhost:4000/fortune` until the HTTP status code is `200` using `curl -sf` inside an `until` loop—where `-f` (`--fail`) makes `curl` exit non-zero and suppress the response body on `503` errors, succeeding and printing the fortune only once the server returns `200`.
+Repeatedly send `GET http://api:4000/fortune` until the HTTP status code is `200` using `curl -sf` inside an `until` loop—where `-f` (`--fail`) makes `curl` exit non-zero and suppress the response body on `503` errors, succeeding and printing the fortune only once the server returns `200`.
 
 ## Verified Solution
 
 ```bash
-until out=$(curl -sf http://localhost:4000/fortune); do
+until out=$(curl -sf http://api:4000/fortune); do
   :
 done
 printf '%s\n' "$out"
@@ -14,7 +14,7 @@ printf '%s\n' "$out"
 `curl`'s built-in retry mechanism also works (note `-f` is still essential so 503 bodies are not printed):
 
 ```bash
-curl -sf --retry 10 --retry-delay 1 http://localhost:4000/fortune
+curl -sf --retry 10 --retry-delay 1 http://api:4000/fortune
 ```
 
 ## Step-by-Step Breakdown

@@ -1,4 +1,3 @@
-import { createHash } from "crypto"
 import { cp, readFile, writeFile } from "fs/promises"
 
 import type { ProblemConfig } from "@easyshell/problems/schema"
@@ -28,31 +27,28 @@ async function testcaseConfig({
   const post = posts.find((post) => post.id === fix.id)
   if (!post) throw new Error(`${SLUG} testcase ${id}: post ${fix.id} missing`)
 
-  // The daemon's revision after one PUT: "<edits>-<sha256 of salt+content>".
-  // The salt stays on the server, so the revision can't be computed locally
-  // from fix.json without sending the PUT.
-  const hash = createHash("sha256")
-    .update(REVISION_SALT + fix.content)
-    .digest("hex")
-  const revision = `${post.revision + 1}-${hash.slice(0, 8)}`
-
   return {
     id: id,
     public: isPublic,
-    expected_stdout: revision,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
       await writeFile(
         `${image_dir}/daemon/data.json`,
-        JSON.stringify({ token, salt: REVISION_SALT, posts }),
+        JSON.stringify({
+          token,
+          salt: REVISION_SALT,
+          target_id: fix.id,
+          expected_content: fix.content,
+          posts,
+        }),
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -65,6 +61,14 @@ const config: ProblemConfig = {
   description: `You posted a typo. Your boss follows you. Fix it before he wakes up. ✏️`,
   difficulty: "medium",
   tags: ["http", "json"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: true,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -144,35 +148,41 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `jq -c '{content}' fix.json | curl -s -X PUT -H "Authorization: Bearer $(cat token.txt)" -H 'Content-Type: application/json' -d @- "http://localhost:4000/posts/$(jq .id fix.json)" | jq -r .revision`,
+      input: `jq -c '{content}' fix.json | curl -s -X PUT -H "Authorization: Bearer $(cat token.txt)" -H 'Content-Type: application/json' -d @- "http://api:4000/posts/$(jq .id fix.json)"`,
     },
     {
       testcase: "all",
       pass: true,
       input: `id=$(jq -r .id fix.json)
 jq '{content: .content}' fix.json > body.json
-curl -s --request PUT --header "Authorization: Bearer $(cat token.txt)" --json @body.json localhost:4000/posts/$id | jq -j .revision`,
+curl -s --request PUT --header "Authorization: Bearer $(cat token.txt)" --json @body.json http://api:4000/posts/$id | jq -j .revision`,
     },
     {
       testcase: "all",
       pass: false,
-      input: `jq -c '{content}' fix.json | curl -s -X POST -H "Authorization: Bearer $(cat token.txt)" -d @- "http://localhost:4000/posts/$(jq .id fix.json)" | jq -r .revision`,
+      input: `jq -c '{content}' fix.json | curl -s -X POST -H "Authorization: Bearer $(cat token.txt)" -d @- "http://api:4000/posts/$(jq .id fix.json)"`,
     },
     {
       testcase: "all",
       pass: false,
-      input: `jq -c '{content}' fix.json | curl -s -X PUT -d @- "http://localhost:4000/posts/$(jq .id fix.json)" | jq -r .revision`,
+      input: `jq -c '{content}' fix.json | curl -s -X PUT -d @- "http://api:4000/posts/$(jq .id fix.json)"`,
     },
     {
       testcase: "all",
       pass: false,
-      input: `edits=$(curl -s "http://localhost:4000/posts/$(jq .id fix.json)" | jq -r .revision | cut -d - -f 1)
+      input: `edits=$(curl -s "http://api:4000/posts/$(jq .id fix.json)" | jq -r .revision | cut -d - -f 1)
 echo "$((edits + 1))-$(jq -j .content fix.json | sha256sum | cut -c 1-8)"`,
     },
     {
       testcase: [3, 4],
       pass: false,
-      input: `curl -s -X PUT -H "Authorization: Bearer $(cat token.txt)" -d "{\\"content\\": \\"$(jq -r .content fix.json)\\"}" "http://localhost:4000/posts/$(jq .id fix.json)" | jq -r .revision`,
+      input: `curl -s -X PUT -H "Authorization: Bearer $(cat token.txt)" -d "{\\"content\\": \\"$(jq -r .content fix.json)\\"}" "http://api:4000/posts/$(jq .id fix.json)"`,
+    },
+    {
+      testcase: 1,
+      pass: false,
+      input: `jq -c '{content}' fix.json | curl -s -X PUT -H "Authorization: Bearer $(cat token.txt)" -H 'Content-Type: application/json' -d @- "http://api:4000/posts/1336" > /dev/null
+jq -c '{content}' fix.json | curl -s -X PUT -H "Authorization: Bearer $(cat token.txt)" -H 'Content-Type: application/json' -d @- "http://api:4000/posts/$(jq .id fix.json)" > /dev/null`,
     },
   ],
 }

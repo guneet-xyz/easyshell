@@ -7,7 +7,7 @@ const SLUG = "search-party"
 
 type Post = { author: string; content: string }
 
-/** Number of posts the daemon finds for a query (see daemon/main.go). */
+/** Number of posts the sidecar finds for a query (see daemon/main.go). */
 function count(posts: Array<Post>, query: string) {
   if (query === "") return undefined
   return posts.filter((post) => post.content.includes(query)).length
@@ -47,7 +47,7 @@ async function testcaseConfig({
     id: id,
     public: isPublic,
     expected_stdout: `${expected}`,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
@@ -59,9 +59,9 @@ async function testcaseConfig({
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -74,6 +74,14 @@ const config: ProblemConfig = {
   description: `Search for posts full of spaces, ampersands and other things URLs hate. 🔎`,
   difficulty: "medium",
   tags: ["http", "json"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: false,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -142,27 +150,27 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `curl -sG --data-urlencode "q=$(cat query.txt)" http://localhost:4000/search | jq .count`,
+      input: `curl -sG --data-urlencode "q=$(cat query.txt)" http://api:4000/search | jq .count`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `q=$(jq -rR @uri query.txt); curl -s "http://localhost:4000/search?q=$q" | jq .count`,
+      input: `q=$(jq -rR @uri query.txt); curl -s "http://api:4000/search?q=$q" | jq .count`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -s "localhost:4000/search?q=$(head -n 1 query.txt | jq -sRr 'rtrimstr("\\n") | @uri')" | jq -r '.results | length'`,
+      input: `curl -s "api:4000/search?q=$(head -n 1 query.txt | jq -sRr 'rtrimstr("\\n") | @uri')" | jq -r '.results | length'`,
     },
     {
       testcase: [2, 3, 4],
       pass: false,
-      input: `curl -s "http://localhost:4000/search?q=$(cat query.txt)" | jq .count`,
+      input: `curl -s "http://api:4000/search?q=$(cat query.txt)" | jq .count`,
     },
     {
       testcase: [2, 3],
       pass: false,
-      input: `curl -s "http://localhost:4000/search?q=$(sed 's/ /%20/g' query.txt)" | jq .count`,
+      input: `curl -s "http://api:4000/search?q=$(sed 's/ /%20/g' query.txt)" | jq .count`,
     },
   ],
 }

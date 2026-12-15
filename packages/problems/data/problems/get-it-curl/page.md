@@ -4,7 +4,7 @@ Your Twitter clone’s backend is a treasure trove of data. Fetch the most recen
 
 # Instructions
 
-1. Fetch the most recent post from `http://localhost:4000/most-recent-post` using a `GET` request.
+1. Fetch the most recent post from `http://api:4000/most-recent-post` using a `GET` request.
 2. Display only the content of the post in the shell.
 
 # Example

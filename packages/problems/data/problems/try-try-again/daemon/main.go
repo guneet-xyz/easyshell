@@ -4,12 +4,16 @@ import (
 	_ "embed"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"sync"
 )
 
 //go:embed data.json
 var dataJSON []byte
+
+const adminSocketPath = "/run/easyshell-admin/admin.sock"
 
 type Data struct {
 	// Number of requests that fail before the server wakes up.
@@ -24,13 +28,42 @@ var (
 	mu       sync.Mutex
 )
 
+func serve(apiMux, adminMux *http.ServeMux) {
+	apiLn, err := net.Listen("tcp", ":4000")
+	if err != nil {
+		panic("Error while binding :4000: " + err.Error())
+	}
+
+	_ = os.Remove(adminSocketPath)
+	adminLn, err := net.Listen("unix", adminSocketPath)
+	if err != nil {
+		panic("Error while binding admin.sock: " + err.Error())
+	}
+	if err := os.Chmod(adminSocketPath, 0o666); err != nil {
+		panic("Error while setting admin.sock permissions: " + err.Error())
+	}
+
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- (&http.Server{Handler: adminMux}).Serve(adminLn)
+	}()
+	go func() {
+		errCh <- (&http.Server{Handler: apiMux}).Serve(apiLn)
+	}()
+
+	if err := <-errCh; err != nil {
+		panic("Error while serving: " + err.Error())
+	}
+}
+
 func main() {
 	var data Data
 	if err := json.Unmarshal(dataJSON, &data); err != nil {
 		panic("Error while decoding data.json: " + err.Error())
 	}
 
-	http.HandleFunc("/fortune", func(w http.ResponseWriter, req *http.Request) {
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("/fortune", func(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
 		requests++
 		attempt := requests
@@ -46,8 +79,11 @@ func main() {
 		_, _ = io.WriteString(w, data.Fortune)
 	})
 
-	err := http.ListenAndServe(":4000", nil)
-	if err != nil {
-		panic("Error while starting server: " + err.Error())
-	}
+	adminMux := http.NewServeMux()
+	adminMux.HandleFunc("/_health", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+
+	serve(apiMux, adminMux)
 }

@@ -135,7 +135,7 @@ async function testcaseConfig({
     id: id,
     public: isPublic,
     expected_stdout: `${expected}`,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
@@ -145,9 +145,9 @@ async function testcaseConfig({
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -216,6 +216,14 @@ const config: ProblemConfig = {
   description: `The API only hands out 10 posts at a time, and nobody's clicking "next" 40 times. 📖`,
   difficulty: "medium",
   tags: ["http", "json", "scripting"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: false,
+  },
   testcases: await Promise.all(
     testcases.map(({ id, isPublic, chain, decoys, lastPageSize, authors }) =>
       testcaseConfig({
@@ -232,7 +240,7 @@ const config: ProblemConfig = {
       pass: true,
       input: `p=1
 while [ "$p" != null ]; do
-  r=$(curl -s "http://localhost:4000/posts?page=$p")
+  r=$(curl -s "http://api:4000/posts?page=$p")
   echo "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
   p=$(echo "$r" | jq .next)
 done | wc -l`,
@@ -243,7 +251,7 @@ done | wc -l`,
       input: `page=1
 : > all.json
 until [ "$page" = null ]; do
-  curl -s "localhost:4000/posts?page=$page" > page.json
+  curl -s "api:4000/posts?page=$page" > page.json
   jq -c '.posts[]' page.json >> all.json
   page=$(jq -r '.next // "null"' page.json)
 done
@@ -252,13 +260,13 @@ jq -s 'map(select(.author == "The Strokes")) | length' all.json`,
     {
       testcase: [1, 2, 4],
       pass: false,
-      input: `curl -s "http://localhost:4000/posts?page=1" | jq '[.posts[] | select(.author == "The Strokes")] | length'`,
+      input: `curl -s "http://api:4000/posts?page=1" | jq '[.posts[] | select(.author == "The Strokes")] | length'`,
     },
     {
       testcase: [4],
       pass: false,
       input: `p=1
-while r=$(curl -sf "http://localhost:4000/posts?page=$p"); do
+while r=$(curl -sf "http://api:4000/posts?page=$p"); do
   echo "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
   p=$((p + 1))
 done | wc -l`,
@@ -268,7 +276,7 @@ done | wc -l`,
       pass: false,
       input: `p=1
 while [ "$p" != null ]; do
-  r=$(curl -s "http://localhost:4000/posts?page=$p")
+  r=$(curl -s "http://api:4000/posts?page=$p")
   echo "$r" | jq '.posts[] | select(.author | test("strokes"; "i")) | 1'
   p=$(echo "$r" | jq .next)
 done | wc -l`,

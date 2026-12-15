@@ -8,7 +8,7 @@ Keep asking until the server answers. Politely. Repeatedly.
 
 # Instructions
 
-1. Send `GET` requests to `http://localhost:4000/fortune` until one of them succeeds with status `200`.
+1. Send `GET` requests to `http://api:4000/fortune` until one of them succeeds with status `200`.
 2. The server fails a few times in a row (with status `503`) before it succeeds. It may also succeed on the very first try. Once it succeeds, it keeps succeeding.
 3. Print **only** the body of the successful response. Don't print anything from the failed responses.
 

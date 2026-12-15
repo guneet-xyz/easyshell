@@ -1,11 +1,11 @@
 ## Approach
 
-Fetch the JSON payload from `http://localhost:4000/most-recent-post` using `curl -s` (silent mode), then extract the `content` string without JSON quotes using `jq -r`.
+Fetch the JSON payload from `http://api:4000/most-recent-post` using `curl -s` (silent mode), then extract the `content` string without JSON quotes using `jq -r`.
 
 ## Verified Solution
 
 ```bash
-curl -s http://localhost:4000/most-recent-post | jq -r .content
+curl -s http://api:4000/most-recent-post | jq -r .content
 ```
 
 ## Step-by-Step Breakdown

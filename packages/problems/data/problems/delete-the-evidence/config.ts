@@ -22,8 +22,7 @@ async function testcaseConfig({
   return {
     id: id,
     public: isPublic,
-    expected_stdout: certificate,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
@@ -39,9 +38,9 @@ async function testcaseConfig({
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -54,6 +53,14 @@ const config: ProblemConfig = {
   description: `Melon Usk posted something regrettable. Again. Make it disappear before Legal wakes up. 🗑️`,
   difficulty: "medium",
   tags: ["http", "json"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: true,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -129,33 +136,30 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `curl -s http://localhost:4000/posts | jq '.[] | select(.author == "Melon Usk") | .id' | xargs -I{} curl -s -X DELETE http://localhost:4000/posts/{} > /dev/null
-curl -s http://localhost:4000/legal/clearance | jq -r .certificate`,
+      input: `curl -s http://api:4000/posts | jq '.[] | select(.author == "Melon Usk") | .id' | xargs -I{} curl -s -X DELETE http://api:4000/posts/{}`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `for id in $(curl -s localhost:4000/posts | jq -r 'map(select(.author == "Melon Usk")) | .[].id'); do
-  curl -s --request DELETE "localhost:4000/posts/$id" > /dev/null
+      input: `for id in $(curl -s http://api:4000/posts | jq -r 'map(select(.author == "Melon Usk")) | .[].id'); do
+  curl -s --request DELETE "http://api:4000/posts/$id" > /dev/null
 done
-curl -s localhost:4000/legal/clearance | jq -j .certificate`,
+curl -s http://api:4000/legal/clearance | jq -j .certificate`,
     },
     {
       testcase: [3, 4],
       pass: false,
-      input: `curl -s http://localhost:4000/posts | jq '.[] | select(.author | contains("Melon")) | .id' | xargs -I{} curl -s -X DELETE http://localhost:4000/posts/{} > /dev/null
-curl -s http://localhost:4000/legal/clearance | jq -r .certificate`,
+      input: `curl -s http://api:4000/posts | jq '.[] | select(.author | contains("Melon")) | .id' | xargs -I{} curl -s -X DELETE http://api:4000/posts/{}`,
     },
     {
       testcase: [3],
       pass: false,
-      input: `curl -s http://localhost:4000/posts | jq '.[] | select(.author | ascii_downcase == "melon usk") | .id' | xargs -I{} curl -s -X DELETE http://localhost:4000/posts/{} > /dev/null
-curl -s http://localhost:4000/legal/clearance | jq -r .certificate`,
+      input: `curl -s http://api:4000/posts | jq '.[] | select(.author | ascii_downcase == "melon usk") | .id' | xargs -I{} curl -s -X DELETE http://api:4000/posts/{}`,
     },
     {
-      testcase: [1, 2, 3],
+      testcase: "all",
       pass: false,
-      input: `curl -s http://localhost:4000/legal/clearance | jq -r .certificate`,
+      input: `curl -s http://api:4000/legal/clearance | jq -r .certificate`,
     },
   ],
 }

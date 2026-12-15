@@ -5,7 +5,7 @@ Use `curl -sG --data-urlencode` so `curl` sends a `GET` request with the `q` par
 ## Verified Solution
 
 ```bash
-curl -sG --data-urlencode "q=$(cat query.txt)" http://localhost:4000/search | jq .count
+curl -sG --data-urlencode "q=$(cat query.txt)" http://api:4000/search | jq .count
 ```
 
 ## Step-by-Step Breakdown

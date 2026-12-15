@@ -24,7 +24,7 @@ async function testcaseConfig({
     id: id,
     public: isPublic,
     expected_stdout: codename,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
@@ -34,9 +34,9 @@ async function testcaseConfig({
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -49,6 +49,14 @@ const config: ProblemConfig = {
   description: `The backend dev is too shy to say it out loud, so the server whispers it in a header. Eavesdrop. 📨`,
   difficulty: "easy",
   tags: ["http", "regex"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: false,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -92,27 +100,27 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `curl -s -D - -o /dev/null http://localhost:4000/ | grep -i '^x-secret-codename:' | cut -d ' ' -f 2- | tr -d '\\r'`,
+      input: `curl -s -D - -o /dev/null http://api:4000/ | grep -i '^x-secret-codename:' | cut -d ' ' -f 2- | tr -d '\\r'`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -s -o /dev/null -w '%header{x-secret-codename}' http://localhost:4000/`,
+      input: `curl -s -o /dev/null -w '%header{x-secret-codename}' http://api:4000/`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -sI localhost:4000/ | tr -d '\\r' | sed -n 's/^[Xx]-[Ss]ecret-[Cc]odename: //p'`,
+      input: `curl -sI api:4000/ | tr -d '\\r' | sed -n 's/^[Xx]-[Ss]ecret-[Cc]odename: //p'`,
     },
     {
       testcase: "all",
       pass: false,
-      input: `curl -s -D - -o /dev/null http://localhost:4000/ | grep -i '^x-secret-codename:' | cut -d ' ' -f 2-`,
+      input: `curl -s -D - -o /dev/null http://api:4000/ | grep -i '^x-secret-codename:' | cut -d ' ' -f 2-`,
     },
     {
       testcase: [3, 4],
       pass: false,
-      input: `curl -sI localhost:4000/ | grep -i 'secret-codename' | cut -d ':' -f 2 | tr -d ' \\r'`,
+      input: `curl -sI api:4000/ | grep -i 'secret-codename' | cut -d ':' -f 2 | tr -d ' \\r'`,
     },
   ],
 }

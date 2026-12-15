@@ -5,7 +5,7 @@ Read the bearer token from `token.txt` using command substitution inside the `Au
 ## Verified Solution
 
 ```bash
-curl -s -X POST http://localhost:4000/new-post \
+curl -s -X POST http://api:4000/new-post \
   -H "Authorization: Bearer $(cat token.txt)" \
   -H 'Content-Type: application/json' \
   -d '{"content": "Easyshell is a great platform"}' \

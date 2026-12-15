@@ -5,7 +5,7 @@ Pass the `username:password` line from `creds.txt` directly to `curl -u` (wrappe
 ## Verified Solution
 
 ```bash
-curl -s -u "$(cat creds.txt)" http://localhost:4000/vault | jq -r .treasure
+curl -s -u "$(cat creds.txt)" http://api:4000/vault | jq -r .treasure
 ```
 
 ## Step-by-Step Breakdown

@@ -8,7 +8,7 @@ The bearer token for authorization is provided to you in the `token.txt` file (I
 
 1. Read the bearer token from the `token.txt` file.
 
-2. Make a `POST` request to `http://localhost:4000` on the `/new-post` endpoint.
+2. Make a `POST` request to `http://api:4000` on the `/new-post` endpoint.
 
 3. The request body should be as such:
 

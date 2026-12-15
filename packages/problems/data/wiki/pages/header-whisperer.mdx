@@ -5,13 +5,13 @@ Use `curl`'s `%header{name}` write-out variable (which handles case-insensitive 
 ## Verified Solution
 
 ```bash
-curl -s -o /dev/null -w '%header{x-secret-codename}\n' http://localhost:4000/
+curl -s -o /dev/null -w '%header{x-secret-codename}\n' http://api:4000/
 ```
 
 Or using classic header inspection + text tools:
 
 ```bash
-curl -s -D - -o /dev/null http://localhost:4000/ \
+curl -s -D - -o /dev/null http://api:4000/ \
   | grep -i '^x-secret-codename:' \
   | cut -d' ' -f2- \
   | tr -d '\r'

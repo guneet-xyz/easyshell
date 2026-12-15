@@ -10,7 +10,7 @@ Nobody is clicking "next" forty times. You're going to make the shell do it.
 
 # Instructions
 
-1. `GET http://localhost:4000/posts?page=1` returns the first page:
+1. `GET http://api:4000/posts?page=1` returns the first page:
 
    ```json
    {

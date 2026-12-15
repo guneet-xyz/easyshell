@@ -27,7 +27,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["shell-basics"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 2,
@@ -36,7 +36,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["shell-basics", "files"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 3,
@@ -45,7 +45,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["shell-basics", "files"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 10,
@@ -54,7 +54,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["regex", "text-processing"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 11,
@@ -63,7 +63,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "hard",
     tags: ["regex", "text-processing", "files"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 12,
@@ -72,7 +72,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "medium",
     tags: ["regex", "files", "text-processing"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 13,
@@ -81,7 +81,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "hard",
     tags: ["regex", "files", "text-processing"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 20,
@@ -90,7 +90,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["text-processing", "regex"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 21,
@@ -99,7 +99,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "medium",
     tags: ["text-processing", "regex"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 22,
@@ -108,7 +108,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["text-processing"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 30,
@@ -117,7 +117,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["json", "logs"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 31,
@@ -126,7 +126,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "medium",
     tags: ["json", "files"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 32,
@@ -135,7 +135,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "medium",
     tags: ["json"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 90,
@@ -180,7 +180,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["http"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
   {
     id: 99,
@@ -189,7 +189,7 @@ const PROBLEMS: Array<ProblemRelationRef> = [
     difficulty: "easy",
     tags: ["encoding"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
   },
 ]
 

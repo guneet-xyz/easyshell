@@ -1,20 +1,16 @@
 # Problem Statement
 
-Remember that last task where you made a `POST` request to your Twitter clone? You sent data with an `author` key but didn't bother using proper authorization. Well, your boss wasn't thrilled about your laissez-faire approach to security. Now, you've been tasked with doing it the right way — using bearer tokens. After some heated feedback (a.k.a. yelling), the backend engineer updated the API to require bearer tokens for all requests.
+Remember that last task where you made a POST request to your Twitter clone? You sent data with an `author` key but didn’t bother using proper authorization. Well, your boss wasn’t thrilled about your laissez-faire approach to security. Now, you’ve been tasked with fixing it up and doing it the right way — using bearer tokens. After some heated feedback (a.k.a. yelling), the backend engineer updated the API to require bearer tokens for all requests.
 
-The bearer token for authorization is provided in `/home/token.txt` (yes, excellent security!). Authenticate with that token and publish the required post to the live server.
+The bearer token for authorization is provided to you in the `token.txt` file (I know, excellent security!). Once the request is successful, the API will return an `id` for the new post. Your job is to extract this id and print it out.
 
 # Instructions
 
-1. Read the bearer token from `/home/token.txt` (leaving `/home/token.txt` untouched).
-2. Send a `POST` request to `http://localhost:4000/new-post`.
-3. Include the bearer token in the `Authorization` header using the format:
+1. Read the bearer token from the `token.txt` file.
 
-   ```
-   Authorization: Bearer <token>
-   ```
+2. Make a `POST` request to `http://localhost:4000` on the `/new-post` endpoint.
 
-4. Send the following JSON request body:
+3. The request body should be as such:
 
    ```json
    {
@@ -22,14 +18,22 @@ The bearer token for authorization is provided in `/home/token.txt` (yes, excell
    }
    ```
 
-5. When the request succeeds, the server creates the post under author `easyshell-user` and responds with `201 Created`:
+4. Include the bearer token in the Authorization header using the format:
+
+   ```
+   Authorization: Bearer <token>
+   ```
+
+5. The server will respond with a response as such:
 
    ```json
    {
      "status": "success",
      "message": "Post created successfully",
-     "post_id": 1235
+     "post_id": <post id>
    }
    ```
 
-6. You can verify the live server state with an authenticated `GET http://localhost:4000/most-recent-post` before clicking **Verify**.
+6. Display the `post_id` in the console.
+
+> **Note:** make only one post, your output should the output of the first post you make.

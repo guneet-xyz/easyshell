@@ -1,29 +1,20 @@
 ## Approach
 
-Use `find` with `-type f -name target.txt` on `workspace` to recursively locate every regular file named `target.txt`, pipe through `sort` to guarantee alphabetical order, and redirect the result to `/home/found.txt`.
+Use `find` with `-name target.txt` to recursively locate every file named `target.txt`, and pipe through `sort` to guarantee alphabetical output order. Starting from `*` instead of `.` prints relative paths without a leading `./` prefix.
 
 ## Verified Solution
 
-```sh
-find workspace -type f -name target.txt | sort > found.txt
-```
-
-An equivalent command using absolute paths from anywhere in the container:
-
-```sh
-find /home/workspace -type f -name target.txt | sort > /home/found.txt
+```bash
+find * -name target.txt | sort
 ```
 
 ## Step-by-Step Breakdown
 
-- `find workspace` walks `/home/workspace` and all of its subdirectories, including folders with spaces in their names.
-- `-type f` restricts matches to regular files.
-- `-name target.txt` matches entries whose basename is **exact** `target.txt`, ignoring decoys such as `not-target.txt` and `target.txt.bak`.
-- `| sort` orders the matching paths alphabetically, since `find` walks directories in filesystem order.
-- `> found.txt` saves the sorted list to `/home/found.txt`.
+- `*` expands to every non-hidden top-level entry in the current directory, so `find` outputs paths like `dir/sub/target.txt` rather than `./dir/sub/target.txt`.
+- `-name target.txt` matches entries whose basename is exactly `target.txt` at any depth.
+- `| sort` orders the matching paths alphabetically, since `find` traverses directories in filesystem order.
 
 ## Common Pitfalls
 
-- **Overly broad wildcards (`-name '*target*'`)**: Matches decoy files like `not-target.txt` and `target.txt.bak` in addition to `target.txt`.
-- **Unsorted output**: Relying on `find`'s traversal order can fail when matches span multiple subdirectories; always pipe to `sort`.
-- **Printing only filenames**: Omitting directory paths (for example with `basename`) loses where each `target.txt` lives.
+- **Leading `./` prefix**: Running `find . -name target.txt` or `find -name target.txt` prepends `./` to every path, which does not match expected paths like `sub/target.txt`.
+- **Unsorted output**: Relying on `find`'s traversal order can fail when multiple matches exist across directories; always pipe to `sort`.

@@ -18,7 +18,7 @@ export function WorkspaceView({
   testcaseIds,
   submissions,
   terminalMode = "pty",
-  gradingMode = "live_verify",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
 }: {

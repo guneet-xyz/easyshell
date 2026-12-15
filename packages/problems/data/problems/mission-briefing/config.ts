@@ -1,51 +1,90 @@
 import type { ProblemConfig } from "@easyshell/problems/schema"
 
-const SLUG = "mission-briefing"
+function testcaseConfig({
+  id,
+  isPublic,
+  agent,
+  target,
+  deadline,
+}: {
+  id: number
+  isPublic: boolean
+  agent: string
+  target: string
+  deadline: string
+}): ProblemConfig["testcases"][number] {
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: `Agent ${agent}, your target is ${target}. You have until ${deadline}.\n`,
+  }
+}
 
 const config: ProblemConfig = {
   id: 31,
-  slug: SLUG,
+  slug: "mission-briefing",
   title: "Mission Briefing",
   description: `This message will self-destruct... right after you load the variables. 🕶️`,
   difficulty: "easy",
   tags: ["shell-basics", "scripting"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    testcaseConfig({
+      id: 1,
+      isPublic: true,
+      agent: "Nightshade",
+      target: "Kevin",
+      deadline: "midnight",
+    }),
+    testcaseConfig({
+      id: 2,
+      isPublic: true,
+      agent: "Moonpie",
+      target: "Shellbeard",
+      deadline: "Tuesday",
+    }),
+    testcaseConfig({
+      id: 3,
+      isPublic: false,
+      agent: "Nightshade",
+      target: "the Golden Rubber Duck",
+      deadline: "Friday at 5pm",
+    }),
+    testcaseConfig({
+      id: 4,
+      isPublic: false,
+      agent: "Bagel",
+      target: "Melon Usk's backup rocket",
+      deadline: "sunrise on Monday",
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `for f in missions/*.env; do . "./$f"; echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."; done > briefing.txt`,
+      input: `. ./mission.env && echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `for f in /home/missions/*.env; do ( . "$f"; printf 'Agent %s, your target is %s. You have until %s.\\n' "$AGENT" "$TARGET" "$DEADLINE" ); done > /home/briefing.txt`,
+      input: `set -a; . ./mission.env; printf 'Agent %s, your target is %s. You have until %s.\\n' "$AGENT" "$TARGET" "$DEADLINE"`,
     },
     {
-      // Trap: forgetting to source the .env files leaves variables empty
       testcase: "all",
-      pass: false,
-      input: `for f in missions/*.env; do echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."; done > briefing.txt`,
+      pass: true,
+      input: `source mission.env\necho "Agent \${AGENT}, your target is \${TARGET}. You have until \${DEADLINE}."`,
     },
     {
-      // Trap: naive grep + cut leaves literal quotes around quoted values
       testcase: "all",
       pass: false,
-      input: `for f in missions/*.env; do
-  AGENT=$(grep '^AGENT=' "$f" | cut -d= -f2)
-  TARGET=$(grep '^TARGET=' "$f" | cut -d= -f2)
-  DEADLINE=$(grep '^DEADLINE=' "$f" | cut -d= -f2)
-  echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."
-done > briefing.txt`,
+      input: `echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."`,
     },
     {
-      // Trap: running sh "$f" in a subshell discards the variables
-      testcase: "all",
+      testcase: [3, 4],
       pass: false,
-      input: `for f in missions/*.env; do sh "$f"; echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."; done > briefing.txt`,
+      input: `AGENT=$(grep '^AGENT=' mission.env | cut -d= -f2)
+TARGET=$(grep '^TARGET=' mission.env | cut -d= -f2)
+DEADLINE=$(grep '^DEADLINE=' mission.env | cut -d= -f2)
+echo "Agent $AGENT, your target is $TARGET. You have until $DEADLINE."`,
     },
   ],
 }

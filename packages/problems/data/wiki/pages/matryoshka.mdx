@@ -1,10 +1,10 @@
 ## Approach
 
-Use a `while` loop that inspects the current file's extension from the end of its name using `case`, unpacks one layer at a time, removes the outer archive so only the next layer remains, and stops as soon as `/home/secret.txt` appears.
+Use a `while` loop that inspects the current file's extension from the end of its name using `case`, unpacks one layer at a time (quietly!), deletes the outer archive so only the next layer remains, and stops once `secret.txt` exists—then prints `secret.txt`.
 
 ## Verified Solution
 
-```sh
+```bash
 while [ ! -f secret.txt ]; do
   f=$(ls)
   case "$f" in
@@ -18,17 +18,17 @@ while [ ! -f secret.txt ]; do
     *.xz)      unxz "$f" ;;
   esac
 done
+cat secret.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `while [ ! -f secret.txt ]` peels arbitrarily many layers dynamically without hardcoding filenames or a layer count.
-- Matching `*.tar.gz`, `*.tar.bz2`, and `*.tar.xz` _before_ `*.gz`, `*.bz2`, and `*.xz` unpacks compressed tarballs in a single step, while compound names like `eyes-only.tar.xz.bz2` match `*.bz2` first and become `eyes-only.tar.xz` for the next iteration.
-- `gunzip`, `bunzip2`, and `unxz` automatically replace the compressed file with the decompressed one, while `tar` and `unzip` use `&& rm "$f"` so no intermediate archives clutter `/home`.
-- When the loop ends, `/home/secret.txt` contains the exact recovered spy message.
+- `while [ ! -f secret.txt ]` handles any number of layers dynamically (no hardcoded iteration count or filenames).
+- Ordering `*.tar.gz`, `*.tar.bz2`, and `*.tar.xz` _before_ `*.gz`, `*.bz2`, and `*.xz` unpacks compressed tarballs in a single step (though decompressing first and untarring on the next iteration also works!).
+- `unzip -q` silences `Archive: ... inflating: ...` status lines so stdout stays completely clean until `cat secret.txt`.
+- `gunzip`, `bunzip2`, and `unxz` automatically remove the compressed file after writing the decompressed file, while `tar` and `unzip` need an explicit `&& rm "$f"`.
 
 ## Common Pitfalls
 
-- **Stopping after a fixed number of iterations**: The doll is 10 layers deep across all 8 formats (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.zip`, `.gz`, `.bz2`, `.xz`).
-- **Leaving intermediate archives in `/home`**: Always delete each unpacked layer (or unpack in a scratch directory like `/tmp/dolls` and copy `secret.txt` to `/home/secret.txt`).
-- **Matching `*.tar.*` before compound suffixes**: Match exact trailing suffixes (`*.tar.gz`, `*.tar.bz2`, `*.tar.xz`, then `*.tar`, `*.zip`, `*.gz`, `*.bz2`, `*.xz`) so `eyes-only.tar.xz.bz2` is bzip2-decompressed first.
+- **Forgetting `-q` on `unzip`**: `unzip` prints archive progress to stdout, corrupting the final output.
+- **Hardcoding a fixed number of layers or filenames**: Each testcase wraps `secret.txt` in a different sequence and depth of archives.

@@ -1,2 +1,0 @@
-# User Notes
-Keep untouched.

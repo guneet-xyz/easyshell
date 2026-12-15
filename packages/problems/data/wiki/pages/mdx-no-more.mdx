@@ -1,30 +1,29 @@
 ## Approach
 
-Find every regular file ending in `.mdx` under `/home` and rename it so only its trailing `.mdx` suffix becomes `.md`. A POSIX `while IFS= read -r` loop with suffix removal (`${f%.mdx}.md`) handles nested folders, multi-dot names, directories containing `mdx` (`mdx-docs/`), and spaces in filenames cleanly.
+Find every regular file ending in `.mdx` and rename it so its trailing `.mdx` extension becomes `.md`. You can do this cleanly with a POSIX `while read` loop using parameter expansion or with `sed` + `xargs`.
 
 ## Verified Solution
 
-```sh
+```bash
 find . -type f -name '*.mdx' | while IFS= read -r f; do
   mv "$f" "${f%.mdx}.md"
 done
 ```
 
-An equivalent one-liner using `find -exec`:
+An equivalent one-liner using `sed` and `xargs`:
 
-```sh
-find . -type f -name '*.mdx' -exec sh -c 'for f; do mv "$f" "${f%.mdx}.md"; done' _ {} +
+```bash
+find . -type f -name '*.mdx' | sed 's/\.mdx$/.md/' | xargs -I {} mv {}x {}
 ```
 
 ## Step-by-Step Breakdown
 
-- `find . -type f -name '*.mdx'` recursively finds every regular `.mdx` file under `/home`.
-- `while IFS= read -r f` reads one full path per line without splitting on spaces or interpreting backslashes.
-- `${f%.mdx}.md` strips only the trailing `.mdx` extension via POSIX parameter expansion and appends `.md`—leaving `mdx-docs/` and `networking.commands` intact.
-- Quoting `"$f"` and `"${f%.mdx}.md"` preserves filenames with spaces such as `mdx-docs/migration guide.mdx`.
+- `find . -type f -name '*.mdx'` recursively finds every `.mdx` file.
+- `while IFS= read -r f` reads one path per line without mangling spaces or backslashes.
+- `${f%.mdx}.md` strips the trailing `.mdx` suffix from `$f` using POSIX parameter expansion and appends `.md`.
+- Quoting `"$f"` and `"${f%.mdx}.md"` keeps filenames containing spaces intact.
 
 ## Common Pitfalls
 
-- **Replacing `mdx` anywhere in the path**: An unanchored substitution like `sed 's/mdx/md/'` corrupts the directory `mdx-docs/` into `md-docs/`. Always anchor to the end (`\.mdx$`) or use suffix removal (`${f%.mdx}`).
-- **Unquoted loop variables (`for f in $(find ...)`)**: Word splitting breaks filenames containing spaces like `mdx-docs/migration guide.mdx`.
-- **Top-level globs (`*.mdx`)**: Misses all `.mdx` files inside subdirectories (`app/`, `pages/`, `src/`, `mdx-docs/`).
+- **Replacing `.mdx` anywhere in the path**: A global substitution like `sed 's/.mdx/.md/'` can corrupt a directory named `mdx-docs`. Always anchor to the end (`\.mdx$`) or use suffix removal (`${f%.mdx}`).
+- **Unquoted loop variables**: Using `for f in $(find ...)` breaks on filenames containing spaces.

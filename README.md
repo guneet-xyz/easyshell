@@ -18,26 +18,28 @@
 
 ## Product Features & Routes
 
-- **Interactive Browser PTY Terminals:** Full `xterm.js` raw PTY sessions over WebSockets, **Reset Sandbox** container reset, a live monospace font & size selector (`Geist Mono`, `JetBrains Mono`, `Fira Code`, `IBM Plex Mono`, `Source Code Pro`, `System Mono`; `11–22px`, persisted in `localStorage` and synced across tabs), and **Light / Dark / Gruvbox** themes spanning the UI and 16-color ANSI terminal palette.
-- **Unified Live-Environment Verification (`live_verify`):** Every lab is graded directly against your running sandbox container via out-of-container stdin-piped `verify.sh` scripts (or in-container `verify_command`), returning weighted check-by-check scores while preserving read-only viewing of historical submissions.
+- **Interactive Browser PTY Terminals:** Full `xterm.js` raw PTY sessions over WebSockets (with line-mode fallback), built-in `man`/`apropos`/help pages across sandbox images, **Reset Sandbox** container reset, a live monospace font & size selector (`Geist Mono`, `JetBrains Mono`, `Fira Code`, `IBM Plex Mono`, `Source Code Pro`, `System Mono`; `11–22px`, persisted in `localStorage` and synced across tabs), and **Light / Dark / Gruvbox** themes spanning the UI and 16-color ANSI terminal palette.
+- **Dual Container Grading:**
+  - `script` grading — runs submitted shell scripts inside isolated containers across public and hidden testcases, verifying `stdout`, `stderr`, exit codes, and `/home` filesystem diffs.
+  - `live_verify` grading — evaluates live container state via out-of-container stdin-piped `verify.sh` scripts (or in-container `verify_command`) and returns weighted check-by-check scores.
 - **Anonymous Guest Sessions ("Try Now"):** Launch live terminals, submit solutions, and start mock exams immediately without signing in via Better Auth anonymous sessions; sign in later with Email magic links (Amazon SES) or GitHub / Google / Discord OAuth to keep your progress.
 - **Structured Learning & Certification Prep:** Curated skill series, weighted 5-domain LFCS syllabus tracking with domain study guides, rotating UTC Daily Challenges with streak tracking, and Free Timed Mock Exams with domain score reports.
 - **Navigation, UX & Observability:** Global **`Cmd+K` / `Ctrl+K` Quick Jump** palette (searching problems, series, tracks, study guides, and pages), context-aware **Previous/Next** problem navigation (series, track, or catalog order), explicit spoiler confirmation before revealing hints or Wiki editorials, learner profiles with activity heatmaps and editing, in-app **Report a Bug** (pre-filling a GitHub Issue with sanitized diagnostic context and a per-tab `ES-XXXXXX` Correlation ID), admin runner and telemetry consoles, and an optional internal Prometheus `/metrics` HTTP endpoint.
 
 ### Key Routes
 
-| Route                                | Purpose                                                                                                                                                                                                   |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                                  | Landing page with interactive terminal preview and featured tracks                                                                                                                                        |
-| `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, and URL-synced search, Status, Difficulty, 23-tag, Series, Track, and Runtime filters, sorting, and pagination |
-| `/problems/[problemSlug]`            | Problem workspace with live PTY terminal, Reset Sandbox, context-aware Previous/Next navigation, spoiler-guarded hints, submission history, and live environment evaluation                               |
-| `/series`, `/series/[slug]`          | Directory of all 10 curated problem series with section progress and quick-jump navigation                                                                                                                |
-| `/tracks`, `/tracks/lfcs`            | Weighted 5-domain LFCS certification syllabus tracker (`Essential Commands 20%`, `Users & Groups 10%`, `Operations & Deployment 25%`, `Networking 25%`, `Storage 20%`)                                    |
-| `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS Full Mock Exam** (120 min, 15 tasks) and **LFCS Quick Practice Exam** (45 min, 6 tasks), 67% passing threshold, with domain-weighted score reports                          |
-| `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                                                 |
-| `/wiki`, `/wiki/[slug]`              | 133 problem editorials and 5 LFCS domain study guides                                                                                                                                                     |
-| `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, and terminal font settings                                  |
-| `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d activation funnel, feature, & lab-friction telemetry                              |
+| Route                                | Purpose                                                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/`                                  | Landing page with interactive terminal preview and featured tracks                                                                                                                                                 |
+| `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, and URL-synced search, Status, Difficulty, 23-tag, Series, Track, Runtime, and Grading filters, sorting, and pagination |
+| `/problems/[problemSlug]`            | Problem workspace with live PTY terminal, Reset Sandbox, context-aware Previous/Next navigation, spoiler-guarded hints, submission history, and live environment evaluation                                        |
+| `/series`, `/series/[slug]`          | Directory of all 10 curated problem series with section progress and quick-jump navigation                                                                                                                         |
+| `/tracks`, `/tracks/lfcs`            | Weighted 5-domain LFCS certification syllabus tracker (`Essential Commands 20%`, `Users & Groups 10%`, `Operations & Deployment 25%`, `Networking 25%`, `Storage 20%`)                                             |
+| `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS Full Mock Exam** (120 min, 15 tasks) and **LFCS Quick Practice Exam** (45 min, 6 tasks), 67% passing threshold, with domain-weighted score reports                                   |
+| `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                                                          |
+| `/wiki`, `/wiki/[slug]`              | 133 problem editorials and 5 LFCS domain study guides                                                                                                                                                              |
+| `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, terminal font, and prompt settings                                   |
+| `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d activation funnel, feature, & lab-friction telemetry                                       |
 
 ---
 
@@ -45,8 +47,8 @@
 
 All problems, series, and wiki content live in [`packages/problems/`](packages/problems/README.md):
 
-- **133 problems** (58 Easy, 59 Medium, 16 Hard — all `live_verify` + `pty`):
-  - **89 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`live_verify` grading)
+- **133 problems** (58 Easy, 59 Medium, 16 Hard):
+  - **89 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`script` grading)
   - **44 Stage-A LFCS `linux-container` labs** — unprivileged Ubuntu 24.04 containers (`live_verify` grading)
 - **10 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, and _LFCS Hands-On Labs_.
 - **23 canonical tags** (`packages/problems/schema.ts`, 1–4 tags per problem): `shell-basics`, `scripting`, `files`, `text-processing`, `regex`, `json`, `csv`, `logs`, `archives`, `encoding`, `http`, `networking`, `storage`, `permissions`, `users`, `processes`, `services`, `scheduling`, `operations`, `security`, `troubleshooting`, `git`, `lfcs`.
@@ -94,7 +96,7 @@ flowchart LR
 | App                | Role                                                                                                                                                                    | Docs                                                       |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `apps/website`     | Next.js 16 frontend, Better Auth, standalone server with `/ws/terminal` WebSocket proxy and optional Prometheus `/metrics` server                                       | [`apps/website/README.md`](apps/website/README.md)         |
-| `apps/coordinator` | Central tRPC HTTP control plane (`:4100`), runtime-aware runner picker, terminal-session & live-verify orchestration, WebSocket PTY gateway, watchdogs, and sweepers    | [`apps/coordinator/README.md`](apps/coordinator/README.md) |
+| `apps/coordinator` | Central tRPC HTTP control plane (`:4100`), submission queue poller, runtime-aware runner picker, WebSocket PTY gateway, watchdogs, and sweepers                         | [`apps/coordinator/README.md`](apps/coordinator/README.md) |
 | `apps/runner`      | Docker execution engine (`:4200`), owns `/var/run/docker.sock`, embedded SQLite job state (`better-sqlite3`), PTY WebSocket bridge, and per-container resource clamping | [`apps/runner/README.md`](apps/runner/README.md)           |
 | `apps/entrypoint`  | Go (`1.23.6`) entrypoint compiled into every testcase image, serving raw PTY (`pty.sock` via `creack/pty`) and line-mode (`main.sock`) Unix sockets                     | [`apps/entrypoint/README.md`](apps/entrypoint/README.md)   |
 | `apps/migrator`    | One-shot container that runs `drizzle-kit migrate` before application services start                                                                                    | [`apps/migrator/Dockerfile`](apps/migrator/Dockerfile)     |
@@ -221,6 +223,8 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 | `WEBSITE_TOKEN`            | Yes              | Bearer token matching website `WEBSITE_TOKEN`                                                                                                                                                                                       |
 | `COORDINATOR_SECRET_KEY`   | Yes (production) | 64-character hex string (32 bytes, e.g. `openssl rand -hex 32`) for AES-256-GCM encryption of runner secrets. **Required when `NODE_ENV=production`** (fails fast at startup and refuses plaintext envelopes); optional in dev/test |
 | `COORDINATOR_PORT`         | No               | Listen port (default: `4100`)                                                                                                                                                                                                       |
+| `MAX_ATTEMPTS`             | No               | Maximum dispatch retry attempts per testcase (default: `3`)                                                                                                                                                                         |
+| `MAX_IN_FLIGHT_DISPATCHES` | No               | Maximum concurrent in-flight queue-poller dispatches (default: `16`)                                                                                                                                                                |
 | `STARTUP_PROBE_TIMEOUT_MS` | No               | Bounded startup probe window in ms for PostgreSQL reachability retries before failing fast (default: `15000`)                                                                                                                       |
 | `SKIP_STARTUP_PROBES`      | No               | Set to `true` or `1` to skip startup probes (default: `false`; keep disabled in production)                                                                                                                                         |
 | `LOG_LEVEL`                | No               | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                                                                                                                                             |
@@ -228,30 +232,32 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 
 ### Runner (`apps/runner/src/env.ts`)
 
-| Variable                      | Required | Description                                                                                                |
-| ----------------------------- | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `RUNNER_ID`                   | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                      |
-| `RUNNER_TOKEN`                | Yes      | Server-issued bearer token (shown once on creation or rotation)                                            |
-| `RUNNER_NAME`                 | Yes      | Human-readable runner label                                                                                |
-| `RUNNER_PUBLIC_URL`           | Yes      | URL the coordinator uses to call this runner                                                               |
-| `COORDINATOR_URL`             | Yes      | Coordinator HTTP API URL                                                                                   |
-| `RUNNER_PORT`                 | No       | Listen port (default: `4200`)                                                                              |
-| `RUNNER_REGION`               | No       | Optional region tag reported to the coordinator                                                            |
-| `RUNNER_LABELS`               | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                         |
-| `RUNNER_RUNTIME_LABELS`       | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`)  |
-| `RUNNER_MAX_MEMORY_MB`        | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                                |
-| `RUNNER_MAX_CPUS`             | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                           |
-| `RUNNER_MAX_EXEC_TIMEOUT_MS`  | No       | Max terminal exec / live-verify timeout in ms (default: `30000`)                                           |
-| `RUNNER_ALLOW_BRIDGE_NETWORK` | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                    |
-| `DOCKER_REGISTRY`             | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                 |
-| `WORKING_DIR`                 | No       | Scratch directory for terminal sessions (default: `/tmp/easyshell`)                                        |
-| `SESSION_MAX_CONCURRENCY`     | No       | Max concurrent terminal session containers (default: `64`)                                                 |
-| `SESSION_IDLE_TIMEOUT_MS`     | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                          |
-| `RUNNER_DB_PATH`              | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                      |
-| `STARTUP_PROBE_TIMEOUT_MS`    | No       | Bounded startup probe window in ms for Docker daemon and Coordinator retries before failing fast (`15000`) |
-| `SKIP_STARTUP_PROBES`         | No       | Set to `true` or `1` to skip startup probes in isolated single-container smoke tests (default: `false`)    |
-| `LOG_LEVEL`                   | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                    |
-| `NODE_ENV`                    | No       | `development`, `production`, or `test` (default: `development`)                                            |
+| Variable                           | Required | Description                                                                                                |
+| ---------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `RUNNER_ID`                        | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                      |
+| `RUNNER_TOKEN`                     | Yes      | Server-issued bearer token (shown once on creation or rotation)                                            |
+| `RUNNER_NAME`                      | Yes      | Human-readable runner label                                                                                |
+| `RUNNER_PUBLIC_URL`                | Yes      | URL the coordinator uses to call this runner                                                               |
+| `COORDINATOR_URL`                  | Yes      | Coordinator HTTP API URL                                                                                   |
+| `RUNNER_PORT`                      | No       | Listen port (default: `4200`)                                                                              |
+| `RUNNER_REGION`                    | No       | Optional region tag reported to the coordinator                                                            |
+| `RUNNER_LABELS`                    | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                         |
+| `RUNNER_RUNTIME_LABELS`            | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`)  |
+| `RUNNER_MAX_MEMORY_MB`             | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                                |
+| `RUNNER_MAX_CPUS`                  | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                           |
+| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | No       | Max submission timeout in ms (default: `120000`)                                                           |
+| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | No       | Max terminal exec timeout in ms (default: `30000`)                                                         |
+| `RUNNER_ALLOW_BRIDGE_NETWORK`      | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                    |
+| `DOCKER_REGISTRY`                  | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                 |
+| `WORKING_DIR`                      | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                     |
+| `SUBMISSION_MAX_CONCURRENCY`       | No       | Max concurrent submission containers (default: `4`)                                                        |
+| `SESSION_MAX_CONCURRENCY`          | No       | Max concurrent terminal session containers (default: `64`)                                                 |
+| `SESSION_IDLE_TIMEOUT_MS`          | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                          |
+| `RUNNER_DB_PATH`                   | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                      |
+| `STARTUP_PROBE_TIMEOUT_MS`         | No       | Bounded startup probe window in ms for Docker daemon and Coordinator retries before failing fast (`15000`) |
+| `SKIP_STARTUP_PROBES`              | No       | Set to `true` or `1` to skip startup probes in isolated single-container smoke tests (default: `false`)    |
+| `LOG_LEVEL`                        | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                    |
+| `NODE_ENV`                         | No       | `development`, `production`, or `test` (default: `development`)                                            |
 
 ### Problems CLI (`packages/problems/env.ts`)
 

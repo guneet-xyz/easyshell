@@ -48,6 +48,7 @@ const mockTx = {
 
 const authMock = vi.fn()
 const coordinatorEvaluateSessionMock = vi.fn()
+const recordUserDailySolveMock = vi.fn()
 const checkSubmissionRateLimitMock = vi.fn()
 const withUserLockMock = vi.fn()
 
@@ -88,6 +89,14 @@ vi.mock("@/lib/server/coordinator", () => ({
   }),
 }))
 
+vi.mock("@/lib/server/daily-activity", () => ({
+  recordUserDailySolve: recordUserDailySolveMock,
+}))
+
+vi.mock("@/lib/server/daily-challenge", () => ({
+  getUtcDateString: () => "2026-12-10",
+}))
+
 vi.mock("@/lib/server/rate-limit", () => ({
   checkSubmissionRateLimit: checkSubmissionRateLimitMock,
 }))
@@ -104,6 +113,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   events.length = 0
   authMock.mockResolvedValue({ user: { id: "u-1", isAnonymous: false } })
+  recordUserDailySolveMock.mockResolvedValue(undefined)
   txDeleteWhereSpy.mockResolvedValue([])
   txSelectLimitSpy.mockResolvedValue([])
   txInsertValuesSpy.mockResolvedValue([])
@@ -129,7 +139,7 @@ beforeEach(() => {
 })
 
 describe("evaluateLiveSession", () => {
-  it("acquires a short-transaction lease, releases the DB transaction before calling coordinatorEvaluateSession, and cleans up the lease", async () => {
+  it("acquires a short-transaction lease, releases the DB transaction before calling coordinatorEvaluateSession, cleans up the lease, and records daily solve", async () => {
     const result = {
       passed: true,
       score: 2,
@@ -187,6 +197,7 @@ describe("evaluateLiveSession", () => {
       userId: "u-1",
     })
     expect(dbDeleteWhereSpy).toHaveBeenCalledTimes(1)
+    expect(recordUserDailySolveMock).toHaveBeenCalledWith("u-1", "2026-12-10")
   })
 
   it("evicts expired stale leases and allows a fresh evaluation to proceed (#528)", async () => {
@@ -234,6 +245,7 @@ describe("evaluateLiveSession", () => {
     expect(txInsertValuesSpy).not.toHaveBeenCalled()
     expect(coordinatorEvaluateSessionMock).not.toHaveBeenCalled()
     expect(dbDeleteWhereSpy).not.toHaveBeenCalled()
+    expect(recordUserDailySolveMock).not.toHaveBeenCalled()
   })
 
   it("passes isAnonymous=true to checkSubmissionRateLimit for guest users (#528)", async () => {
@@ -288,6 +300,7 @@ describe("evaluateLiveSession", () => {
     expect(txInsertValuesSpy).not.toHaveBeenCalled()
     expect(coordinatorEvaluateSessionMock).not.toHaveBeenCalled()
     expect(dbDeleteWhereSpy).not.toHaveBeenCalled()
+    expect(recordUserDailySolveMock).not.toHaveBeenCalled()
   })
 
   it("still releases the lease in finally when coordinatorEvaluateSession throws", async () => {
@@ -338,6 +351,7 @@ describe("evaluateLiveSession", () => {
       testcaseId: 1,
       result,
     })
+    expect(recordUserDailySolveMock).not.toHaveBeenCalled()
   })
 
   it("returns not_authenticated when signed out", async () => {
@@ -379,5 +393,6 @@ describe("evaluateLiveSession", () => {
       message: "verification timed out",
     })
     expect(dbDeleteWhereSpy).toHaveBeenCalledTimes(1)
+    expect(recordUserDailySolveMock).not.toHaveBeenCalled()
   })
 })

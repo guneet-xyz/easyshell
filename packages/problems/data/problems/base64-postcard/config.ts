@@ -1,6 +1,28 @@
+import { readFile } from "fs/promises"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "base64-postcard"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const postcard = await readFile(
+    `${testcaseDir(SLUG, id)}/postcard.txt`,
+    "utf-8",
+  )
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: Buffer.from(postcard, "base64").toString("utf-8"),
+  }
+}
 
 const config: ProblemConfig = {
   id: 83,
@@ -9,37 +31,37 @@ const config: ProblemConfig = {
   description: `Your pen pal only writes in base64. Very romantic. 💌`,
   difficulty: "easy",
   tags: ["encoding"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+    await testcaseConfig({ id: 4, isPublic: false }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `base64 -d postcard.txt > decoded.txt`,
+      input: `base64 -d postcard.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `cat postcard.txt | base64 -d > /home/decoded.txt`,
+      input: `cat postcard.txt | base64 -d`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `tr -d '\\n' < postcard.txt | base64 -d > decoded.txt`,
+      input: `tr -d '\\n' < postcard.txt | base64 -d`,
     },
     {
-      // Trap: forgot to decode (copied raw base64)
       testcase: "all",
       pass: false,
-      input: `cat postcard.txt > decoded.txt`,
+      input: `cat postcard.txt`,
     },
     {
-      // Trap: omitted -d (encoded twice instead of decoding)
       testcase: "all",
       pass: false,
-      input: `base64 postcard.txt > decoded.txt`,
+      input: `base64 postcard.txt`,
     },
   ],
 }

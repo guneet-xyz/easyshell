@@ -19,14 +19,21 @@ for dir in fixtures/*/; do
   id=$(basename "$dir")
   stage=$(mktemp -d)
   cp -R "$dir." "$stage"
-  mkdir -p "$stage/old backups"
+  if [ "$id" = 3 ]; then
+    mkdir "$stage/old backups"
+  fi
   find "$stage" -type d -exec chmod 755 {} +
   find "$stage" -type f -exec chmod 644 {} +
   find "$stage" -exec touch -d "2026-11-13 03:00:00" {} +
 
   rm -f "$out/testcases/$id/backup.zip"
-  (cd "$stage" && find . -mindepth 1 | cut -c3- | sort -r |
-    zip -X -q "$out/testcases/$id/backup.zip" -@)
+  if [ "$id" = 4 ]; then
+    (cd "$stage" && find . -type f | cut -c3- | sort -r |
+      zip -X -D -q "$out/testcases/$id/backup.zip" -@)
+  else
+    (cd "$stage" && find . -mindepth 1 | cut -c3- | sort -r |
+      zip -X -q "$out/testcases/$id/backup.zip" -@)
+  fi
   rm -rf "$stage"
   echo "testcases/$id/backup.zip"
 done

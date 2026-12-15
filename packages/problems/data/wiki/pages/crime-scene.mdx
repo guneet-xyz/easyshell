@@ -1,22 +1,20 @@
 ## Approach
 
-Use `grep -B 2 FATAL /home/app.log > /home/fatal-context.txt`, which natively outputs each line matching uppercase `FATAL` along with the 2 lines before it, merges overlapping or touching context groups automatically, and inserts `--` strictly between non-adjacent groups.
+Use `grep -B 2 FATAL app.log`, which natively prints each line matching `FATAL` along with the 2 lines before it, merges overlapping/adjacent context groups automatically, and inserts `--` between non-adjacent groups.
 
 ## Verified Solution
 
 ```bash
-grep -B 2 FATAL /home/app.log > /home/fatal-context.txt
+grep -B 2 FATAL app.log
 ```
 
 ## Step-by-Step Breakdown
 
-- `FATAL` is a case-sensitive pattern matching any line containing uppercase `FATAL` (even inside another word such as `FATALITY`).
+- `FATAL` is a case-sensitive pattern matching any line containing uppercase `FATAL` (even inside another word).
 - `-B 2` (before-context 2) prints up to 2 preceding lines before every match, handles matches near the top of the file gracefully, deduplicates overlapping contexts, and places `--` separators strictly between non-adjacent groups.
-- `> /home/fatal-context.txt` saves the timeline to `/home/fatal-context.txt` without modifying `/home/app.log`.
 
 ## Common Pitfalls
 
 - **Using `-A 2` instead of `-B 2`**: `-A` prints lines _after_ the crash rather than before it.
 - **Passing `-i` (case-insensitive)**: Matches lowercase `fatal`, which must be ignored.
-- **Passing `-w` (whole word)**: Misses uppercase `FATAL` embedded inside another word like `FATALITY`.
 - **Omitting `-B 2`**: Prints only the `FATAL` lines without the preceding context.

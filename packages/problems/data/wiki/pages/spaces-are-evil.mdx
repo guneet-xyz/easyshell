@@ -1,10 +1,10 @@
 ## Approach
 
-Iterate only over regular files directly in `/home` whose names contain a space, quote every variable expansion (`"$f"`), and replace every single space with `_` using `printf '%s' "$f" | tr ' ' '_'`.
+Iterate only over regular files in the current directory whose names contain a space, quote every variable expansion, and replace every space with `_` using `tr ' ' '_'`.
 
 ## Verified Solution
 
-```sh
+```bash
 for f in *\ *; do
   [ -f "$f" ] && mv -- "$f" "$(printf '%s' "$f" | tr ' ' '_')"
 done
@@ -12,14 +12,14 @@ done
 
 ## Step-by-Step Breakdown
 
-- `*\ *` is a shell glob matching entries directly in `/home` containing at least one space without recursing into subdirectories.
-- `[ -f "$f" ]` verifies the entry is a regular file—skipping directories like `Marketing Assets`.
-- `printf '%s' "$f" | tr ' ' '_'` translates every space byte into `_`, keeping consecutive spaces as consecutive underscores, preserving leading/trailing spaces, and leaving `$`, `'`, `(`, and `)` untouched.
-- `mv -- "$f" "..."` uses `--` to protect filenames starting with `-` and quotes both arguments to prevent word splitting or glob expansion.
+- `*\ *` is a shell glob matching entries directly in the current directory that contain at least one space (and skipping subdirectories' contents).
+- `[ -f "$f" ]` verifies the match is a regular file—skipping directories (like `Marketing Assets`) and guarding against the literal pattern `* *` if no files match.
+- `printf '%s' "$f" | tr ' ' '_'` translates every single space character into `_` (preserving consecutive spaces as consecutive underscores, leading/trailing spaces, and special characters like `$`, `'`, `(`, and `)`).
+- `mv -- "$f" "..."` uses `--` so filenames starting with `-` are not mistaken for options, and double quotes protect spaces and special characters from word splitting or globbing.
 
 ## Common Pitfalls
 
-- **Looping with `for f in $(ls)`**: Word splitting breaks filenames on spaces, turning `my cat  photo.png` into separate words and collapsing consecutive spaces.
-- **Unquoted destination `mv "$f" $(...)`**: Even if `"$f"` is quoted, an unquoted command substitution still performs word splitting and globbing.
-- **Forgetting `[ -f "$f" ]`**: Renames the `Marketing Assets` directory to `Marketing_Assets`.
-- **Using `find . -type f` without `-maxdepth 1`**: Recurses into `Marketing Assets/` and `archive/`, modifying nested files that must remain untouched.
+- **Looping with `for f in $(ls)`**: Word splitting breaks filenames on spaces, treating `my cat photo.png` as three separate tokens.
+- **Unquoted destination `mv "$f" $(...)`**: Even if `"$f"` is quoted, leaving the command substitution unquoted still splits or globs special characters.
+- **Forgetting `[ -f "$f" ]`**: Renames directories whose names contain spaces (and fails if a folder matches `* *`).
+- **Using `find . -type f` without `-maxdepth 1`**: Recurses into subdirectories, violating the instruction to touch only files directly in the current directory.

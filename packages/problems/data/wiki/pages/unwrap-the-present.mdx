@@ -1,19 +1,19 @@
 ## Approach
 
-Extract `/home/present.tar.gz` directly into `/home` with `tar -xzf`, then delete `present.tar.gz` so no wrapping archive or intermediate `present.tar` remains.
+Extract `present.tar.gz` directly into the current directory with `tar -xzf`, then delete `present.tar.gz` so no wrapping archive or temporary file remains.
 
 ## Verified Solution
 
-```sh
+```bash
 tar -xzf present.tar.gz && rm present.tar.gz
 ```
 
 ## Step-by-Step Breakdown
 
-- `tar -xzf present.tar.gz` decompresses (`-z`) and extracts (`-x`) the archive file (`-f`) into `/home`, preserving nested folders (`box/smaller-box/even-smaller-box/socks.txt`, `sweater/sweater.txt`) and hidden files (`.money-for-you.txt`, `.cookies/secret-recipe.txt`).
-- `&& rm present.tar.gz` removes the tarball once extraction succeeds, leaving pre-existing files (`wishlist.txt` and `thank-you-note-draft.txt`) untouched.
+- `tar -xzf present.tar.gz` decompresses (`-z`) and extracts (`-x`) the archive file (`-f`) into the current working directory, preserving nested paths and hidden files.
+- `&& rm present.tar.gz` removes the tarball once extraction succeeds, leaving all other existing files untouched.
 
 ## Common Pitfalls
 
-- **Forgetting to delete `present.tar.gz`**: Leaving the archive (or an intermediate `present.tar`) behind fails the cleanup check.
-- **Extracting into a temp directory and running `mv temp/* .`**: The `*` glob skips hidden files and hidden folders like `.money-for-you.txt` and `.cookies/`.
+- **Forgetting to delete `present.tar.gz`**: Leaving the archive (or an intermediate `present.tar`) behind fails the filesystem check.
+- **Extracting into a temp directory and running `mv temp/* .`**: The `*` glob skips hidden files (dotfiles) extracted from the archive!

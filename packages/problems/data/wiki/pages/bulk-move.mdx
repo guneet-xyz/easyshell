@@ -1,31 +1,26 @@
 ## Approach
 
-Create `/home/logs/` if needed, then use `find` to recursively locate every regular file ending in `.log` under `/home` and move each one directly into `/home/logs/` with `-exec` (which handles filenames containing spaces safely).
+Create the `logs/` directory if needed, then use `find` to locate every file ending in `.log` anywhere in the directory tree and move them into `logs/` with `-exec`.
 
 ## Verified Solution
 
-```sh
-mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' -exec mv {} logs/ \;
-```
-
-An equivalent solution using a `while read` loop:
-
-```sh
-mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' | while IFS= read -r f; do
-  mv "$f" logs/
-done
+```bash
+mkdir -p logs && find . -type f -name '*.log' -exec mv {} logs/ \;
 ```
 
 ## Step-by-Step Breakdown
 
-- `mkdir -p logs` ensures `/home/logs/` exists without failing if it is already present.
-- `find . -type f -name '*.log'` searches recursively for regular files whose names end in `.log` (leaving files like `service/logger.txt` untouched).
-- `! -path './logs/*'` skips files already inside `logs/` so `mv` never warns about moving a file onto itself.
-- `-exec mv {} logs/ \;` invokes `mv` once per matched path without word splitting, safely moving files with spaces such as `user/auth debug.log`.
+- `mkdir -p logs` ensures the `logs/` folder exists without failing if it is already present.
+- `find . -type f -name '*.log'` searches recursively for regular files whose names end in `.log`.
+- `-exec mv {} logs/ \;` invokes `mv` for each matched file, moving it into `logs/` while preserving its basename.
+- Note that if a `.log` file is already inside `logs/`, adding `! -path './logs/*'` avoids a harmless "are the same file" warning:
+
+```bash
+mkdir -p logs && find . -type f -name '*.log' ! -path './logs/*' -exec mv {} logs/ \;
+```
 
 ## Common Pitfalls
 
-- **Unquoted glob `*.log`**: Writing `-name *.log` lets the shell expand `*.log` in `/home` before `find` sees it. Always quote `'*.log'`.
-- **Using `mv $(find ...)`**: Unquoted command substitution breaks filenames containing spaces like `user/auth debug.log`.
-- **Using `mv *.log logs/`**: Only moves `.log` files in `/home` and misses every nested `.log` file in subdirectories.
-- **Relying on recursive globbing**: Alpine's default shell is BusyBox `sh`, which does not support Bash's recursive `globstar` (`**/*.log`).
+- **Unquoted glob `*.log`**: Writing `-name *.log` without quotes lets the shell expand `*.log` in the current directory before `find` sees it. Always quote `'*.log'`.
+- **Relying on `**/\*.log`**: Alpine's default shell is BusyBox `sh`, which does not support Bash's `globstar` (`\*\*`) recursion. Use `find` instead.
+- **Using `mv $(find ...)`**: Command substitution splits filenames containing spaces; `-exec` handles any filename safely.

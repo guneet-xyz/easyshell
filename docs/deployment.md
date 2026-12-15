@@ -6,13 +6,13 @@ This guide covers the current deployment paths for easyshell after the Coordinat
 
 Releases publish every image to `cr.guneet.dev`; see [Releases](releases.md) for how they are built, tested and tagged.
 
-| Artifact       | Image                                                                | Source                               | Runtime role                                                                                                            |
-| -------------- | -------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| website        | `cr.guneet.dev/easyshell/website:vX.Y.Z`                             | `apps/website/Dockerfile`            | Next.js frontend. Calls Coordinator for terminal sessions and submission grading.                                       |
-| migrator       | `cr.guneet.dev/easyshell/migrator:vX.Y.Z`                            | `apps/migrator/Dockerfile`           | Runs Drizzle migrations before application services start.                                                              |
-| coordinator    | `cr.guneet.dev/easyshell/coordinator:vX.Y.Z`                         | `apps/coordinator/Dockerfile`        | HTTP control plane. Owns runner selection, terminal-session routing, live-verify evaluation, and PTY WebSocket gateway. |
-| runner         | `cr.guneet.dev/easyshell/runner:vX.Y.Z`                              | `apps/runner/Dockerfile`             | Executes jobs through Docker. Owns Docker socket access and embedded SQLite state.                                      |
-| problem images | `cr.guneet.dev/easyshell-problems/{problemSlug}-{testcaseId}:latest` | `packages/problems/scripts/build.ts` | Testcase containers, pulled by the runner at run time.                                                                  |
+| Artifact       | Image                                                                | Source                               | Runtime role                                                                                              |
+| -------------- | -------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| website        | `cr.guneet.dev/easyshell/website:vX.Y.Z`                             | `apps/website/Dockerfile`            | Next.js frontend. Calls Coordinator for terminal sessions and submission grading.                         |
+| migrator       | `cr.guneet.dev/easyshell/migrator:vX.Y.Z`                            | `apps/migrator/Dockerfile`           | Runs Drizzle migrations before application services start.                                                |
+| coordinator    | `cr.guneet.dev/easyshell/coordinator:vX.Y.Z`                         | `apps/coordinator/Dockerfile`        | HTTP control plane. Owns queue polling, runner selection, retry procedures, and terminal-session routing. |
+| runner         | `cr.guneet.dev/easyshell/runner:vX.Y.Z`                              | `apps/runner/Dockerfile`             | Executes jobs through Docker. Owns Docker socket access and embedded SQLite state.                        |
+| problem images | `cr.guneet.dev/easyshell-problems/{problemSlug}-{testcaseId}:latest` | `packages/problems/scripts/build.ts` | Testcase containers, pulled by the runner at run time.                                                    |
 
 Application images are multi-architecture (`linux/amd64`, `linux/arm64`) and tagged `vX.Y.Z`, `vX.Y`, `vX` (from 1.0) and `latest`. Deploy all four at the same version, pinned as `vX.Y.Z@sha256:…`. Problem images only have `latest`, which a release moves when the problem changes.
 
@@ -36,6 +36,8 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 | `DATABASE_URL`             | yes              | PostgreSQL connection string.                                                                                                                                                                    |
 | `WEBSITE_TOKEN`            | yes              | Bearer token used by the website. Must match website `WEBSITE_TOKEN`.                                                                                                                            |
 | `COORDINATOR_PORT`         | no               | Defaults to `4100`.                                                                                                                                                                              |
+| `MAX_ATTEMPTS`             | no               | Defaults to `3`.                                                                                                                                                                                 |
+| `MAX_IN_FLIGHT_DISPATCHES` | no               | Maximum concurrent in-flight queue-poller dispatches. Defaults to `16`.                                                                                                                          |
 | `STARTUP_PROBE_TIMEOUT_MS` | no               | Bounded startup probe window (ms) for PostgreSQL reachability retries before failing fast. Defaults to `15000` (15s).                                                                            |
 | `SKIP_STARTUP_PROBES`      | no               | Set to `true`/`1` to skip startup dependency probes (defaults to `false`; keep disabled in production).                                                                                          |
 | `LOG_LEVEL`                | no               | One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                                                                                                       |
@@ -44,32 +46,34 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 
 ### Runner
 
-| Variable                      | Required | Notes                                                                                                                                                     |
-| ----------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RUNNER_ID`                   | yes      | Server-issued runner id. Copy from the admin UI at `/admin/runners` after clicking **Create runner**.                                                     |
-| `RUNNER_TOKEN`                | yes      | Server-issued bearer token, shown ONCE in the admin UI. Rotate via **Rotate token**; store as a secret.                                                   |
-| `RUNNER_NAME`                 | yes      | Human-readable runner name.                                                                                                                               |
-| `RUNNER_PUBLIC_URL`           | yes      | URL the coordinator uses to call the runner.                                                                                                              |
-| `COORDINATOR_URL`             | yes      | Coordinator HTTP URL.                                                                                                                                     |
-| `RUNNER_DB_PATH`              | no       | Defaults to `/var/lib/easyshell-runner/runner.db`. Persist this path with a volume.                                                                       |
-| `WORKING_DIR`                 | no       | Defaults to `/tmp/easyshell`. Mount this if you need host-visible work directories.                                                                       |
-| `SESSION_MAX_CONCURRENCY`     | no       | Defaults to `64`.                                                                                                                                         |
-| `SESSION_IDLE_TIMEOUT_MS`     | no       | Idle inactivity timeout for terminal sessions in milliseconds. Defaults to `900000` (15 minutes).                                                         |
-| `RUNNER_LABELS`               | no       | Optional JSON object of labels reported on heartbeat (defaults to `{}`; empty objects never overwrite admin-set labels).                                  |
-| `RUNNER_RUNTIME_LABELS`       | no       | Optional comma-separated list of runtimes advertised as `labels.runtime` (e.g. `linux-systemd` or `alpine-shell,linux-systemd`).                          |
-| `RUNNER_MAX_MEMORY_MB`        | no       | Hard upper ceiling for per-container memory in MiB. Defaults to `256`. Incoming requests above this value are clamped.                                    |
-| `RUNNER_MAX_CPUS`             | no       | Hard upper ceiling for per-container CPU quota. Defaults to `0.5`. Incoming requests above this value are clamped.                                        |
-| `RUNNER_MAX_EXEC_TIMEOUT_MS`  | no       | Hard upper ceiling for terminal session `exec` and `verify` timeouts in ms. Defaults to `30000` (30s).                                                    |
-| `RUNNER_ALLOW_BRIDGE_NETWORK` | no       | Whether containers may request `network_mode: "bridge"` (`true`/`false`, default `false`). When `false`, bridge requests are rejected with `BAD_REQUEST`. |
-| `DOCKER_REGISTRY`             | optional | Prefix used when pulling testcase images.                                                                                                                 |
-| `STARTUP_PROBE_TIMEOUT_MS`    | no       | Bounded startup probe window (ms) for Docker daemon (`docker version`) and Coordinator (`/health.ping`) retries before failing fast. Defaults to `15000`. |
-| `SKIP_STARTUP_PROBES`         | no       | Set to `true`/`1` to skip startup probes (defaults to `false`; only for isolated single-container smoke tests without Docker/Coordinator).                |
-| `LOG_LEVEL`                   | no       | Use `info` or `warn` in production.                                                                                                                       |
-| `NODE_ENV`                    | no       | Use `production` for deployed services.                                                                                                                   |
+| Variable                           | Required | Notes                                                                                                                                                     |
+| ---------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RUNNER_ID`                        | yes      | Server-issued runner id. Copy from the admin UI at `/admin/runners` after clicking **Create runner**.                                                     |
+| `RUNNER_TOKEN`                     | yes      | Server-issued bearer token, shown ONCE in the admin UI. Rotate via **Rotate token**; store as a secret.                                                   |
+| `RUNNER_NAME`                      | yes      | Human-readable runner name.                                                                                                                               |
+| `RUNNER_PUBLIC_URL`                | yes      | URL the coordinator uses to call the runner.                                                                                                              |
+| `COORDINATOR_URL`                  | yes      | Coordinator HTTP URL.                                                                                                                                     |
+| `RUNNER_DB_PATH`                   | no       | Defaults to `/var/lib/easyshell-runner/runner.db`. Persist this path with a volume.                                                                       |
+| `WORKING_DIR`                      | no       | Defaults to `/tmp/easyshell`. Mount this if you need host-visible work directories.                                                                       |
+| `SUBMISSION_MAX_CONCURRENCY`       | no       | Defaults to `4`.                                                                                                                                          |
+| `SESSION_MAX_CONCURRENCY`          | no       | Defaults to `64`.                                                                                                                                         |
+| `SESSION_IDLE_TIMEOUT_MS`          | no       | Idle inactivity timeout for terminal sessions in milliseconds. Defaults to `900000` (15 minutes).                                                         |
+| `RUNNER_LABELS`                    | no       | Optional JSON object of labels reported on heartbeat (defaults to `{}`; empty objects never overwrite admin-set labels).                                  |
+| `RUNNER_RUNTIME_LABELS`            | no       | Optional comma-separated list of runtimes advertised as `labels.runtime` (e.g. `linux-systemd` or `alpine-shell,linux-systemd`).                          |
+| `RUNNER_MAX_MEMORY_MB`             | no       | Hard upper ceiling for per-container memory in MiB. Defaults to `256`. Incoming requests above this value are clamped.                                    |
+| `RUNNER_MAX_CPUS`                  | no       | Hard upper ceiling for per-container CPU quota. Defaults to `0.5`. Incoming requests above this value are clamped.                                        |
+| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | no       | Hard upper ceiling for submission execution timeout in ms. Defaults to `120000` (120s).                                                                   |
+| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | no       | Hard upper ceiling for terminal session `exec` timeout in ms. Defaults to `30000` (30s).                                                                  |
+| `RUNNER_ALLOW_BRIDGE_NETWORK`      | no       | Whether containers may request `network_mode: "bridge"` (`true`/`false`, default `false`). When `false`, bridge requests are rejected with `BAD_REQUEST`. |
+| `DOCKER_REGISTRY`                  | optional | Prefix used when pulling testcase images.                                                                                                                 |
+| `STARTUP_PROBE_TIMEOUT_MS`         | no       | Bounded startup probe window (ms) for Docker daemon (`docker version`) and Coordinator (`/health.ping`) retries before failing fast. Defaults to `15000`. |
+| `SKIP_STARTUP_PROBES`              | no       | Set to `true`/`1` to skip startup probes (defaults to `false`; only for isolated single-container smoke tests without Docker/Coordinator).                |
+| `LOG_LEVEL`                        | no       | Use `info` or `warn` in production.                                                                                                                       |
+| `NODE_ENV`                         | no       | Use `production` for deployed services.                                                                                                                   |
 
 ### Runner sandbox
 
-By default, the runner starts user containers with `--network none`, `--pids-limit 256`, `64 MiB` memory, and `0.1` CPU, validates container and image names, and removes session containers after an hour. Problems may specify higher per-problem `resource_limits` (`memory_mb`, `cpus`, `network_mode`, `timeout_ms`) in their config; the runner clamps numeric limits into `[min, RUNNER_MAX_*]` and rejects `network_mode: "bridge"` unless `RUNNER_ALLOW_BRIDGE_NETWORK=true`. Point `DOCKER_HOST` at a dedicated Docker engine for user code, ideally with `--userns-remap` so container root is an unprivileged host user; the runner prepares its work directories for that. Size the engine's memory for `SESSION_MAX_CONCURRENCY × RUNNER_MAX_MEMORY_MB`, or lower the concurrency to fit, so a full runner cannot exhaust it. See [Multi-runtime runners](multi-runtime-runners.md) for attaching dedicated `linux-systemd`, `docker-dind`, and `k8s-cluster` runner pools.
+By default, the runner starts user containers with `--network none`, `--pids-limit 256`, `64 MiB` memory, and `0.1` CPU, validates container and image names, and removes session containers after an hour. Problems may specify higher per-problem `resource_limits` (`memory_mb`, `cpus`, `network_mode`, `timeout_ms`) in their config; the runner clamps numeric limits into `[min, RUNNER_MAX_*]` and rejects `network_mode: "bridge"` unless `RUNNER_ALLOW_BRIDGE_NETWORK=true`. Submissions default to 30 seconds to run (a timeout is a failed testcase); the testcase image is pulled beforehand with its own 120s limit. Point `DOCKER_HOST` at a dedicated Docker engine for user code, ideally with `--userns-remap` so container root is an unprivileged host user; the runner prepares its work directories for that. Size the engine's memory for `(SESSION_MAX_CONCURRENCY + SUBMISSION_MAX_CONCURRENCY) × RUNNER_MAX_MEMORY_MB`, or lower the concurrency to fit, so a full runner cannot exhaust it. See [Multi-runtime runners](multi-runtime-runners.md) for attaching dedicated `linux-systemd`, `docker-dind`, and `k8s-cluster` runner pools.
 
 ### Website
 
@@ -329,4 +333,4 @@ Confirm:
 
 - website `COORDINATOR_URL` reaches the coordinator from inside the website runtime.
 - website `WEBSITE_TOKEN` matches coordinator `WEBSITE_TOKEN`.
-- at least one runner is `active` with positive session capacity.
+- at least one runner is `active` with positive submission/session capacity.

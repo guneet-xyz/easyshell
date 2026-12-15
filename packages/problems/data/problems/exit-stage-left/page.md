@@ -1,42 +1,16 @@
 # Problem Statement
 
-Every Friday, your CI pipeline runs five release checks sitting in `/home/checks/`:
+Every Friday, your boss decides whether this week's release goes out. He has a flair for the dramatic, so he writes his verdict into `verdict.txt`, dims the office lights and waits for applause.
 
-- `01-lint.sh`
-- `02-unit-tests.sh`
-- `03-security-scan.sh`
-- `04-build.sh`
-- `05-smoke-test.sh`
+The CI pipeline doesn't applaud. The CI pipeline is very powerful and completely illiterate. It doesn't read text files and it doesn't care about drama. It understands exactly one thing: the **exit status** of the last command. `0` means "everything is fine, ship it". Anything else means "stop the show".
 
-The CI pipeline is very powerful and completely illiterate. It doesn't read stdout messages and it doesn't care about drama. It understands exactly one thing: each script's **exit status** (`$?`). `0` means `PASS`. **Any** non-zero number (`1`, `2`, `42`, ...) means `FAIL`.
-
-Run all five checks from your live terminal, capture each script's exit code immediately, write the summary report to `/home/exit-codes.txt`, and click **Evaluate Environment** to grade your work.
+Last week someone wrote a translator that printed the right message and then exited with `0` no matter what. The pipeline shipped a release your boss had blocked in capital letters. Be a better translator.
 
 # Instructions
 
-1. Run each script in `/home/checks/*.sh` in alphabetical order (`01-lint.sh` through `05-smoke-test.sh`), silencing each script's own output (`>/dev/null 2>&1`).
-2. Capture the script's **exit status** (`$?`) immediately after running it (before running any other command like `basename` that would overwrite `$?`).
-3. Classify the exit status:
-   - `0` → `PASS`
-   - any non-zero exit code → `FAIL`
-4. Write one line per script to `/home/exit-codes.txt` (i.e. `exit-codes.txt` in `/home`) in the exact format:
+1. `verdict.txt` contains a single line.
+2. If that line is exactly `ship it` (all lowercase, nothing before or after it), print `🚀 shipping` and exit with status `0`.
+3. Otherwise, print `🛑 blocked` and exit with status `1`.
+4. The match is exact and case-sensitive: `SHIP IT`, `ship it later` and `please don't ship it` all mean blocked.
 
-   ```
-   <script-basename> <exit-code> <PASS|FAIL>
-   ```
-
-   For example:
-
-   ```
-   01-lint.sh 0 PASS
-   02-unit-tests.sh 1 FAIL
-   ```
-
-5. Leave all five scripts in `/home/checks/` untouched.
-
-# Verification Checklist
-
-Before clicking **Evaluate Environment**, inspect your report right in the terminal:
-
-- `cat /home/exit-codes.txt`
-- `wc -l /home/exit-codes.txt`
+> **Note:** Your submission runs as a script, so `exit` ends the script with that status. In the interactive terminal, `exit` closes your shell instead. To try things out there, put your commands in a file and run it with `sh my-script.sh; echo $?`.

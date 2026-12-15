@@ -90,7 +90,8 @@ export function PtyTerminal({
   problemSlug,
   testcase,
   session,
-  restarting = false,
+  gradingMode = "script",
+  restarting,
   closing,
   onSessionReplaced,
   onCapacityReached,
@@ -108,7 +109,7 @@ export function PtyTerminal({
     expiresAt: Date
   }
   gradingMode?: GradingMode
-  restarting?: boolean
+  restarting: boolean
   closing: boolean
   onSessionReplaced?: (nextSession: ReplacedTerminalSession) => void
   onCapacityReached?: (message: string) => void
@@ -1020,43 +1021,45 @@ export function PtyTerminal({
         ) : null}
       </div>
 
-      <div className="flex shrink-0 flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
-          <p className="text-xs text-neutral-600 dark:text-neutral-300">
-            Complete the task in this live container, then run environment
-            checks.
-          </p>
-          <Button
-            data-testid="evaluate-environment-btn"
-            size="sm"
-            disabled={evaluating || busy}
-            onClick={() => void handleEvaluate()}
-            className="gap-1.5 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
-          >
-            {evaluating ? (
-              <>
-                <ImSpinner3 className="h-3.5 w-3.5 animate-spin" />
-                <span>Evaluating...</span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Evaluate Environment</span>
-              </>
-            )}
-          </Button>
+      {gradingMode === "live_verify" ? (
+        <div className="flex shrink-0 flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+            <p className="text-xs text-neutral-600 dark:text-neutral-300">
+              Complete the task in this live container, then run environment
+              checks.
+            </p>
+            <Button
+              data-testid="evaluate-environment-btn"
+              size="sm"
+              disabled={evaluating || busy}
+              onClick={() => void handleEvaluate()}
+              className="gap-1.5 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
+            >
+              {evaluating ? (
+                <>
+                  <ImSpinner3 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Evaluating...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Evaluate Environment</span>
+                </>
+              )}
+            </Button>
+          </div>
+          {evaluation ? (
+            <LiveVerifyResults
+              result={evaluation.result}
+              submissionId={
+                hideSubmissionLink ? undefined : evaluation.submissionId
+              }
+              problemSlug={hideSubmissionLink ? undefined : problemSlug}
+              className="max-h-48 overflow-y-auto"
+            />
+          ) : null}
         </div>
-        {evaluation ? (
-          <LiveVerifyResults
-            result={evaluation.result}
-            submissionId={
-              hideSubmissionLink ? undefined : evaluation.submissionId
-            }
-            problemSlug={hideSubmissionLink ? undefined : problemSlug}
-            className="max-h-48 overflow-y-auto"
-          />
-        ) : null}
-      </div>
+      ) : null}
 
       <div className="flex shrink-0 items-center gap-2">
         <div className="flex h-9 min-w-0 grow items-center justify-between gap-2 rounded-lg border border-border bg-card/60 px-3 text-xs">

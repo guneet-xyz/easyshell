@@ -1,21 +1,12 @@
 # Problem Statement
 
-Log files are **all over the place**, scattered across `/home` and nested subdirectories—some even have spaces in their names! Your task is to **find every `.log` file** in `/home` and move them all directly into a single folder `/home/logs/`, without disturbing any other files.
-
-Complete the cleanup in your live terminal, then click **Evaluate Environment** to grade your work.
+Log files are **all over the place**, making things hard to track. Your task is to **find all `.log` files** in the directory tree and move them into a **single folder named `logs/`**, without disturbing any other files.
 
 # Instructions
 
-1. Create the directory `/home/logs/` (i.e. `logs/` in `/home`) if it does not exist.
-2. Locate **all regular files ending in `.log`** anywhere under `/home` (at any depth, including filenames containing spaces).
-3. Move them directly into `/home/logs/` (keeping their original filenames and contents).
-4. Leave all non-`.log` files (such as `notes.txt`, `config.yaml`, `logger.txt`, etc.) untouched in their original locations.
+1. Locate **all files ending in `.log`** anywhere in the directory tree.
+2. Move them to a **folder named `logs/`**.
+3. If `logs/` **does not exist**, create it before moving the files.
+4. Leave all other files and folders **untouched**.
 
-> Note: All `.log` files have unique filenames, so there are no collisions when moving them into `logs/`.
-
-# Verification Checklist
-
-Before clicking **Evaluate Environment**, double-check your work:
-
-- `ls -la /home/logs`
-- `find /home -type f -name '*.log'`
+> Note: You can assume there will be no collisions in filenames.

@@ -1,46 +1,65 @@
+import { execa } from "execa"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { getFs, testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "combine-json"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const { stdout: output } = await execa(
+    "bash",
+    ["-c", `find . -name '*.json' -exec cat {} + | jq -s 'sort_by(.id)'`],
+    { cwd: testcase_dir },
+  )
+
+  const fs = await getFs(testcase_dir)
+  fs["products.json"] = output + "\n"
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_fs: fs,
+  }
+}
 
 const config: ProblemConfig = {
   id: 17,
   slug: SLUG,
   title: "Combine multiple JSON files",
-  description: `Combine a pile of product JSONs.`,
+  description: `Combine a pie of product JSONs.`,
   difficulty: "medium",
   tags: ["json", "files"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `find products -type f -name '*.json' -exec cat {} + | jq -s 'sort_by(.id)' > products.json`,
+      input: `find . -name '*.json' -exec cat {} + | jq -s 'sort_by(.id)' > products.json`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `find /home/products -type f -name '*.json' -print0 | xargs -0 cat | jq --slurp 'sort_by(.id)' > /home/products.json`,
-    },
-    {
-      // Trap: top-level glob misses nested and spaced directories
-      testcase: "all",
-      pass: false,
-      input: `cat products/*.json | jq -s 'sort_by(.id)' > products.json`,
-    },
-    {
-      // Trap: unquoted command substitution breaks on spaces in `more products/13 and 14`
-      testcase: "all",
-      pass: false,
-      input: `cat $(find products -name '*.json') | jq -s 'sort_by(.id)' > products.json`,
-    },
-    {
-      // Trap: forgetting sort_by(.id) leaves products unsorted
-      testcase: "all",
-      pass: false,
-      input: `find products -type f -name '*.json' -exec cat {} + | jq -s '.' > products.json`,
+      input: `find . -name '*.json' | xargs -I{} cat {} | jq --slurp 'sort_by(.id)' > products.json`,
     },
   ],
 }

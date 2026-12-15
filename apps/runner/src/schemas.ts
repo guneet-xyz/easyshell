@@ -26,7 +26,22 @@ export const OOM_EXIT_CODE = 137
 /** Clear stderr note recorded when a submission container is OOM-killed. */
 export const OOM_STDERR_MESSAGE = "Process killed: out of memory (exit 137)"
 
-// ─── jobs.* (Coordinator → Runner watchdog poll) ─────────────────────────────
+// ─── jobs.* (Coordinator → Runner dispatch) ───────────────────────────────────
+
+export const AcceptJobInputSchema = z.object({
+  job_id: z.string(),
+  container_name: z.string(),
+  mode: z.enum(["session", "submission"]),
+  image: z.string().min(1),
+  input: z.string().optional(),
+  runtime: RuntimeSchema.optional(),
+  resource_limits: RunnerResourceLimitsInputSchema.optional(),
+})
+export const AcceptJobOutputSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("accepted") }),
+  z.object({ status: z.literal("at_capacity") }),
+  z.object({ status: z.literal("duplicate") }),
+])
 
 export const GetJobInputSchema = z.object({ job_id: z.string() })
 export const GetJobOutputSchema = z.discriminatedUnion("status", [
@@ -46,6 +61,12 @@ export const GetJobOutputSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("failed"), error: z.string() }),
   z.object({ status: z.literal("cancelled") }),
 ])
+
+export const CancelJobInputSchema = z.object({ job_id: z.string() })
+export const CancelJobOutputSchema = z.object({
+  ok: z.literal(true),
+  was_running: z.boolean(),
+})
 
 // ─── terminalSessions.* (Coordinator → Runner) ───────────────────────────────
 

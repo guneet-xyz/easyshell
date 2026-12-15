@@ -38,15 +38,10 @@ import {
 } from "@/lib/server/actions/exams"
 import { cn } from "@/lib/utils"
 
-interface RecordedQuestionUpdate {
-  questionId: number
-  submissionId: number
-  earnedPoints: number
-  maxPoints: number
-  passed: boolean
-  latestEarnedPoints: number
-  latestPassed: boolean
-}
+import {
+  ExamScriptSubmitBox,
+  type RecordedQuestionUpdate,
+} from "./script-submit-box"
 
 export interface ExamWorkspaceQuestion extends EnrichedExamQuestion {
   serializedBody: MDXRemoteSerializeResult
@@ -569,6 +564,18 @@ export function ExamWorkspace({
                 hideSubmissionLink={true}
               />
             </div>
+
+            {selectedQuestion.gradingMode === "script" ? (
+              <ExamScriptSubmitBox
+                key={selectedQuestion.id}
+                attemptId={attemptId}
+                questionId={selectedQuestion.id}
+                problemId={selectedQuestion.problemId}
+                weight={selectedQuestion.weight}
+                disabled={finishing}
+                onRecorded={applyQuestionUpdate}
+              />
+            ) : null}
           </div>
         </div>
       </div>

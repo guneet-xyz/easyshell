@@ -24,10 +24,10 @@ export const TerminalModeSchema = z.enum(TERMINAL_MODES)
 export type TerminalMode = z.infer<typeof TerminalModeSchema>
 export const DEFAULT_TERMINAL_MODE: TerminalMode = "pty"
 
-export const GRADING_MODES = ["live_verify"] as const
+export const GRADING_MODES = ["script", "live_verify"] as const
 export const GradingModeSchema = z.enum(GRADING_MODES)
 export type GradingMode = z.infer<typeof GradingModeSchema>
-export const DEFAULT_GRADING_MODE: GradingMode = "live_verify"
+export const DEFAULT_GRADING_MODE: GradingMode = "script"
 
 export const DEFAULT_VERIFY_COMMAND = "/verify.sh"
 
@@ -55,6 +55,7 @@ export const DEFAULT_RESOURCE_LIMITS = {
   memory_mb: 64,
   cpus: 0.1,
   network_mode: "none" as NetworkMode,
+  submission_timeout_ms: 30_000,
   exec_timeout_ms: 5_000,
 } as const
 
@@ -78,13 +79,17 @@ export type ResolvedResourceLimits = {
 
 export function resolveProblemResourceLimits(
   limits: ProblemResourceLimits | undefined,
-  _mode: "session" = "session",
+  mode: "submission" | "session" = "submission",
 ): ResolvedResourceLimits {
   return {
     memory_mb: limits?.memory_mb ?? DEFAULT_RESOURCE_LIMITS.memory_mb,
     cpus: limits?.cpus ?? DEFAULT_RESOURCE_LIMITS.cpus,
     network_mode: limits?.network_mode ?? DEFAULT_RESOURCE_LIMITS.network_mode,
-    timeout_ms: limits?.timeout_ms ?? DEFAULT_RESOURCE_LIMITS.exec_timeout_ms,
+    timeout_ms:
+      limits?.timeout_ms ??
+      (mode === "session"
+        ? DEFAULT_RESOURCE_LIMITS.exec_timeout_ms
+        : DEFAULT_RESOURCE_LIMITS.submission_timeout_ms),
   }
 }
 

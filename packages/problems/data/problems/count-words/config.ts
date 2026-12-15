@@ -1,6 +1,29 @@
+import { readFile } from "fs/promises"
+import { testcaseDir } from "packages/utils/build"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "count-words"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const words = (await readFile(`${testcase_dir}/notes.txt`, "utf-8"))
+    .trim()
+    .replaceAll("\n", " ")
+    .split(" ")
+    .filter((w) => w.length > 0).length
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: words.toString(),
+  }
+}
 
 const config: ProblemConfig = {
   id: 21,
@@ -9,43 +32,43 @@ const config: ProblemConfig = {
   description: `Count the number of words in a file.`,
   difficulty: "easy",
   tags: ["text-processing"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 4,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 5,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `wc -w < notes.txt > word-count.txt`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `cat notes.txt | wc -w > word-count.txt`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `wc -w notes.txt | awk '{print $1}' > word-count.txt`,
-    },
-    {
-      // Trap: passing filename directly to wc includes "notes.txt" in the output
-      testcase: "all",
-      pass: false,
-      input: `wc -w notes.txt > word-count.txt`,
-    },
-    {
-      // Trap: counting lines instead of words
-      testcase: "all",
-      pass: false,
-      input: `wc -l < notes.txt > word-count.txt`,
-    },
-    {
-      // Trap: printing to stdout without writing /home/word-count.txt
-      testcase: "all",
-      pass: false,
       input: `wc -w < notes.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `cat notes.txt | wc -w`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `wc -w notes.txt | awk '{print $1}'`,
     },
   ],
 }

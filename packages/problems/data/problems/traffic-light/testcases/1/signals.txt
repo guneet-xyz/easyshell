@@ -1,8 +1,0 @@
-red
-green
-yellow
-purple
-Red
-GREEN
-green
-yellow

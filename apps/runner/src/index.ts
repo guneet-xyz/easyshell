@@ -37,9 +37,9 @@ async function main(): Promise<void> {
     process.off("SIGINT", onBootSignal)
   }
 
-  const sessionsDir = path.join(env.WORKING_DIR, "sessions")
-  if (!fs.existsSync(sessionsDir)) {
-    fs.mkdirSync(sessionsDir, { recursive: true })
+  for (const sub of ["sessions", "submissions"]) {
+    const dir = path.join(env.WORKING_DIR, sub)
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
   }
 
   const dbDir = path.dirname(env.RUNNER_DB_PATH)

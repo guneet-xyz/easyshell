@@ -89,6 +89,14 @@ vi.mock("@/lib/server/actions/get-active-terminal-sessions", () => ({
   getActiveTerminalSessions: vi.fn(),
 }))
 
+vi.mock("@/lib/server/actions/is-session-alive", () => ({
+  isSessionAlive: vi.fn(),
+}))
+
+vi.mock("@/lib/server/actions/submit-terminal-session-command", () => ({
+  submitTerminalSessionCommand: vi.fn(),
+}))
+
 vi.mock("@/lib/server/actions/evaluate-live-session", () => ({
   evaluateLiveSession: vi.fn(),
 }))
@@ -97,6 +105,10 @@ vi.mock("@/lib/server/actions/exams", () => ({
   finishExamAttempt: vi.fn(),
   recordExamQuestionSubmission: vi.fn(),
   toggleExamQuestionFlag: vi.fn(),
+}))
+
+vi.mock("@/lib/server/actions/new-submission", () => ({
+  newSubmission: vi.fn(),
 }))
 
 vi.mock("@/lib/server/actions/get-submission-info", () => ({
@@ -282,7 +294,7 @@ describe("LaptopView & MobileView viewport-locked terminal layout", () => {
         testcaseIds: [1, 2],
         submissions: emptySubmissions,
         terminalMode: "pty",
-        gradingMode: "live_verify",
+        gradingMode: "script",
         isAuthenticated: true,
         isAnonymous: false,
         onAnonymousSessionStarted: vi.fn(),
@@ -332,7 +344,7 @@ describe("LaptopView & MobileView viewport-locked terminal layout", () => {
         testcaseIds: [1],
         submissions: emptySubmissions,
         terminalMode: "pty",
-        gradingMode: "live_verify",
+        gradingMode: "script",
         isAuthenticated: true,
         isAnonymous: false,
         onAnonymousSessionStarted: vi.fn(),
@@ -369,7 +381,7 @@ describe("LaptopView & MobileView viewport-locked terminal layout", () => {
         testcaseIds: [1, 2],
         submissions: emptySubmissions,
         terminalMode: "pty",
-        gradingMode: "live_verify",
+        gradingMode: "script",
         isAuthenticated: true,
         isAnonymous: false,
         onAnonymousSessionStarted: vi.fn(),
@@ -430,7 +442,7 @@ describe("TestcaseTabs, TestcaseTerminal & PtyTerminal flex chain", () => {
         problemSlug: "grep-basics",
         testcases: [1, 2],
         terminalMode: "pty",
-        gradingMode: "live_verify",
+        gradingMode: "script",
         isAuthenticated: false,
         isAnonymous: false,
       }),

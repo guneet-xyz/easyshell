@@ -15,7 +15,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PiCaretDown, PiCaretUp } from "react-icons/pi"
 
-import type { ProblemRuntime } from "@easyshell/problems/schema"
+import type { GradingMode, ProblemRuntime } from "@easyshell/problems/schema"
 
 import { DesktopContainer, MobileContainer } from "@/components/media"
 import { Problems } from "@/components/problems"
@@ -39,6 +39,8 @@ import {
   filterAndSortBrowseProblems,
   formatBrowseResultCount,
   getDifficultyCounts,
+  getGradingModeCounts,
+  getGradingModeLabel,
   getPaginationPageNumbers,
   getRuntimeCounts,
   getRuntimeLabel,
@@ -265,6 +267,10 @@ export function ProblemList({
     [problems],
   )
   const runtimeCounts = useMemo(() => getRuntimeCounts(problems), [problems])
+  const gradingCounts = useMemo(
+    () => getGradingModeCounts(problems),
+    [problems],
+  )
 
   const visibleTags = useMemo(
     () =>
@@ -387,6 +393,10 @@ export function ProblemList({
     updateFilter((prev) => ({ ...prev, runtime }))
   }
 
+  const setGrading = (grading: "all" | GradingMode) => {
+    updateFilter((prev) => ({ ...prev, grading }))
+  }
+
   const setSort = (sort: BrowseSortOption) => {
     updateFilter((prev) => ({ ...prev, sort }))
   }
@@ -454,6 +464,13 @@ export function ProblemList({
         onRemove: () => toggleDifficulty(d),
       })
     }
+  }
+  if (effectiveState.grading !== "all") {
+    activeChips.push({
+      key: "grading",
+      label: `Grading: ${getGradingModeLabel(effectiveState.grading)}`,
+      onRemove: () => setGrading("all"),
+    })
   }
   if (effectiveState.runtime !== "all") {
     activeChips.push({
@@ -670,61 +687,128 @@ export function ProblemList({
         </div>
       </Card>
 
-      {/* Runtime Environment */}
-      {runtimeCounts.length > 1 ? (
+      {/* Environment & Grading Mode */}
+      {gradingCounts.length > 1 || runtimeCounts.length > 1 ? (
         <Card className="rounded-xl border-neutral-200/80 p-3.5 shadow-xs dark:border-neutral-800 dark:bg-neutral-950/75">
           <div className="mb-2.5 text-xs font-semibold tracking-wide text-neutral-500 uppercase dark:text-neutral-400">
-            Runtime
+            Lab Mode &amp; Runtime
           </div>
-          <div
-            role="group"
-            aria-label="Filter by runtime environment"
-            className="flex flex-wrap gap-1.5"
-          >
-            <button
-              type="button"
-              aria-pressed={effectiveState.runtime === "all"}
-              onClick={() => setRuntime("all")}
-              className={cn(
-                "inline-flex cursor-pointer items-center rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                FOCUS_RING,
-                effectiveState.runtime === "all"
-                  ? "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950"
-                  : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
-              )}
-            >
-              All
-            </button>
-            {runtimeCounts.map(({ runtime, label, count }) => {
-              const active = effectiveState.runtime === runtime
-              return (
-                <button
-                  key={runtime}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setRuntime(active ? "all" : runtime)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                    FOCUS_RING,
-                    active
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300"
-                      : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
-                  )}
+          <div className="flex flex-col gap-3">
+            {gradingCounts.length > 1 ? (
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  Grading
+                </div>
+                <div
+                  role="group"
+                  aria-label="Filter by grading mode"
+                  className="flex flex-wrap gap-1.5"
                 >
-                  <span>{label}</span>
-                  <span
+                  <button
+                    type="button"
+                    aria-pressed={effectiveState.grading === "all"}
+                    onClick={() => setGrading("all")}
                     className={cn(
-                      "font-geist-mono text-[10px] tabular-nums",
-                      active
-                        ? "text-current"
-                        : "text-neutral-600 dark:text-neutral-400",
+                      "inline-flex cursor-pointer items-center rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                      FOCUS_RING,
+                      effectiveState.grading === "all"
+                        ? "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950"
+                        : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
                     )}
                   >
-                    {count}
-                  </span>
-                </button>
-              )
-            })}
+                    All
+                  </button>
+                  {gradingCounts.map(({ grading, label, count }) => {
+                    const active = effectiveState.grading === grading
+                    return (
+                      <button
+                        key={grading}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setGrading(active ? "all" : grading)}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                          FOCUS_RING,
+                          active
+                            ? "border-violet-500/40 bg-violet-500/15 text-violet-700 dark:border-violet-500/40 dark:bg-violet-500/20 dark:text-violet-300"
+                            : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
+                        )}
+                      >
+                        <span>{label}</span>
+                        <span
+                          className={cn(
+                            "font-geist-mono text-[10px] tabular-nums",
+                            active
+                              ? "text-current"
+                              : "text-neutral-600 dark:text-neutral-400",
+                          )}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {runtimeCounts.length > 1 ? (
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  Runtime
+                </div>
+                <div
+                  role="group"
+                  aria-label="Filter by runtime environment"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={effectiveState.runtime === "all"}
+                    onClick={() => setRuntime("all")}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                      FOCUS_RING,
+                      effectiveState.runtime === "all"
+                        ? "border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950"
+                        : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
+                    )}
+                  >
+                    All
+                  </button>
+                  {runtimeCounts.map(({ runtime, label, count }) => {
+                    const active = effectiveState.runtime === runtime
+                    return (
+                      <button
+                        key={runtime}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setRuntime(active ? "all" : runtime)}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                          FOCUS_RING,
+                          active
+                            ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300"
+                            : "border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-300 dark:hover:border-neutral-700",
+                        )}
+                      >
+                        <span>{label}</span>
+                        <span
+                          className={cn(
+                            "font-geist-mono text-[10px] tabular-nums",
+                            active
+                              ? "text-current"
+                              : "text-neutral-600 dark:text-neutral-400",
+                          )}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
         </Card>
       ) : null}

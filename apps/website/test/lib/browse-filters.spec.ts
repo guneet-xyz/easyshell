@@ -18,6 +18,7 @@ const {
   filterAndSortBrowseProblems,
   formatBrowseResultCount,
   getDifficultyCounts,
+  getGradingModeCounts,
   getPaginationPageNumbers,
   getRuntimeCounts,
   getStatusCounts,
@@ -41,7 +42,7 @@ const SAMPLE_PROBLEMS: Array<BrowseProblemItem> = [
     difficulty: "easy",
     tags: ["shell-basics"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
     status: "solved",
     bookmarked: false,
     seriesSlugs: ["shell-basics"],
@@ -56,7 +57,7 @@ const SAMPLE_PROBLEMS: Array<BrowseProblemItem> = [
     difficulty: "easy",
     tags: ["files", "shell-basics"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
     status: "attempted",
     bookmarked: true,
     seriesSlugs: ["file-management"],
@@ -71,7 +72,7 @@ const SAMPLE_PROBLEMS: Array<BrowseProblemItem> = [
     difficulty: "medium",
     tags: ["json", "text-processing"],
     runtime: "alpine-shell",
-    grading_mode: "live_verify",
+    grading_mode: "script",
     status: undefined,
     bookmarked: true,
     seriesSlugs: ["data-wrangling"],
@@ -252,7 +253,7 @@ describe("matchesProblemStatusFilter", () => {
 })
 
 describe("filterAndSortBrowseProblems", () => {
-  it("filters by status, series, track, runtime, difficulty, and tags", () => {
+  it("filters by status, series, track, runtime, grading, difficulty, and tags", () => {
     const base = createDefaultBrowseFilterState()
 
     expect(
@@ -294,6 +295,7 @@ describe("filterAndSortBrowseProblems", () => {
       filterAndSortBrowseProblems(SAMPLE_PROBLEMS, {
         ...base,
         track: "lfcs",
+        grading: "live_verify",
         runtime: "linux-container",
       }).map((p) => p.id),
     ).toEqual([104, 129])
@@ -337,7 +339,7 @@ describe("filterAndSortBrowseProblems", () => {
     const result = filterAndSortBrowseProblems(SAMPLE_PROBLEMS, {
       ...base,
       runtime: "linux-container",
-      difficulties: new Set(["easy"]),
+      grading: "script",
     })
     expect(result).toEqual([])
   })
@@ -353,6 +355,7 @@ describe("parseBrowseSearchParams & serializeBrowseSearchParams", () => {
     expect(parsed.series).toBeNull()
     expect(parsed.track).toBeNull()
     expect(parsed.runtime).toBe("all")
+    expect(parsed.grading).toBe("all")
     expect(parsed.sort).toBe("id-asc")
     expect(parsed.page).toBe(1)
     expect(parsed.pageSize).toBe(DEFAULT_BROWSE_PAGE_SIZE)
@@ -363,7 +366,7 @@ describe("parseBrowseSearchParams & serializeBrowseSearchParams", () => {
 
   it("round-trips full filter state deterministically", () => {
     const input = new URLSearchParams(
-      "q=nginx&status=unsolved&difficulty=hard,easy&tags=networking,http&track=lfcs&runtime=linux-container&sort=difficulty-desc&page=2&pageSize=50&showTags=1",
+      "q=nginx&status=unsolved&difficulty=hard,easy&tags=networking,http&track=lfcs&runtime=linux-container&grading=live_verify&sort=difficulty-desc&page=2&pageSize=50&showTags=1",
     )
     const parsed = parseBrowseSearchParams(input, {
       validTags: new Set(["http", "networking", "storage"]),
@@ -376,6 +379,7 @@ describe("parseBrowseSearchParams & serializeBrowseSearchParams", () => {
     expect(Array.from(parsed.tags)).toEqual(["networking", "http"])
     expect(parsed.track).toBe("lfcs")
     expect(parsed.runtime).toBe("linux-container")
+    expect(parsed.grading).toBe("live_verify")
     expect(parsed.sort).toBe("difficulty-desc")
     expect(parsed.page).toBe(2)
     expect(parsed.pageSize).toBe(50)
@@ -383,7 +387,7 @@ describe("parseBrowseSearchParams & serializeBrowseSearchParams", () => {
 
     const serialized = serializeBrowseSearchParams(parsed).toString()
     expect(serialized).toBe(
-      "q=nginx&status=unsolved&difficulty=easy%2Chard&tags=http%2Cnetworking&track=lfcs&runtime=linux-container&sort=difficulty-desc&page=2&pageSize=50&showTags=1",
+      "q=nginx&status=unsolved&difficulty=easy%2Chard&tags=http%2Cnetworking&track=lfcs&runtime=linux-container&grading=live_verify&sort=difficulty-desc&page=2&pageSize=50&showTags=1",
     )
     // Idempotent second round-trip
     expect(
@@ -403,6 +407,7 @@ describe("parseBrowseSearchParams & serializeBrowseSearchParams", () => {
         series: "unknown-series",
         track: "unknown-track",
         runtime: "windows-95",
+        grading: "magic",
         sort: "random",
         page: "-4",
         pageSize: "999",
@@ -423,6 +428,7 @@ describe("parseBrowseSearchParams & serializeBrowseSearchParams", () => {
     expect(parsed.series).toBeNull()
     expect(parsed.track).toBeNull()
     expect(parsed.runtime).toBe("all")
+    expect(parsed.grading).toBe("all")
     expect(parsed.sort).toBe("id-asc")
     expect(parsed.page).toBe(1)
     expect(parsed.pageSize).toBe(DEFAULT_BROWSE_PAGE_SIZE)
@@ -509,7 +515,7 @@ describe("paginateItems, getPaginationPageNumbers & formatBrowseResultCount", ()
 })
 
 describe("count helpers & active filter counts", () => {
-  it("computes status, difficulty, and runtime counts accurately", () => {
+  it("computes status, difficulty, runtime, and grading counts accurately", () => {
     expect(getStatusCounts(SAMPLE_PROBLEMS)).toEqual({
       all: 5,
       unsolved: 3,
@@ -526,6 +532,10 @@ describe("count helpers & active filter counts", () => {
       { runtime: "alpine-shell", label: "Alpine", count: 3 },
       { runtime: "linux-container", label: "Ubuntu", count: 2 },
     ])
+    expect(getGradingModeCounts(SAMPLE_PROBLEMS)).toEqual([
+      { grading: "script", label: "Script", count: 3 },
+      { grading: "live_verify", label: "Live Verify", count: 2 },
+    ])
   })
 
   it("counts active filters properly for authenticated and unauthenticated visitors", () => {
@@ -534,7 +544,7 @@ describe("count helpers & active filter counts", () => {
       status: "unsolved" as const,
       difficulties: new Set(["easy"] as const),
       tags: new Set(["http", "lfcs"]),
-      runtime: "linux-container" as const,
+      grading: "live_verify" as const,
     }
     expect(countActiveBrowseFilters(state, { hasSession: true })).toBe(5)
     expect(countActiveBrowseFilters(state, { hasSession: false })).toBe(4)

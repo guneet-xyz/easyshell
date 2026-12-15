@@ -1,22 +1,21 @@
 ## Approach
 
-Use `awk` with comma field separation (`-F,`) on `/home/expenses.csv` to sum column 3 (`$3`) only on rows where column 2 (`$2`) equals `"coffee"` exactly, format the final sum with `printf "%.2f\n"`, and save it to `/home/coffee-total.txt`.
+Use `awk` with comma field separation (`-F,`) to sum column 3 (`$3`) only on rows where column 2 (`$2`) equals `"coffee"` exactly, and format the final sum with `printf "%.2f\n"`.
 
 ## Verified Solution
 
-```sh
-awk -F, '$2 == "coffee" { sum += $3 } END { printf "%.2f\n", sum }' expenses.csv > coffee-total.txt
+```bash
+awk -F, '$2 == "coffee" { sum += $3 } END { printf "%.2f\n", sum }' expenses.csv
 ```
 
 ## Step-by-Step Breakdown
 
 - `-F,` splits each CSV row on commas into `$1` (date), `$2` (category), and `$3` (amount).
-- `$2 == "coffee"` matches only rows whose category is _exactly_ `coffee`, automatically skipping the header row and excluding `coffee beans`, `iced coffee`, `coffee mugs`, and `coffee machine repair`.
-- `sum += $3` accumulates the amounts across integer (`4`), one-decimal (`3.5`), and two-decimal (`4.50`) entries. If no row matches, `sum` defaults to `0`.
-- `END { printf "%.2f\n", sum }` always outputs exactly two decimal places (e.g., `92.60` or `0.00`).
-- `> coffee-total.txt` writes the total to `/home/coffee-total.txt` while leaving `/home/expenses.csv` untouched.
+- `$2 == "coffee"` matches only rows whose category is _exactly_ `coffee`, automatically skipping the header row and excluding `coffee beans` or `iced coffee`.
+- `sum += $3` accumulates the floating-point amounts. If no row matches, `sum` defaults to `0`.
+- `END { printf "%.2f\n", sum }` always prints exactly two decimal places (e.g., `7.50` or `0.00`).
 
 ## Common Pitfalls
 
-- **Substring matching (`grep coffee` or `$2 ~ /coffee/`)**: Accidentally includes `coffee beans`, `iced coffee`, `coffee mugs`, and `coffee machine repair`.
-- **Using `print sum` instead of `printf "%.2f\n", sum`**: Drops trailing zeros (`92.6` instead of `92.60`) or prints an empty line when `sum` is uninitialized.
+- **Substring matching (`grep coffee` or `$2 ~ /coffee/`)**: Accidentally includes `coffee beans` and `iced coffee`.
+- **Using `print sum` instead of `printf "%.2f\n", sum`**: Prints `7.5` or blank (when `sum` is uninitialized) instead of `7.50` or `0.00`.

@@ -1,6 +1,24 @@
+import { readFile } from "fs/promises"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "line-forty-two"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const text = await readFile(`${testcaseDir(SLUG, id)}/guide.txt`, "utf-8")
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: `${text.split("\n")[41]}\n`,
+  }
+}
 
 const config: ProblemConfig = {
   id: 38,
@@ -9,49 +27,42 @@ const config: ProblemConfig = {
   description: `The answer to life, the universe and everything is on line 42. Obviously. 🌌`,
   difficulty: "easy",
   tags: ["text-processing"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+    await testcaseConfig({ id: 4, isPublic: false }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `sed -n '42p' guide.txt > answer.txt`,
+      input: `sed -n '42p' guide.txt`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `head -n 42 guide.txt | tail -n 1 > answer.txt`,
+      input: `head -n 42 guide.txt | tail -n 1`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `awk 'NR == 42' guide.txt > answer.txt`,
+      input: `awk 'NR == 42' guide.txt`,
     },
     {
-      // Trap: head -n 42 writes lines 1 through 42 instead of only line 42
       testcase: "all",
       pass: false,
-      input: `head -n 42 guide.txt > answer.txt`,
+      input: `head -n 42 guide.txt`,
     },
     {
-      // Trap: tail -n 42 | head -n 1 gets the 42nd line from the END, not the start
       testcase: "all",
       pass: false,
-      input: `tail -n 42 guide.txt | head -n 1 > answer.txt`,
+      input: `tail -n 42 guide.txt | head -n 1`,
     },
     {
-      // Trap: grepping for "answer" hits decoy lines
-      testcase: "all",
+      testcase: 4,
       pass: false,
-      input: `grep -i 'answer' guide.txt > answer.txt`,
-    },
-    {
-      // Trap: unquoted command substitution collapses leading & internal spaces
-      testcase: "all",
-      pass: false,
-      input: `echo $(sed -n '42p' guide.txt) > answer.txt`,
+      input: `grep -i 'answer' guide.txt`,
     },
   ],
 }

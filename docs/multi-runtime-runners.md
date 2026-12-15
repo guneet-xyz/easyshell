@@ -13,13 +13,13 @@ const config: ProblemConfig = {
   // ...standard fields
   runtime: "linux-systemd", // defaults to "alpine-shell"
   terminal_mode: "pty", // "line" | "pty", defaults to "pty"
-  grading_mode: "live_verify", // defaults to "live_verify"
+  grading_mode: "live_verify", // "script" | "live_verify", defaults to "script"
   verify_command: "/verify.sh", // optional absolute verifier path for live_verify (default: "/verify.sh")
   resource_limits: {
     memory_mb: 512, // default: 64, schema range: 32..16384
     cpus: 0.5, // default: 0.1, schema range: 0.05..16
     network_mode: "none", // "none" | "bridge", default: "none"
-    timeout_ms: 60_000, // default: 5_000 (session exec / verify)
+    timeout_ms: 60_000, // default: 30_000 (submission) / 5_000 (session exec)
   },
 }
 ```
@@ -45,7 +45,7 @@ Existing problem configs that omit `runtime`, `terminal_mode`, and `resource_lim
 
 ## 2. Coordinator Label-Matching Semantics
 
-`pickRunner(mode, requiredRuntime)` (`apps/coordinator/src/services/runner-picker.ts`) selects among `active`, non-revoked session-capable runners matching `easyshell_runner.labels` before picking the runner with the highest spare capacity:
+`pickRunner(mode, requiredRuntime)` (`apps/coordinator/src/services/runner-picker.ts`) selects among `active`, non-revoked runners with the required execution mode (`session` or `submission`), matching `easyshell_runner.labels` before picking the runner with the highest spare capacity:
 
 1. **Explicit runtime declaration:** A runner declares supported runtimes via `labels.runtime` (single string or comma-separated, e.g. `{"runtime": "alpine-shell,linux-container"}` or `{"runtime": "linux-systemd"}`) or `labels.runtimes` (comma-separated string or JSON string array).
 2. **Backward compatibility:** Existing runners with `{}` or no `runtime` / `runtimes` label match **only** `alpine-shell`. They never accidentally receive `linux-container`, `linux-systemd`, `docker-dind`, or `k8s-cluster` workloads.
@@ -60,15 +60,16 @@ Existing problem configs that omit `runtime`, `terminal_mode`, and `resource_lim
 
 ## 3. Runner-Side Safety Ceilings
 
-Runners never blindly trust coordinator-requested resource limits. Every `terminalSessions.create` call validates and clamps incoming `resource_limits` (`apps/runner/src/services/resource-limits.ts`):
+Runners never blindly trust coordinator-requested resource limits. Every `jobs.accept` and `terminalSessions.create` call validates and clamps incoming `resource_limits` (`apps/runner/src/services/resource-limits.ts`):
 
-| Env Var                       | Default  | Behavior                                                                                   |
-| ----------------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `RUNNER_MAX_MEMORY_MB`        | `256`    | Clamps requested `memory_mb` to `[32, RUNNER_MAX_MEMORY_MB]`.                              |
-| `RUNNER_MAX_CPUS`             | `0.5`    | Clamps requested `cpus` to `[0.05, RUNNER_MAX_CPUS]`.                                      |
-| `RUNNER_MAX_EXEC_TIMEOUT_MS`  | `30000`  | Clamps terminal session `exec` / `verify` timeout to `[1000, RUNNER_MAX_EXEC_TIMEOUT_MS]`. |
-| `RUNNER_ALLOW_BRIDGE_NETWORK` | `false`  | Rejects `network_mode: "bridge"` with `BAD_REQUEST` unless explicitly `true`.              |
-| `RUNNER_RUNTIME_LABELS`       | _(none)_ | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container`).    |
+| Env Var                            | Default  | Behavior                                                                                |
+| ---------------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| `RUNNER_MAX_MEMORY_MB`             | `256`    | Clamps requested `memory_mb` to `[32, RUNNER_MAX_MEMORY_MB]`.                           |
+| `RUNNER_MAX_CPUS`                  | `0.5`    | Clamps requested `cpus` to `[0.05, RUNNER_MAX_CPUS]`.                                   |
+| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | `120000` | Clamps submission timeout to `[1000, RUNNER_MAX_SUBMISSION_TIMEOUT_MS]`.                |
+| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | `30000`  | Clamps terminal session `exec` timeout to `[1000, RUNNER_MAX_EXEC_TIMEOUT_MS]`.         |
+| `RUNNER_ALLOW_BRIDGE_NETWORK`      | `false`  | Rejects `network_mode: "bridge"` with `BAD_REQUEST` unless explicitly `true`.           |
+| `RUNNER_RUNTIME_LABELS`            | _(none)_ | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container`). |
 
 Clamping events are logged at `warn` level (`runner.resource-limits.clamped`) so operators can spot ceiling mismatches.
 
@@ -90,7 +91,7 @@ To serve Stage B LFCS / SRE labs requiring real PID 1 `systemd`, `journalctl`, L
 
 1. Provision a dedicated KVM-capable Linux host (`/dev/kvm` available) isolated from the primary web/DB host.
 2. In `/admin/runners`, click **Create runner**, select the **`linux-systemd`** runtime (uncheck `alpine-shell` and `linux-container` if the host is dedicated), and size concurrency for the host's RAM budget:
-   `SESSION_MAX_CONCURRENCY × RUNNER_MAX_MEMORY_MB < available host RAM`.
+   `(SESSION_MAX_CONCURRENCY + SUBMISSION_MAX_CONCURRENCY) × RUNNER_MAX_MEMORY_MB < available host RAM`.
 3. Start the runner with higher ceilings matching your Stage B VM lab profiles:
 
 ```sh
@@ -106,6 +107,7 @@ docker run --rm -d \
   -e RUNNER_MAX_CPUS=1 \
   -e RUNNER_ALLOW_BRIDGE_NETWORK=false \
   -e SESSION_MAX_CONCURRENCY=16 \
+  -e SUBMISSION_MAX_CONCURRENCY=4 \
   -e DOCKER_REGISTRY=cr.guneet.dev \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v runner-linux-data:/var/lib/easyshell-runner \
@@ -155,10 +157,10 @@ Session containers built with `apps/entrypoint` expose a Go PTY server (`github.
 
 ### Live-Environment Verifier Contract
 
-All EasyShell problems use `grading_mode: "live_verify"`:
+For `grading_mode: "live_verify"` problems (LFCS, SRE, Docker, CKAD/CKA labs):
 
-1. Provide a `verify.sh` script alongside `config.ts` (bundled into `apps/coordinator/problems.autogenerated.js` and piped over stdin via `docker exec -i <container> sh -s`), or fall back to an in-container `verify_command` (default `/verify.sh`).
-2. When the user clicks **Evaluate Environment**, the Coordinator calls `runner.terminalSessions.verify`, which executes the verifier inside the running session container (argv-only, bounded timeout and output cap).
+1. Package an executable verifier script (default `/verify.sh`, or customize via `verify_command`) inside the problem container image.
+2. When the user clicks **Evaluate Environment**, the Coordinator calls `runner.terminalSessions.verify`, which executes `docker exec <container> <verify_command>` (argv-only, bounded timeout and output cap).
 3. **Recommended JSON output on stdout:**
 
 ```json
@@ -179,4 +181,4 @@ All EasyShell problems use `grading_mode: "live_verify"`:
 ```
 
 4. **Fallback:** If stdout does not contain a valid `LiveVerifyResult` JSON object, the runner derives a single `Verification` check from the process exit code (`0` = pass) and stderr/stdout output.
-5. The Coordinator persists a real `easyshell_submissions` + `easyshell_submission_testcase_queue` (`finished`) + `easyshell_submission_testcase` row (storing the structured checks in `verification_result` JSONB), so solved badges, streaks, daily activity, and submission history remain unified and historical pre-migration submissions remain viewable read-only.
+5. The Coordinator persists a real `easyshell_submissions` + `easyshell_submission_testcase_queue` (`finished`) + `easyshell_submission_testcase` row (storing the structured checks in `verification_result` JSONB), so solved badges, streaks, daily activity, and submission history work identically to script submissions.

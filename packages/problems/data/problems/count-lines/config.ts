@@ -1,6 +1,27 @@
+import { readFile } from "fs/promises"
+import { testcaseDir } from "packages/utils/build"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "count-lines"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const lines =
+    (await readFile(`${testcase_dir}/notes.txt`, "utf-8")).split("\n").length -
+    1
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: lines.toString(),
+  }
+}
 
 const config: ProblemConfig = {
   id: 20,
@@ -9,43 +30,39 @@ const config: ProblemConfig = {
   description: `Count the number of lines in a file`,
   difficulty: "easy",
   tags: ["text-processing"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 4,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `wc -l < notes.txt > line-count.txt`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `cat notes.txt | wc -l > line-count.txt`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `wc -l notes.txt | awk '{print $1}' > line-count.txt`,
-    },
-    {
-      // Trap: passing filename to wc prints "<count> notes.txt" instead of only the number
-      testcase: "all",
-      pass: false,
-      input: `wc -l notes.txt > line-count.txt`,
-    },
-    {
-      // Trap: grep -c . skips blank lines
-      testcase: "all",
-      pass: false,
-      input: `grep -c . notes.txt > line-count.txt`,
-    },
-    {
-      // Trap: printing to stdout without saving /home/line-count.txt
-      testcase: "all",
-      pass: false,
       input: `wc -l < notes.txt`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `cat notes.txt | wc -l`,
+    },
+    {
+      testcase: "all",
+      pass: true,
+      input: `wc -l notes.txt | awk '{print \$1}'`,
     },
   ],
 }

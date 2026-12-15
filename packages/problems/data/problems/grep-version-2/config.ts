@@ -1,57 +1,77 @@
+import { readdir, readFile } from "fs/promises"
+import { join } from "path"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "grep-version-2"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const file = (await readdir(testcase_dir, { recursive: true })).find((path) =>
+    path.endsWith("__about__.py"),
+  )
+  if (!file) throw Error(`__about__.py not found in ${testcase_dir}`)
+
+  const text = (await readFile(join(testcase_dir, file))).toString()
+  const regex = /^[^#'"]?\s*__version__\s*=\s*['"](.*)['"]/gm
+  const matches = Array.from(text.matchAll(regex))
+  if (!matches) throw Error(`__version__ not found in ${file}`)
+  const version = matches[matches.length - 1]?.[1]
+  if (!version) throw Error(`__version__ not found in ${file}`)
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: version,
+  }
+}
 
 const config: ProblemConfig = {
   id: 16,
   slug: SLUG,
   title: "Grep Version 2",
-  description: "Extract the final version number from your project.",
+  description: "Extract version number from your project",
   difficulty: "hard",
   tags: ["regex", "files", "text-processing"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 4,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 5,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `cat "$(find . -name __about__.py)" | grep -P '^\\s*__version__\\s*=\\s*.*' | tail -n 1 | grep -oP '(?<=["'\\''])(.*)(?=["'\\''])' > version.txt`,
+      input: `cat "$(find -name __about__.py)" | grep -oP '^[^#'\\''"]?\\s*__version__\\s*=\\s*['\\''"]\\K.*(?=['\\''"])' | tail -n 1`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `grep -E '^[[:space:]]*__version__[[:space:]]*=' "$(find /home -name __about__.py)" | tail -n 1 | sed -E "s/^[^'\\"]*['\\"]([^'\\"]*)['\\"].*/\\1/" > /home/version.txt`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `awk -F '["'\\'']' '/^[[:space:]]*__version__[[:space:]]*=/ { v = $2 } END { print v }' "$(find . -name __about__.py)" > version.txt`,
-    },
-    {
-      // Trap: naive X.Y.Z grep catches comments, decoys, and truncates -rc.1+build.42
-      testcase: "all",
-      pass: false,
-      input: `grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+' "$(find . -name __about__.py)" | tail -n 1 > version.txt`,
-    },
-    {
-      // Trap: unanchored __version__ captures trailing commented `# __version__ = "99.9.9"`
-      testcase: "all",
-      pass: false,
-      input: `grep '__version__' "$(find . -name __about__.py)" | tail -n 1 | sed -E "s/^[^'\\"]*['\\"]([^'\\"]*)['\\"].*/\\1/" > version.txt`,
-    },
-    {
-      // Trap: forgetting tail -n 1 outputs multiple assignments
-      testcase: "all",
-      pass: false,
-      input: `grep -E '^[[:space:]]*__version__[[:space:]]*=' "$(find . -name __about__.py)" | sed -E "s/^[^'\\"]*['\\"]([^'\\"]*)['\\"].*/\\1/" > version.txt`,
-    },
-    {
-      // Trap: unquoted $(find ...) breaks on space in `parrot party`
-      testcase: "all",
-      pass: false,
-      input: `awk -F '["'\\'']' '/^[[:space:]]*__version__[[:space:]]*=/ { v = $2 } END { print v }' $(find . -name __about__.py) > version.txt`,
+      input: `cat "$(find . -name __about__.py)" | grep -P '^\\s*__version__\\s*=\\s*.*' | tail -n 1 | grep -oP '(?<=["'\\''])(.*)(?=["'\\''])'`,
     },
   ],
 }

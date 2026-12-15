@@ -1,48 +1,11 @@
 PassVault Pro(TM) export file
 Generated for: you
-SECRET TIP: everything between the marker lines is your data.
-The marker lines look like -----BEGIN SECRET----- and -----END SECRET-----.
-Lines that only talk ABOUT a BEGIN or an END are just legal text.
------BEGIN SECRET----- is how a block starts, but this line is not a marker.
-   -----BEGIN SECRET-----   <- this is an example, not a real block
-TOP SECRET DISCLAIMER: PassVault employees cannot see your secrets.
-
-Section 1: Account passwords
+By reading this file you agree to the PassVault Terms of Service,
+the PassVault Privacy Policy, and the PassVault Pinky Promise.
+PassVault is not responsible for lost, stolen or embarrassing passwords.
 -----BEGIN SECRET-----
 email: hunter2
 twitter clone: correct-horse-battery-staple
-bank: 1234
-bank (new, after the incident): 12345
 -----END SECRET-----
-
-Is this the END? No. This is a footnote about the end of the block above.
-END SECRET-----
-
-Section 2: Empty block (your cat walked across the keyboard)
------BEGIN SECRET-----
------END SECRET-----
-
-Section 3: Secure notes
-Secure notes are like passwords, but longer and more embarrassing.
------BEGIN SECRET-----
-Grandma's cookie recipe: 2 cups flour, 1 cup butter, 1 cup love,
-and a pinch of something she refuses to name.
------END SECRET-----
-
-PassVault reminds you: never reuse passwords.
------BEGIN SECRET-----
-Twitter clone API token: pWCB9FtISBilgXOPyWdEcSXLHAEjwebPbDTdF12vDuUKeDTM
-
-recovery note: ----- do not share -----
-(the boss said to store it somewhere safe, so here it is)
------END SECRET-----
-
-Section 4: Field contacts
------BEGIN SECRET-----
-spy friend's burner phone: 555-0199
-code phrase: the eagle has landed on the wrong roof
-Captain Shellbeard's treasure: buried under the third palm tree from the left
------END SECRET-----
-
-Thanks for keeping your SECRETs with PassVault. THE END.
-Legal: PassVault Inc. accepts no liability for anything, ever.
+Thank you for choosing PassVault Pro(TM).
+Please do not print this file. Please do not read it aloud on a bus.

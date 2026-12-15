@@ -210,8 +210,8 @@ input = z.object({
   capacity: z.object({
     session_used: z.number().int().nonnegative(),
     session_max: z.number().int().nonnegative(),
-    submission_used: z.number().int().nonnegative().default(0),
-    submission_max: z.number().int().nonnegative().default(0),
+    submission_used: z.number().int().nonnegative(),
+    submission_max: z.number().int().nonnegative(),
   }),
   labels: z.record(z.string(), z.string()).optional(), // merged into easyshell_runner.labels when non-empty
 })
@@ -445,9 +445,66 @@ output = z.discriminatedUnion("status", [
 ])
 ```
 
-**Coordinator router — `health.*`**
+**Coordinator router — `submissions.*` (Website → Coordinator)**
 
-> Note: Legacy batch `submissions.*` procedures (`enqueue`, `retryTestcase`, `retryAllFailedForSubmission`, `getStatus`) and the coordinator `queue-poller` / `dispatcher` pipeline were retired once all 133 problems migrated to `live_verify`. Evaluation now runs synchronously through `terminalSessions.evaluate`, while PostgreSQL submission tables are preserved for `live_verify` records and read-only viewing of historical submissions.
+```ts
+// submissions.enqueue — auth: WEBSITE_TOKEN
+// Called instead of website inserting queue rows directly; preserves existing newSubmission() server action's
+// signature by wrapping this call. Coordinator inserts submissions + queue rows in a single transaction.
+input = z.object({
+  user_id: z.string().min(1),
+  problem_id: z.number().int().positive(),
+  input: z.string(),
+})
+output = z.object({
+  submission_id: z.number().int().positive(),
+  testcase_count: z.number().int().nonnegative(),
+})
+
+// submissions.retryTestcase — auth: WEBSITE_TOKEN; owner check inside coordinator
+input = z.object({
+  acting_user_id: z.string().min(1),
+  submission_id: z.number().int().positive(),
+  testcase_id: z.number().int().positive(),
+})
+output = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("queued") }),
+  z.object({ status: z.literal("forbidden") }),
+  z.object({ status: z.literal("not_found") }),
+  z.object({ status: z.literal("not_failed") }), // can only retry rows in status=failed
+])
+
+// submissions.retryAllFailedForSubmission — auth: WEBSITE_TOKEN; owner check inside coordinator
+input = z.object({
+  acting_user_id: z.string().min(1),
+  submission_id: z.number().int().positive(),
+})
+output = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("queued"),
+    requeued_count: z.number().int().nonnegative(),
+  }),
+  z.object({ status: z.literal("forbidden") }),
+  z.object({ status: z.literal("not_found") }),
+])
+
+// submissions.getStatus — auth: WEBSITE_TOKEN; thin wrapper for debug
+input = z.object({ submission_id: z.number().int().positive() })
+output = z.object({
+  submission_id: z.number().int().positive(),
+  testcases: z.array(
+    z.object({
+      testcase_id: z.number().int().positive(),
+      status: z.enum(["pending", "running", "finished", "failed", "cancelled"]),
+      attempts: z.number().int().nonnegative(),
+      last_error: z.string().nullable(),
+      passed: z.boolean().nullable(),
+    }),
+  ),
+})
+```
+
+**Coordinator router — `health.*`**
 
 ```ts
 // health.ping — UNAUTH; for docker compose service_healthy + load balancers
@@ -455,11 +512,35 @@ input = z.object({})
 output = z.object({ ok: z.literal(true), version: z.string() })
 ```
 
-**Runner router — `jobs.*` (Coordinator → Runner watchdog poll)**
-
-> Note: Legacy batch `jobs.accept` and `jobs.cancel` procedures were retired with the batch `script` pipeline. `jobs.get` remains active for coordinator watchdog polling of in-flight terminal session jobs.
+**Runner router — `jobs.*` (Coordinator → Runner dispatch)**
 
 ```ts
+// jobs.accept — auth: per-runner bearer
+input = z.object({
+  job_id: z.string(),
+  container_name: z.string(), // server-supplied; immutable
+  mode: z.enum(["session", "submission"]),
+  image: z.string().min(1),
+  input: z.string().optional(), // required when mode=submission
+  runtime: z
+    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .optional(),
+  resource_limits: z
+    .object({
+      memory_mb: z.number().int().positive().optional(),
+      memory: z.string().optional(),
+      cpus: z.union([z.number().positive(), z.string()]).optional(),
+      network_mode: z.enum(["none", "bridge"]).optional(),
+      timeout_ms: z.number().int().positive().optional(),
+    })
+    .optional(),
+})
+output = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("accepted") }),
+  z.object({ status: z.literal("at_capacity") }),
+  z.object({ status: z.literal("duplicate") }), // job_id already in SQLite — idempotent retry
+])
+
 // jobs.get — auth: per-runner bearer; watchdog poll
 input = z.object({ job_id: z.string() })
 output = z.discriminatedUnion("status", [
@@ -471,7 +552,6 @@ output = z.discriminatedUnion("status", [
     stdout: z.string(),
     stderr: z.string(),
     exit_code: z.number().int(),
-    oom_killed: z.boolean().optional(),
     fs: z.record(z.string()).default({}),
     started_at: z.string(),
     finished_at: z.string(),
@@ -479,6 +559,10 @@ output = z.discriminatedUnion("status", [
   z.object({ status: z.literal("failed"), error: z.string() }),
   z.object({ status: z.literal("cancelled") }),
 ])
+
+// jobs.cancel — auth: per-runner bearer
+input = z.object({ job_id: z.string() })
+output = z.object({ ok: z.literal(true), was_running: z.boolean() })
 ```
 
 **Runner router — `terminalSessions.*` (Coordinator → Runner)**
@@ -620,19 +704,22 @@ output = z.object({
 
 ## Protocol — failure handling matrix
 
-| Failure                                   | Detection                                                                                                                                                                         | Coordinator action                                                                                                                                                        |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coordinator restart                       | n/a (self)                                                                                                                                                                        | Watchdog scans `easyshell_execution_job` in `{dispatched, accepted, running}` and polls `runner.jobs.get`. If `unknown` → mark `lost` and soft-delete `terminal_session`. |
-| Runner restart                            | Heartbeat gap > 30s; or `runner.health.ping` fails                                                                                                                                | Mark runner `stale`; watchdog marks in-flight session jobs on stale/deregistered/revoked runners `lost` and soft-deletes their `terminal_session` rows.                   |
-| Runner disappears while session is active | `jobs.get` returns `unknown` OR runner becomes `stale` for >30s with no push                                                                                                      | Mark `execution_job` → `lost` and soft-delete the associated `easyshell_terminal_session` so the user gets a fresh container on reload.                                   |
-| Stale Runner SQLite rows (container gone) | Runner boot recovery / 30s reconciliation: for each `accepted_job` with `status IN ('accepted','starting','running')`, run `docker inspect {container_name}`. If missing/stopped. | Runner marks SQLite row `status=lost`, enqueues into `cleanup_pending`, pushes `reportResult` (`status=failed`), and coordinator soft-deletes the `terminal_session`.     |
+| Failure                                         | Detection                                                                                                                                                                          | Coordinator action                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Coordinator restart                             | n/a (self)                                                                                                                                                                         | On boot: load all `easyshell_execution_job` in `{dispatched, accepted, running}`; for each, call `runner.jobs.get`. If unknown → mark `lost` and increment queue `attempts` then re-poll. If running → resume watchdog. If finished → write result + flip queue.                                                                         |
+| Runner restart                                  | Heartbeat gap > 30s; or `runner.health.ping` fails                                                                                                                                 | Mark runner `stale`; for every `execution_job` with `runner_id = stale-runner` in `{accepted, running}`: call `runner.jobs.get` once on resume; if reported, continue; if `unknown`, mark job `lost`, increment queue `attempts`, requeue if under `MAX_ATTEMPTS`.                                                                       |
+| Runner disappears after accepting               | `jobs.get` returns `unknown` OR runner becomes `stale` for >30s with no push                                                                                                       | Job → `lost`; queue row `attempts++`, `last_error="runner lost: {runner_id}"`. If `attempts < MAX_ATTEMPTS`: requeue (status=`pending`, clear `claimed_*`). Else: synthetic-fail (insert `easyshell_submission_testcase` with `passed=false`, `stderr="coordinator: max attempts exceeded"`, `exit_code=-1`), set queue `status=failed`. |
+| Duplicate dispatch                              | `jobs.accept` returns `{status: "duplicate"}`                                                                                                                                      | Treat as success; reuse existing `execution_job` row; do not increment `attempt`.                                                                                                                                                                                                                                                        |
+| Job accepted, no result                         | `now() - dispatched_at > 5min` AND no push AND `last_poll_at` stale                                                                                                                | Watchdog poll `jobs.get`. If `unknown` → `lost` (see above). If `running` for > 10min total → cancel via `jobs.cancel`, mark `failed`, queue `attempts++`.                                                                                                                                                                               |
+| Cancellation races (Runner finishes mid-cancel) | `jobs.cancel` returns `was_running=true` but `jobs.reportResult` also arrives                                                                                                      | First-write-wins on the `easyshell_execution_job.status` column (`UPDATE … WHERE status IN ('dispatched','accepted','running')`); second write is a no-op log line.                                                                                                                                                                      |
+| Stale Runner SQLite rows (container gone)       | Runner boot reconciliation: for each `accepted_job` with `status IN ('accepted','starting','running')`, run `docker inspect {container_name}`. If exit_code != 0 → container gone. | Runner marks SQLite row `status=lost`, enqueues into `cleanup_pending`, pushes `reportResult` with `status=failed, error="container disappeared during runner downtime"`.                                                                                                                                                                |
 
 ## Protocol — periodic sweepers (Coordinator)
 
 - **Runner staleness sweeper** — every 10s: `UPDATE easyshell_runner SET status='stale' WHERE status='active' AND last_seen_at < now() - interval '30 seconds'`.
-- **Job watchdog sweeper** — every 5s: for each `execution_job` in `{dispatched, accepted, running}` with `now() - GREATEST(coalesce(last_push_at, dispatched_at), coalesce(last_poll_at, dispatched_at)) > 10s`, call `runner.jobs.get` (or mark `lost` + soft-delete `terminal_session` if runner is stale/deregistered/revoked or reports `unknown`).
-- **Terminal session expiry sweeper** — every 60s: soft-delete `easyshell_terminal_session` rows with `expires_at < now() AND deleted_at IS NULL`.
-- **Anonymous user cleanup sweeper** — every 1h: purge abandoned anonymous user rows older than 48h once their sessions have expired/deleted.
+- **Job watchdog sweeper** — every 5s: for each `execution_job` in `{dispatched, accepted, running}` with `now() - GREATEST(coalesce(last_push_at, dispatched_at), coalesce(last_poll_at, dispatched_at)) > 10s`, call `runner.jobs.get`.
+- **Lost-job requeue sweeper** — every 10s: for each `execution_job` in `lost` not yet processed, run the failure flow above.
+- **Terminal session expiry sweeper** — every 60s: for each `easyshell_terminal_session` with `expires_at < now() AND deleted_at IS NULL`, call `runner.terminalSessions.kill` on the routed runner, then `UPDATE easyshell_terminal_session SET deleted_at = now()`.
 
 ## Protocol — Runner-side periodic loops
 

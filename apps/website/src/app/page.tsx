@@ -44,9 +44,9 @@ const FEATURES = [
   },
   {
     icon: ShieldCheck,
-    title: "Live Container Verification",
+    title: "Real Container Grading",
     description:
-      "Every lab is graded against your live sandbox container — verifying files, permissions, services, and command outputs with check-by-check feedback.",
+      "Your solution is verified inside isolated containers across public and hidden testcases — checking stdout, stderr, exit codes, and filesystem diffs.",
   },
   {
     icon: Layers,

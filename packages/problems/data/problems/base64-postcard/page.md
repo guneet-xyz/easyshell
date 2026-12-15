@@ -4,18 +4,24 @@ You have a pen pal! His name is Gerald, he travels the world, and he sends you a
 
 Except Gerald is a backend engineer, and he refuses to send anything over the wire that isn't base64-encoded "for transport safety". The postcard is paper. It arrives by plane. The mail carrier does not care about transport safety. Gerald does not care that the mail carrier does not care.
 
-So every postcard looks like a cat walked across a keyboard, and today's has just been scanned into `/home/postcard.txt`. Time to find out where Gerald is and what he's eaten.
-
-Decode the postcard in your live terminal, then click **Evaluate Environment** to grade your work.
+So every postcard looks like a cat walked across a keyboard, and today's has just been scanned into `postcard.txt`. Time to find out where Gerald is and what he's eaten.
 
 # Instructions
 
-1. `/home/postcard.txt` contains a multi-line wrapped Base64-encoded message.
-2. Decode `/home/postcard.txt` and save the exact original message (including blank lines, line breaks, and UTF-8 emoji) to `/home/decoded.txt` (i.e. `decoded.txt` in `/home`).
-3. Leave `/home/postcard.txt` untouched.
+1. The file `postcard.txt` contains a base64-encoded message.
+2. The base64 text may be wrapped across several lines, or written on one long line.
+3. Decode it and print the original message, exactly as Gerald wrote it (including its line breaks and any emoji).
 
-# Verification Checklist
+# Example
 
-Before clicking **Evaluate Environment**, read Gerald's postcard:
+If `postcard.txt` contains
 
-- `cat /home/decoded.txt`
+```
+SGVsbG8gZnJvbSBQYXJpcyEK
+```
+
+you should print
+
+```
+Hello from Paris!
+```

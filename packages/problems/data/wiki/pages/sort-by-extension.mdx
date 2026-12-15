@@ -1,10 +1,10 @@
 ## Approach
 
-Inspect only regular files directly inside `/home/downloads/` (including hidden files, excluding `.` and `..` and existing subdirectories), extract the extension after the **last** dot while ignoring any leading dot on hidden files, create `downloads/<ext>/` (or `downloads/misc/` if there is no extension), and move each file into it.
+Inspect only regular files directly inside `downloads/` (including hidden files, excluding `.` and `..`), extract the extension after the last dot _after_ ignoring any leading dot on hidden files, create `downloads/<ext>/` (or `downloads/misc/` if there is no extension), and move each file into it.
 
 ## Verified Solution
 
-```sh
+```bash
 cd downloads && for f in * .*; do
   [ -f "$f" ] || continue
   case "$f" in
@@ -17,17 +17,17 @@ done
 
 ## Step-by-Step Breakdown
 
-- `for f in * .*` covers both visible and hidden entries directly inside `/home/downloads/` without descending into subdirectories (`pdf/`, `photos/`).
-- `[ -f "$f" ] || continue` skips directories (`.`, `..`, `pdf/`, `photos/`) and any unmatched glob.
-- `case "$f" in ?*.*) ...`: Requiring `?*` before `.` ensures at least one character precedes the dot:
+- `for f in * .*` covers both normal and hidden entries directly inside `downloads/` without descending into subdirectories.
+- `[ -f "$f" ] || continue` skips directories (including `.`, `..`, and already-existing extension folders) as well as any unmatched glob.
+- `case "$f" in ?*.*) ...`: The `?*` requires at least one character _before_ the dot.
   - `.DS_Store` has nothing before its only dot, so it falls through to `ext=misc`.
   - `.secret-plans.txt` has `.secret-plans` before the last dot, so `${f##*.}` yields `txt`.
-  - `archive.tar.gz` strips through the _last_ dot (`##*.`), yielding `gz`.
-- `mkdir -p "$ext" && mv -- "$f" "$ext/"` creates the destination folder if needed (merging cleanly into existing `downloads/pdf/`) and moves the file safely, preserving spaces, parentheses, and extension case.
+  - `archive.tar.gz` strips through the _last_ dot (`##*.`), giving `gz`.
+- `mkdir -p "$ext" && mv -- "$f" "$ext/"` creates the target folder if needed and moves the file preserving case and spaces.
 
 ## Common Pitfalls
 
-- **Using `${f#*.}` (single `#`) instead of `${f##*.}` (double `##`)**: Single `#` stops at the _first_ dot, turning `archive.tar.gz` into `tar.gz/` instead of `gz/`.
-- **Forgetting hidden files (`*` alone)**: Leaves `.DS_Store` and `.secret-plans.txt` unsorted at the top of `downloads/`.
+- **Using `${f#*.}` (single `#`) instead of `${f##*.}` (double `##`)**: Single `#` strips only up to the _first_ dot, turning `taxes.2023.pdf` into `2023.pdf` instead of `pdf`.
+- **Forgetting hidden files (`*` alone)**: Leaves `.DS_Store` and `.secret-plans.txt` unsorted.
 - **Lowercasing the extension**: Extensions are case-sensitive (`JPG/` and `jpg/` must stay separate).
-- **Recursing into subdirectories (`find downloads -type f` without `-maxdepth 1`)**: Moves files that were already organized inside `downloads/photos/beach.jpg`.
+- **Recursing into subdirectories with `find` without `-maxdepth 1`**: Moves files that were already organized inside subdirectories of `downloads/`.

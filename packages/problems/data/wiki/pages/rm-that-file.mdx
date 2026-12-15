@@ -1,17 +1,17 @@
 ## Approach
 
-Use `rm` with the exact filename `logs.txt` to permanently delete `/home/logs.txt` without touching sibling files.
+Use `rm` to permanently delete the single target file `logs.txt` from the current directory.
 
 ## Verified Solution
 
-```sh
+```bash
 rm logs.txt
 ```
 
 ## Step-by-Step Breakdown
 
-- `rm logs.txt` unlinks `/home/logs.txt` while leaving `readme.txt`, `logs-backup.txt`, and `config.yaml` intact.
+- `rm logs.txt` unlinks `logs.txt` while leaving all other files and directories intact.
 
 ## Common Pitfalls
 
-- **Overly broad wildcards**: Avoid `rm logs*` when you only want to remove `logs.txt`, because it also matches and deletes `logs-backup.txt`.
+- **Wildcards**: Avoid `rm logs*` when you only want to remove `logs.txt`, as it could accidentally delete other files or folders starting with `logs`.

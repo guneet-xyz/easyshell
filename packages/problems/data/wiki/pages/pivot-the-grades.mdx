@@ -1,12 +1,12 @@
 ## Approach
 
-Collect the sorted unique subjects and sorted unique students from `/home/scores.csv`, load all `(student, subject) -> score` pairs into a lookup table, emit a pivoted CSV table with `-` for any missing pair—taking care to treat a score of `0` as present (not missing!)—and save the result to `/home/ledger.csv`.
+Collect the sorted unique subjects and sorted unique students from `scores.csv`, load all `(student, subject) -> score` pairs into a lookup table, and emit a pivoted CSV table with `-` for any missing pair—taking care to treat a score of `0` as present (not missing!).
 
 ## Verified Solution
 
 Using `jq` in a single clean pipeline:
 
-```sh
+```bash
 tail -n +2 scores.csv | jq -Rrn '
   [inputs | split(",")] as $rows
   | ($rows | map(.[1]) | unique) as $subjects
@@ -18,12 +18,12 @@ tail -n +2 scores.csv | jq -Rrn '
       | [$student] + [$subjects[] | $scores[.] // "-"]
       | join(",")
     )
-' > ledger.csv
+'
 ```
 
 An `awk` + `sort` alternative:
 
-```sh
+```bash
 subjects=$(tail -n +2 scores.csv | cut -d, -f2 | sort -u | paste -sd, -)
 tail -n +2 scores.csv | cut -d, -f1 | sort -u | awk -F, -v subjects="$subjects" '
   NR == FNR { if (FNR > 1) score[$1 FS $2] = $3; next }
@@ -41,7 +41,7 @@ tail -n +2 scores.csv | cut -d, -f1 | sort -u | awk -F, -v subjects="$subjects" 
     }
     print ""
   }
-' scores.csv - > /home/ledger.csv
+' scores.csv -
 ```
 
 ## Step-by-Step Breakdown
@@ -49,11 +49,9 @@ tail -n +2 scores.csv | cut -d, -f1 | sort -u | awk -F, -v subjects="$subjects" 
 - `tail -n +2 scores.csv` strips the `student,subject,score` header.
 - `unique` in `jq` (or `sort -u`) deduplicates and sorts all subjects alphabetically for the header columns.
 - `group_by(.[0])` sorts and groups rows by student name alphabetically.
-- For each student, `$scores[.] // "-"` (or `(k in score) ? score[k] : "-"` in `awk`) looks up each subject in header order—printing `"0"` as `0` and substituting `-` only when the key is absent.
-- `> ledger.csv` saves the pivoted table to `/home/ledger.csv` without modifying `/home/scores.csv`.
+- For each student, `$scores[.] // "-"` (or `(k in score) ? score[k] : "-"` in `awk`) looks up each subject in header order—printing the string `"0"` as `0` and only substituting `-` when the key is truly absent.
 
 ## Common Pitfalls
 
 - **Testing `score[k] ? score[k] : "-"` in `awk`**: In `awk`, the numeric value `0` is falsy! Always test membership with `(k in score)` so a score of `0` is printed as `0`, not `-`.
 - **Preserving first-seen subject order instead of sorting**: Both subject columns and student rows must be sorted alphabetically.
-- **Leaving missing cells empty**: Missing scores must be `-`, not empty CSV cells (`,,`).

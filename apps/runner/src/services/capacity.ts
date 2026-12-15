@@ -1,19 +1,29 @@
 // ==========================================
 // In-memory capacity service.
 //
-// Single source of truth for the runner's live session capacity. Both the
+// Single source of truth for the runner's live capacity. Both the
 // heartbeat loop (workers/heartbeat.ts) and the health.capacity tRPC
-// procedure (router.ts) read from `getCapacity()`. Session create/end
-// paths mutate the counter via the increment/decrement helpers — never by
-// touching the module-level state directly.
+// procedure (router.ts) read from `getCapacity()`. Job-accept and
+// job-finish paths mutate the counters via the increment/decrement
+// helpers — never by touching the module-level state directly.
 //
-// Counters reset to 0 on process restart. The boot recovery worker
-// re-counts surviving session containers via `incrementSession()`.
+// Counters reset to 0 on process restart. The reconciliation /
+// recovery workers re-derive truth from SQLite + docker inspect; they
+// intentionally do not back-fill these in-memory counters.
 // ==========================================
 
 import { env } from "../env"
 
+let submissionUsed = 0
 let sessionUsed = 0
+
+export function incrementSubmission(): void {
+  submissionUsed++
+}
+
+export function decrementSubmission(): void {
+  submissionUsed = Math.max(0, submissionUsed - 1)
+}
 
 export function incrementSession(): void {
   sessionUsed++
@@ -48,7 +58,7 @@ export function getCapacity(): CapacitySnapshot {
   return {
     session_used: sessionUsed,
     session_max: env.SESSION_MAX_CONCURRENCY,
-    submission_used: 0,
-    submission_max: 0,
+    submission_used: submissionUsed,
+    submission_max: env.SUBMISSION_MAX_CONCURRENCY,
   }
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/guneet-xyz/easyshell/compare/v0.12.0...v0.13.0) (2026-12-15)
+
+
+### Features
+
+* restore multi-testcase script grading for 89 core problems while preserving man pages ([#586](https://github.com/guneet-xyz/easyshell/issues/586)) ([c23de1f](https://github.com/guneet-xyz/easyshell/commit/c23de1f01073937a1f57b64c2da65c2ba7d40e93)), closes [#583](https://github.com/guneet-xyz/easyshell/issues/583)
+
+
+### Bug Fixes
+
+* **website:** rename "Evaluate Environment" to "Submit & Evaluate" for live_verify clarity ([#589](https://github.com/guneet-xyz/easyshell/issues/589)) ([9589bf7](https://github.com/guneet-xyz/easyshell/commit/9589bf7082c4a8ce7e251674806fa30772996a5c))
+
 ## [0.12.0](https://github.com/guneet-xyz/easyshell/compare/v0.11.0...v0.12.0) (2026-12-14)
 
 

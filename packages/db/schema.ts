@@ -232,6 +232,11 @@ export const submissions = createTable(
       t.submittedAt.desc().nullsFirst(),
       t.id.desc().nullsFirst(),
     ),
+    index("submissions_submitted_at_problem_id_idx").on(
+      t.submittedAt.desc().nullsFirst(),
+      t.problemId,
+      t.id,
+    ),
   ],
 )
 

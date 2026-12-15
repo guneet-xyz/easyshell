@@ -1,0 +1,1 @@
+CREATE INDEX "submissions_submitted_at_problem_id_idx" ON "easyshell_submissions" USING btree ("submitted_at" DESC NULLS FIRST,"problem_id","id");

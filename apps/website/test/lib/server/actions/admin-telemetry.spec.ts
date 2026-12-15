@@ -1,3 +1,4 @@
+import { getTableConfig } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ─── Mocks MUST be registered before importing the SUT ──────────────────────
@@ -204,5 +205,30 @@ describe("getAdminTelemetryOverview", () => {
     expect(overview.activationFunnel.hasAnyActivity).toBe(false)
     expect(overview.highFrictionLabs).toEqual([])
     expect(overview.recentErrorEvents).toEqual([])
+  })
+
+  it("is backed by a covering submitted_at DESC index on easyshell_submissions (#582)", async () => {
+    const actualSchema = await vi.importActual<
+      typeof import("@easyshell/db/schema")
+    >("@easyshell/db/schema")
+    const tableConfig = getTableConfig(actualSchema.submissions)
+    const coveringIndex = tableConfig.indexes.find(
+      (idx) => idx.config.name === "submissions_submitted_at_problem_id_idx",
+    )
+
+    expect(coveringIndex).toBeDefined()
+    expect(coveringIndex?.config.method ?? "btree").toBe("btree")
+    expect(coveringIndex?.config.unique).toBe(false)
+    expect(
+      coveringIndex?.config.columns.map((col) => ({
+        name: "name" in col ? col.name : null,
+        order: "indexConfig" in col ? col.indexConfig?.order : null,
+        nulls: "indexConfig" in col ? col.indexConfig?.nulls : null,
+      })),
+    ).toEqual([
+      { name: "submitted_at", order: "desc", nulls: "first" },
+      { name: "problem_id", order: "asc", nulls: "last" },
+      { name: "id", order: "asc", nulls: "last" },
+    ])
   })
 })

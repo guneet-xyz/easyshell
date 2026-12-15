@@ -4,11 +4,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ── Mocks MUST be registered before importing the SUTs ───────────────────────
 
+const { searchParamsState } = vi.hoisted(() => ({
+  searchParamsState: {
+    current: new URLSearchParams(),
+  },
+}))
+
 vi.mock("@/env", () => ({
   env: {
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
   },
+}))
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => searchParamsState.current,
 }))
 
 vi.mock("next/link", () => ({
@@ -28,6 +38,8 @@ const { ProblemHeadingStatus } =
   await import("@/app/problems/[problemSlug]/_components/problem/heading-status")
 const { ProblemNavBar, ProblemNavDrawerPanel } =
   await import("@/app/problems/[problemSlug]/_components/problem/nav-bar")
+const { LiveVerifyResults } =
+  await import("@/app/problems/[problemSlug]/_components/submissions/live-verify-results")
 const {
   applyDrawerStatusesBySlug,
   buildProblemNavDrawer,
@@ -113,6 +125,7 @@ const TRACKS = [
 
 beforeEach(() => {
   resetProblemStatusSyncForTest()
+  searchParamsState.current = new URLSearchParams()
 })
 
 describe("ProblemHeadingStatus", () => {
@@ -174,16 +187,26 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
         navigation,
         drawer,
         isAuthenticated: true,
+        userId: "user-1",
       }),
     )
 
+    // Deliberate PO review update: @container on <nav>, overflow-hidden on trigger button,
+    // responsive " solved" suffix hidden below @[420px] (with sr-only fallback),
+    // container-queried mini progress bar (@[480px]:inline-flex), and WCAG 1.4.11 bg-emerald-700 fill.
+    expect(html).toContain("@container")
     expect(html).toContain('data-testid="problem-nav-drawer-trigger"')
+    expect(html).toContain("overflow-hidden")
     expect(html).toContain('aria-haspopup="dialog"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain("Shell Basics")
     expect(html).toContain('data-testid="problem-nav-progress-badge"')
-    expect(html).toContain("1/3 solved")
+    expect(html).toContain(
+      '1/3<span class="hidden @[420px]:inline"> solved</span><span class="sr-only @[420px]:hidden"> solved</span>',
+    )
     expect(html).toContain('data-testid="problem-nav-mini-progress"')
+    expect(html).toContain("@[480px]:inline-flex")
+    expect(html).toContain("bg-emerald-700")
     expect(html).toContain("width:33%")
     expect(html).toContain("/problems/say-hello?series=shell-basics")
     expect(html).toContain("/problems/grep-version?series=shell-basics")
@@ -211,16 +234,21 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
         navigation,
         drawer,
         isAuthenticated: true,
+        userId: "user-1",
       }),
     )
 
     expect(html).toContain("LFCS Track")
-    expect(html).toContain("2/2 solved")
+    expect(html).toContain(
+      '2/2<span class="hidden @[420px]:inline"> solved</span>',
+    )
     expect(html).toContain("width:100%")
     expect(html).toContain("/problems/grep-version?track=lfcs")
   })
 
-  it("renders clean position badge without noisy 0/Y progress bar for unauthenticated visitors", () => {
+  it("renders clean position badge without noisy 0/Y progress bar for unauthenticated visitors even if stale overrides exist", () => {
+    notifyProblemStatusChange("grep-version", "solved")
+
     const catalogNav = resolveProblemNavigation({
       currentSlug: "grep-version",
       problems: PROBLEMS,
@@ -235,6 +263,7 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
         navigation: catalogNav,
         drawer: catalogDrawer,
         isAuthenticated: false,
+        userId: null,
       }),
     )
 
@@ -263,10 +292,11 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
         navigation: seriesNav,
         drawer: seriesDrawer,
         isAuthenticated: false,
+        userId: null,
       }),
     )
     expect(seriesHtml).toContain("2/3")
-    expect(seriesHtml).not.toContain("0/3 solved")
+    expect(seriesHtml).not.toContain('data-testid="problem-nav-progress-badge"')
   })
 
   it("syncs live solve event immediately to both ProblemHeadingStatus and ProblemNavBar progress", () => {
@@ -296,6 +326,7 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
       React.createElement(ProblemHeadingStatus, {
         slug: "cat-out-loud",
         initialStatus: mergedHeadingStatus,
+        userId: "user-1",
       }),
     )
     expect(headingHtml).toContain('data-status="solved"')
@@ -307,9 +338,12 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
         navigation,
         drawer: updatedDrawer,
         isAuthenticated: true,
+        userId: "user-1",
       }),
     )
-    expect(navHtml).toContain("2/3 solved")
+    expect(navHtml).toContain(
+      '2/3<span class="hidden @[420px]:inline"> solved</span>',
+    )
     expect(navHtml).toContain("width:67%")
   })
 
@@ -443,5 +477,41 @@ describe("ProblemNavDrawerPanel content across Series, Track, and All Problems",
     // Ordered strictly ascending by #number (#1 before #2 before #18)
     expect(html.indexOf("#1<")).toBeLessThan(html.indexOf("#2<"))
     expect(html.indexOf("#2<")).toBeLessThan(html.indexOf("#18<"))
+    expect(html).toContain("bg-emerald-700")
+  })
+})
+
+describe("LiveVerifyResults submission link context preservation", () => {
+  const passedResult = {
+    passed: true,
+    score: 10,
+    max_score: 10,
+    checks: [{ name: "Check 1", passed: true, weight: 10 }],
+  }
+
+  it("preserves ?series= and ?track= query params on the Submission link", () => {
+    searchParamsState.current = new URLSearchParams("series=shell-basics")
+    const seriesHtml = renderToStaticMarkup(
+      React.createElement(LiveVerifyResults, {
+        result: passedResult,
+        submissionId: 77,
+        problemSlug: "say-hello",
+      }),
+    )
+    expect(seriesHtml).toContain(
+      'href="/problems/say-hello?series=shell-basics&amp;tab=submissions&amp;submission=77"',
+    )
+
+    searchParamsState.current = new URLSearchParams("track=lfcs&tab=testcases")
+    const trackHtml = renderToStaticMarkup(
+      React.createElement(LiveVerifyResults, {
+        result: passedResult,
+        submissionId: 88,
+        problemSlug: "grep-version",
+      }),
+    )
+    expect(trackHtml).toContain(
+      'href="/problems/grep-version?track=lfcs&amp;tab=submissions&amp;submission=88"',
+    )
   })
 })

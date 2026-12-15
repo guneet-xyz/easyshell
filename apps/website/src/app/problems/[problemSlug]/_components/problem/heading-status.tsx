@@ -10,13 +10,15 @@ import { cn } from "@/lib/utils"
 export function ProblemHeadingStatus({
   slug,
   initialStatus,
+  userId,
   className,
 }: {
   slug: string
   initialStatus?: ProblemSolveStatus | null
+  userId?: string | null
   className?: string
 }) {
-  const status = useProblemStatus(slug, initialStatus)
+  const status = useProblemStatus(slug, initialStatus, userId)
 
   const meta =
     status === "solved"

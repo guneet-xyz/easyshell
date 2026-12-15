@@ -188,15 +188,17 @@ export function Submission({
             testcases: newInfo.testcases,
           })
 
-          if (allPassed) {
-            notifyProblemStatusChange(problemSlug, "solved")
-          } else if (sawInProgress && newInfo.testcases.length > 0) {
-            notifyProblemStatusChange(problemSlug, "attempted")
-          }
+          if (sawInProgress) {
+            if (allPassed) {
+              notifyProblemStatusChange(problemSlug, "solved")
+            } else if (newInfo.testcases.length > 0) {
+              notifyProblemStatusChange(problemSlug, "attempted")
+            }
 
-          if (sawInProgress && !hasSubmissionRefreshed(submissionId)) {
-            markSubmissionRefreshed(submissionId)
-            router.refresh()
+            if (!hasSubmissionRefreshed(submissionId)) {
+              markSubmissionRefreshed(submissionId)
+              router.refresh()
+            }
           }
           break
         }

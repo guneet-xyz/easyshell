@@ -2,9 +2,11 @@
 
 import { CheckCircle2, ExternalLink, XCircle } from "lucide-react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 
 import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
+import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { cn } from "@/lib/utils"
 
 export function LiveVerifyResults({
@@ -18,6 +20,7 @@ export function LiveVerifyResults({
   problemSlug?: string
   className?: string
 }) {
+  const searchParams = useSearchParams()
   const safeMax = result.max_score > 0 ? result.max_score : 1
   const pct = Math.max(
     0,
@@ -60,7 +63,14 @@ export function LiveVerifyResults({
           </span>
           {submissionId && problemSlug ? (
             <Link
-              href={`/problems/${problemSlug}?tab=submissions&submission=${submissionId}`}
+              href={buildWorkspaceHref(
+                `/problems/${problemSlug}`,
+                searchParams,
+                {
+                  tab: "submissions",
+                  submission: submissionId,
+                },
+              )}
               className="inline-flex items-center gap-1 text-neutral-600 underline underline-offset-2 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100"
             >
               <span>Submission #{submissionId}</span>

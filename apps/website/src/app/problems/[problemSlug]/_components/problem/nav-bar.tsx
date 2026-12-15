@@ -329,7 +329,7 @@ export function ProblemNavDrawerPanel({
               className="h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800 gruvbox:bg-neutral-700"
             >
               <div
-                className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 dark:bg-emerald-400"
+                className="h-full rounded-full bg-emerald-700 transition-[width] duration-300 dark:bg-emerald-400"
                 style={{ width: `${progress.percentage}%` }}
               />
             </div>
@@ -523,10 +523,12 @@ export function ProblemNavBar({
   navigation,
   drawer = null,
   isAuthenticated = false,
+  userId = null,
 }: {
   navigation: ProblemNavContext | null
   drawer?: ProblemNavDrawerData | null
   isAuthenticated?: boolean
+  userId?: string | null
 }) {
   const [open, setOpen] = useState(false)
   const [statusFilter, setStatusFilter] =
@@ -534,11 +536,18 @@ export function ProblemNavBar({
   const [searchQuery, setSearchQuery] = useState("")
   const activeRowRef = useRef<HTMLAnchorElement | null>(null)
 
-  const statusOverrides = useProblemStatusOverrides()
+  const statusOverrides = useProblemStatusOverrides(
+    isAuthenticated ? userId : null,
+  )
 
   const effectiveDrawer = useMemo(
-    () => (drawer ? applyDrawerStatusesBySlug(drawer, statusOverrides) : null),
-    [drawer, statusOverrides],
+    () =>
+      drawer
+        ? isAuthenticated
+          ? applyDrawerStatusesBySlug(drawer, statusOverrides)
+          : drawer
+        : null,
+    [drawer, isAuthenticated, statusOverrides],
   )
 
   const progress = useMemo(
@@ -546,11 +555,7 @@ export function ProblemNavBar({
     [effectiveDrawer],
   )
 
-  const showProgress = Boolean(
-    effectiveDrawer &&
-    progress &&
-    (isAuthenticated || progress.solved > 0 || progress.attempted > 0),
-  )
+  const showProgress = Boolean(effectiveDrawer && progress && isAuthenticated)
 
   useEffect(() => {
     if (!open) return
@@ -580,7 +585,7 @@ export function ProblemNavBar({
   return (
     <nav
       aria-label="Problem navigation"
-      className="mx-2 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-neutral-200/90 bg-white/95 px-2 py-1.5 text-xs shadow-2xs dark:border-neutral-800 dark:bg-neutral-950/90 gruvbox:border-neutral-700 gruvbox:bg-neutral-950"
+      className="@container mx-2 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-neutral-200/90 bg-white/95 px-2 py-1.5 text-xs shadow-2xs dark:border-neutral-800 dark:bg-neutral-950/90 gruvbox:border-neutral-700 gruvbox:bg-neutral-950"
     >
       {effectiveDrawer ? (
         <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -590,7 +595,7 @@ export function ProblemNavBar({
                 type="button"
                 data-testid="problem-nav-drawer-trigger"
                 aria-label={triggerTooltip}
-                className="group inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-neutral-800 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-2 focus-visible:ring-emerald-600/70 focus-visible:outline-none dark:text-neutral-100 dark:hover:bg-neutral-800/90 dark:hover:text-white dark:focus-visible:ring-emerald-400/70"
+                className="group inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 text-neutral-800 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-2 focus-visible:ring-emerald-600/70 focus-visible:outline-none dark:text-neutral-100 dark:hover:bg-neutral-800/90 dark:hover:text-white dark:focus-visible:ring-emerald-400/70"
               >
                 <ContextIcon kind={navigation.kind} />
                 <span className="truncate font-medium">{navigation.label}</span>
@@ -606,15 +611,17 @@ export function ProblemNavBar({
                           : "border-neutral-300/90 bg-neutral-100 text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300",
                       )}
                     >
-                      {progress.solved}/{progress.total} solved
+                      {progress.solved}/{progress.total}
+                      <span className="hidden @[420px]:inline"> solved</span>
+                      <span className="sr-only @[420px]:hidden"> solved</span>
                     </span>
                     <span
                       aria-hidden="true"
                       data-testid="problem-nav-mini-progress"
-                      className="hidden h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-neutral-200 sm:inline-flex dark:bg-neutral-800 gruvbox:bg-neutral-700"
+                      className="hidden h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-neutral-200 @[480px]:inline-flex dark:bg-neutral-800 gruvbox:bg-neutral-700"
                     >
                       <span
-                        className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 dark:bg-emerald-400"
+                        className="h-full rounded-full bg-emerald-700 transition-[width] duration-300 dark:bg-emerald-400"
                         style={{ width: `${progress.percentage}%` }}
                       />
                     </span>

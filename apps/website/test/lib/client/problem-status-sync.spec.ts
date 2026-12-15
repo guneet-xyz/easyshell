@@ -10,8 +10,10 @@ vi.mock("@/env", () => ({
 
 const {
   PROBLEM_STATUS_EVENT,
+  clearProblemStatusOverrides,
   clearSubmissionRefreshed,
   getProblemStatusOverridesSnapshot,
+  getProblemStatusOwner,
   hasSubmissionRefreshed,
   isNewlyCreatedSubmission,
   markNewlyCreatedSubmission,
@@ -20,6 +22,7 @@ const {
   notifyProblemStatusChange,
   resetProblemStatusSyncForTest,
   subscribeProblemStatusOverrides,
+  syncProblemStatusOwner,
 } = await import("@/lib/client/problem-status-sync")
 
 beforeEach(() => {
@@ -161,6 +164,79 @@ describe("problem-status-sync", () => {
     expect(hasSubmissionRefreshed(42)).toBe(true)
     clearSubmissionRefreshed(42)
     expect(hasSubmissionRefreshed(42)).toBe(false)
+
+    unsubscribe()
+  })
+
+  it("clears overrides on explicit clearProblemStatusOverrides() (logout)", () => {
+    const onUpdate = vi.fn()
+    const unsubscribe = subscribeProblemStatusOverrides(onUpdate)
+
+    syncProblemStatusOwner("user-a")
+    notifyProblemStatusChange("say-hello", "solved")
+    markNewlyCreatedSubmission(101)
+    markSubmissionRefreshed(101)
+
+    expect(getProblemStatusOwner()).toBe("user-a")
+    expect(getProblemStatusOverridesSnapshot()).toEqual({
+      "say-hello": "solved",
+    })
+    expect(onUpdate).toHaveBeenCalledTimes(1)
+
+    clearProblemStatusOverrides()
+
+    expect(getProblemStatusOwner()).toBeNull()
+    expect(getProblemStatusOverridesSnapshot()).toEqual({})
+    expect(isNewlyCreatedSubmission(101)).toBe(false)
+    expect(hasSubmissionRefreshed(101)).toBe(false)
+    expect(onUpdate).toHaveBeenCalledTimes(2)
+
+    // Calling clear when already empty is a clean no-op
+    clearProblemStatusOverrides()
+    expect(onUpdate).toHaveBeenCalledTimes(2)
+
+    unsubscribe()
+  })
+
+  it("syncProblemStatusOwner clears overrides on userA -> null and userA -> userB, while preserving null -> anonUser", () => {
+    const onUpdate = vi.fn()
+    const unsubscribe = subscribeProblemStatusOverrides(onUpdate)
+
+    // 1. Unauthenticated -> guest auto-creation (null -> anonUser) preserves in-flight solve!
+    expect(getProblemStatusOwner()).toBeNull()
+    notifyProblemStatusChange("say-hello", "solved")
+    expect(getProblemStatusOverridesSnapshot()).toEqual({
+      "say-hello": "solved",
+    })
+
+    syncProblemStatusOwner("anon-user-1")
+    expect(getProblemStatusOwner()).toBe("anon-user-1")
+    expect(getProblemStatusOverridesSnapshot()).toEqual({
+      "say-hello": "solved",
+    })
+
+    // Same user is a no-op
+    syncProblemStatusOwner("anon-user-1")
+    expect(getProblemStatusOverridesSnapshot()).toEqual({
+      "say-hello": "solved",
+    })
+
+    // 2. Account switch (anon-user-1 -> user-b) clears previous user's overrides
+    syncProblemStatusOwner("user-b")
+    expect(getProblemStatusOwner()).toBe("user-b")
+    expect(getProblemStatusOverridesSnapshot()).toEqual({})
+
+    // 3. User B solves, then logs out (user-b -> null) -> clears overrides
+    notifyProblemStatusChange("grep-version", "solved")
+    markNewlyCreatedSubmission(202)
+    expect(getProblemStatusOverridesSnapshot()).toEqual({
+      "grep-version": "solved",
+    })
+
+    syncProblemStatusOwner(null)
+    expect(getProblemStatusOwner()).toBeNull()
+    expect(getProblemStatusOverridesSnapshot()).toEqual({})
+    expect(isNewlyCreatedSubmission(202)).toBe(false)
 
     unsubscribe()
   })

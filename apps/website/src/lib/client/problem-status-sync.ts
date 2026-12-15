@@ -1,6 +1,6 @@
 "use client"
 
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 
 import type { ProblemSolveStatus } from "@/lib/series"
 
@@ -14,6 +14,7 @@ export interface ProblemStatusEventDetail {
 const EMPTY_SNAPSHOT: Readonly<Record<string, ProblemSolveStatus>> =
   Object.freeze({})
 
+let statusOverridesOwnerId: string | null = null
 let statusOverridesSnapshot: Readonly<Record<string, ProblemSolveStatus>> =
   EMPTY_SNAPSHOT
 
@@ -23,10 +24,22 @@ const refreshedSubmissionIds = new Set<number>()
 
 let windowListenerAttached = false
 
+function normalizeUserId(userId: string | null | undefined): string | null {
+  if (typeof userId !== "string") return null
+  const trimmed = userId.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 function statusRank(status: ProblemSolveStatus | null | undefined): number {
   if (status === "solved") return 2
   if (status === "attempted") return 1
   return 0
+}
+
+function notifyListeners(): void {
+  for (const listener of listeners) {
+    listener()
+  }
 }
 
 /**
@@ -63,9 +76,7 @@ function applyStatusUpdate(
     [normalizedSlug]: status,
   }
 
-  for (const listener of listeners) {
-    listener()
-  }
+  notifyListeners()
 
   return true
 }
@@ -103,6 +114,57 @@ function detachWindowListenerIfIdle(): void {
     handleWindowProblemStatusEvent,
   )
   windowListenerAttached = false
+}
+
+/**
+ * Clears all optimistic problem status overrides and per-submission client
+ * tracking state (called on logout or account switch).
+ */
+export function clearProblemStatusOverrides(): void {
+  const hadOverrides = statusOverridesSnapshot !== EMPTY_SNAPSHOT
+  statusOverridesOwnerId = null
+  statusOverridesSnapshot = EMPTY_SNAPSHOT
+  newlyCreatedSubmissionIds.clear()
+  refreshedSubmissionIds.clear()
+  if (hadOverrides) {
+    notifyListeners()
+  }
+}
+
+/**
+ * Scopes client-side optimistic overrides to the active authenticated user ID.
+ *
+ * - `userA -> null` (logout): clears overrides and resets owner to `null`.
+ * - `userA -> userB` (account switch): clears overrides and sets owner to `userB`.
+ * - `null -> anonUserId` (guest auto-creation during the same session): preserves
+ *   any in-flight optimistic override and binds it to `anonUserId`.
+ */
+export function syncProblemStatusOwner(userId: string | null): void {
+  const nextOwnerId = normalizeUserId(userId)
+
+  if (statusOverridesOwnerId === nextOwnerId) {
+    return
+  }
+
+  if (statusOverridesOwnerId !== null) {
+    const hadOverrides = statusOverridesSnapshot !== EMPTY_SNAPSHOT
+    statusOverridesOwnerId = nextOwnerId
+    statusOverridesSnapshot = EMPTY_SNAPSHOT
+    newlyCreatedSubmissionIds.clear()
+    refreshedSubmissionIds.clear()
+    if (hadOverrides) {
+      notifyListeners()
+    }
+    return
+  }
+
+  // Previous owner was null (unauthenticated -> newly created guest/signed-in user):
+  // bind any in-flight optimistic status updates to the new session owner.
+  statusOverridesOwnerId = nextOwnerId
+}
+
+export function getProblemStatusOwner(): string | null {
+  return statusOverridesOwnerId
 }
 
 /**
@@ -172,12 +234,11 @@ export function clearSubmissionRefreshed(submissionId: number): void {
 }
 
 export function resetProblemStatusSyncForTest(): void {
+  statusOverridesOwnerId = null
   statusOverridesSnapshot = EMPTY_SNAPSHOT
   newlyCreatedSubmissionIds.clear()
   refreshedSubmissionIds.clear()
-  for (const listener of listeners) {
-    listener()
-  }
+  notifyListeners()
   listeners.clear()
   if (windowListenerAttached && typeof window !== "undefined") {
     window.removeEventListener(
@@ -188,20 +249,46 @@ export function resetProblemStatusSyncForTest(): void {
   }
 }
 
-export function useProblemStatusOverrides(): Readonly<
-  Record<string, ProblemSolveStatus>
-> {
-  return useSyncExternalStore(
+export function useProblemStatusOverrides(
+  userId?: string | null,
+): Readonly<Record<string, ProblemSolveStatus>> {
+  const hasExplicitOwner = userId !== undefined
+  const normalizedUserId = normalizeUserId(userId)
+
+  useEffect(() => {
+    if (!hasExplicitOwner) return
+    syncProblemStatusOwner(normalizedUserId)
+  }, [hasExplicitOwner, normalizedUserId])
+
+  const snapshot = useSyncExternalStore(
     subscribeProblemStatusOverrides,
     getProblemStatusOverridesSnapshot,
     () => EMPTY_SNAPSHOT,
   )
+
+  if (!hasExplicitOwner) {
+    return snapshot
+  }
+
+  // Never expose stale overrides to unauthenticated visitors or after a user switch.
+  if (normalizedUserId === null) {
+    return EMPTY_SNAPSHOT
+  }
+  if (
+    statusOverridesOwnerId !== null &&
+    statusOverridesOwnerId !== normalizedUserId
+  ) {
+    return EMPTY_SNAPSHOT
+  }
+
+  return snapshot
 }
 
 export function useProblemStatus(
   problemSlug: string,
   serverStatus: ProblemSolveStatus | null | undefined,
+  userId?: string | null,
 ): ProblemSolveStatus | null {
-  const overrides = useProblemStatusOverrides()
+  const overrides = useProblemStatusOverrides(userId)
   return mergeProblemStatus(serverStatus, overrides[problemSlug])
 }

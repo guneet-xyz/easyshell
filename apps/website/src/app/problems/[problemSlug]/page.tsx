@@ -185,6 +185,7 @@ export default async function Page({
             relations={relations}
             problemStatus={currentProblemStatus}
             isAuthenticated={Boolean(user)}
+            userId={user?.id ?? null}
           />
         }
         testcaseIds={testcaseIds}

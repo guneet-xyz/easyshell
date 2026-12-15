@@ -33,7 +33,11 @@ const httpBatchLinkSpy = vi.fn<AnyFn>()
 
 const trpcClientStub = {
   jobs: {
+    accept: { mutate: vi.fn(async () => ({ status: "accepted" as const })) },
     get: { query: vi.fn(async () => ({ status: "unknown" as const })) },
+    cancel: {
+      mutate: vi.fn(async () => ({ ok: true as const, was_running: false })),
+    },
   },
   terminalSessions: {
     create: { mutate: vi.fn(async () => ({ ok: true as const })) },
@@ -112,14 +116,14 @@ beforeEach(() => {
 })
 
 describe("createRunnerClientFromCreds", () => {
-  it("returns an object whose jobs.get is callable", () => {
+  it("returns an object whose jobs.accept is callable", () => {
     const client = createRunnerClientFromCreds(
       "http://10.0.0.1:4200",
       "secret-abc",
       "runner-1",
     )
-    expect(client.jobs.get).toBeDefined()
-    expect(typeof client.jobs.get.query).toBe("function")
+    expect(client.jobs.accept).toBeDefined()
+    expect(typeof client.jobs.accept.mutate).toBe("function")
   })
 
   it("wires httpBatchLink with the public URL and bearer auth headers", () => {
@@ -161,8 +165,8 @@ describe("createRunnerClientFromCreds", () => {
       const fetchMock = vi
         .spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(new Response("{}"))
-      void linkOpts.fetch!("http://10.0.0.5:4200/jobs.get", {
-        method: "GET",
+      void linkOpts.fetch!("http://10.0.0.5:4200/jobs.accept", {
+        method: "POST",
       })
       expect(timeoutSpy).toHaveBeenCalledWith(RUNNER_CONTROL_TIMEOUT_MS)
       expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -222,7 +226,7 @@ describe("runner client timeouts", () => {
 
     const timedFetch = createTimeoutFetch(25, baseFetch as typeof fetch)
     await expect(
-      timedFetch("http://runner:4200/jobs.get", { method: "GET" }),
+      timedFetch("http://runner:4200/jobs.accept", { method: "POST" }),
     ).rejects.toThrow()
     expect(baseFetch).toHaveBeenCalledTimes(1)
   })
@@ -239,7 +243,7 @@ describe("runner client timeouts", () => {
     )
 
     const timedFetch = createTimeoutFetch(5_000, baseFetch as typeof fetch)
-    const pending = timedFetch("http://runner:4200/jobs.get", {
+    const pending = timedFetch("http://runner:4200/jobs.accept", {
       signal: callerController.signal,
     })
     callerController.abort(new Error("cancelled by caller"))
@@ -277,7 +281,7 @@ describe("createRunnerClientFromDb", () => {
     expect(linkOpts.headers.Authorization).toBe("Bearer decoded-secret")
     expect(linkOpts.headers["x-coordinator-runner-id"]).toBe("runner-42")
 
-    expect(typeof client.jobs.get.query).toBe("function")
+    expect(typeof client.jobs.accept.mutate).toBe("function")
   })
 
   it("throws when no runner row is found", async () => {

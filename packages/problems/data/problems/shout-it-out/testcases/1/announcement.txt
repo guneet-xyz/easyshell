@@ -1,21 +1,3 @@
-BREAKING: Big news, everyone! 🎉
+Big news, everyone!
 Our Twitter clone now lets you edit posts after you publish them.
 You're welcome, Melon Usk.
-
-introducing dark mode 🌙
-it is like light mode, but darker.
-we are very proud of this one.
-
-Version 2.0.1 is out now!!!
-
-What's new:
-- 37% fewer bugs (we counted twice).
-- Posts can now be 281 characters long. That's 1 more!
-- Fixed a crash when you typed "hello" at 3:00 a.m. on a Tuesday.
-
-We are NOW available on iPhone, Android AND your smart fridge.
-Our CEO says it's "the BIGGEST launch since the iPod".
-McDonald's has not responded to our partnership request. YET.
-
-Questions? Email support@example.com & we'll reply in 5-7 business days. 📬
-Download it today 🚀🚀🚀

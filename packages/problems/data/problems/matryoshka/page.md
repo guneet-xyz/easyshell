@@ -2,29 +2,22 @@
 
 Your friend is a spy. Probably. Nobody has ever confirmed it, but they wear sunglasses indoors, call you "Agent", and once spent an entire dinner whispering because "the walls have ears".
 
-This morning they sent you `/home/doll.tar.gz` with the message: _"Intel inside. Wrapped it in a few layers of security. Trust no one. Not even gzip."_
+This morning they sent you a file called `doll.tar.gz` with the message: _"Intel inside. Wrapped it in a few layers of security. Trust no one. Not even gzip."_
 
-You unpack it. Inside is a `.tar.bz2`. Inside that is a gzipped `.zip`. Inside _that_ is a `.tar.xz.bz2`, and inside _that_... you get the idea. Ten layers deep sits `secret.txt`. Time to build a loop that peels every layer until `secret.txt` emerges.
-
-Unpack the doll in your live terminal, then click **Evaluate Environment** to grade your work.
+You unpack it. Inside is a zip. Inside the zip is a `.bz2`. Inside _that_ is a tarball, and inside the tarball... you get the idea. Somewhere at the very bottom is `secret.txt`. You could peel it by hand, but your friend has a habit of sending these every week, and every doll is wrapped differently. Time to build a machine that peels dolls.
 
 # Instructions
 
-1. Start from `/home/doll.tar.gz`.
-2. Keep unpacking layers until you reach `secret.txt`, and make sure the unpacked file is saved at `/home/secret.txt` with its exact original contents.
-3. Determine how each layer is packed from the **end** of its filename:
-   - `.tar`: a tar archive containing the next layer.
-   - `.zip`: a zip archive containing the next layer.
-   - `.gz`, `.bz2`, or `.xz`: a single compressed file (`name.gz` decompresses to `name`).
-   - `.tar.gz`, `.tar.bz2`, or `.tar.xz`: a compressed tar archive (unpack in one step, or decompress and untar on the next iteration).
+1. You start with a single file, `doll.tar.gz`, in the current directory.
+2. Keep unpacking layers until you reach `secret.txt`, then print its contents. Print **only** the contents of `secret.txt` (careful with commands that chat about what they're doing).
+3. You can tell how a layer is packed from the **end** of its name:
 
-   Only the **end** counts: `burn-after-reading.zip.gz` is a gzipped zip, and `eyes-only.tar.xz.bz2` is a bzip2-compressed `.tar.xz`.
+   - `.tar`: a tar archive containing exactly one file, the next layer.
+   - `.zip`: a zip archive containing exactly one file, the next layer.
+   - `.gz`, `.bz2` or `.xz`: a single compressed file. Decompressing `name.gz` gives you `name`.
+   - `.tar.gz`, `.tar.bz2` or `.tar.xz`: a compressed tar archive. Unpack it in one go, or decompress it and then untar it.
 
-4. Clean up intermediate archive layers as you go (or unpack inside a scratch directory like `/tmp/dolls` and copy `secret.txt` to `/home/secret.txt`) so no intermediate archive layers remain in `/home`.
+   Only the end counts: `notes.zip.gz` is a gzipped zip, and `notes.tar.xz.bz2` is a bzip2-compressed `notes.tar.xz`.
 
-# Verification Checklist
-
-Before clicking **Evaluate Environment**, inspect `/home`:
-
-- `cat /home/secret.txt`
-- `ls -la /home`
+4. The archives contain no folders, and no name contains spaces.
+5. The number of layers, their order and the names of every layer except `doll.tar.gz` and `secret.txt` change from doll to doll. Your solution must work for any of them.

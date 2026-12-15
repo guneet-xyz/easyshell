@@ -1,6 +1,30 @@
+import { readFile } from "fs/promises"
+import { testcaseDir } from "packages/utils/build"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "csv-to-json"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const emails = (await readFile(`${testcase_dir}/clients.csv`, "utf-8"))
+    .split("\n")
+    .slice(1)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => line.split(",")[1]!)
+  const email_json = JSON.stringify(emails, null, 2)
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: email_json,
+  }
+}
 
 const config: ProblemConfig = {
   id: 22,
@@ -9,43 +33,39 @@ const config: ProblemConfig = {
   description: `Extract a CSV column and convert it to JSON.`,
   difficulty: "medium",
   tags: ["csv", "json", "text-processing"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 4,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `tail -n +2 clients.csv | cut -d, -f2 | jq -R . | jq -s > emails.json`,
+      input: `cat clients.csv | tail -n +2 | cut -d, -f2 | jq -R . | jq -s`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `tail -n +2 /home/clients.csv | awk -F, '{print $2}' | jq -R . | jq -cs > /home/emails.json`,
+      input: `tail -n +2 clients.csv | awk -F, '{print $2}' | jq -R . | jq -s`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `tail -n +2 clients.csv | cut -d, -f2 | sed 's/^/"/;s/$/"/' | jq -s > emails.json`,
-    },
-    {
-      // Trap: forgot to skip the CSV header row
-      testcase: "all",
-      pass: false,
-      input: `cut -d, -f2 clients.csv | jq -R . | jq -s > emails.json`,
-    },
-    {
-      // Trap: extracted names (column 3) instead of emails (column 2)
-      testcase: "all",
-      pass: false,
-      input: `tail -n +2 clients.csv | cut -d, -f3 | jq -R . | jq -s > emails.json`,
-    },
-    {
-      // Trap: sorted emails out of original CSV row order
-      testcase: "all",
-      pass: false,
-      input: `tail -n +2 clients.csv | cut -d, -f2 | sort | jq -R . | jq -s > emails.json`,
+      input: `tail -n +2 clients.csv | cut -d, -f2 | sed 's/^/"/;s/$/"/' | jq -s`,
     },
   ],
 }

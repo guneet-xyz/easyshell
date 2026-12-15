@@ -1,6 +1,37 @@
+import { readFile } from "fs/promises"
+import { testcaseDir } from "packages/utils/build"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
 
 const SLUG = "csv-to-json-2"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const json = (await readFile(`${testcase_dir}/clients.csv`, "utf-8"))
+    .split("\n")
+    .slice(1)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => line.split(","))
+    .map((cols) => {
+      return {
+        id: parseInt(cols[0]!.trim()),
+        email: cols[1]!.trim(),
+        name: cols[2]!.trim(),
+      }
+    })
+  const json_string = JSON.stringify(json, null, 2)
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: json_string,
+  }
+}
 
 const config: ProblemConfig = {
   id: 24,
@@ -9,55 +40,35 @@ const config: ProblemConfig = {
   description: `Convert each row of a CSV file into a JSON object and output a JSON list.`,
   difficulty: "hard",
   tags: ["csv", "json", "text-processing"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 4,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `tail -n +2 clients.csv | jq -Rs 'split("\\n") | map(select(length > 0) | split(",") | {id: (.[0] | tonumber), email: .[1], name: .[2]})' > clients.json`,
-    },
-    {
-      testcase: "all",
-      pass: true,
       input: `
-ids=$(tail -n +2 clients.csv | awk -F, '{print $1}' | jq --slurp)
-emails=$(tail -n +2 clients.csv | awk -F, '{print $2}' | jq -R . | jq --slurp)
-names=$(tail -n +2 clients.csv | awk -F, '{print $3}' | jq -R . | jq --slurp)
-printf '%s\\n%s\\n%s\\n' "$ids" "$emails" "$names" | jq -s 'transpose[] | {id: .[0], email: .[1], name: .[2]}' | jq --slurp > /home/clients.json
+ids=$(cat clients.csv | tail -n +2 | awk -F, '{print $1}' | jq --slurp)
+emails=$(cat clients.csv | tail -n +2 | awk -F, '{print $2}' | jq . -R | jq --slurp)
+names=$(cat clients.csv | tail -n +2 | awk -F, '{print $3}' | jq . -R | jq --slurp)
+
+echo $ids $emails $names | jq -s 'transpose[] | {id: .[0], email: .[1], name: .[2]}' | jq --slurp
 `,
-    },
-    {
-      // Compact JSON with different object key order should pass semantic equality
-      testcase: "all",
-      pass: true,
-      input: `tail -n +2 /home/clients.csv | jq -Rcs 'split("\\n") | map(select(length > 0) | split(",") | {name: .[2], id: (.[0] | tonumber), email: .[1]})' > /home/clients.json`,
-    },
-    {
-      // Trap: leaving id as a string instead of a JSON number
-      testcase: "all",
-      pass: false,
-      input: `tail -n +2 clients.csv | jq -Rs 'split("\\n") | map(select(length > 0) | split(",") | {id: .[0], email: .[1], name: .[2]})' > clients.json`,
-    },
-    {
-      // Trap: forgetting to skip the CSV header row
-      testcase: "all",
-      pass: false,
-      input: `jq -Rs 'split("\\n") | map(select(length > 0) | split(",") | {id: .[0], email: .[1], name: .[2]})' clients.csv > clients.json`,
-    },
-    {
-      // Trap: forgetting select(length > 0) causes tonumber to fail on the trailing empty line
-      testcase: "all",
-      pass: false,
-      input: `tail -n +2 clients.csv | jq -Rs 'split("\\n") | map(split(",") | {id: (.[0] | tonumber), email: .[1], name: .[2]})' > clients.json`,
-    },
-    {
-      // Trap: sorting objects out of original CSV row order
-      testcase: "all",
-      pass: false,
-      input: `tail -n +2 clients.csv | jq -Rs 'split("\\n") | map(select(length > 0) | split(",") | {id: (.[0] | tonumber), email: .[1], name: .[2]}) | sort_by(.name)' > clients.json`,
     },
   ],
 }

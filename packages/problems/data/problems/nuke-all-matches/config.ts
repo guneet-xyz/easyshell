@@ -1,6 +1,29 @@
-import type { ProblemConfig } from "@easyshell/problems/schema"
+import type { FsType, ProblemConfig } from "@easyshell/problems/schema"
+import { getFs, PROBLEMS_DIR } from "@easyshell/utils/build"
 
 const SLUG = "nuke-all-matches"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}) {
+  const originalFs = await getFs(`${PROBLEMS_DIR}/${SLUG}/testcases/${id}`)
+  const newFs: FsType = {}
+  for (const [path, content] of Object.entries(originalFs)) {
+    if (!path.endsWith(".log")) {
+      newFs[path] = content
+    }
+  }
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_fs: newFs,
+  }
+}
 
 const config: ProblemConfig = {
   id: 9,
@@ -9,39 +32,15 @@ const config: ProblemConfig = {
   description: `Some files are just junk, and they’re everywhere! Find them all and wipe them out. 💥`,
   difficulty: "easy",
   tags: ["files"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+  ],
   tests: [
-    {
-      testcase: "all",
-      pass: true,
-      input: `find . -type f -name '*.log' -exec rm {} +`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `find /home -type f -name '*.log' -delete`,
-    },
-    {
-      // Trap: BusyBox sh has no globstar (**), so **/*.log only matches one level deep
-      testcase: "all",
-      pass: false,
-      input: `rm -f *.log **/*.log`,
-    },
-    {
-      // Trap: wiping logs/ destroys non-.log files inside logs/ and leaves other .log files behind
-      testcase: "all",
-      pass: false,
-      input: `rm -rf logs`,
-    },
-    {
-      // Trap: unquoted command substitution breaks on "logs/2024/crash report.log"
-      testcase: "all",
-      pass: false,
-      input: `rm $(find . -type f -name '*.log')`,
-    },
+    { testcase: [1, 2], pass: true, input: "rm **/*.log" },
+    { testcase: 3, pass: false, input: "rm **/*.log" },
+    { testcase: "all", pass: true, input: "rm $(find -name '*.log')" },
   ],
 }
 

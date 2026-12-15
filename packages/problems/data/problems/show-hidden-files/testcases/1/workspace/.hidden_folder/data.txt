@@ -1,1 +1,0 @@
-visible name inside hidden dir

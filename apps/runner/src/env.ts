@@ -29,6 +29,12 @@ export const env = createEnv({
       .max(65_536)
       .default(256),
     RUNNER_MAX_CPUS: z.coerce.number().min(0.05).max(64).default(0.5),
+    RUNNER_MAX_SUBMISSION_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(600_000)
+      .default(120_000),
     RUNNER_MAX_EXEC_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -44,6 +50,7 @@ export const env = createEnv({
     COORDINATOR_URL: z.url(),
     DOCKER_REGISTRY: z.string().optional(),
     WORKING_DIR: z.string().default("/tmp/easyshell"),
+    SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),
     SESSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(64),
     SESSION_IDLE_TIMEOUT_MS: z.coerce
       .number()

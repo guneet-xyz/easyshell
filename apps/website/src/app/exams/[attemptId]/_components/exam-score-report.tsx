@@ -337,7 +337,10 @@ export function ExamScoreReport({
                           {q.title}
                         </Link>
                         <div className="mt-0.5 font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                          #{q.problemId} · Live Verify
+                          #{q.problemId} ·{" "}
+                          {q.gradingMode === "live_verify"
+                            ? "Live Verify"
+                            : "Script"}
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-neutral-600 dark:text-neutral-400">

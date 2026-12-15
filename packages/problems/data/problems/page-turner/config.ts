@@ -99,7 +99,61 @@ function makePages({
   return pages
 }
 
-const LOOKALIKE_AUTHORS = [
+function countBand(pages: Record<string, Page>, numbers: Array<number>) {
+  return numbers
+    .map((number) => pages[number]!.posts)
+    .flat()
+    .filter((post) => post.author === BAND).length
+}
+
+async function testcaseConfig({
+  id,
+  isPublic,
+  pages,
+  chain,
+}: {
+  id: number
+  isPublic: boolean
+  pages: Record<string, Page>
+  chain: Array<number>
+}): Promise<ProblemConfig["testcases"][number]> {
+  const expected = countBand(pages, chain)
+
+  // Reading only page 1, or counting pages up until one is missing, must not
+  // give the right answer by accident when they read the wrong pages.
+  let consecutive = 1
+  while (pages[consecutive + 1]) consecutive++
+  const countingUp = Array.from({ length: consecutive }, (_, i) => i + 1)
+  const shortcuts = [[1], countingUp].filter(
+    (numbers) => numbers.join() !== chain.join(),
+  )
+  if (shortcuts.some((numbers) => countBand(pages, numbers) === expected)) {
+    throw new Error(`${SLUG} testcase ${id}: a shortcut gives the answer`)
+  }
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: `${expected}`,
+    daemonSetup: async ({ image_dir, problem_dir }) => {
+      await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
+        recursive: true,
+      })
+      await writeFile(
+        `${image_dir}/daemon/data.json`,
+        JSON.stringify({ pages }),
+      )
+
+      return `
+RUN apk add go
+COPY daemon /src/daemon
+RUN go build -C /src/daemon -o /daemon && go clean -cache
+`
+    },
+  }
+}
+
+const COMMON_AUTHORS = [
   BAND,
   BAND,
   "Melon Usk",
@@ -107,19 +161,53 @@ const LOOKALIKE_AUTHORS = [
   "Kevin",
   "The Intern",
   "Captain Shellbeard",
+]
+const LOOKALIKE_AUTHORS = [
+  ...COMMON_AUTHORS,
   BAND,
   "The Strokes Fan Club",
   "the strokes",
   "Not The Strokes",
 ]
 
-const PAGES = makePages({
-  seed: 4,
-  chain: [1, 3, 4, 8],
-  decoys: [2, 5],
-  lastPageSize: 5,
-  authors: LOOKALIKE_AUTHORS,
-})
+const testcases: Array<{
+  id: number
+  isPublic: boolean
+  chain: Array<number>
+  decoys?: Array<number>
+  lastPageSize: number
+  authors: Array<string>
+}> = [
+  {
+    id: 1,
+    isPublic: true,
+    chain: [1, 2],
+    lastPageSize: 7,
+    authors: COMMON_AUTHORS,
+  },
+  {
+    id: 2,
+    isPublic: true,
+    chain: [1, 2, 3, 4, 5],
+    lastPageSize: 4,
+    authors: COMMON_AUTHORS,
+  },
+  {
+    id: 3,
+    isPublic: false,
+    chain: [1],
+    lastPageSize: 9,
+    authors: LOOKALIKE_AUTHORS,
+  },
+  {
+    id: 4,
+    isPublic: false,
+    chain: [1, 3, 4, 8],
+    decoys: [2, 5],
+    lastPageSize: 5,
+    authors: LOOKALIKE_AUTHORS,
+  },
+]
 
 const config: ProblemConfig = {
   id: 81,
@@ -128,30 +216,16 @@ const config: ProblemConfig = {
   description: `The API only hands out 10 posts at a time, and nobody's clicking "next" 40 times. 📖`,
   difficulty: "medium",
   tags: ["http", "json", "scripting"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [
-    {
-      id: 1,
-      public: true,
-      daemonSetup: async ({ image_dir, problem_dir }) => {
-        await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
-          recursive: true,
-        })
-        await writeFile(
-          `${image_dir}/daemon/data.json`,
-          JSON.stringify({ pages: PAGES }),
-        )
-
-        return `
-RUN apk add go
-COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
-`
-      },
-    },
-  ],
+  testcases: await Promise.all(
+    testcases.map(({ id, isPublic, chain, decoys, lastPageSize, authors }) =>
+      testcaseConfig({
+        id,
+        isPublic,
+        chain,
+        pages: makePages({ seed: id, chain, decoys, lastPageSize, authors }),
+      }),
+    ),
+  ),
   tests: [
     {
       testcase: "all",
@@ -159,48 +233,45 @@ RUN go build -C /src/daemon -o /daemon && go clean -cache
       input: `p=1
 while [ "$p" != null ]; do
   r=$(curl -s "http://localhost:4000/posts?page=$p")
-  printf '%s\\n' "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
-  p=$(printf '%s\\n' "$r" | jq -r .next)
-done | wc -l > /home/count.txt`,
+  echo "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
+  p=$(echo "$r" | jq .next)
+done | wc -l`,
     },
     {
       testcase: "all",
       pass: true,
       input: `page=1
-: > /tmp/all.json
+: > all.json
 until [ "$page" = null ]; do
-  curl -s "localhost:4000/posts?page=$page" > /tmp/page.json
-  jq -c '.posts[]' /tmp/page.json >> /tmp/all.json
-  page=$(jq -r '.next // "null"' /tmp/page.json)
+  curl -s "localhost:4000/posts?page=$page" > page.json
+  jq -c '.posts[]' page.json >> all.json
+  page=$(jq -r '.next // "null"' page.json)
 done
-jq -s 'map(select(.author == "The Strokes")) | length' /tmp/all.json > count.txt`,
+jq -s 'map(select(.author == "The Strokes")) | length' all.json`,
     },
     {
-      // Trap: reading only page 1
-      testcase: "all",
+      testcase: [1, 2, 4],
       pass: false,
-      input: `curl -s "http://localhost:4000/posts?page=1" | jq '[.posts[] | select(.author == "The Strokes")] | length' > count.txt`,
+      input: `curl -s "http://localhost:4000/posts?page=1" | jq '[.posts[] | select(.author == "The Strokes")] | length'`,
     },
     {
-      // Trap: incrementing page sequentially hits unlinked decoy pages 2 and 5
-      testcase: "all",
+      testcase: [4],
       pass: false,
       input: `p=1
 while r=$(curl -sf "http://localhost:4000/posts?page=$p"); do
-  printf '%s\\n' "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
+  echo "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
   p=$((p + 1))
-done | wc -l > count.txt`,
+done | wc -l`,
     },
     {
-      // Trap: case-insensitive / substring match counts fan club and parody accounts
-      testcase: "all",
+      testcase: [3, 4],
       pass: false,
       input: `p=1
 while [ "$p" != null ]; do
   r=$(curl -s "http://localhost:4000/posts?page=$p")
-  printf '%s\\n' "$r" | jq '.posts[] | select(.author | test("strokes"; "i")) | 1'
-  p=$(printf '%s\\n' "$r" | jq -r .next)
-done | wc -l > count.txt`,
+  echo "$r" | jq '.posts[] | select(.author | test("strokes"; "i")) | 1'
+  p=$(echo "$r" | jq .next)
+done | wc -l`,
     },
   ],
 }

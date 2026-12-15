@@ -1,20 +1,17 @@
-// Generates the unified testcase 1 fixtures of the Log Detective series
-// (problems 51-58) for live_verify grading.
+// Generates the testcase fixtures of the Log Detective series (problems 51-58).
 //
 // Every problem in the series shares one access log format:
 //
 //   <ip> - - [<dd>/<Mon>/<yyyy>:<HH>:<MM>:<SS> +0000] "<METHOD> <path> HTTP/1.1" <status> <bytes> <ms>
 //
 // The output is deterministic: every problem uses its own seeded generator,
-// and the gzipped logs have no file name or timestamp in their headers. Each
-// fixture combines the edge cases previously split across multiple testcases
-// into a single rich container environment.
+// and the gzipped logs have no file name or timestamp in their headers. The
+// problem configs compute the expected output from the generated files.
 //
 // Usage, from the repository root:
 //
 //   pnpm --filter @easyshell/problems exec tsx data/log-detective/generate.ts
-import { createHash } from "crypto"
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "fs"
+import { mkdirSync, rmSync, writeFileSync } from "fs"
 import { dirname, join } from "path"
 import { fileURLToPath } from "url"
 import { gzipSync } from "zlib"
@@ -58,32 +55,19 @@ function check(condition: boolean, message: string) {
   if (!condition) throw new Error(`fixture check failed: ${message}`)
 }
 
-function sha256(content: string | Buffer): string {
-  return createHash("sha256").update(content).digest("hex")
-}
-
-function writeSingleTestcase(
+function write(
   slug: string,
+  id: number,
   files: Record<string, string | Buffer>,
 ) {
-  const testcasesDir = join(PROBLEMS_DIR, slug, "testcases")
-  mkdirSync(testcasesDir, { recursive: true })
-  for (const entry of readdirSync(testcasesDir)) {
-    if (entry !== "1") {
-      rmSync(join(testcasesDir, entry), { recursive: true, force: true })
-    }
-  }
-  const dir = join(testcasesDir, "1")
+  const dir = join(PROBLEMS_DIR, slug, "testcases", String(id))
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  const hashes: Record<string, string> = {}
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(dir, name), content)
     const size = Buffer.byteLength(content)
-    check(size < 200_000, `${slug}/1/${name} is ${size} bytes`)
-    hashes[name] = sha256(content)
+    check(size < 200_000, `${slug}/${id}/${name} is ${size} bytes`)
   }
-  return hashes
 }
 
 function gzip(text: string): Buffer {
@@ -369,36 +353,37 @@ function whoKnocked() {
   const slug = "who-knocked"
   const r = seeded(51)
   const night = [at(13, 22), at(14, 8)] as const
-  const prefixTricky = [
-    "10.0.0.1",
-    "10.0.0.10",
-    "10.0.0.100",
-    "10.0.0.11",
-    "10.0.0.110",
-    "192.168.1.2",
-    "192.168.1.20",
-    "192.168.1.200",
-    "192.168.1.21",
-    "203.0.113.5",
-    "203.0.113.50",
+  const cases: Array<[number, Array<string>, number]> = [
+    [1, ipv4Pool(r, 9), 40],
+    [2, ipv4Pool(r, 73), 600],
+    [3, [...ipv4Pool(r, 21), ...ipv6Pool(r, 14)], 320],
+    [
+      4,
+      [
+        "10.0.0.1",
+        "10.0.0.10",
+        "10.0.0.100",
+        "10.0.0.11",
+        "10.0.0.110",
+        "192.168.1.2",
+        "192.168.1.20",
+        "192.168.1.200",
+        "192.168.1.21",
+        "203.0.113.5",
+        "203.0.113.50",
+      ],
+      160,
+    ],
+    [5, [GRANDMA], 120],
   ]
-  const ips = [
-    GRANDMA,
-    ...prefixTricky,
-    ...ipv4Pool(r, 55, prefixTricky),
-    ...ipv6Pool(r, 18),
-  ]
-  const log = accessLog(everyoneKnocks(r, ips, ...night, 680))
-  const column = lines(log).map((l) => fields(l)[0]!)
-  const uniqueCount = new Set(column).size
-  const runs = column.filter((ip, i) => ip !== column[i - 1]).length
-  check(uniqueCount === ips.length, `${slug}: all ${ips.length} clients knock`)
-  check(runs !== uniqueCount, `${slug}: uniq without sort fails`)
-  check(column.length > uniqueCount * 5, `${slug}: many repeated requests`)
-  const hashes = writeSingleTestcase(slug, { "access.log": log })
-  console.log(
-    `[51 ${slug}] lines=${column.length} unique=${uniqueCount} runs=${runs} sha=${hashes["access.log"]}`,
-  )
+  for (const [id, ips, count] of cases) {
+    const log = accessLog(everyoneKnocks(r, ips, ...night, count))
+    const column = lines(log).map((l) => fields(l)[0])
+    check(new Set(column).size === ips.length, `${slug}/${id}: all clients`)
+    const runs = column.filter((ip, i) => ip !== column[i - 1]).length
+    check(id === 5 || runs !== ips.length, `${slug}/${id}: uniq needs sort`)
+    write(slug, id, { "access.log": log })
+  }
 }
 
 // ---------------------------------------------------------------- 52 status-report
@@ -406,7 +391,7 @@ function whoKnocked() {
 function statusReport() {
   const slug = "status-report"
   const r = seeded(52)
-  const ips = ipv4Pool(r, 45)
+  const ips = ipv4Pool(r, 40)
   const day = [at(14, 9), at(14, 17)] as const
   const errors = (count: number, path: string, status: number) =>
     burst(
@@ -417,43 +402,59 @@ function statusReport() {
       ips,
     )
 
-  const log = accessLog([
-    ...traffic(r, ips, ...day, 420),
-    ...traffic(r, ips, ...day, 160, { smallBytes: true }),
-    ...errors(4, "/api/feed", 500),
-    ...errors(3, "/api/notifications", 502),
-    ...errors(2, "/api/trending", 503),
-    ...errors(5, "/api/posts", 429),
-    ...errors(3, "/home", 301),
-    // Grandma's smart kettle found the API.
-    ...burst(r, 1, ...day, () => ({
-      ip: GRANDMA,
-      path: "/api/teapot",
-      status: 418,
-      bytes: 1418,
-    })),
-    // 3-digit decoys in paths and byte sizes.
+  write(slug, 1, {
+    "access.log": accessLog([
+      ...traffic(r, ips, ...day, 46),
+      ...errors(1, "/home", 301),
+      ...errors(2, "/api/feed", 500),
+      ...errors(1, "/api/trending", 503),
+    ]),
+  })
+
+  write(slug, 2, {
+    "access.log": accessLog([
+      ...traffic(r, ips, ...day, 480),
+      ...errors(3, "/api/feed", 500),
+      ...errors(2, "/api/notifications", 502),
+      ...errors(1, "/api/trending", 503),
+      ...errors(4, "/api/posts", 429),
+      ...errors(2, "/home", 301),
+      // Grandma's smart kettle found the API.
+      ...burst(r, 1, ...day, () => ({
+        ip: GRANDMA,
+        path: "/api/teapot",
+        status: 418,
+        bytes: 1418,
+      })),
+    ]),
+  })
+
+  // Small responses: the bytes column is full of three-digit numbers, and so
+  // are some paths.
+  const tricky = [
+    ...traffic(r, ips, ...day, 150, { smallBytes: true }),
     ...burst(
       r,
-      4,
+      3,
       ...day,
       () => ({ path: "/api/posts/200", status: 404, bytes: 200 }),
       ips,
     ),
     ...burst(
       r,
-      5,
+      4,
       ...day,
       () => ({ path: "/api/posts/404", status: 200, bytes: 500 }),
       ips,
     ),
     ...burst(
       r,
-      3,
+      2,
       ...day,
       () => ({ path: "/api/posts/500", status: 200, bytes: 404 }),
       ips,
     ),
+    ...errors(2, "/api/feed", 500),
     ...burst(
       r,
       2,
@@ -461,31 +462,27 @@ function statusReport() {
       () => ({ path: "/api/feed?page=301", status: 503, bytes: 301 }),
       ips,
     ),
-  ])
+  ]
+  write(slug, 3, { "access.log": accessLog(tricky) })
 
-  const counts = new Map<number, number>()
-  for (const l of lines(log)) {
-    const st = Number(fields(l)[8])
-    counts.set(st, (counts.get(st) ?? 0) + 1)
-  }
-  check(counts.has(418), `${slug}: includes Grandma's 418`)
-  check(counts.size >= 10, `${slug}: at least 10 status codes`)
-  const expected = [...counts.entries()]
-    .toSorted(([a], [b]) => a - b)
-    .map(([s, c]) => `${s} ${c}`)
-    .join("\n")
-  // Verify grep-for-status decoy trap fires on 500
-  const grep500 = lines(log).filter((l) => l.includes(" 500 ")).length
-  check(grep500 > counts.get(500)!, `${slug}: grep 500 decoy trap`)
-
-  const hashes = writeSingleTestcase(slug, { "access.log": log })
-  console.log(
-    `[52 ${slug}] lines=${lines(log).length} statuses=${counts.size} src_sha=${hashes["access.log"]} out_sha=${sha256(expected + "\n")}`,
-  )
-  console.log(expected)
+  // A perfectly healthy day.
+  write(slug, 4, {
+    "access.log": accessLog(
+      traffic(r, ips, ...day, 75).map((req) => ({
+        ...req,
+        status: 200,
+        bytes: req.bytes || r.int(1000, 9000),
+      })),
+    ),
+  })
 }
 
 // ---------------------------------------------------------------- 53 rush-hour
+
+/** A request count for every hour of the day, with some noise. */
+function curve(r: Rng, base: ReadonlyArray<number>, scale: number) {
+  return base.map((n) => Math.max(0, Math.round(n * scale) + r.int(-2, 2)))
+}
 
 function hourly(
   r: Rng,
@@ -512,61 +509,90 @@ function busiest(log: string) {
   return { hours: top(byHour), slots: top(bySlot) }
 }
 
+// A day of doomscrolling: quiet nights, a lunch break, and the evening couch.
+const DAY = [
+  4, 3, 2, 1, 1, 2, 4, 7, 9, 8, 7, 9, 12, 11, 8, 8, 9, 11, 13, 16, 19, 22, 17,
+  9,
+]
+
 function rushHour() {
   const slug = "rush-hour"
   const r = seeded(53)
-  // Heavy IPv6 traffic so naive `cut -d: -f2` extracts `db8` instead of the hour.
-  const ips = [...ipv6Pool(r, 35), ...ipv4Pool(r, 15)]
+  const ips = ipv4Pool(r, 50)
 
-  // Three days of traffic:
-  // - Single-slot 3 a.m. spike on Nov 14 (74 reqs in one slot -> total 78 for hour 03)
-  // - Multi-day tie for busiest hour between 07 (32+34+30 = 96) and 21 (35+31+30 = 96)
-  //   Earliest hour wins (07 96), and it has a leading zero!
-  const day13 = [
-    6, 4, 3, 2, 2, 3, 8, 32, 16, 15, 13, 16, 22, 20, 14, 15, 16, 19, 23, 27, 29,
-    35, 25, 14,
-  ]
-  const day14 = [
-    5, 4, 3, 74, 2, 4, 7, 34, 18, 16, 14, 15, 21, 19, 15, 14, 17, 20, 22, 26,
-    28, 31, 24, 13,
-  ]
-  const day15 = [
-    5, 3, 2, 2, 1, 3, 7, 30, 15, 14, 13, 15, 20, 18, 13, 14, 15, 18, 21, 25, 27,
-    30, 22, 12,
-  ]
-
-  const log = accessLog([
-    ...hourly(r, ips, 13, day13),
-    ...hourly(r, ips, 14, day14),
-    ...hourly(r, ips, 15, day15),
-  ])
-
-  const { hours, slots } = busiest(log)
-  check(
-    hours[0]![0] === "07" &&
-      hours[1]![0] === "21" &&
-      hours[0]![1] === 96 &&
-      hours[1]![1] === 96,
-    `${slug}: 07 and 21 tie at 96 (got ${JSON.stringify(hours.slice(0, 3))})`,
-  )
-  check(hours[2]![1] < 96, `${slug}: only two hours tie for top`)
-  check(
-    slots[0]![0] === "14/Nov/2026:03" && slots[0]![1] === 74,
-    `${slug}: single-slot spike at 14/Nov/2026:03`,
-  )
-  // Verify IPv6 colon trap fires on `cut -d: -f2`
-  const colon2 = new Map<string, number>()
-  for (const l of lines(log)) {
-    const f2 = l.split(":")[1]!
-    colon2.set(f2, (colon2.get(f2) ?? 0) + 1)
+  const unique = (id: number, log: string, hour?: string) => {
+    const { hours } = busiest(log)
+    check(hours[0]![1] !== hours[1]![1], `${slug}/${id}: unique busiest hour`)
+    if (hour)
+      check(hours[0]![0] === hour, `${slug}/${id}: busiest hour ${hour}`)
+    return log
   }
-  const topColon2 = [...colon2.entries()].toSorted((a, b) => b[1] - a[1])[0]!
-  check(topColon2[0] === "db8", `${slug}: IPv6 colon trap`)
 
-  const hashes = writeSingleTestcase(slug, { "access.log": log })
-  console.log(
-    `[53 ${slug}] lines=${lines(log).length} answer="07 96" tie="21 96" slot_trap="03 74" sha=${hashes["access.log"]}`,
+  write(slug, 1, {
+    "access.log": unique(
+      1,
+      accessLog(hourly(r, ips, 13, curve(r, DAY, 1))),
+      "21",
+    ),
+  })
+
+  const lunch = DAY.map((n, h) => (h === 13 ? n + 18 : n))
+  write(slug, 2, {
+    "access.log": unique(
+      2,
+      accessLog(hourly(r, ips, 14, curve(r, lunch, 3.5))),
+      "13",
+    ),
+  })
+
+  // Three days. On the second night, Melon Usk posts at 3 a.m. and the
+  // busiest single hour of the log is 03:00, but over all days 21:00 wins.
+  const multi = [
+    ...hourly(r, ips, 13, curve(r, DAY, 2)),
+    ...hourly(r, ips, 14, curve(r, DAY, 2)),
+    ...hourly(r, ips, 15, curve(r, DAY, 2)),
+    ...traffic(r, ips, at(14, 3), at(14, 4), 80),
+  ]
+  const multiLog = unique(3, accessLog(multi), "21")
+  check(
+    busiest(multiLog).slots[0]![0].endsWith(":03"),
+    `${slug}/3: 3 a.m. spike`,
   )
+  write(slug, 3, { "access.log": multiLog })
+
+  // A tie between 09 and 18, spread over two days.
+  const day1 = [
+    2, 1, 1, 0, 0, 1, 3, 6, 9, 14, 8, 7, 11, 10, 6, 5, 7, 9, 19, 12, 10, 9, 5,
+    3,
+  ]
+  const day2 = [
+    3, 2, 1, 1, 0, 1, 2, 7, 10, 17, 9, 6, 12, 9, 7, 6, 8, 10, 12, 13, 11, 8, 6,
+    2,
+  ]
+  const tieLog = accessLog([
+    ...hourly(r, ips, 13, day1),
+    ...hourly(r, ips, 14, day2),
+  ])
+  const { hours } = busiest(tieLog)
+  check(
+    hours[0]![0] === "09" &&
+      hours[1]![0] === "18" &&
+      hours[0]![1] === hours[1]![1],
+    `${slug}/4: tie`,
+  )
+  check(hours[2]![1] < hours[0]![1], `${slug}/4: only two tied hours`)
+  write(slug, 4, { "access.log": tieLog })
+
+  // IPv6 commuters scrolling on the train at 7 a.m.
+  const commute = DAY.map((n, h) => (h === 7 ? n + 20 : n))
+  const v6 = [...ipv6Pool(r, 30), ...ipv4Pool(r, 10)]
+  write(slug, 5, {
+    "access.log": unique(
+      5,
+      accessLog(hourly(r, v6, 14, curve(r, commute, 2))),
+      "07",
+    ),
+  })
 }
 
 // ---------------------------------------------------------------- 54 five-hundred-reasons
@@ -594,90 +620,125 @@ function fiveHundredReasons() {
       ips,
     )
 
-  const searchQueries = [
-    ...SEARCHES,
-    "kevin",
-    "why+is+search+broken",
-    "dark+mode",
-    "alpine+linux",
-    "regex+help",
-    "grandma+posts",
-    "server+on+fire",
-    "coffee+near+me",
-    "intern+deploy",
-    "mercury+retrograde",
-  ]
-  let qi = 0
-  const nextSearch = () => `/api/search?q=${searchQueries[qi++]}`
-
-  const log = accessLog([
-    ...traffic(r, ips, ...day, 480),
-    // 4xx scanner noise: outnumbers all 5xx errors combined.
-    ...errors(60, "/wp-admin", 404),
-    ...errors(35, "/wp-login.php", 404),
-    ...errors(25, "/api/admin", 403),
-    // True #1 5xx endpoint (/api/search = 18 total): every error has a unique
-    // query string AND only 4 of them are plain 500s.
-    ...errors(4, nextSearch, 500),
-    ...errors(6, nextSearch, 502),
-    ...errors(5, nextSearch, 503),
-    ...errors(3, nextSearch, 504),
-    // Query-string trap: /api/upload has 10 5xx with NO query string, so
-    // failing to strip `?query` makes /api/upload win.
-    ...errors(3, "/api/upload", 500),
-    ...errors(4, "/api/upload", 502),
-    ...errors(3, "/api/upload", 504),
-    // 500-only trap: /api/feed has 9 plain 500s (+ 2x 503 = 11 total), so
-    // checking only `$9 == 500` makes /api/feed win.
-    ...errors(6, "/api/feed", 500),
-    ...errors(3, () => `/api/feed?page=${r.int(2, 5)}`, 500),
-    ...errors(2, "/api/feed?page=2", 503),
-    // Minor 5xx endpoints.
-    ...errors(5, "/api/notifications", 502),
-    ...errors(4, "/login", 503),
-    // 500-byte 200 OK decoys: win if you grep for ` 5[0-9]{2} ` anywhere.
-    ...burst(
-      r,
-      30,
-      ...day,
-      () => ({ path: "/api/posts/500", status: 200, bytes: 500 }),
-      ips,
-    ),
-  ])
-
-  const countBy = (
-    pred: (line: string, f: Array<string>) => boolean,
-    strip: boolean,
+  const winner = (
+    id: number,
+    log: string,
+    expected: string,
+    ignoringQueries?: string,
+    grepping?: string,
   ) => {
-    const c = new Map<string, number>()
-    for (const l of lines(log)) {
-      const f = fields(l)
-      if (!pred(l, f)) continue
-      const p = strip ? f[6]!.split("?")[0]! : f[6]!
-      c.set(p, (c.get(p) ?? 0) + 1)
+    const count = (strip: boolean, grep = false) => {
+      const c = new Map<string, number>()
+      for (const line of lines(log)) {
+        const f = fields(line)
+        if (grep ? !/ 5\d\d /.test(line) : !f[8]!.startsWith("5")) continue
+        const path = strip ? f[6]!.split("?")[0]! : f[6]!
+        c.set(path, (c.get(path) ?? 0) + 1)
+      }
+      return [...c.entries()].toSorted((a, b) => b[1] - a[1])
     }
-    return [...c.entries()].toSorted((a, b) => b[1] - a[1])
+    const top = count(true)
+    check(
+      top[0]![0] === expected && top[0]![1] !== top[1]![1],
+      `${slug}/${id}: ${expected} wins`,
+    )
+    if (ignoringQueries)
+      check(
+        count(false)[0]![0] === ignoringQueries,
+        `${slug}/${id}: query trap`,
+      )
+    if (grepping)
+      check(count(true, true)[0]![0] === grepping, `${slug}/${id}: grep trap`)
+    return log
   }
 
-  const trueTop = countBy((_, f) => f[8]!.startsWith("5"), true)
-  const noStripTop = countBy((_, f) => f[8]!.startsWith("5"), false)
-  const only500Top = countBy((_, f) => f[8] === "500", true)
-  const ge400Top = countBy((_, f) => Number(f[8]) >= 400, true)
-  const grepTop = countBy((l) => / 5\d\d /.test(l), true)
+  write(slug, 1, {
+    "access.log": winner(
+      1,
+      accessLog([
+        ...traffic(r, ips, ...day, 140),
+        ...errors(7, "/api/feed", 500),
+        ...errors(3, "/api/trending", 503),
+        ...errors(1, "/login", 500),
+      ]),
+      "/api/feed",
+    ),
+  })
 
-  check(
-    trueTop[0]![0] === "/api/search" && trueTop[0]![1] === 18,
-    `${slug}: /api/search wins with 18 (got ${JSON.stringify(trueTop.slice(0, 3))})`,
-  )
-  check(noStripTop[0]![0] === "/api/upload", `${slug}: unstripped query trap`)
-  check(only500Top[0]![0] === "/api/feed", `${slug}: 500-only trap`)
-  check(ge400Top[0]![0] === "/wp-admin", `${slug}: 4xx trap`)
-  check(grepTop[0]![0] === "/api/posts/500", `${slug}: 500-byte grep trap`)
+  write(slug, 2, {
+    "access.log": winner(
+      2,
+      accessLog([
+        ...traffic(r, ips, ...day, 580),
+        ...errors(12, "/api/notifications", 502),
+        ...errors(9, () => `/api/feed?page=${r.int(2, 9)}`, 500),
+        ...errors(4, "/api/posts", 500),
+      ]),
+      "/api/notifications",
+    ),
+  })
 
-  const hashes = writeSingleTestcase(slug, { "access.log": log })
-  console.log(
-    `[54 ${slug}] lines=${lines(log).length} winner=${trueTop[0]![0]} (${trueTop[0]![1]}) top3=${JSON.stringify(trueTop.slice(0, 3))} sha=${hashes["access.log"]}`,
-  )
+  // Every search query is different, so the search endpoint only wins once
+  // the query strings are gone.
+  const queries = [...SEARCHES, "kevin", "why+is+search+broken"]
+  write(slug, 3, {
+    "access.log": winner(
+      3,
+      accessLog([
+        ...traffic(r, ips, ...day, 400),
+        ...errors(10, () => `/api/search?q=${queries.shift()}`, 500),
+        ...errors(6, "/api/upload", 503),
+        ...errors(3, "/api/feed", 500),
+        ...errors(2, "/api/feed?page=2", 500),
+      ]),
+      "/api/search",
+      "/api/upload",
+    ),
+  })
+
+  // Lots of 4xx noise from WordPress scanners, plus successful 500-byte
+  // responses that win if you grep for " 500 " instead of reading the status.
+  write(slug, 4, {
+    "access.log": winner(
+      4,
+      accessLog([
+        ...traffic(r, ips, ...day, 400),
+        ...errors(60, "/wp-admin", 404),
+        ...errors(35, "/wp-login.php", 404),
+        ...errors(25, "/api/admin", 403),
+        ...errors(9, "/api/hot-takes", 500),
+        ...errors(7, "/api/feed", 503),
+        ...errors(2, "/api/notifications", 504),
+        ...burst(
+          r,
+          12,
+          ...day,
+          () => ({ path: "/api/posts/500", bytes: 500 }),
+          ips,
+        ),
+      ]),
+      "/api/hot-takes",
+      undefined,
+      "/api/posts/500",
+    ),
+  })
+
+  // Different flavours of 5xx: /api/upload has the most errors in total,
+  // /api/feed has the most plain 500s.
+  write(slug, 5, {
+    "access.log": winner(
+      5,
+      accessLog([
+        ...traffic(r, ips, ...day, 350),
+        ...errors(6, "/api/feed", 500),
+        ...errors(3, "/api/upload", 500),
+        ...errors(3, "/api/upload", 502),
+        ...errors(2, "/api/upload", 504),
+        ...errors(4, "/login", 503),
+      ]),
+      "/api/upload",
+    ),
+  })
 }
 
 // ---------------------------------------------------------------- 55 snail-mail
@@ -688,7 +749,7 @@ function snailMail() {
   const ips = ipv4Pool(r, 40)
   const day = [at(14, 9), at(14, 21)] as const
 
-  /** Slow requests, in this exact chronological order in the log. */
+  /** Slow requests, in this order in the log, among the other traffic. */
   const slow = (list: Array<[number, string, string]>) =>
     list.map(([ms, method, path], i) => ({
       ...request(r, r.pick(ips), at(14, 11, 0, 0) + i * 1800),
@@ -699,48 +760,70 @@ function snailMail() {
       ms,
     }))
 
-  const log = accessLog([
-    ...traffic(r, ips, ...day, 400, { minMs: 100, maxMs: 999 }),
-    ...slow([
-      [4200, "GET", "/api/users/kevin"],
-      [10500, "GET", "/api/users/melon-usk/followers"],
-      [4200, "GET", "/api/feed?page=3"],
-      [9950, "GET", "/api/trending"],
-      [12000, "POST", "/api/upload"],
-      [4200, "POST", "/api/posts"],
-      [4200, "GET", "/api/search?q=how+to+exit+vim"],
+  write(slug, 1, {
+    "access.log": accessLog([
+      ...traffic(r, ips, ...day, 55, { maxMs: 700 }),
+      ...slow([
+        [845, "GET", "/api/feed?page=2"],
+        [2400, "GET", "/api/trending"],
+        [1210, "POST", "/api/posts"],
+        [1830, "GET", "/api/search?q=melon+usk"],
+        [990, "GET", "/api/users/melon-usk"],
+      ]),
     ]),
-  ])
-
-  const formatted = lines(log).map((l) => {
-    const f = fields(l)
-    return { ms: Number(f[10]), text: `${f[10]} ${f[5]!.slice(1)} ${f[6]}` }
   })
-  const expected = formatted
-    .toSorted((a, b) => b.ms - a.ms)
-    .slice(0, 5)
-    .map((x) => x.text)
-    .join("\n")
 
-  // Verify unstable sort (lex asc or lex desc tie-break) differs from stable order.
-  const unstableAsc = formatted
-    .toSorted((a, b) => b.ms - a.ms || (a.text < b.text ? -1 : 1))
-    .slice(0, 5)
-    .map((x) => x.text)
-    .join("\n")
-  const unstableDesc = formatted
-    .toSorted((a, b) => b.ms - a.ms || (b.text < a.text ? -1 : 1))
-    .slice(0, 5)
-    .map((x) => x.text)
-    .join("\n")
-  check(unstableAsc !== expected, `${slug}: unstable asc tie-break trap`)
-  check(unstableDesc !== expected, `${slug}: unstable desc tie-break trap`)
+  // Three requests tie at 4200 ms.
+  write(slug, 2, {
+    "access.log": accessLog([
+      ...traffic(r, ips, ...day, 395, { maxMs: 1500 }),
+      ...slow([
+        [4200, "GET", "/api/trending"],
+        [9001, "GET", "/api/feed?page=9000"],
+        [4200, "GET", "/api/feed"],
+        [3900, "GET", "/api/search?q=how+to+exit+vim"],
+        [4200, "POST", "/api/posts"],
+      ]),
+    ]),
+  })
 
-  const hashes = writeSingleTestcase(slug, { "access.log": log })
-  console.log(
-    `[55 ${slug}] lines=${lines(log).length} src_sha=${hashes["access.log"]} out_sha=${sha256(expected + "\n")}`,
-  )
-  console.log(expected)
+  // Response times with 3, 4 and 5 digits.
+  write(slug, 3, {
+    "access.log": accessLog([
+      ...traffic(r, ips, ...day, 297, { minMs: 100, maxMs: 999 }),
+      ...slow([
+        [10500, "GET", "/api/users/melon-usk/followers"],
+        [9950, "GET", "/api/trending"],
+        [12000, "POST", "/api/upload"],
+      ]),
+    ]),
+  })
+
+  // A quiet day: only three requests.
+  write(slug, 4, {
+    "access.log": accessLog(
+      slow([
+        [87, "GET", "/"],
+        [1203, "GET", "/api/feed"],
+        [450, "POST", "/login"],
+      ]),
+    ),
+  })
+
+  // Four requests tie at 3000 ms, and only two of them make the top 5.
+  write(slug, 5, {
+    "access.log": accessLog([
+      ...traffic(r, ips, ...day, 294, { maxMs: 2000 }),
+      ...slow([
+        [3000, "GET", "/api/users/kevin"],
+        [8000, "GET", "/api/notifications"],
+        [3000, "GET", "/api/feed?page=3"],
+        [7000, "POST", "/api/posts"],
+        [3000, "POST", "/login"],
+        [3000, "GET", "/static/app.js"],
+      ]),
+    ]),
+  })
 }
 
 // ---------------------------------------------------------------- 56 crime-scene
@@ -761,6 +844,7 @@ const APP_LINES: Array<(r: Rng) => string> = [
     `INFO [search] "${r.pick(SEARCHES).replaceAll("+", " ")}" returned ${r.int(0, 40)} results`,
 ]
 
+// Each crash comes with the two log lines that explain it.
 const INCIDENTS: Array<[string, string, string]> = [
   [
     "WARN [db] connection pool at 10/10",
@@ -794,6 +878,10 @@ const INCIDENTS: Array<[string, string, string]> = [
   ],
 ]
 
+/**
+ * An app log of `length` lines with FATAL lines at the given (1-based) line
+ * numbers, each preceded by its clues where possible.
+ */
 function appLog(
   r: Rng,
   length: number,
@@ -825,47 +913,41 @@ function appLog(
     .join("")
 }
 
-function fatalWithContext(log: string) {
-  const all = lines(log)
-  const output: Array<string> = []
-  let lastPrinted = -1
-  all.forEach((line, i) => {
-    if (!line.includes("FATAL")) return
-    const start = Math.max(0, i - 2, lastPrinted + 1)
-    if (lastPrinted >= 0 && start > lastPrinted + 1) output.push("--")
-    output.push(...all.slice(start, i + 1))
-    lastPrinted = i
-  })
-  return output.join("\n")
-}
-
 function crimeScene() {
   const slug = "crime-scene"
   const r = seeded(56)
-  // Combines: top-of-file match (1) + overlapping (3), standalone (18),
-  // substring FATALITY (34), adjacent (49, 50), overlapping 2-apart (62, 64),
-  // touching 3-apart (78, 81), and 3 lowercase "fatal" decoys (27, 71, 88).
-  const fatalLines = [1, 3, 18, 49, 50, 62, 64, 78, 81]
-  const extra: Record<number, string> = {
-    27: "WARN [auth] non-fatal: token refresh retried",
-    34: "INFO [games] Kevin won a round of Mortal Kombat in the break room: FATALITY",
-    71: "ERROR [feed] fatal-looking error, but we caught it",
-    88: "INFO [supervisor] app restarted, no fatal errors since",
+  const cases: Array<[number, number, Array<number>, Record<number, string>?]> =
+    [
+      [1, 40, [27]],
+      [2, 80, [23, 61]],
+      [3, 70, [10, 11, 30, 32, 45, 48, 66]],
+      [4, 30, [1, 3, 20]],
+      [
+        5,
+        60,
+        [40],
+        {
+          12: "WARN [auth] non-fatal: token refresh retried",
+          15: "INFO [games] Kevin won a round of Mortal Kombat in the break room: FATALITY",
+          25: "ERROR [feed] fatal-looking error, but we caught it",
+          52: "INFO [supervisor] app restarted, no fatal errors since",
+        },
+      ],
+    ]
+  for (const [id, length, fatal, extra] of cases) {
+    const log = appLog(r, length, fatal, extra)
+    const matches = lines(log).flatMap((l, i) =>
+      l.includes("FATAL") ? [i + 1] : [],
+    )
+    const expected = [...fatal, ...(id === 5 ? [15] : [])].toSorted(
+      (a, b) => a - b,
+    )
+    check(
+      matches.join() === expected.join(),
+      `${slug}/${id}: FATAL lines ${matches.join()}`,
+    )
+    write(slug, id, { "app.log": log })
   }
-  const log = appLog(r, 95, fatalLines, extra)
-  const matches = lines(log).flatMap((l, i) =>
-    l.includes("FATAL") ? [i + 1] : [],
-  )
-  const expectedMatchLines = [...fatalLines, 34].toSorted((a, b) => a - b)
-  check(
-    matches.join() === expectedMatchLines.join(),
-    `${slug}: FATAL lines ${matches.join()}`,
-  )
-  const expectedOut = fatalWithContext(log)
-  const hashes = writeSingleTestcase(slug, { "app.log": log })
-  console.log(
-    `[56 ${slug}] lines=${lines(log).length} fatals=${matches.length} out_lines=${lines(expectedOut).length} src_sha=${hashes["app.log"]} out_sha=${sha256(expectedOut + "\n")}`,
-  )
 }
 
 // ---------------------------------------------------------------- 57 rotated-and-zipped
@@ -884,13 +966,64 @@ function rotatedAndZipped() {
   const ips = ipv4Pool(r, 40)
   const scanners = ipv4Pool(r, 3, ips)
 
+  /** One day of logs, `daysAgo` days before 14 Nov. */
+  const day = (daysAgo: number, count: number, extra: Array<Req> = []) => {
+    const start = at(14 - daysAgo, 0)
+    const end = at(15 - daysAgo, 0)
+    const scans = burst(
+      r,
+      r.int(8, 20),
+      start,
+      end,
+      () => ({
+        path: r.pick(SCANS),
+        status: 404,
+        bytes: r.int(1000, 1999),
+      }),
+      scanners,
+    )
+    return accessLog([
+      ...traffic(r, ips, start, end, count - scans.length),
+      ...scans,
+      ...extra,
+    ])
+  }
+
+  const files = (logs: Array<string | null>) => {
+    const out: Record<string, string | Buffer> = {}
+    logs.forEach((log, i) => {
+      if (log === null) return
+      if (i === 0) out["access.log"] = log
+      else if (i === 1) out["access.log.1"] = log
+      else out[`access.log.${i}.gz`] = gzip(log)
+    })
+    return out
+  }
+
+  write(slug, 1, files([day(0, 120), day(1, 120), day(2, 120)]))
+  write(
+    slug,
+    2,
+    files([
+      day(0, 100),
+      day(1, 100),
+      day(2, 100),
+      day(3, 100),
+      day(4, 100),
+      day(5, 100),
+    ]),
+  )
+  // logrotate skipped a day: there is no access.log.1.
+  write(slug, 3, files([day(0, 120), null, day(2, 120), day(3, 120)]))
+
+  // 404 everywhere except in the status column.
   const decoys = (daysAgo: number) => {
     const start = at(14 - daysAgo, 0)
     const end = at(15 - daysAgo, 0)
     return [
       ...burst(
         r,
-        3,
+        4,
         start,
         end,
         () => ({ path: "/api/posts/404", bytes: r.int(1000, 9999) }),
@@ -898,7 +1031,7 @@ function rotatedAndZipped() {
       ),
       ...burst(
         r,
-        2,
+        3,
         start,
         end,
         () => ({ path: "/static/404-cat.png", bytes: 40404 }),
@@ -922,69 +1055,18 @@ function rotatedAndZipped() {
       ),
     ]
   }
-
-  const day = (daysAgo: number, count: number) => {
-    const start = at(14 - daysAgo, 0)
-    const end = at(15 - daysAgo, 0)
-    const scans = burst(
-      r,
-      r.int(10, 22),
-      start,
-      end,
-      () => ({
-        path: r.pick(SCANS),
-        status: 404,
-        bytes: r.int(1000, 1999),
-      }),
-      scanners,
-    )
-    return accessLog([
-      ...traffic(r, ips, start, end, count - scans.length),
-      ...scans,
-      ...decoys(daysAgo),
-    ])
-  }
-
-  const rawLogs = [
-    day(0, 110),
-    day(1, 110),
-    day(2, 110),
-    day(3, 110),
-    day(4, 110),
-    day(5, 110),
-  ]
-
-  const files: Record<string, string | Buffer> = {
-    "access.log": rawLogs[0]!,
-    "access.log.1": rawLogs[1]!,
-    "access.log.2.gz": gzip(rawLogs[2]!),
-    "access.log.3.gz": gzip(rawLogs[3]!),
-    "access.log.4.gz": gzip(rawLogs[4]!),
-    "access.log.5.gz": gzip(rawLogs[5]!),
-  }
-
-  let total404 = 0
-  let plain404 = 0
-  let grepSpace404 = 0
-  rawLogs.forEach((txt, idx) => {
-    for (const l of lines(txt)) {
-      if (fields(l)[8] === "404") {
-        total404++
-        if (idx <= 1) plain404++
-      }
-      if (l.includes(" 404 ")) grepSpace404++
-    }
-  })
-  check(
-    plain404 > 0 && total404 > plain404,
-    `${slug}: gz files contribute 404s`,
+  write(
+    slug,
+    4,
+    files([
+      day(0, 110, decoys(0)),
+      day(1, 110, decoys(1)),
+      day(2, 110, decoys(2)),
+    ]),
   )
-  check(grepSpace404 > total404, `${slug}: grep ' 404 ' decoy trap`)
 
-  const hashes = writeSingleTestcase(slug, files)
-  console.log(
-    `[57 ${slug}] total404=${total404} plain404=${plain404} grepSpace404=${grepSpace404} hashes=${JSON.stringify(hashes)}`,
-  )
+  // logrotate just ran: access.log is still empty.
+  write(slug, 5, files(["", day(1, 120), day(2, 120), day(3, 120)]))
 }
 
 // ---------------------------------------------------------------- 58 bot-hunter
@@ -993,6 +1075,7 @@ function botHunter() {
   const slug = "bot-hunter"
   const r = seeded(58)
 
+  /** `count` requests from `ip` within one calendar minute. */
   const bot = (
     ip: string,
     minute: number,
@@ -1006,6 +1089,7 @@ function botHunter() {
       ms: r.int(3, 40),
     }))
 
+  /** Grandma refreshes her feed every 20-40 seconds, all night long. */
   const grandma = (start: number, end: number) => {
     const requests: Array<Req> = []
     for (let t = start + r.int(0, 30); t < end; t += r.int(20, 40))
@@ -1018,91 +1102,117 @@ function botHunter() {
     return requests
   }
 
-  const specialIps = [
-    "10.0.0.10",
-    "10.0.0.9",
-    "2001:db8:bad::b07",
-    "203.0.113.21",
-    "203.0.113.66",
-    "192.0.2.10",
-    "203.0.113.20",
-    "198.51.100.30",
-    "192.0.2.77",
-  ]
-  const humanPool = ipv4Pool(r, 55, specialIps)
+  const humans = (
+    start: number,
+    end: number,
+    count: number,
+    exclude: Array<string>,
+  ) => traffic(r, ipv4Pool(r, 50, exclude), start, end, count)
 
-  const log = accessLog([
-    ...[13, 14, 15].flatMap((d) => [
-      ...traffic(r, humanPool, at(d, 3), at(d, 4, 30), 220),
-      ...grandma(at(d, 3), at(d, 4, 30)),
-      // Same clock minute (03:17) across 3 different nights: 12/min, 36 combined.
-      ...bot("192.0.2.77", at(d, 3, 17), 12),
-    ]),
-    // True bots (5 total, including IPv6 + byte-order pair 10.0.0.10 / 10.0.0.9
-    // + multi-minute repeat bot 203.0.113.66 + exact 21/min boundary 203.0.113.21).
-    ...bot("10.0.0.10", at(14, 3, 30), 60),
-    ...bot("10.0.0.9", at(14, 3, 45), 25),
-    ...bot("2001:db8:bad::b07", at(14, 4, 10), 25),
-    ...bot("203.0.113.21", at(14, 3, 21), 21),
-    ...bot("203.0.113.66", at(13, 3, 5), 35),
-    ...bot("203.0.113.66", at(15, 3, 41), 28),
-    // Human decoys:
-    // 1. Busy human: 10 req/min for 6 minutes = 60 total.
-    ...[0, 1, 2, 3, 4, 5].flatMap((m) =>
-      bot("192.0.2.10", at(14, 3, 20 + m), 10),
-    ),
-    // 2. Exact boundary human: 20 req in one minute (NOT > 20).
-    ...bot("203.0.113.20", at(14, 3, 20), 20),
-    // 3. Cross-minute burst: 15 req at 03:59 + 15 req at 04:00 (30 in 35s).
-    ...bot("198.51.100.30", at(14, 3, 59), 15, 40, 59),
-    ...bot("198.51.100.30", at(14, 4, 0), 15, 0, 15),
-  ])
-
-  const expected = [
-    "10.0.0.10",
-    "10.0.0.9",
-    "2001:db8:bad::b07",
-    "203.0.113.21",
-    "203.0.113.66",
-  ]
-
-  const perMin = new Map<string, number>()
-  const perHhmm = new Map<string, number>()
-  for (const l of lines(log)) {
-    const f = fields(l)
-    const ip = f[0]!
-    const kMin = `${ip} ${f[3]!.slice(1, 18)}`
-    const kHhmm = `${ip} ${f[3]!.slice(13, 18)}`
-    perMin.set(kMin, (perMin.get(kMin) ?? 0) + 1)
-    perHhmm.set(kHhmm, (perHhmm.get(kHhmm) ?? 0) + 1)
+  const bots = (id: number, log: string, expected: Array<string>) => {
+    const counts = new Map<string, number>()
+    for (const line of lines(log)) {
+      const f = fields(line)
+      const key = `${f[0]} ${f[3]!.slice(1, 18)}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const found = [
+      ...new Set(
+        [...counts].filter(([, n]) => n > 20).map(([k]) => k.split(" ")[0]!),
+      ),
+    ]
+    check(
+      found.toSorted().join() === expected.toSorted().join(),
+      `${slug}/${id}: bots ${found.join()}`,
+    )
+    const twenty = [...counts.values()].filter((n) => n === 20).length
+    check(
+      (id === 3) === twenty > 0,
+      `${slug}/${id}: exactly 20 only in testcase 3`,
+    )
+    return log
   }
 
-  const found = [
-    ...new Set(
-      [...perMin].filter(([, n]) => n > 20).map(([k]) => k.split(" ")[0]!),
-    ),
-  ].toSorted()
-  check(
-    found.join("\n") === expected.join("\n"),
-    `${slug}: expected ${expected.join()}, got ${found.join()}`,
-  )
-  check(
-    perMin.get("203.0.113.20 14/Nov/2026:03:20") === 20,
-    `${slug}: exact 20 boundary decoy`,
-  )
-  check(
-    (perHhmm.get("192.0.2.77 03:17") ?? 0) === 36,
-    `${slug}: same HH:MM across days decoy`,
-  )
-  const repeatBuckets = [...perMin].filter(
-    ([k, n]) => k.startsWith("203.0.113.66 ") && n > 20,
-  ).length
-  check(repeatBuckets === 2, `${slug}: multi-minute bot needs sort -u`)
+  const night = [at(14, 3), at(14, 4)] as const
 
-  const hashes = writeSingleTestcase(slug, { "access.log": log })
-  console.log(
-    `[58 ${slug}] lines=${lines(log).length} bots=${JSON.stringify(found)} src_sha=${hashes["access.log"]} out_sha=${sha256(expected.join("\n") + "\n")}`,
-  )
+  write(slug, 1, {
+    "access.log": bots(
+      1,
+      accessLog([
+        ...humans(...night, 350, ["203.0.113.66"]),
+        ...grandma(...night),
+        ...bot("203.0.113.66", at(14, 3, 14), 45),
+      ]),
+      ["203.0.113.66"],
+    ),
+  })
+
+  const botIps = ["203.0.113.9", "10.0.0.10", "192.0.2.200", "10.0.0.9"]
+  write(slug, 2, {
+    "access.log": bots(
+      2,
+      accessLog([
+        ...humans(...night, 700, botIps),
+        ...grandma(...night),
+        ...bot("203.0.113.9", at(14, 3, 5), 35),
+        ...bot("203.0.113.9", at(14, 3, 41), 28),
+        ...bot("10.0.0.10", at(14, 3, 30), 60),
+        ...bot("192.0.2.200", at(14, 3, 59), 22),
+        // Busy, but human: 10 requests a minute for 6 minutes.
+        ...[0, 1, 2, 3, 4, 5].flatMap((m) =>
+          bot("10.0.0.9", at(14, 3, 20 + m), 10),
+        ),
+      ]),
+      ["203.0.113.9", "10.0.0.10", "192.0.2.200"],
+    ),
+  })
+
+  write(slug, 3, {
+    "access.log": bots(
+      3,
+      accessLog([
+        ...humans(...night, 500, ["203.0.113.20", "203.0.113.21"]),
+        ...grandma(...night),
+        ...bot("203.0.113.20", at(14, 3, 20), 20),
+        ...bot("203.0.113.21", at(14, 3, 21), 21),
+      ]),
+      ["203.0.113.21"],
+    ),
+  })
+
+  // 30 requests in 35 seconds, but split over two calendar minutes.
+  const late = [at(14, 3, 30), at(14, 4, 30)] as const
+  write(slug, 4, {
+    "access.log": bots(
+      4,
+      accessLog([
+        ...humans(...late, 500, ["198.51.100.30", "198.51.100.7"]),
+        ...grandma(...late),
+        ...bot("198.51.100.30", at(14, 3, 59), 15, 40, 59),
+        ...bot("198.51.100.30", at(14, 4, 0), 15, 0, 15),
+        ...bot("198.51.100.7", at(14, 3, 45), 40),
+        ...bot("2001:db8:bad::b07", at(14, 4, 10), 25),
+      ]),
+      ["198.51.100.7", "2001:db8:bad::b07"],
+    ),
+  })
+
+  // Three nights. 192.0.2.77 reads the news at 03:17 every night.
+  write(slug, 5, {
+    "access.log": bots(
+      5,
+      accessLog([
+        ...[13, 14, 15].flatMap((d) => [
+          ...humans(at(d, 3), at(d, 4), 200, ["192.0.2.77", "203.0.113.250"]),
+          ...grandma(at(d, 3), at(d, 4)),
+          ...bot("192.0.2.77", at(d, 3, 17), 12),
+        ]),
+        ...bot("2001:db8:cafe::1", at(14, 3, 33), 24),
+        ...bot("203.0.113.250", at(15, 3, 2), 33),
+      ]),
+      ["2001:db8:cafe::1", "203.0.113.250"],
+    ),
+  })
 }
 
 whoKnocked()
@@ -1113,4 +1223,4 @@ snailMail()
 crimeScene()
 rotatedAndZipped()
 botHunter()
-console.log("Log Detective unified live_verify fixtures written.")
+console.log("Log Detective fixtures written.")

@@ -1,6 +1,27 @@
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { getFs, testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "dont-overwrite-grandma"
+const LINE = "- 1 pinch of shell magic\n"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const originalFs = await getFs(testcaseDir(SLUG, id))
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_fs: {
+      ...originalFs,
+      "recipes.txt": originalFs["recipes.txt"] + LINE,
+    },
+  }
+}
 
 const config: ProblemConfig = {
   id: 27,
@@ -9,10 +30,11 @@ const config: ProblemConfig = {
   description: `Add your secret ingredient to Grandma's recipe book. Do NOT lose her lasagna. 👵`,
   difficulty: "easy",
   tags: ["shell-basics", "files"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+  ],
   tests: [
     {
       testcase: "all",
@@ -22,7 +44,7 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `printf '%s\\n' '- 1 pinch of shell magic' >> /home/recipes.txt`,
+      input: `printf '%s\\n' '- 1 pinch of shell magic' >> recipes.txt`,
     },
     {
       testcase: "all",
@@ -30,22 +52,14 @@ const config: ProblemConfig = {
       input: `cat >> recipes.txt <<'EOF'\n- 1 pinch of shell magic\nEOF`,
     },
     {
-      // Trap: overwriting Grandma's recipe book with >
       testcase: "all",
       pass: false,
       input: `echo "- 1 pinch of shell magic" > recipes.txt`,
     },
     {
-      // Trap: prepending instead of appending
       testcase: "all",
       pass: false,
       input: `{ echo "- 1 pinch of shell magic"; cat recipes.txt; } > new.txt && mv new.txt recipes.txt`,
-    },
-    {
-      // Trap: appending twice
-      testcase: "all",
-      pass: false,
-      input: `echo "- 1 pinch of shell magic" >> recipes.txt && echo "- 1 pinch of shell magic" >> recipes.txt`,
     },
   ],
 }

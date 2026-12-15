@@ -1,1 +1,0 @@
-do not delete logs/notes.txt

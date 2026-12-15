@@ -4,6 +4,7 @@ import { type Context } from "./context"
 import { adminRouter } from "./routers/admin"
 import { jobsRouter } from "./routers/jobs"
 import { runnersRouter } from "./routers/runners"
+import { submissionsRouter } from "./routers/submissions"
 import { terminalSessionsRouter } from "./routers/terminal-sessions"
 import { HealthPingInputSchema, HealthPingOutputSchema } from "./schemas"
 
@@ -18,6 +19,7 @@ export const appRouter = router({
   runners: runnersRouter,
   jobs: jobsRouter,
   terminalSessions: terminalSessionsRouter,
+  submissions: submissionsRouter,
   health: router({
     ping: publicProcedure
       .input(HealthPingInputSchema)

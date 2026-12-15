@@ -1,20 +1,18 @@
 ## Approach
 
-Undo both reversals on `/home/message.txt` by piping `tac` (which reverses the order of lines) into `rev` (which reverses the characters within each line), then redirect the decoded text to `/home/decoded.txt`. Both operations commute, so `rev message.txt | tac > decoded.txt` gives the exact same result.
+Undo both reversals by piping `tac` (which reverses the order of lines) into `rev` (which reverses the characters within each line). Both operations commute, so `rev | tac` gives the exact same result.
 
 ## Verified Solution
 
-```sh
-tac message.txt | rev > decoded.txt
+```bash
+tac message.txt | rev
 ```
 
 ## Step-by-Step Breakdown
 
-- `tac message.txt` outputs `/home/message.txt` from its last line to its first line (preserving blank lines in their reversed positions).
-- `| rev` reverses the characters on every line, turning `.dednal sah elgae eht :TNEGRU` into `URGENT: the eagle has landed.`.
-- `> decoded.txt` saves the decoded transmission to `/home/decoded.txt` while leaving `/home/message.txt` intact.
+- `tac message.txt` prints the file from its last line to its first line (preserving blank lines).
+- `| rev` reverses the characters on every line, turning `,tnegA` into `Agent,` and `.noon ta teeM` into `Meet at noon.`.
 
 ## Common Pitfalls
 
 - **Running only `rev` or only `tac`**: Each fixes only one axis of the reversal; you need both in a pipeline.
-- **Deleting blank lines**: Blank lines inside the spy message must be preserved in `/home/decoded.txt`.

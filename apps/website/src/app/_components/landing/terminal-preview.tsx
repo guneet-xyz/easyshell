@@ -175,7 +175,11 @@ export function TerminalPreview({ scenarios }: TerminalPreviewProps) {
               />
               {scenario.gradingSummaryLabel}
             </span>
-            <span className="text-emerald-300">live container verify</span>
+            <span className="text-emerald-300">
+              {scenario.gradingMode === "live_verify"
+                ? "live container verify"
+                : "container graded"}
+            </span>
           </div>
           <div className="mt-2.5 flex flex-wrap gap-2">
             {scenario.checks.map((check) => (

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Copy,
+  RotateCcw,
   XCircle,
 } from "lucide-react"
 import moment from "moment"
@@ -13,6 +14,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
+
+import type { GradingMode } from "@easyshell/problems/schema"
 
 import { Back } from "@/components/back"
 import { Button } from "@/components/ui/button"
@@ -22,17 +25,26 @@ import {
 } from "@/lib/client/celebration"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
 import {
+  canRetrySubmission,
   getInlineVerificationResult,
   isLiveVerifySubmission,
 } from "@/lib/client/submission-display"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
 import { getTestcaseInfo } from "@/lib/server/actions/get-testcase-info"
+import { retryAllFailedTestcases } from "@/lib/server/actions/retry-all-failed-testcases"
+import { retryFailedTestcase } from "@/lib/server/actions/retry-failed-testcase"
 import { cn, sleep } from "@/lib/utils"
 
 import { FsDiff } from "./fs-diff"
 import { LiveVerifyResults } from "./live-verify-results"
 
-export function Submission({ submissionId }: { submissionId: number }) {
+export function Submission({
+  submissionId,
+  gradingMode = "script",
+}: {
+  submissionId: number
+  gradingMode?: GradingMode
+}) {
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -52,6 +64,7 @@ export function Submission({ submissionId }: { submissionId: number }) {
   const [info, setInfo] = useState<Awaited<
     ReturnType<typeof getSubmissionInfo>
   > | null>(null)
+  const [pollingRun, setPollingRun] = useState(0)
   const [copiedInput, setCopiedInput] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -62,6 +75,11 @@ export function Submission({ submissionId }: { submissionId: number }) {
       }
     }
   }, [])
+
+  function refetchSubmissionInfo() {
+    setInfo(null)
+    setPollingRun((run) => run + 1)
+  }
 
   async function handleCopyInput(text: string) {
     try {
@@ -77,6 +95,57 @@ export function Submission({ submissionId }: { submissionId: number }) {
       }, 1500)
     } catch {
       toast.error("Could not copy to clipboard")
+    }
+  }
+
+  async function handleRetryTestcase(testcaseId: number) {
+    try {
+      const result = await retryFailedTestcase({ submissionId, testcaseId })
+      if (!result) {
+        toast.error("Could not retry testcase", {
+          description:
+            "Queue limit reached or session expired. Wait for pending testcases to finish and try again.",
+        })
+        return
+      }
+      toast.success("Testcase requeued for re-run")
+      refetchSubmissionInfo()
+    } catch (error) {
+      if (error instanceof Error) {
+        toast.error("Failed to retry testcase", {
+          description: error.message,
+        })
+        return
+      }
+      toast.error("Failed to retry testcase")
+    }
+  }
+
+  async function handleRetryAllFailedTestcases() {
+    try {
+      const result = await retryAllFailedTestcases({ submissionId })
+      if (!result) {
+        toast.error("Could not retry failed testcases", {
+          description:
+            "Requeuing all failed testcases would exceed your pending queue limit. Wait for pending testcases to finish and try again.",
+        })
+        return
+      }
+      if (result.requeued_count === 0) {
+        toast.info("No failed testcases to retry")
+        refetchSubmissionInfo()
+        return
+      }
+      toast.success("Failed testcases requeued for re-run")
+      refetchSubmissionInfo()
+    } catch (error) {
+      if (error instanceof Error) {
+        toast.error("Failed to retry testcases", {
+          description: error.message,
+        })
+        return
+      }
+      toast.error("Failed to retry testcases")
     }
   }
 
@@ -114,7 +183,7 @@ export function Submission({ submissionId }: { submissionId: number }) {
       cancelled = true
       cleanupCelebration?.()
     }
-  }, [submissionId])
+  }, [submissionId, pollingRun])
 
   if (selectedTestcaseId)
     return (
@@ -151,6 +220,7 @@ export function Submission({ submissionId }: { submissionId: number }) {
     input: info.submission.input,
     testcases: info.testcases,
   })
+  const allowRetry = canRetrySubmission(gradingMode)
   const showTestcasesGrid =
     !isLiveVerify || !inlineVerificationResult || info.testcases.length > 1
 
@@ -261,6 +331,18 @@ export function Submission({ submissionId }: { submissionId: number }) {
         <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">Testcases</h3>
+            {allowRetry && hasFailedTestcase ? (
+              <Button
+                data-testid="retry-all-failed-btn"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 border-orange-300 px-2.5 text-xs text-orange-700 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-300 dark:hover:bg-orange-950/30"
+                onClick={() => void handleRetryAllFailedTestcases()}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Retry failed testcases
+              </Button>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -340,6 +422,22 @@ export function Submission({ submissionId }: { submissionId: number }) {
                       ) : null}
                       <span>{statusLabel}</span>
                     </span>
+
+                    {allowRetry && isTcError ? (
+                      <Button
+                        data-testid={`retry-testcase-btn-${testcase.id}`}
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 border-orange-300 px-2 text-xs text-orange-700 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-300 dark:hover:bg-orange-950/30"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void handleRetryTestcase(testcase.id)
+                        }}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Retry
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               )

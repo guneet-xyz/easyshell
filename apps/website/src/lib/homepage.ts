@@ -24,7 +24,7 @@ export interface TerminalScenario {
   problemSlug: string
   difficulty: HomepageDifficulty
   runtimeLabel: string
-  gradingMode: "live_verify"
+  gradingMode: "script" | "live_verify"
   cwd: string
   command: string
   output: ReadonlyArray<string>
@@ -75,19 +75,19 @@ export const TERMINAL_PREVIEW_SCENARIOS: ReadonlyArray<TerminalScenario> = [
     problemSlug: "five-hundred-reasons",
     difficulty: "medium",
     runtimeLabel: "alpine-shell",
-    gradingMode: "live_verify",
-    cwd: "/home",
+    gradingMode: "script",
+    cwd: "~/logs",
     command:
-      "awk '$9 ~ /^5/ {split($7, p, \"?\"); print p[1]}' /home/access.log | sort | uniq -c | sort -rn | head -n 1 | awk '{print $2}' > /home/top-5xx.txt && cat /home/top-5xx.txt",
-    output: ["/api/search"],
-    passedCount: 3,
-    totalCount: 3,
-    gradingSummaryLabel: "Passed 3/3 live container checks",
-    checks: [
-      "/home/top-5xx.txt clean path",
-      "top 5xx endpoint matched",
-      "access.log intact",
+      "awk '$9 ~ /^5/ {split($7, p, \"?\"); print p[1]}' access.log | sort | uniq -c | sort -rn | head -n 3",
+    output: [
+      "    412 /api/v2/timeline",
+      "    128 /api/v2/checkout",
+      "     37 /api/v2/upload",
     ],
+    passedCount: 5,
+    totalCount: 5,
+    gradingSummaryLabel: "Passed 5/5 container testcases",
+    checks: ["stdout exact match", "strips query strings", "exit code 0"],
   },
   {
     id: "lfcs-admin",
@@ -124,20 +124,19 @@ export const TERMINAL_PREVIEW_SCENARIOS: ReadonlyArray<TerminalScenario> = [
     problemSlug: "top-of-the-pops",
     difficulty: "medium",
     runtimeLabel: "alpine-shell",
-    gradingMode: "live_verify",
-    cwd: "/home",
+    gradingMode: "script",
+    cwd: "~/music",
     command:
-      "sort plays.log | uniq -c | sort -k1,1nr -k2 | head -n 3 | sed 's/^ *//' > top-songs.txt && cat top-songs.txt",
-    output: ["18 Reptilia", "14 7 Rings", "14 Bohemian Rhapsody"],
+      "sort plays.log | uniq -c | sort -k1,1nr -k2 | head -n 3 | sed 's/^ *//'",
+    output: [
+      "94 Daft Punk - Digital Love",
+      "81 Radiohead - Reckoner",
+      "67 Boards of Canada - Roygbiv",
+    ],
     passedCount: 4,
     totalCount: 4,
-    gradingSummaryLabel: "Passed 4/4 live container checks",
-    checks: [
-      "top-songs.txt created",
-      "3 lines formatted",
-      "tie-break exact",
-      "plays.log intact",
-    ],
+    gradingSummaryLabel: "Passed 4/4 container testcases",
+    checks: ["stdout exact match", "tie-break sorted", "exit code 0"],
   },
 ] as const
 

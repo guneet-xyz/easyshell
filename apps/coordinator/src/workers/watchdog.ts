@@ -1,15 +1,20 @@
 // ==========================================
 // watchdog.ts — coordinator-side periodic sweepers.
 //
-// 4 sweepers per the protocol contract:
+// 5 sweepers per the protocol contract:
 //   1. markStaleRunners     — every 10s — flip runners with no heartbeat
 //                            in 30s+ from "active" → "stale".
-//   2. watchdogJobs         — every  5s — for in-flight session jobs with no
+//   2. watchdogJobs         — every  5s — for in-flight jobs with no
 //                            recent push/poll, query the runner with
 //                            jobs.get and either reconcile or mark lost.
-//   3. expireTerminalSessions — every 60s — soft-delete terminal_session
+//   3. requeueLostJobs      — every 15s — scan for execution_job rows
+//                            already marked "lost" whose queue rows did
+//                            NOT make it back to "pending" (or "failed"
+//                            if attempts exhausted). Defensive layer
+//                            for crashes mid-markJobLost.
+//   4. expireTerminalSessions — every 60s — soft-delete terminal_session
 //                              rows past their expiresAt.
-//   4. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
+//   5. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
 //                                       user rows older than 48h once their
 //                                       sessions have expired/deleted.
 //
@@ -24,16 +29,24 @@ import {
   ANONYMOUS_USER_RETENTION_MS,
   purgeAbandonedAnonymousUsers,
 } from "@easyshell/db/anonymous-cleanup"
-import { executionJobs, runners, terminalSessions } from "@easyshell/db/schema"
+import {
+  executionJobs,
+  runners,
+  submissionTestcaseQueue,
+  submissionTestcases,
+  terminalSessions,
+} from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 
 import { db } from "../db"
+import { env } from "../env"
 import { createRunnerClientFromDb } from "../services/runner-client"
 
 const log = createLogger("coordinator:watchdog")
 
 const STALE_INTERVAL_MS = 10_000
 const WATCHDOG_INTERVAL_MS = 5_000
+const REQUEUE_INTERVAL_MS = 15_000
 const TERMINAL_EXPIRY_INTERVAL_MS = 60_000
 const ANONYMOUS_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 
@@ -155,30 +168,145 @@ async function markJobLost(jobId: string, reason: string): Promise<void> {
     .then((r) => r[0])
   if (!job) return
 
-  const now = new Date()
   await db
     .update(executionJobs)
     .set({
       status: "lost",
       errorMessage: reason,
-      finishedAt: now,
+      finishedAt: new Date(),
     })
     .where(eq(executionJobs.id, jobId))
 
-  if (job.mode === "session" && job.terminalSessionId != null) {
-    await db
-      .update(terminalSessions)
-      .set({ deletedAt: now })
-      .where(
-        and(
-          eq(terminalSessions.id, job.terminalSessionId),
-          isNull(terminalSessions.deletedAt),
-        ),
+  if (job.submissionId == null || job.testcaseId == null) return
+
+  await requeueOrFailQueueRow(job.submissionId, job.testcaseId, reason)
+}
+
+// ─── 3. Lost-job requeue sweeper (defensive: catch orphans) ─────────────────
+
+export async function requeueLostJobs(): Promise<void> {
+  // Any execution_job in "lost" whose queue row is still in "running" is
+  // an orphan from a markJobLost that died mid-flight (e.g., process
+  // crash after UPDATE execution_job but before UPDATE queue row).
+  const orphans = await db
+    .select({
+      jobId: executionJobs.id,
+      submissionId: executionJobs.submissionId,
+      testcaseId: executionJobs.testcaseId,
+      errorMessage: executionJobs.errorMessage,
+    })
+    .from(executionJobs)
+    .innerJoin(
+      submissionTestcaseQueue,
+      and(
+        eq(submissionTestcaseQueue.submissionId, executionJobs.submissionId),
+        eq(submissionTestcaseQueue.testcaseId, executionJobs.testcaseId),
+        eq(submissionTestcaseQueue.claimedBy, executionJobs.id),
+      ),
+    )
+    .where(
+      and(
+        eq(executionJobs.status, "lost"),
+        eq(submissionTestcaseQueue.status, "running"),
+      ),
+    )
+    .limit(JOB_BATCH_SIZE)
+
+  for (const orphan of orphans) {
+    if (orphan.submissionId == null || orphan.testcaseId == null) continue
+    try {
+      await requeueOrFailQueueRow(
+        orphan.submissionId,
+        orphan.testcaseId,
+        orphan.errorMessage ?? "lost — orphaned",
       )
+      log.info({ job_id: orphan.jobId }, "watchdog.orphan-requeued")
+    } catch (err: unknown) {
+      log.error(
+        {
+          job_id: orphan.jobId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        "watchdog.requeue-failed",
+      )
+    }
   }
 }
 
-// ─── 3. Terminal session expiry sweeper ─────────────────────────────────────
+async function requeueOrFailQueueRow(
+  submissionId: number,
+  testcaseId: number,
+  reason: string,
+): Promise<void> {
+  const current = await db
+    .select({ attempts: submissionTestcaseQueue.attempts })
+    .from(submissionTestcaseQueue)
+    .where(
+      and(
+        eq(submissionTestcaseQueue.submissionId, submissionId),
+        eq(submissionTestcaseQueue.testcaseId, testcaseId),
+      ),
+    )
+    .limit(1)
+    .then((r) => r[0])
+  const attempts = current?.attempts ?? 0
+
+  if (attempts >= env.MAX_ATTEMPTS) {
+    // Synthetic fail row so the user sees the failure in the submission.
+    await db
+      .insert(submissionTestcases)
+      .values({
+        submissionId,
+        testcaseId,
+        stdout: "",
+        stderr: `coordinator: max attempts exceeded (${attempts}): ${reason}`,
+        exitCode: -1,
+        startedAt: new Date(),
+        finishedAt: new Date(),
+        passed: false,
+      })
+      .onConflictDoNothing()
+    await db
+      .update(submissionTestcaseQueue)
+      .set({
+        status: "failed",
+        lastError: reason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(submissionTestcaseQueue.submissionId, submissionId),
+          eq(submissionTestcaseQueue.testcaseId, testcaseId),
+        ),
+      )
+    log.warn(
+      { submission_id: submissionId, testcase_id: testcaseId, attempts },
+      "watchdog.max-attempts-synthetic-fail",
+    )
+  } else {
+    await db
+      .update(submissionTestcaseQueue)
+      .set({
+        status: "pending",
+        claimedAt: null,
+        claimedBy: null,
+        lastError: reason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(submissionTestcaseQueue.submissionId, submissionId),
+          eq(submissionTestcaseQueue.testcaseId, testcaseId),
+        ),
+      )
+    log.info(
+      { submission_id: submissionId, testcase_id: testcaseId, attempts },
+      "watchdog.queue-row-requeued",
+    )
+  }
+}
+
+// ─── 4. Terminal session expiry sweeper ─────────────────────────────────────
 
 export async function expireTerminalSessions(): Promise<void> {
   const now = new Date()
@@ -202,7 +330,7 @@ export async function expireTerminalSessions(): Promise<void> {
   }
 }
 
-// ─── 4. Abandoned anonymous user cleanup sweeper ────────────────────────────
+// ─── 5. Abandoned anonymous user cleanup sweeper ────────────────────────────
 
 export async function cleanupAbandonedAnonymousUsers(options?: {
   now?: Date
@@ -242,6 +370,7 @@ function runSafely(name: string, fn: () => Promise<void>): () => void {
 export function startWatchdog(): void {
   setInterval(runSafely("staleness", markStaleRunners), STALE_INTERVAL_MS)
   setInterval(runSafely("watchdog-jobs", watchdogJobs), WATCHDOG_INTERVAL_MS)
+  setInterval(runSafely("requeue-lost", requeueLostJobs), REQUEUE_INTERVAL_MS)
   setInterval(
     runSafely("terminal-expiry", expireTerminalSessions),
     TERMINAL_EXPIRY_INTERVAL_MS,
@@ -256,6 +385,7 @@ export function startWatchdog(): void {
     {
       staleness_ms: STALE_INTERVAL_MS,
       watchdog_ms: WATCHDOG_INTERVAL_MS,
+      requeue_ms: REQUEUE_INTERVAL_MS,
       terminal_expiry_ms: TERMINAL_EXPIRY_INTERVAL_MS,
       anonymous_cleanup_ms: ANONYMOUS_CLEANUP_INTERVAL_MS,
     },

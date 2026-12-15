@@ -1,6 +1,32 @@
+import { readFile } from "fs/promises"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "env-to-json"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const text = await readFile(`${testcaseDir(SLUG, id)}/.env`, "utf-8")
+
+  const env: Record<string, string> = {}
+  for (const line of text.split("\n")) {
+    if (line.length === 0 || line.startsWith("#")) continue
+    const index = line.indexOf("=")
+    env[line.slice(0, index)] = line.slice(index + 1)
+  }
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: JSON.stringify(env, null, 2),
+  }
+}
 
 const config: ProblemConfig = {
   id: 69,
@@ -9,61 +35,57 @@ const config: ProblemConfig = {
   description: `The shiny new deploy tool only speaks JSON. Your .env file only speaks .env. Time to translate. 🔁`,
   difficulty: "medium",
   tags: ["json", "text-processing", "regex"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+    await testcaseConfig({ id: 4, isPublic: false }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `jq -Rn '[inputs | select(test("^[^#].*=")) | capture("^(?<k>[^=]+)=(?<v>.*)$") | {(.k): .v}] | add // {}' .env > config.json`,
+      input: `jq -Rn '[inputs | select(test("^[^#].*=")) | capture("^(?<k>[^=]+)=(?<v>.*)$") | {(.k): .v}] | add // {}' .env`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `grep -v '^#' /home/.env | grep . | jq -Rn 'reduce inputs as $line ({}; . + {($line | split("=")[0]): ($line | split("=")[1:] | join("="))})' > /home/config.json`,
+      input: `grep -v '^#' .env | grep . | jq -Rn 'reduce inputs as $line ({}; . + {($line | split("=")[0]): ($line | split("=")[1:] | join("="))})'`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `grep -v -e '^#' -e '^$' .env | sed 's/=/\\t/' | jq -Rn '[inputs | split("\\t") | {(.[0]): .[1]}] | add' > config.json`,
+      input: `grep -v -e '^#' -e '^$' .env | sed 's/=/\\t/' | jq -Rn '[inputs | split("\\t") | {(.[0]): .[1]}] | add'`,
     },
     {
-      // Trap: split("=")[1] truncates values containing '='
-      testcase: "all",
+      testcase: [3, 4],
       pass: false,
-      input: `jq -Rn '[inputs | select(test("^[^#].*=")) | split("=") | {(.[0]): .[1]}] | add' .env > config.json`,
+      input: `jq -Rn '[inputs | select(test("^[^#].*=")) | split("=") | {(.[0]): .[1]}] | add' .env`,
     },
     {
-      // Trap: while IFS== read strips trailing '=' from values like CSRF_TOKEN=...=
-      testcase: "all",
+      testcase: [3, 4],
       pass: false,
-      input: `grep -v '^#' .env | grep . | while IFS== read -r key value; do jq -n --arg k "$key" --arg v "$value" '{($k): $v}'; done | jq -s add > config.json`,
+      input: `grep -v '^#' .env | grep . | while IFS== read -r key value; do jq -n --arg k "$key" --arg v "$value" '{($k): $v}'; done | jq -s add`,
     },
     {
-      // Trap: stripping quotes from MOTTO and NICKNAME
-      testcase: "all",
+      testcase: [4],
       pass: false,
-      input: `grep -v -e '^#' -e '^$' .env | sed 's/=/\\t/; s/["'"'"']//g' | jq -Rn '[inputs | split("\\t") | {(.[0]): .[1]}] | add' > config.json`,
+      input: `grep -v -e '^#' -e '^$' .env | sed 's/=/\\t/; s/["'"'"']//g' | jq -Rn '[inputs | split("\\t") | {(.[0]): .[1]}] | add'`,
     },
     {
-      // Trap: trimming leading whitespace from INDENTED
-      testcase: "all",
+      testcase: [4],
       pass: false,
-      input: `jq -Rn '[inputs | select(test("^[^#].*=")) | capture("^(?<k>[^=]+)=(?<v>.*)$") | {(.k): (.v | gsub("^\\\\s+|\\\\s+$"; ""))}] | add' .env > config.json`,
+      input: `jq -Rn '[inputs | select(test("^[^#].*=")) | capture("^(?<k>[^=]+)=(?<v>.*)$") | {(.k): (.v | gsub("^\\\\s+|\\\\s+$"; ""))}] | add' .env`,
     },
     {
-      // Trap: building JSON manually with sed fails to escape quotes in MOTTO
-      testcase: "all",
+      testcase: [4],
       pass: false,
-      input: `grep -v -e '^#' -e '^$' .env | sed 's/^\\([^=]*\\)=\\(.*\\)$/  "\\1": "\\2",/' | sed '$ s/,$//' | { echo '{'; cat; echo '}'; } > config.json`,
+      input: `grep -v -e '^#' -e '^$' .env | sed 's/^\\([^=]*\\)=\\(.*\\)$/  "\\1": "\\2",/' | sed '$ s/,$//' | { echo '{'; cat; echo '}'; }`,
     },
     {
-      // Trap: forgetting to skip lines starting with '#'
-      testcase: "all",
+      testcase: [2, 3, 4],
       pass: false,
-      input: `jq -Rn '[inputs | select(length > 0) | capture("^(?<k>[^=]+)=(?<v>.*)$") | {(.k): .v}] | add' .env > config.json`,
+      input: `jq -Rn '[inputs | select(length > 0) | capture("^(?<k>[^=]+)=(?<v>.*)$") | {(.k): .v}] | add' .env`,
     },
   ],
 }

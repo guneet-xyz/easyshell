@@ -1,18 +1,18 @@
 ## Approach
 
-Try all 25 non-zero Caesar shifts (`1` through `25`) in a `for` loop using `tr` with rotated uppercase and lowercase alphabets, inspect strictly the **last line** of each candidate decryption for a trailing `CROUTONS!`, and save the matching decryption to `/home/decoded.txt`.
+Try all 25 non-zero Caesar shifts (`1` through `25`) in a `for` loop using `tr` with rotated uppercase and lowercase alphabets, inspect strictly the **last line** of each candidate decryption for a trailing `CROUTONS!`, and print the matching decryption.
 
 ## Verified Solution
 
-```sh
+```bash
 a=abcdefghijklmnopqrstuvwxyz
 A=ABCDEFGHIJKLMNOPQRSTUVWXYZ
 for i in $(seq 1 25); do
   l=$(echo "$a" | cut -c$((i + 1))-)$(echo "$a" | cut -c1-$i)
   u=$(echo "$A" | cut -c$((i + 1))-)$(echo "$A" | cut -c1-$i)
-  tr "$a$A" "$l$u" < note.txt > /tmp/try
-  if tail -n 1 /tmp/try | grep -q 'CROUTONS!$'; then
-    cp /tmp/try decoded.txt
+  out=$(tr "$a$A" "$l$u" < note.txt)
+  if printf '%s\n' "$out" | tail -n 1 | grep -q 'CROUTONS!$'; then
+    printf '%s\n' "$out"
     break
   fi
 done
@@ -21,11 +21,11 @@ done
 ## Step-by-Step Breakdown
 
 - For each shift `i` from `1` to `25`, `l` and `u` construct the alphabet rotated by `i` positions (splitting after position `i` and wrapping the first `i` letters to the end).
-- `tr "$a$A" "$l$u" < note.txt > /tmp/try` shifts all letters uniformly while preserving case, digits (`#1337`, `$87.50`, `19:45`), spaces, punctuation, and line breaks.
-- `tail -n 1 /tmp/try | grep -q 'CROUTONS!$'` checks **only** whether the final line ends with `CROUTONS!`.
-- `cp /tmp/try decoded.txt` saves the full decrypted recipe note to `/home/decoded.txt`.
+- `tr "$a$A" "$l$u" < note.txt` shifts all letters uniformly while preserving case, digits, spaces, punctuation, and line breaks.
+- `tail -n 1 | grep -q 'CROUTONS!$'` checks **only** whether the final line ends with `CROUTONS!`.
+- Printing `$out` outputs the full decrypted recipe note.
 
 ## Common Pitfalls
 
-- **Checking the whole file instead of `tail -n 1`**: Shift `20` decrypts Max's embedded ROT13 password on line 4 to `CROUTONS!`, fooling any whole-file `grep`; only the _last_ line ending with `CROUTONS!` identifies the real shift (`+7`).
-- **Hardcoding ROT13**: Chef Julius does not use shift 13, so you must test all 25 shifts.
+- **Checking the whole file instead of `tail -n 1`**: A wrong shift (like ROT13) can produce `CROUTONS` or even `CROUTONS!` on an earlier decoy line; only the _last_ line ending with `CROUTONS!` identifies the real shift.
+- **Hardcoding ROT13**: Chef Julius changes the shift per note, so you must test all 25 shifts.

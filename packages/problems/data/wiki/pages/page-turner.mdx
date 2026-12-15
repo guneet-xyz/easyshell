@@ -1,6 +1,6 @@
 ## Approach
 
-Start at `page=1` and loop while `page` is not `null`, following the `.next` pointer returned by each response (never assuming sequential `1, 2, 3...`), counting all posts where `.author == "The Strokes"` strictly, and saving the total count to `/home/count.txt`.
+Start at `page=1` and loop while `page` is not `null`, following the `.next` pointer returned by each response (never assuming sequential `1, 2, 3...`), counting all posts where `.author == "The Strokes"` exactly.
 
 ## Verified Solution
 
@@ -10,7 +10,7 @@ while [ "$p" != "null" ]; do
   r=$(curl -s "http://localhost:4000/posts?page=$p")
   printf '%s\n' "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
   p=$(printf '%s\n' "$r" | jq -r '.next')
-done | wc -l > /home/count.txt
+done | wc -l
 ```
 
 ## Step-by-Step Breakdown
@@ -19,10 +19,10 @@ done | wc -l > /home/count.txt
 - Inside each iteration, `r=$(curl -s ...)` fetches the current page JSON once.
 - `jq '.posts[] | select(.author == "The Strokes") | 1'` emits one line (`1`) for every exact-match post by `The Strokes` on that page.
 - `p=$(printf '%s\n' "$r" | jq -r '.next')` updates `p` to the server's `next` page number (or `"null"` on the last page).
-- Piping the entire `while` loop into `wc -l > /home/count.txt` writes the exact total to `/home/count.txt`.
+- Piping the entire `while` loop into `wc -l` totals every matching post across all visited pages.
 
 ## Common Pitfalls
 
-- **Incrementing `p=$((p + 1))` instead of following `.next`**: Page numbers skip around (e.g., `1 -> 3 -> 4 -> 8`) and orphaned unlinked decoy pages exist; incrementing blindly counts unreachable pages or stops early.
-- **Case-insensitive or substring author matching**: Must match `"The Strokes"` strictly, excluding `The Strokes Fan Club`, `the strokes`, and `Not The Strokes`.
-- **Fetching only page 1**: Misses posts on subsequent reachable pages.
+- **Incrementing `p=$((p + 1))` instead of following `.next`**: Page numbers can skip around (e.g., page 1 links to page 3) and orphaned unlinked pages may exist; incrementing blindly either stops early or counts unreachable pages.
+- **Case-insensitive or substring author matching**: Must match `"The Strokes"` exactly, excluding `The Strokes Fan Club` and `the strokes`.
+- **Fetching only page 1**: Misses every post on subsequent pages.

@@ -161,7 +161,7 @@ describe("assembleExamQuestions()", () => {
       id: idx + 1,
       slug,
       runtime: slug.startsWith("lfcs-") ? "linux-container" : "alpine-shell",
-      grading_mode: "live_verify" as const,
+      grading_mode: slug.startsWith("lfcs-") ? "live_verify" : "script",
     }))
   }
 
@@ -250,19 +250,19 @@ describe("assembleExamQuestions()", () => {
         id: 1,
         slug: "alpine-1",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 2,
         slug: "alpine-2",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 3,
         slug: "alpine-3",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 4,
@@ -274,13 +274,13 @@ describe("assembleExamQuestions()", () => {
         id: 5,
         slug: "alpine-4",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 6,
         slug: "alpine-5",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 7,
@@ -317,25 +317,25 @@ describe("assembleExamQuestions()", () => {
         id: 1,
         slug: "say-hello",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 2,
         slug: "cat-out-loud",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 3,
         slug: "disk-hog",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
       {
         id: 4,
         slug: "ghost-files",
         runtime: "alpine-shell",
-        grading_mode: "live_verify",
+        grading_mode: "script",
       },
     ]
 
@@ -877,7 +877,7 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
       difficulty: "easy",
       runtime: "alpine-shell",
       terminal_mode: "pty",
-      grading_mode: "live_verify",
+      grading_mode: "script",
       testcases: [{ id: 1, public: true }],
     }))
 

@@ -1,21 +1,20 @@
 ## Approach
 
-Use `cp -r project project.bak` (or `cp -a project project.bak`) to recursively copy the entire `/home/project/` directory—including all hidden files, hidden subdirectories, empty files, and names with spaces—into a new sibling directory `/home/project.bak/`.
+Use `cp -r project project.bak` (or `cp -a project project.bak`) to recursively copy the entire `project/` directory—including all hidden files, hidden subdirectories, empty files, and names with spaces—into a new sibling directory `project.bak/`.
 
 ## Verified Solution
 
-```sh
+```bash
 cp -r project project.bak
 ```
 
 ## Step-by-Step Breakdown
 
-- Because `/home/project.bak` does not exist yet, `cp -r project project.bak` creates `project.bak/` and copies the entire directory tree of `project/` directly inside it (so `project/README.md` becomes `project.bak/README.md`, not `project.bak/project/README.md`).
-- Copying the directory itself (rather than `project/*`) automatically preserves hidden dotfiles like `.gitignore`, `.env.example`, `.config/.token`, and `.vscode/extensions.json`, empty files like `logs/.keep` and `src/__init__.py`, and spaced names like `Q3 report/budget (do not open).csv`.
+- Because `project.bak` does not exist yet, `cp -r project project.bak` creates `project.bak` and copies the entire directory tree of `project/` directly inside it (so `project/README.md` becomes `project.bak/README.md`).
+- Copying the directory itself (rather than `project/*`) automatically includes hidden dotfiles like `.env` and `.gitkeep`, empty files, and filenames with spaces.
 
 ## Common Pitfalls
 
 - **Using `cp -r project/* project.bak/`**: Shell glob `*` ignores hidden files and hidden directories starting with `.`.
-- **Pre-creating `project.bak/` before `cp -r project project.bak`**: If `project.bak/` already exists, `cp -r project project.bak` puts `project/` _inside_ it at `project.bak/project/`.
 - **Using `mv` instead of `cp`**: Moves `project/` instead of backing it up, destroying the original directory.
-- **Unquoted `for f in $(find ...)`**: Word splitting breaks filenames containing spaces.
+- **Unquoted `for f in $(find ...)`**: Splits filenames containing spaces.

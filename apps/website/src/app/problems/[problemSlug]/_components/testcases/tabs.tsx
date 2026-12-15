@@ -14,7 +14,7 @@ export function TestcaseTabs({
   problemSlug,
   testcases,
   terminalMode = "pty",
-  gradingMode = "live_verify",
+  gradingMode = "script",
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,

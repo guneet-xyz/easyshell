@@ -1,62 +1,64 @@
+import { execa } from "execa"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "flaky-or-not"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const testcase_dir = testcaseDir(SLUG, id)
+  const exitCode = await execa("./flaky-command.sh", {
+    cwd: testcase_dir,
+    reject: false,
+  })
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: exitCode.exitCode === 0 ? "Passed" : "Failed",
+  }
+}
 
 const config: ProblemConfig = {
   id: 25,
   slug: SLUG,
   title: "Flaky or Not",
-  description: `Retry a wildly unreliable script until it finally flies, and save the token it returns!`,
+  description: `Run a mysterious script and report if it flops or flies!`,
   difficulty: "easy",
   tags: ["shell-basics", "scripting"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({
+      id: 1,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 2,
+      isPublic: true,
+    }),
+    await testcaseConfig({
+      id: 3,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 4,
+      isPublic: false,
+    }),
+    await testcaseConfig({
+      id: 5,
+      isPublic: false,
+    }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `until ./flaky.sh > result.txt 2>/dev/null; do :; done`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `while ! /home/flaky.sh > /home/result.txt 2>/dev/null; do true; done`,
-    },
-    {
-      testcase: "all",
-      pass: true,
-      input: `while true; do
-  ./flaky.sh > result.txt 2>/dev/null
-  if [ $? -eq 0 ]; then
-    break
-  fi
-done`,
-    },
-    {
-      // Trap: running flaky.sh only once without retrying
-      testcase: "all",
-      pass: false,
-      input: `./flaky.sh > result.txt 2>/dev/null`,
-    },
-    {
-      // Trap: appending with >> keeps failure output from attempts 1-5
-      testcase: "all",
-      pass: false,
-      input: `until ./flaky.sh >> result.txt 2>/dev/null; do :; done`,
-    },
-    {
-      // Trap: merging stderr with 2>&1 leaks DEBUG message into result.txt
-      testcase: "all",
-      pass: false,
-      input: `until ./flaky.sh > result.txt 2>&1; do :; done`,
-    },
-    {
-      // Trap: writing the token directly without actually running flaky.sh until success
-      testcase: "all",
-      pass: false,
-      input: `echo "TOKEN: flaky-finally-flew-4829" > result.txt`,
+      input: `./flaky-command.sh > /dev/null 2>&1 ; if [ $? -eq 0 ]; then echo "Passed"; else echo "Failed"; fi`,
     },
   ],
 }

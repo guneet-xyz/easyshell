@@ -4,6 +4,7 @@ const { envState, loggerMock } = vi.hoisted(() => ({
   envState: {
     RUNNER_MAX_MEMORY_MB: 256,
     RUNNER_MAX_CPUS: 0.5,
+    RUNNER_MAX_SUBMISSION_TIMEOUT_MS: 120_000,
     RUNNER_MAX_EXEC_TIMEOUT_MS: 30_000,
     RUNNER_ALLOW_BRIDGE_NETWORK: false,
     RUNNER_LABELS: {} as Record<string, string>,
@@ -34,6 +35,7 @@ const {
 beforeEach(() => {
   envState.RUNNER_MAX_MEMORY_MB = 256
   envState.RUNNER_MAX_CPUS = 0.5
+  envState.RUNNER_MAX_SUBMISSION_TIMEOUT_MS = 120_000
   envState.RUNNER_MAX_EXEC_TIMEOUT_MS = 30_000
   envState.RUNNER_ALLOW_BRIDGE_NETWORK = false
   envState.RUNNER_LABELS = {}
@@ -62,6 +64,13 @@ describe("parseMemoryMb & parseCpus", () => {
 
 describe("validateAndClampResourceLimits", () => {
   it("returns safe defaults when no limits are requested", () => {
+    expect(validateAndClampResourceLimits(undefined, "submission")).toEqual({
+      memoryMb: 64,
+      cpus: 0.1,
+      networkMode: "none",
+      timeoutMs: 30_000,
+      clamped: false,
+    })
     expect(validateAndClampResourceLimits(undefined, "session")).toEqual({
       memoryMb: 64,
       cpus: 0.1,
@@ -73,14 +82,14 @@ describe("validateAndClampResourceLimits", () => {
 
   it("passes through valid limits within runner ceilings without clamping", () => {
     const result = validateAndClampResourceLimits(
-      { memory_mb: 192, cpus: 0.25, network_mode: "none", timeout_ms: 20_000 },
-      "session",
+      { memory_mb: 192, cpus: 0.25, network_mode: "none", timeout_ms: 45_000 },
+      "submission",
     )
     expect(result).toEqual({
       memoryMb: 192,
       cpus: 0.25,
       networkMode: "none",
-      timeoutMs: 20_000,
+      timeoutMs: 45_000,
       clamped: false,
     })
     expect(loggerMock.warn).not.toHaveBeenCalled()
@@ -93,19 +102,19 @@ describe("validateAndClampResourceLimits", () => {
         cpus: 4,
         timeout_ms: 300_000,
       },
-      "session",
+      "submission",
     )
     expect(result).toEqual({
       memoryMb: 256,
       cpus: 0.5,
       networkMode: "none",
-      timeoutMs: 30_000,
+      timeoutMs: 120_000,
       clamped: true,
     })
     expect(loggerMock.warn).toHaveBeenCalledWith(
       expect.objectContaining({
-        mode: "session",
-        applied: { memory_mb: 256, cpus: 0.5, timeout_ms: 30_000 },
+        mode: "submission",
+        applied: { memory_mb: 256, cpus: 0.5, timeout_ms: 120_000 },
       }),
       "runner.resource-limits.clamped",
     )
@@ -127,6 +136,9 @@ describe("validateAndClampResourceLimits", () => {
 
   it("rejects network_mode='bridge' when RUNNER_ALLOW_BRIDGE_NETWORK is false", () => {
     envState.RUNNER_ALLOW_BRIDGE_NETWORK = false
+    expect(() =>
+      validateAndClampResourceLimits({ network_mode: "bridge" }, "submission"),
+    ).toThrow(ResourceLimitError)
     expect(() =>
       validateAndClampResourceLimits({ network_mode: "bridge" }, "session"),
     ).toThrow(/bridge/)

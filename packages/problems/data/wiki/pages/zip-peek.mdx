@@ -1,22 +1,21 @@
 ## Approach
 
-Inspect `/home/backup.zip` without extracting anything using `unzip -Z1` (zipinfo bare-filename mode), filter out directory entries (which end with `/`), sort the resulting file paths in byte order, and redirect the result to `/home/contents.txt`.
+Inspect `backup.zip` without extracting anything using `unzip -Z1` (zipinfo bare-filename mode), filter out directory entries (which end with `/`), and sort the resulting file paths.
 
 ## Verified Solution
 
-```sh
-unzip -Z1 backup.zip | grep -v '/$' | sort > contents.txt
+```bash
+unzip -Z1 backup.zip | grep -v '/$' | sort
 ```
 
 ## Step-by-Step Breakdown
 
 - `unzip -Z1 backup.zip` lists one archive entry per line with no headers, totals, sizes, or timestamps—handling filenames with spaces and hidden files cleanly.
-- `grep -v '/$'` removes directory entries like `dump/` and `old backups/` while keeping every regular file (including 0-byte `dump/.gitkeep` and hidden `.passwords.txt`).
-- `sort` orders the file paths in standard byte order (`LC_ALL=C`).
-- `> contents.txt` saves the sorted listing to `/home/contents.txt` without touching any existing files in `/home`.
+- `grep -v '/$'` removes directory entries like `dump/` while keeping every regular file (including 0-byte files and dotfiles like `.passwords.txt`).
+- `sort` outputs the file paths in standard byte order.
 
 ## Common Pitfalls
 
-- **Extracting `backup.zip`**: Modifies `/home` and overwrites pre-existing `README.txt` and `.passwords.txt`.
-- **Forgetting `grep -v '/$'`**: Leaves directory entries like `dump/` and `old backups/` in `/home/contents.txt`.
-- **Parsing `unzip -l` with `awk '{ print $4 }'`**: Truncates filenames containing spaces (like `Vacation Photos/IMG 0042.txt`) and drops 0-byte files like `dump/.gitkeep` if filtered by `$1 > 0`.
+- **Extracting `backup.zip`**: Modifies the working directory and risks overwriting existing files.
+- **Forgetting `grep -v '/$'`**: Leaves folder entries like `dump/` in the output.
+- **Parsing `unzip -l` with `awk '{ print $4 }'`**: Truncates filenames containing spaces and can drop empty files if filtered by `$1 > 0`.

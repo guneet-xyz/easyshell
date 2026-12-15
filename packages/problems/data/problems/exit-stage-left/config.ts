@@ -1,88 +1,77 @@
+import { readFile } from "fs/promises"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "exit-stage-left"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const verdict = await readFile(
+    `${testcaseDir(SLUG, id)}/verdict.txt`,
+    "utf-8",
+  )
+  const ship = verdict === "ship it\n"
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: ship ? "🚀 shipping\n" : "🛑 blocked\n",
+    expected_exit_code: ship ? 0 : 1,
+  }
+}
 
 const config: ProblemConfig = {
   id: 34,
   slug: SLUG,
   title: "Exit Stage Left",
-  description: `The CI pipeline can't read. Run every check script, capture its exit code, and build the status report. 🚦`,
+  description: `The CI pipeline can't read. It only understands exit codes. 🚦`,
   difficulty: "easy",
   tags: ["shell-basics", "scripting"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+    await testcaseConfig({ id: 4, isPublic: false }),
+  ],
   tests: [
     {
       testcase: "all",
       pass: true,
-      input: `for s in checks/*.sh; do
-  "./$s" >/dev/null 2>&1
-  code=$?
-  name=$(basename "$s")
-  if [ "$code" -eq 0 ]; then
-    echo "$name $code PASS"
-  else
-    echo "$name $code FAIL"
-  fi
-done > exit-codes.txt`,
+      input: `if [ "$(cat verdict.txt)" = "ship it" ]; then echo '🚀 shipping'; exit 0; else echo '🛑 blocked'; exit 1; fi`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `for s in /home/checks/*.sh; do
-  "$s" >/dev/null 2>&1
-  rc=$?
-  status=FAIL
-  [ "$rc" -eq 0 ] && status=PASS
-  printf '%s %d %s\\n' "\${s##*/}" "$rc" "$status"
-done > /home/exit-codes.txt`,
+      input: `grep -qx 'ship it' verdict.txt && { echo '🚀 shipping'; exit 0; }\necho '🛑 blocked'\nexit 1`,
     },
     {
-      // Trap: reading $? AFTER basename overwrites $? with 0
       testcase: "all",
-      pass: false,
-      input: `for s in checks/*.sh; do
-  "./$s" >/dev/null 2>&1
-  name=$(basename "$s")
-  code=$?
-  if [ "$code" -eq 0 ]; then
-    echo "$name $code PASS"
-  else
-    echo "$name $code FAIL"
-  fi
-done > exit-codes.txt`,
+      pass: true,
+      input: `case "$(cat verdict.txt)" in
+  "ship it") echo '🚀 shipping' ;;
+  *) echo '🛑 blocked'; exit 1 ;;
+esac`,
     },
     {
-      // Trap: only treating exit code 1 as FAIL (misses 2 and 42)
-      testcase: "all",
+      testcase: [2, 3, 4],
       pass: false,
-      input: `for s in checks/*.sh; do
-  "./$s" >/dev/null 2>&1
-  code=$?
-  name=$(basename "$s")
-  if [ "$code" -eq 1 ]; then
-    echo "$name $code FAIL"
-  else
-    echo "$name $code PASS"
-  fi
-done > exit-codes.txt`,
+      input: `grep -q 'ship it' verdict.txt && echo '🚀 shipping' || echo '🛑 blocked'`,
     },
     {
-      // Trap: forgetting >/dev/null 2>&1 leaks check script stdout into exit-codes.txt
-      testcase: "all",
+      testcase: [2, 3, 4],
       pass: false,
-      input: `for s in checks/*.sh; do
-  "./$s"
-  code=$?
-  name=$(basename "$s")
-  if [ "$code" -eq 0 ]; then
-    echo "$name $code PASS"
-  else
-    echo "$name $code FAIL"
-  fi
-done > exit-codes.txt`,
+      input: `if [ "$(cat verdict.txt)" = "ship it" ]; then echo '🚀 shipping'; else echo '🛑 blocked'; fi`,
+    },
+    {
+      testcase: 3,
+      pass: false,
+      input: `if grep -q 'ship it' verdict.txt; then echo '🚀 shipping'; else echo '🛑 blocked'; exit 1; fi`,
     },
   ],
 }

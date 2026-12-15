@@ -1,6 +1,36 @@
+import { execa } from "execa"
+
 import type { ProblemConfig } from "@easyshell/problems/schema"
+import { getFs, testcaseDir } from "@easyshell/utils/build"
 
 const SLUG = "two-buckets"
+
+async function testcaseConfig({
+  id,
+  isPublic,
+}: {
+  id: number
+  isPublic: boolean
+}): Promise<ProblemConfig["testcases"][number]> {
+  const dir = testcaseDir(SLUG, id)
+  const originalFs = await getFs(dir)
+  const { stdout, stderr } = await execa("sh", ["deploy.sh"], {
+    cwd: dir,
+    reject: false,
+    stripFinalNewline: false,
+  })
+
+  return {
+    id: id,
+    public: isPublic,
+    expected_stdout: "",
+    expected_fs: {
+      ...originalFs,
+      "deploy.out": stdout,
+      "deploy.err": stderr,
+    },
+  }
+}
 
 const config: ProblemConfig = {
   id: 29,
@@ -9,10 +39,12 @@ const config: ProblemConfig = {
   description: `Good news in one bucket, bad news in the other. Your boss only reads the first one. 🪣🪣`,
   difficulty: "medium",
   tags: ["shell-basics"],
-  runtime: "alpine-shell",
-  terminal_mode: "pty",
-  grading_mode: "live_verify",
-  testcases: [{ id: 1, public: true }],
+  testcases: [
+    await testcaseConfig({ id: 1, isPublic: true }),
+    await testcaseConfig({ id: 2, isPublic: true }),
+    await testcaseConfig({ id: 3, isPublic: false }),
+    await testcaseConfig({ id: 4, isPublic: false }),
+  ],
   tests: [
     {
       testcase: "all",
@@ -27,31 +59,22 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `sh /home/deploy.sh 1>/home/deploy.out 2>/home/deploy.err`,
+      input: `sh deploy.sh 1>deploy.out 2>deploy.err`,
     },
     {
-      // Trap: merging both streams into deploy.out with 2>&1
       testcase: "all",
       pass: false,
       input: `./deploy.sh > deploy.out 2>&1`,
     },
     {
-      // Trap: appending with >> and 2>> preserves stale logs from previous deploy
-      testcase: "all",
+      testcase: 3,
       pass: false,
       input: `./deploy.sh >> deploy.out 2>> deploy.err`,
     },
     {
-      // Trap: wrong redirection order 2>&1 > deploy.out
       testcase: "all",
       pass: false,
       input: `./deploy.sh 2>&1 > deploy.out`,
-    },
-    {
-      // Trap: swapped buckets
-      testcase: "all",
-      pass: false,
-      input: `./deploy.sh > deploy.err 2> deploy.out`,
     },
   ],
 }

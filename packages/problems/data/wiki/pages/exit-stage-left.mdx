@@ -1,44 +1,39 @@
 ## Approach
 
-Loop through `/home/checks/*.sh` in alphabetical order, execute each script with its stdout and stderr discarded (`>/dev/null 2>&1`), immediately capture its exit status into a variable (`code=$?`), classify `0` as `PASS` and any non-zero status as `FAIL`, and redirect the loop's output to `/home/exit-codes.txt`.
+Check whether the contents of `verdict.txt` match `ship it` exactly (line-for-line, case-sensitive), print the appropriate message, and explicitly terminate with `exit 0` or `exit 1`.
 
 ## Verified Solution
 
-```sh
-for s in checks/*.sh; do
-  "./$s" >/dev/null 2>&1
-  code=$?
-  name=$(basename "$s")
-  if [ "$code" -eq 0 ]; then
-    echo "$name $code PASS"
-  else
-    echo "$name $code FAIL"
-  fi
-done > exit-codes.txt
+```bash
+if [ "$(cat verdict.txt)" = "ship it" ]; then
+  echo '🚀 shipping'
+  exit 0
+else
+  echo '🛑 blocked'
+  exit 1
+fi
 ```
 
-An equivalent version using POSIX parameter expansion (`${s##*/}`) and absolute paths:
+Using `grep -qx` (quiet, exact full-line match) is also very clean:
 
-```sh
-for s in /home/checks/*.sh; do
-  "$s" >/dev/null 2>&1
-  rc=$?
-  status=FAIL
-  [ "$rc" -eq 0 ] && status=PASS
-  printf '%s %d %s\n' "${s##*/}" "$rc" "$status"
-done > /home/exit-codes.txt
+```bash
+if grep -qx 'ship it' verdict.txt; then
+  echo '🚀 shipping'
+  exit 0
+else
+  echo '🛑 blocked'
+  exit 1
+fi
 ```
 
 ## Step-by-Step Breakdown
 
-- `for s in checks/*.sh` iterates over all 5 scripts in alphabetical order (`01-lint.sh` through `05-smoke-test.sh`).
-- `"./$s" >/dev/null 2>&1` executes the script without letting its console output leak into `/home/exit-codes.txt`.
-- `code=$?` saves the exit code immediately before any other command overwrites `$?`.
-- `if [ "$code" -eq 0 ]` marks `0` as `PASS` and treats every non-zero code (`1`, `2`, `42`) as `FAIL`.
-- `done > exit-codes.txt` writes the 5-line report cleanly to `/home/exit-codes.txt`.
+- `[ "$(cat verdict.txt)" = "ship it" ]` checks exact equality against the entire file line (command substitution strips the trailing newline).
+- On match, the script prints `🚀 shipping` and exits `0`.
+- Otherwise, it prints `🛑 blocked` and exits `1` so CI knows the release is blocked.
 
 ## Common Pitfalls
 
-- **Capturing `$?` too late**: Running `name=$(basename "$s")` before `code=$?` overwrites `$?` with `basename`'s exit status (`0`), making every check look like it passed.
-- **Checking `[ "$code" -eq 1 ]` for `FAIL`**: Commands can fail with any non-zero status (`2`, `42`, `127`); always test `-eq 0` for success and treat everything else as failure.
-- **Forgetting `>/dev/null 2>&1`**: Without discarding the check scripts' output, their `[lint]` / `[build]` messages end up inside `/home/exit-codes.txt`.
+- **Forgetting `exit 1`**: `echo '🛑 blocked'` itself succeeds with exit status `0`, so without `exit 1` the script exits `0` even when blocked.
+- **Using `grep -q` without `-x`**: Substring matching wrongly matches `please don't ship it` or `ship it later`.
+- **`&& ... || ...` trap**: `grep -qx 'ship it' verdict.txt && echo '🚀 shipping' || echo '🛑 blocked'` prints `🛑 blocked` on failure, but `echo` then sets the overall exit status to `0`.

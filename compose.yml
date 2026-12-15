@@ -25,6 +25,7 @@ services:
       WEBSITE_TOKEN: token-coordinator
       LOG_LEVEL: debug
       NODE_ENV: development
+      MAX_ATTEMPTS: "3"
     networks:
       - easyshell
     ports:

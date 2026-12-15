@@ -1025,8 +1025,8 @@ export function PtyTerminal({
         <div className="flex shrink-0 flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
             <p className="text-xs text-neutral-600 dark:text-neutral-300">
-              Complete the task in this live container, then run environment
-              checks.
+              Ready to grade? Click Submit &amp; Evaluate to run live checks and
+              record a submission.
             </p>
             <Button
               data-testid="evaluate-environment-btn"
@@ -1038,12 +1038,12 @@ export function PtyTerminal({
               {evaluating ? (
                 <>
                   <ImSpinner3 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Evaluating...</span>
+                  <span>Submitting...</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Evaluate Environment</span>
+                  <span>Submit &amp; Evaluate</span>
                 </>
               )}
             </Button>

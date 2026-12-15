@@ -165,7 +165,7 @@ export function PastSubmissions({
         </p>
         <p className="mt-1 max-w-xs text-xs text-muted-foreground">
           {gradingMode === "live_verify"
-            ? "Complete the task in the live terminal and click Evaluate Environment to record your first verification."
+            ? "Complete the task in the live terminal and click Submit & Evaluate to run live checks and record your first submission."
             : "Run a shell command in the prompt above to grade it against the testcases."}
         </p>
       </div>

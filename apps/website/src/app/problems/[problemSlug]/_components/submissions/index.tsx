@@ -58,9 +58,9 @@ export function Submissions({
                   This lab is graded by inspecting your running terminal
                   container. Make your changes in the Testcases tab and click{" "}
                   <span className="font-medium text-foreground">
-                    Evaluate Environment
-                  </span>
-                  .
+                    Submit &amp; Evaluate
+                  </span>{" "}
+                  to run live checks and record a submission here.
                 </p>
               </div>
               <Button asChild size="sm" variant="outline" className="gap-1.5">

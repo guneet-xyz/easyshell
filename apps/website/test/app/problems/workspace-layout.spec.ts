@@ -369,6 +369,10 @@ describe("LaptopView & MobileView viewport-locked terminal layout", () => {
     expect(submissionsHtml).toContain(
       "flex min-h-full shrink-0 flex-col gap-4 px-1 pt-1 pb-4",
     )
+    // Deliberate copy update: live_verify Submissions banner & empty state reference
+    // "Submit & Evaluate" instead of "Evaluate Environment".
+    expect(submissionsHtml).toContain("Submit &amp; Evaluate")
+    expect(submissionsHtml).not.toContain("Evaluate Environment")
   })
 
   it("locks MobileView to dynamic viewport height without outer scrolling on the Testcases tab", () => {
@@ -422,7 +426,10 @@ describe("TestcaseTabs, TestcaseTerminal & PtyTerminal flex chain", () => {
       "flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden",
     )
     expect(html).toContain("Session #42")
-    expect(html).toContain("Evaluate Environment")
+    // Deliberate copy update: renamed "Evaluate Environment" -> "Submit & Evaluate"
+    // so learners clearly know clicking it records a graded submission.
+    expect(html).toContain("Submit &amp; Evaluate")
+    expect(html).not.toContain("Evaluate Environment")
     expect(html).not.toContain("min-h-80")
 
     const canvasTag = getTagWithAttribute(

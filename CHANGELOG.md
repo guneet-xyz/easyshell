@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/guneet-xyz/easyshell/compare/v0.13.0...v0.14.0) (2026-12-15)
+
+
+### Features
+
+* **problems:** migrate all 12 HTTP daemon problems to isolated --internal sidecar containers ([#594](https://github.com/guneet-xyz/easyshell/issues/594)) ([476cd7d](https://github.com/guneet-xyz/easyshell/commit/476cd7df73279c3fe264b5c7c57aad8494c88b09))
+* **runner,coordinator,entrypoint:** execute multi-testcase submissions via detached dockerExec with optional stdin verify.sh ([#592](https://github.com/guneet-xyz/easyshell/issues/592)) ([e3d9c63](https://github.com/guneet-xyz/easyshell/commit/e3d9c63df05cb1b3fa99c52523ee36d15505a8cf))
+* **runner,coordinator,problems:** add isolated --internal sidecar container and admin.sock verification support ([#593](https://github.com/guneet-xyz/easyshell/issues/593)) ([6b95bca](https://github.com/guneet-xyz/easyshell/commit/6b95bcaa3fb1651c12b96e6e34dc5fc1e63c8b7a))
+
+
+### Bug Fixes
+
+* **db:** add submitted_at index on easyshell_submissions for /admin/telemetry queries ([#590](https://github.com/guneet-xyz/easyshell/issues/590)) ([5b508dd](https://github.com/guneet-xyz/easyshell/commit/5b508ddea838f672280b72b404dc7e2f3080b644))
+
 ## [0.13.0](https://github.com/guneet-xyz/easyshell/compare/v0.12.0...v0.13.0) (2026-12-15)
 
 

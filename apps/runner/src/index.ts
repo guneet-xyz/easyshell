@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     process.off("SIGINT", onBootSignal)
   }
 
-  for (const sub of ["sessions", "submissions"]) {
+  for (const sub of ["sessions", "submissions", "sidecars"]) {
     const dir = path.join(env.WORKING_DIR, sub)
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
   }

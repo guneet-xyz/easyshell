@@ -59,6 +59,109 @@ export const DEFAULT_RESOURCE_LIMITS = {
   exec_timeout_ms: 5_000,
 } as const
 
+/** RFC 1123 lowercase DNS label for sidecar `--network-alias` (e.g. "api"). */
+export const SIDECAR_ALIAS_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const SAFE_SIDECAR_IMAGE_RE = /^[a-z0-9][a-z0-9._/:@-]{0,254}$/
+
+export const DEFAULT_SIDECAR_CONFIG = {
+  memory_mb: 32,
+  cpus: 0.1,
+  pids_limit: 64,
+  read_only: true,
+  verify_via_admin_sock: false,
+} as const
+
+export const SidecarAliasSchema = z
+  .string()
+  .regex(
+    SIDECAR_ALIAS_RE,
+    "Sidecar alias must be a valid lowercase DNS label (e.g. 'api')",
+  )
+  .refine((val) => val !== "localhost", {
+    message: "Sidecar alias must not be 'localhost'",
+  })
+
+export const SidecarImageSchema = z
+  .string()
+  .regex(
+    SAFE_SIDECAR_IMAGE_RE,
+    "Sidecar image must be a valid Docker image reference",
+  )
+  .refine((val) => !val.includes(".."), {
+    message: "Sidecar image must not contain '..'",
+  })
+
+/**
+ * Author-facing sidecar configuration declared on a problem or testcase in
+ * `config.ts`. Omit `image` when building a per-testcase sidecar image via
+ * `sidecarSetup`, `sidecarDockerfile`, or `Dockerfile.sidecar`.
+ */
+export const SidecarConfigSchema = z
+  .object({
+    image: SidecarImageSchema.optional(),
+    alias: SidecarAliasSchema,
+    memory_mb: z.number().int().min(16).max(128).optional(),
+    cpus: z.number().min(0.05).max(0.5).optional(),
+    pids_limit: z.number().int().min(8).max(256).optional(),
+    read_only: z.boolean().optional(),
+    ready_port: z.number().int().min(1).max(65_535).optional(),
+    verify_via_admin_sock: z.boolean().optional(),
+  })
+  .strict()
+
+export type SidecarConfig = z.infer<typeof SidecarConfigSchema>
+
+/**
+ * Resolved wire-level sidecar specification stored in the coordinator's
+ * problem cache and sent to runners on `jobs.accept` / `terminalSessions.create`.
+ */
+export const SidecarSpecSchema = z
+  .object({
+    image: SidecarImageSchema,
+    alias: SidecarAliasSchema,
+    memory_mb: z
+      .number()
+      .int()
+      .min(16)
+      .max(128)
+      .default(DEFAULT_SIDECAR_CONFIG.memory_mb),
+    cpus: z.number().min(0.05).max(0.5).default(DEFAULT_SIDECAR_CONFIG.cpus),
+    pids_limit: z
+      .number()
+      .int()
+      .min(8)
+      .max(256)
+      .default(DEFAULT_SIDECAR_CONFIG.pids_limit),
+    read_only: z.boolean().default(DEFAULT_SIDECAR_CONFIG.read_only),
+    ready_port: z.number().int().min(1).max(65_535).optional(),
+    verify_via_admin_sock: z
+      .boolean()
+      .default(DEFAULT_SIDECAR_CONFIG.verify_via_admin_sock),
+  })
+  .strict()
+
+export type SidecarSpec = z.infer<typeof SidecarSpecSchema>
+
+export function resolveSidecarSpec(
+  config: SidecarConfig,
+  fallbackImage: string,
+): SidecarSpec {
+  return SidecarSpecSchema.parse({
+    image: config.image ?? fallbackImage,
+    alias: config.alias,
+    memory_mb: config.memory_mb ?? DEFAULT_SIDECAR_CONFIG.memory_mb,
+    cpus: config.cpus ?? DEFAULT_SIDECAR_CONFIG.cpus,
+    pids_limit: config.pids_limit ?? DEFAULT_SIDECAR_CONFIG.pids_limit,
+    read_only: config.read_only ?? DEFAULT_SIDECAR_CONFIG.read_only,
+    ...(config.ready_port !== undefined
+      ? { ready_port: config.ready_port }
+      : {}),
+    verify_via_admin_sock:
+      config.verify_via_admin_sock ??
+      DEFAULT_SIDECAR_CONFIG.verify_via_admin_sock,
+  })
+}
+
 export const ProblemResourceLimitsSchema = z
   .object({
     memory_mb: z.number().int().min(32).max(16_384).optional(),
@@ -147,6 +250,7 @@ export const ProblemConfigSchema = z
     tags: ProblemTagsSchema,
     runtime: ProblemRuntimeSchema.default(DEFAULT_PROBLEM_RUNTIME),
     resource_limits: ProblemResourceLimitsSchema.optional(),
+    sidecar: SidecarConfigSchema.optional(),
     terminal_mode: TerminalModeSchema.default(DEFAULT_TERMINAL_MODE),
     grading_mode: GradingModeSchema.default(DEFAULT_GRADING_MODE),
     verify_command: z.string().min(1).optional(),
@@ -158,6 +262,7 @@ export const ProblemConfigSchema = z
         expected_stderr: z.string().optional(),
         expected_exit_code: z.number().optional(),
         expected_fs: FsSchema.optional(),
+        sidecar: SidecarConfigSchema.optional(),
         daemonSetup: z
           .function({
             input: [
@@ -169,6 +274,33 @@ export const ProblemConfigSchema = z
             ],
             output: z.promise(z.string()),
           })
+          .optional(),
+        sidecarSetup: z
+          .function({
+            input: [
+              z.object({
+                image_dir: z.string(),
+                testcase_dir: z.string(),
+                problem_dir: z.string(),
+              }),
+            ],
+            output: z.promise(z.string()),
+          })
+          .optional(),
+        sidecarDockerfile: z
+          .union([
+            z.string().min(1),
+            z.function({
+              input: [
+                z.object({
+                  image_dir: z.string(),
+                  testcase_dir: z.string(),
+                  problem_dir: z.string(),
+                }),
+              ],
+              output: z.promise(z.string()),
+            }),
+          ])
           .optional(),
       }),
     ),

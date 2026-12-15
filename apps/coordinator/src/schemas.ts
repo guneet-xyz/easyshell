@@ -5,6 +5,8 @@ import {
   LiveVerifyResultSchema,
   ProblemResourceLimitsSchema,
   ProblemRuntimeSchema,
+  SidecarConfigSchema,
+  SidecarSpecSchema,
 } from "@easyshell/problems/schema"
 
 // ─── Shared primitives ───────────────────────────────────────────────────────
@@ -14,6 +16,8 @@ export {
   LiveVerifyResultSchema,
   ProblemResourceLimitsSchema,
   ProblemRuntimeSchema,
+  SidecarConfigSchema,
+  SidecarSpecSchema,
 }
 
 export const ExecutionModeSchema = z.enum(["session", "submission"])

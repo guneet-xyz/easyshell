@@ -65,10 +65,33 @@ const findProblemEntryByImageSpy = vi.fn<
   (image: string) => Promise<{
     info: { slug: string }
     verify_script?: string
+    sidecars?: Record<
+      string,
+      {
+        image: string
+        alias: string
+        memory_mb: number
+        cpus: number
+        pids_limit: number
+        read_only: boolean
+        verify_via_admin_sock: boolean
+      }
+    >
   } | null>
 >()
 vi.mock("../../src/services/problems", () => ({
   findProblemEntryByImage: (image: string) => findProblemEntryByImageSpy(image),
+  extractTestcaseIdFromImage: (image: string) => {
+    const match = /-(\d+)$/.exec(image.split(":")[0] ?? image)
+    return match?.[1] ? Number.parseInt(match[1], 10) : null
+  },
+  getSidecarForTestcase: (
+    entry: { sidecars?: Record<string, unknown> } | null | undefined,
+    testcaseId: number | null | undefined,
+  ) =>
+    entry?.sidecars && testcaseId != null
+      ? entry.sidecars[String(testcaseId)]
+      : undefined,
 }))
 
 // ── Drizzle db mock ─────────────────────────────────────────────────────────
@@ -286,6 +309,35 @@ describe("dispatch — happy path (runner accepts)", () => {
 
     const arg = acceptMutateSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(arg).not.toHaveProperty("verify_script")
+    expect(arg).not.toHaveProperty("sidecar")
+  })
+
+  it("forwards per-testcase sidecar metadata to runner.jobs.accept when declared", async () => {
+    const sidecarSpec = {
+      image: "easyshell-problems/get-it-curl-2-sidecar",
+      alias: "api",
+      memory_mb: 32,
+      cpus: 0.1,
+      pids_limit: 64,
+      read_only: true,
+      verify_via_admin_sock: true,
+    }
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    findProblemEntryByImageSpy.mockResolvedValueOnce({
+      info: { slug: "get-it-curl" },
+      sidecars: { "2": sidecarSpec },
+    })
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await dispatch("job-1")
+
+    expect(acceptMutateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job_id: "job-1",
+        sidecar: sidecarSpec,
+      }),
+    )
   })
 
   it("treats `duplicate` as an idempotent ACK (updates job, no revert)", async () => {

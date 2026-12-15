@@ -44,9 +44,10 @@ import {
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob } from "../services/jobs"
 import {
+  extractTestcaseIdFromImage,
   findProblemEntryById,
-  findProblemInfoById,
-  findProblemInfoByImage,
+  findProblemEntryByImage,
+  getSidecarForTestcase,
 } from "../services/problems"
 import { signClientPtyTicket } from "../services/pty-ticket"
 import {
@@ -135,9 +136,12 @@ export const terminalSessionsRouter = router({
     .input(CreateTerminalSessionInputSchema)
     .output(CreateTerminalSessionOutputSchema)
     .mutation(async ({ input }) => {
-      const problemInfo = input.problem_id
-        ? await findProblemInfoById(input.problem_id)
-        : await findProblemInfoByImage(input.image)
+      const problemEntry = input.problem_id
+        ? await findProblemEntryById(input.problem_id)
+        : await findProblemEntryByImage(input.image)
+      const problemInfo = problemEntry?.info ?? null
+      const testcaseId = extractTestcaseIdFromImage(input.image)
+      const sidecar = getSidecarForTestcase(problemEntry, testcaseId)
       const runtime =
         input.runtime ?? problemInfo?.runtime ?? DEFAULT_PROBLEM_RUNTIME
       const resolvedLimits = resolveProblemResourceLimits(
@@ -191,6 +195,7 @@ export const terminalSessionsRouter = router({
             network_mode: resolvedLimits.network_mode,
             timeout_ms: resolvedLimits.timeout_ms,
           },
+          ...(sidecar !== undefined ? { sidecar } : {}),
         })
       } catch (err) {
         const msg = errMessage(err)
@@ -629,6 +634,8 @@ export const terminalSessionsRouter = router({
       const verifyScript = problemEntry?.verify_script
       const verifyCommand =
         problemInfo?.verify_command ?? DEFAULT_VERIFY_COMMAND
+      const sidecar = getSidecarForTestcase(problemEntry, session.testcaseId)
+      const verifyViaAdminSock = sidecar?.verify_via_admin_sock === true
       const timeoutMs = problemInfo?.resource_limits?.timeout_ms
 
       let verifyResp
@@ -638,9 +645,18 @@ export const terminalSessionsRouter = router({
         })
         verifyResp = await runnerClient.terminalSessions.verify.mutate({
           container_name: route.containerName,
-          ...(verifyScript
-            ? { verifyScript }
-            : { verify_command: verifyCommand }),
+          ...(verifyViaAdminSock
+            ? {
+                verify_via_admin_sock: true,
+                ...(verifyScript
+                  ? { verifyScript }
+                  : problemInfo?.verify_command
+                    ? { verify_command: problemInfo.verify_command }
+                    : {}),
+              }
+            : verifyScript
+              ? { verifyScript }
+              : { verify_command: verifyCommand }),
           ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
         })
       } catch (err) {

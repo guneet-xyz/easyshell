@@ -9,7 +9,13 @@ import { migrate } from "../../src/db/migrations"
 
 const { WORKING_DIR, dockerState, dbHolder, capacity } = vi.hoisted(() => ({
   WORKING_DIR: `/tmp/easyshell-test-session-expiry-${process.pid}`,
-  dockerState: { kill: vi.fn(), rm: vi.fn(), expired: vi.fn() },
+  dockerState: {
+    kill: vi.fn(),
+    rm: vi.fn(),
+    networkRm: vi.fn(),
+    networkListManaged: vi.fn(),
+    expired: vi.fn(),
+  },
   dbHolder: { db: null as Database.Database | null },
   capacity: { decrementSession: vi.fn() },
 }))
@@ -36,6 +42,8 @@ vi.mock("@easyshell/logger", () => ({
 vi.mock("../../src/docker/cli", () => ({
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
   dockerRm: (...args: unknown[]) => dockerState.rm(...args),
+  dockerNetworkRm: (...args: unknown[]) => dockerState.networkRm(...args),
+  dockerNetworkListManaged: () => dockerState.networkListManaged(),
   dockerInspect: vi.fn(),
   listExpiredSessions: () => dockerState.expired(),
 }))
@@ -140,17 +148,30 @@ describe("session lifecycle", () => {
     expect(capacity.decrementSession).not.toHaveBeenCalled()
   })
 
-  it("reaps expired session containers and ends them", async () => {
+  it("reaps expired session containers and kills associated sidecars", async () => {
     const db = dbHolder.db!
     seedSession(db, "sess-old")
+    db.prepare(
+      "UPDATE accepted_job SET sidecar_name=?, network_name=? WHERE container_name=?",
+    ).run("sess-old-sidecar", "easyshell-net-old", "sess-old")
     seedSession(db, "sess-new")
     dockerState.expired.mockResolvedValue(["sess-old"])
     dockerState.kill.mockResolvedValue({ ok: true })
 
     await reapExpiredSessions()
 
-    expect(dockerState.kill).toHaveBeenCalledExactlyOnceWith("sess-old")
+    expect(dockerState.kill).toHaveBeenCalledWith("sess-old")
+    expect(dockerState.kill).toHaveBeenCalledWith("sess-old-sidecar")
     expect(capacity.decrementSession).toHaveBeenCalledTimes(1)
+    const pending = db
+      .prepare(
+        "SELECT sidecar_name, network_name FROM cleanup_pending WHERE container_name='sess-old'",
+      )
+      .get()
+    expect(pending).toEqual({
+      sidecar_name: "sess-old-sidecar",
+      network_name: "easyshell-net-old",
+    })
     const states = db
       .prepare("SELECT container_name, docker_state FROM container ORDER BY 1")
       .all()

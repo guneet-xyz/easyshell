@@ -4,7 +4,7 @@ import { createLogger } from "@easyshell/logger"
 
 const log = createLogger("runner:migrations")
 
-const CURRENT_VERSION = 2
+const CURRENT_VERSION = 3
 
 const V1_DDL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -80,6 +80,25 @@ const V2_DDL = `
 ALTER TABLE accepted_job ADD COLUMN verify_result TEXT;
 `
 
+function hasTable(db: Database.Database, table: string): boolean {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
+    .get(table) as { name: string } | undefined
+  return row !== undefined
+}
+
+function hasColumn(
+  db: Database.Database,
+  table: string,
+  column: string,
+): boolean {
+  if (!hasTable(db, table)) return false
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+    name: string
+  }>
+  return cols.some((c) => c.name === column)
+}
+
 export function migrate(db: Database.Database): void {
   // On a fresh DB the `schema_version` table does not exist yet, so the SELECT
   // throws `no such table`. Treat that as version 0.
@@ -109,13 +128,26 @@ export function migrate(db: Database.Database): void {
       db.exec(V1_DDL)
     }
     if (currentVersion < 2) {
-      const cols = db
-        .prepare("PRAGMA table_info(accepted_job)")
-        .all() as Array<{
-        name: string
-      }>
-      if (!cols.some((c) => c.name === "verify_result")) {
+      if (!hasColumn(db, "accepted_job", "verify_result")) {
         db.exec(V2_DDL)
+      }
+    }
+    if (currentVersion < 3) {
+      if (hasTable(db, "accepted_job")) {
+        if (!hasColumn(db, "accepted_job", "sidecar_name")) {
+          db.exec("ALTER TABLE accepted_job ADD COLUMN sidecar_name TEXT;")
+        }
+        if (!hasColumn(db, "accepted_job", "network_name")) {
+          db.exec("ALTER TABLE accepted_job ADD COLUMN network_name TEXT;")
+        }
+      }
+      if (hasTable(db, "cleanup_pending")) {
+        if (!hasColumn(db, "cleanup_pending", "sidecar_name")) {
+          db.exec("ALTER TABLE cleanup_pending ADD COLUMN sidecar_name TEXT;")
+        }
+        if (!hasColumn(db, "cleanup_pending", "network_name")) {
+          db.exec("ALTER TABLE cleanup_pending ADD COLUMN network_name TEXT;")
+        }
       }
     }
     db.prepare(

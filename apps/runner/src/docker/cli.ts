@@ -34,6 +34,11 @@ const SAFE_CONTAINER_NAME = /^[a-z0-9][a-z0-9_.-]{0,127}$/
 const SAFE_IMAGE = /^[a-z0-9][a-z0-9._/:@-]{0,254}$/
 /** Absolute path to an in-container verifier executable (no shell metachars or traversal). */
 const SAFE_VERIFY_COMMAND = /^\/[a-zA-Z0-9._/@-]{1,255}$/
+/** Runner-managed per-session/per-job internal Docker bridge network prefix. */
+export const MANAGED_NETWORK_PREFIX = "easyshell-net-"
+const SAFE_MANAGED_NETWORK_NAME = /^easyshell-net-[a-z0-9][a-z0-9_-]{0,63}$/
+/** RFC 1123 lowercase DNS label for `--network-alias` (never "localhost"). */
+const SAFE_NETWORK_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 
 export function isSafeContainerName(name: string): boolean {
   return SAFE_CONTAINER_NAME.test(name)
@@ -47,13 +52,27 @@ export function isSafeVerifyCommand(command: string): boolean {
   return SAFE_VERIFY_COMMAND.test(command) && !command.includes("..")
 }
 
+export function isSafeManagedNetworkName(name: string): boolean {
+  return SAFE_MANAGED_NETWORK_NAME.test(name)
+}
+
+export function isSafeNetworkAlias(alias: string): boolean {
+  return SAFE_NETWORK_ALIAS.test(alias) && alias !== "localhost"
+}
+
 /** Largest file a user container may write. */
 const MAX_FILE_SIZE_BYTES = 16 * 1024 * 1024
 /** Largest output read back from the docker CLI (what the container prints). */
 const MAX_CLI_OUTPUT_BYTES = 1024 * 1024
+/** Default timeout for short Docker network control commands. */
+const NETWORK_CLI_TIMEOUT_MS = 15_000
 
 /** Label on every session container: unix seconds after which it is reaped. */
 export const SESSION_EXPIRES_LABEL = "easyshell.session-expires"
+/** Label marking runner-owned Docker resources (sidecars and internal networks). */
+export const MANAGED_LABEL = "easyshell.managed"
+/** Label tying a sidecar or internal network back to its learner container. */
+export const OWNER_LABEL = "easyshell.owner"
 
 export interface DockerRunResult {
   stdout: string
@@ -91,9 +110,15 @@ export function pullArgs(): string[] {
 export interface DockerRunArgs {
   containerName: string
   image: string
-  mode: "session" | "submission"
+  mode: "session" | "submission" | "sidecar"
   /** Override the entrypoint `-mode` argument (defaults to `mode`). */
   entrypointMode?: "session" | "submission" | "hold" | "pty"
+  /**
+   * Whether to append `["-mode", entrypointMode]` after the image name.
+   * Defaults to `true` for learner containers using `/entrypoint`.
+   * Set to `false` for sidecar containers which define their own entrypoint.
+   */
+  passEntrypointMode?: boolean
   /** Pass `--rm` to `docker run` (default: true). */
   autoRemove?: boolean
   /** Validated memory limit in MiB (preferred over legacy `memory`). */
@@ -102,8 +127,20 @@ export interface DockerRunArgs {
   memory?: string
   /** Validated CPU quota (number or numeric string, e.g. 0.5 or "0.1"). */
   cpus?: number | string
+  /** Validated `--pids-limit` integer in `[8, 256]`. Defaults to 256. */
+  pidsLimit?: number
+  /** Mount the container root filesystem read-only (`--read-only`). */
+  readOnly?: boolean
   /** Validated Docker network mode ("none" or "bridge"). Defaults to "none". */
   networkMode?: "none" | "bridge"
+  /**
+   * Runner-managed `--internal` bridge network (`easyshell-net-*`).
+   * Takes precedence over `networkMode` when set and is strictly validated
+   * against `isSafeManagedNetworkName`.
+   */
+  managedNetwork?: string
+  /** Optional internal DNS alias on `managedNetwork` (`--network-alias <alias>`). */
+  networkAlias?: string
   extraVolumes?: string[]
   extraEnv?: string[]
   detach?: boolean
@@ -119,6 +156,9 @@ export interface DockerRunArgs {
 }
 
 const SAFE_MEMORY_FLAG = /^\d+[kmg]$/i
+const DEFAULT_PIDS_LIMIT = 256
+const MIN_PIDS_LIMIT = 8
+const MAX_PIDS_LIMIT = 256
 
 /**
  * Runs a Docker container and waits for completion.
@@ -132,12 +172,17 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     containerName,
     image,
     mode,
-    entrypointMode = mode,
+    entrypointMode = mode === "sidecar" ? "session" : mode,
+    passEntrypointMode = true,
     autoRemove = true,
     memoryMb,
     memory = "64m",
     cpus = "0.1",
+    pidsLimit = DEFAULT_PIDS_LIMIT,
+    readOnly = false,
     networkMode = "none",
+    managedNetwork,
+    networkAlias,
     extraVolumes = [],
     extraEnv = [],
     detach = false,
@@ -155,27 +200,67 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
       exitCode: 1,
     }
   }
-  if (networkMode !== "none" && networkMode !== "bridge") {
-    log.warn(
-      { container_name: containerName, network_mode: networkMode },
-      "docker.run.refused",
-    )
-    return {
-      stdout: "",
-      stderr: "invalid network mode",
-      exitCode: 1,
+
+  let effectiveNetwork: string
+  if (managedNetwork !== undefined) {
+    if (!isSafeManagedNetworkName(managedNetwork)) {
+      log.warn(
+        { container_name: containerName, managed_network: managedNetwork },
+        "docker.run.refused",
+      )
+      return {
+        stdout: "",
+        stderr: "invalid managed network name",
+        exitCode: 1,
+      }
     }
-  }
-  if (networkMode === "bridge" && !env.RUNNER_ALLOW_BRIDGE_NETWORK) {
-    log.warn(
-      { container_name: containerName, network_mode: networkMode },
-      "docker.run.bridge-refused",
-    )
-    return {
-      stdout: "",
-      stderr: "bridge network mode is not allowed on this runner",
-      exitCode: 1,
+    if (networkAlias !== undefined && !isSafeNetworkAlias(networkAlias)) {
+      log.warn(
+        { container_name: containerName, network_alias: networkAlias },
+        "docker.run.refused",
+      )
+      return {
+        stdout: "",
+        stderr: "invalid network alias",
+        exitCode: 1,
+      }
     }
+    effectiveNetwork = managedNetwork
+  } else {
+    if (networkAlias !== undefined) {
+      log.warn(
+        { container_name: containerName, network_alias: networkAlias },
+        "docker.run.refused",
+      )
+      return {
+        stdout: "",
+        stderr: "networkAlias requires managedNetwork",
+        exitCode: 1,
+      }
+    }
+    if (networkMode !== "none" && networkMode !== "bridge") {
+      log.warn(
+        { container_name: containerName, network_mode: networkMode },
+        "docker.run.refused",
+      )
+      return {
+        stdout: "",
+        stderr: "invalid network mode",
+        exitCode: 1,
+      }
+    }
+    if (networkMode === "bridge" && !env.RUNNER_ALLOW_BRIDGE_NETWORK) {
+      log.warn(
+        { container_name: containerName, network_mode: networkMode },
+        "docker.run.bridge-refused",
+      )
+      return {
+        stdout: "",
+        stderr: "bridge network mode is not allowed on this runner",
+        exitCode: 1,
+      }
+    }
+    effectiveNetwork = networkMode
   }
 
   const memoryFlag =
@@ -184,10 +269,18 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
   if (
     !SAFE_MEMORY_FLAG.test(memoryFlag) ||
     !Number.isFinite(cpusNumber) ||
-    cpusNumber <= 0
+    cpusNumber <= 0 ||
+    !Number.isInteger(pidsLimit) ||
+    pidsLimit < MIN_PIDS_LIMIT ||
+    pidsLimit > MAX_PIDS_LIMIT
   ) {
     log.warn(
-      { container_name: containerName, memory: memoryFlag, cpus },
+      {
+        container_name: containerName,
+        memory: memoryFlag,
+        cpus,
+        pids_limit: pidsLimit,
+      },
       "docker.run.invalid-limits",
     )
     return {
@@ -204,12 +297,14 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     "--name",
     containerName,
     // User code is untrusted: default no network (problem daemons use loopback)
-    // unless bridge is explicitly enabled on this runner, plus bounded process
-    // count on top of the memory/CPU limits.
+    // or a per-session `--internal` managed network (zero internet egress, zero
+    // cross-session visibility), plus bounded process count on top of memory/CPU.
     "--network",
-    networkMode,
+    effectiveNetwork,
+    ...(networkAlias !== undefined ? ["--network-alias", networkAlias] : []),
     "--pids-limit",
-    "256",
+    String(pidsLimit),
+    ...(readOnly ? ["--read-only"] : []),
     // Bounds each file user code writes, including bind-mounted ones in the
     // shared work directory (bytes), and disables core dumps there.
     "--ulimit",
@@ -228,8 +323,7 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     ...extraVolumes.flatMap((v) => ["-v", v]),
     ...extraEnv.flatMap((e) => ["--env", e]),
     fullImage,
-    "-mode",
-    entrypointMode,
+    ...(passEntrypointMode ? ["-mode", entrypointMode] : []),
   ]
 
   log.debug(
@@ -643,4 +737,189 @@ export async function listExpiredSessions(
     if (Number.isFinite(at) && at * 1000 <= nowMs) expired.push(name)
   }
   return expired
+}
+
+export interface DockerNetworkResult {
+  ok: boolean
+  error?: string
+}
+
+export interface ManagedNetworkInfo {
+  name: string
+  owner?: string
+  containerCount: number
+}
+
+/**
+ * Creates a per-session / per-job isolated `--internal` Docker bridge network.
+ * `--internal` guarantees zero internet egress while keeping zero cross-session
+ * visibility between concurrent learners.
+ */
+export async function dockerNetworkCreateInternal(
+  networkName: string,
+  ownerContainerName: string,
+): Promise<DockerNetworkResult> {
+  if (
+    !isSafeManagedNetworkName(networkName) ||
+    !isSafeContainerName(ownerContainerName)
+  ) {
+    log.warn(
+      { network_name: networkName, owner: ownerContainerName },
+      "docker.network.create.refused",
+    )
+    return { ok: false, error: "invalid network or owner name" }
+  }
+
+  const argv = [
+    "network",
+    "create",
+    "--driver",
+    "bridge",
+    "--internal",
+    "--label",
+    `${MANAGED_LABEL}=true`,
+    "--label",
+    `${OWNER_LABEL}=${ownerContainerName}`,
+    networkName,
+  ]
+  log.debug(
+    { network_name: networkName, owner: ownerContainerName, argv },
+    "docker.network.create",
+  )
+
+  try {
+    await execFileAsync("docker", argv, {
+      timeout: NETWORK_CLI_TIMEOUT_MS,
+      maxBuffer: 64 * 1024,
+      killSignal: "SIGKILL",
+    })
+    return { ok: true }
+  } catch (err: unknown) {
+    const e = err as { stderr?: string; message?: string; killed?: boolean }
+    const error = e.killed
+      ? "docker network create timed out"
+      : (e.stderr?.trim() || e.message || "docker network create failed").slice(
+          0,
+          500,
+        )
+    log.warn(
+      { network_name: networkName, owner: ownerContainerName, error },
+      "docker.network.create.failed",
+    )
+    return { ok: false, error }
+  }
+}
+
+/**
+ * Removes a runner-managed internal Docker network.
+ * Idempotent: returns `{ ok: true }` if the network is already removed.
+ * Refuses any network name that does not match the managed `easyshell-net-*` prefix.
+ */
+export async function dockerNetworkRm(
+  networkName: string,
+): Promise<DockerNetworkResult> {
+  if (!isSafeManagedNetworkName(networkName)) {
+    log.warn({ network_name: networkName }, "docker.network.rm.refused")
+    return { ok: false, error: "invalid managed network name" }
+  }
+  log.debug({ network_name: networkName }, "docker.network.rm")
+  try {
+    await execFileAsync("docker", ["network", "rm", networkName], {
+      timeout: NETWORK_CLI_TIMEOUT_MS,
+      maxBuffer: 64 * 1024,
+      killSignal: "SIGKILL",
+    })
+    return { ok: true }
+  } catch (err: unknown) {
+    const e = err as { stderr?: string; message?: string }
+    const detail = e.stderr?.trim() || e.message || String(err)
+    if (/no such network|not found/i.test(detail)) {
+      return { ok: true }
+    }
+    log.warn(
+      { network_name: networkName, error: detail.slice(0, 500) },
+      "docker.network.rm.failed",
+    )
+    return { ok: false, error: detail.slice(0, 500) }
+  }
+}
+
+/**
+ * Lists all runner-managed Docker networks (`easyshell.managed=true`) matching
+ * the `easyshell-net-*` namespace, along with their owner container label and
+ * live attached container count so reconciliation can safely prune 0-container
+ * leaked networks.
+ */
+export async function dockerNetworkListManaged(): Promise<
+  ManagedNetworkInfo[]
+> {
+  log.debug("docker.network.list-managed")
+  const { stdout } = await execFileAsync(
+    "docker",
+    [
+      "network",
+      "ls",
+      "--filter",
+      `label=${MANAGED_LABEL}=true`,
+      "--format",
+      "{{.Name}}",
+    ],
+    {
+      timeout: NETWORK_CLI_TIMEOUT_MS,
+      maxBuffer: MAX_CLI_OUTPUT_BYTES,
+      killSignal: "SIGKILL",
+    },
+  )
+
+  const names = stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((name) => name.length > 0 && isSafeManagedNetworkName(name))
+
+  if (names.length === 0) return []
+
+  const { stdout: inspectStdout } = await execFileAsync(
+    "docker",
+    ["network", "inspect", "--format", "{{json .}}", ...names],
+    {
+      timeout: NETWORK_CLI_TIMEOUT_MS,
+      maxBuffer: MAX_CLI_OUTPUT_BYTES,
+      killSignal: "SIGKILL",
+    },
+  )
+
+  const results: ManagedNetworkInfo[] = []
+  for (const line of inspectStdout.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        Name?: unknown
+        Labels?: Record<string, string> | null
+        Containers?: Record<string, unknown> | null
+      }
+      if (
+        typeof parsed.Name !== "string" ||
+        !isSafeManagedNetworkName(parsed.Name)
+      ) {
+        continue
+      }
+      const owner =
+        parsed.Labels && typeof parsed.Labels[OWNER_LABEL] === "string"
+          ? parsed.Labels[OWNER_LABEL]
+          : undefined
+      const containerCount =
+        parsed.Containers && typeof parsed.Containers === "object"
+          ? Object.keys(parsed.Containers).length
+          : 0
+      results.push({
+        name: parsed.Name,
+        ...(owner ? { owner } : {}),
+        containerCount,
+      })
+    } catch {
+      // Ignore malformed lines defensively.
+    }
+  }
+  return results
 }

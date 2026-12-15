@@ -22,6 +22,7 @@ import type {
   LiveVerifyResult,
   NetworkMode,
   ProblemRuntime,
+  SidecarSpec,
 } from "@easyshell/problems/schema"
 
 import { db } from "../db"
@@ -46,6 +47,7 @@ export type AcceptJobInput = {
   verify_script?: string
   runtime?: ProblemRuntime
   resource_limits?: RunnerResourceLimitsPayload
+  sidecar?: SidecarSpec
 }
 
 export type AcceptJobOutput =
@@ -79,6 +81,7 @@ export type CreateSessionInput = {
   job_id?: string
   runtime?: ProblemRuntime
   resource_limits?: RunnerResourceLimitsPayload
+  sidecar?: SidecarSpec
 }
 export type CreateSessionOutput = { ok: true }
 
@@ -109,6 +112,7 @@ export type VerifySessionInput = {
   container_name: string
   verify_command?: string
   verifyScript?: string
+  verify_via_admin_sock?: boolean
   timeout_ms?: number
 }
 export type VerifySessionOutput =

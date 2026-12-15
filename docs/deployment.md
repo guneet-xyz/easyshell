@@ -6,13 +6,13 @@ This guide covers the current deployment paths for easyshell after the Coordinat
 
 Releases publish every image to `cr.guneet.dev`; see [Releases](releases.md) for how they are built, tested and tagged.
 
-| Artifact       | Image                                                                | Source                               | Runtime role                                                                                              |
-| -------------- | -------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| website        | `cr.guneet.dev/easyshell/website:vX.Y.Z`                             | `apps/website/Dockerfile`            | Next.js frontend. Calls Coordinator for terminal sessions and submission grading.                         |
-| migrator       | `cr.guneet.dev/easyshell/migrator:vX.Y.Z`                            | `apps/migrator/Dockerfile`           | Runs Drizzle migrations before application services start.                                                |
-| coordinator    | `cr.guneet.dev/easyshell/coordinator:vX.Y.Z`                         | `apps/coordinator/Dockerfile`        | HTTP control plane. Owns queue polling, runner selection, retry procedures, and terminal-session routing. |
-| runner         | `cr.guneet.dev/easyshell/runner:vX.Y.Z`                              | `apps/runner/Dockerfile`             | Executes jobs through Docker. Owns Docker socket access and embedded SQLite state.                        |
-| problem images | `cr.guneet.dev/easyshell-problems/{problemSlug}-{testcaseId}:latest` | `packages/problems/scripts/build.ts` | Testcase containers, pulled by the runner at run time.                                                    |
+| Artifact       | Image                                                                                                  | Source                               | Runtime role                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| website        | `cr.guneet.dev/easyshell/website:vX.Y.Z`                                                               | `apps/website/Dockerfile`            | Next.js frontend. Calls Coordinator for terminal sessions and submission grading.                         |
+| migrator       | `cr.guneet.dev/easyshell/migrator:vX.Y.Z`                                                              | `apps/migrator/Dockerfile`           | Runs Drizzle migrations before application services start.                                                |
+| coordinator    | `cr.guneet.dev/easyshell/coordinator:vX.Y.Z`                                                           | `apps/coordinator/Dockerfile`        | HTTP control plane. Owns queue polling, runner selection, retry procedures, and terminal-session routing. |
+| runner         | `cr.guneet.dev/easyshell/runner:vX.Y.Z`                                                                | `apps/runner/Dockerfile`             | Executes jobs through Docker. Owns Docker socket access and embedded SQLite state.                        |
+| problem images | `cr.guneet.dev/easyshell-problems/{problemSlug}-{testcaseId}:latest` (plus optional `-sidecar:latest`) | `packages/problems/scripts/build.ts` | Testcase containers and optional isolated sidecar containers, pulled by the runner at run time.           |
 
 Application images are multi-architecture (`linux/amd64`, `linux/arm64`) and tagged `vX.Y.Z`, `vX.Y`, `vX` (from 1.0) and `latest`. Deploy all four at the same version, pinned as `vX.Y.Z@sha256:…`. Problem images only have `latest`, which a release moves when the problem changes.
 
@@ -74,6 +74,18 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 ### Runner sandbox
 
 By default, the runner starts user containers with `--network none`, `--pids-limit 256`, `64 MiB` memory, and `0.1` CPU, validates container and image names, and removes session containers after an hour. Problems may specify higher per-problem `resource_limits` (`memory_mb`, `cpus`, `network_mode`, `timeout_ms`) in their config; the runner clamps numeric limits into `[min, RUNNER_MAX_*]` and rejects `network_mode: "bridge"` unless `RUNNER_ALLOW_BRIDGE_NETWORK=true`. Submissions default to 30 seconds to run (a timeout is a failed testcase); the testcase image is pulled beforehand with its own 120s limit. Point `DOCKER_HOST` at a dedicated Docker engine for user code, ideally with `--userns-remap` so container root is an unprivileged host user; the runner prepares its work directories for that. Size the engine's memory for `(SESSION_MAX_CONCURRENCY + SUBMISSION_MAX_CONCURRENCY) × RUNNER_MAX_MEMORY_MB`, or lower the concurrency to fit, so a full runner cannot exhaust it. See [Multi-runtime runners](multi-runtime-runners.md) for attaching dedicated `linux-systemd`, `docker-dind`, and `k8s-cluster` runner pools.
+
+#### DinD address-pool requirement for isolated `--internal` sidecar networks
+
+Problems with an isolated sidecar create one per-session or per-job `--driver bridge --internal` Docker network (`easyshell-net-*`). Docker's default bridge address pool only allocates ~31 subnets, which will be exhausted under normal concurrent session/submission load (`could not find an available, non-overlapping IPv4 address pool`).
+
+Configure the sandbox Docker daemon / DinD service (`easyshell-dind`) with a `/29` address pool before running sidecar-enabled problems in production:
+
+```sh
+dockerd --default-address-pool base=10.200.0.0/16,size=29
+```
+
+A `10.200.0.0/16` pool sliced into `/29` subnets provides **8,192 concurrent isolated internal networks** (each supporting up to 6 container IPs — plenty for a learner container plus one or more sidecars). Ensure `WORKING_DIR` (including its `sidecars/` subdirectory) is shared between the runner and the sandbox Docker daemon when running with DinD.
 
 ### Website
 

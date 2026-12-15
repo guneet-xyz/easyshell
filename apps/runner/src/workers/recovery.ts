@@ -83,24 +83,41 @@ export async function runRecovery(): Promise<void> {
         }
 
         if (inspect.running) {
+          if (row.mode === "submission") {
+            // Detached `-mode hold` submission containers do not self-terminate
+            // without the runner's in-flight `dockerExec` pipeline. Sweep them
+            // on boot and report lost so the coordinator retries the testcase.
+            db.prepare(
+              "UPDATE accepted_job SET status='lost', error_message=?, finished_at=? WHERE job_id=?",
+            ).run(
+              "submission container orphaned during runner downtime",
+              Date.now(),
+              row.job_id,
+            )
+            db.prepare(
+              "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
+            ).run(row.container_name, "startup_recovery", Date.now())
+            log.warn(
+              { job_id: row.job_id, container_name: row.container_name },
+              "runner.recovery.running-submission-orphan-marked-lost",
+            )
+            continue
+          }
+
           log.info(
             { job_id: row.job_id, container_name: row.container_name },
             "runner.recovery.container-still-running",
           )
-          // Container is still alive. Promote accepted/starting rows to
-          // running so jobs.get reflects reality. Rows already at
-          // 'running' are unchanged (the WHERE filter excludes them).
+          // Session container is still alive. Promote accepted/starting rows to
+          // running so jobs.get reflects reality, and count surviving sessions
+          // so capacity is not over-reported.
           db.prepare(
             "UPDATE accepted_job SET status='running' WHERE job_id=? AND status IN ('accepted','starting')",
           ).run(row.job_id)
-          if (row.mode === "session") {
-            // The in-memory session counter starts at zero: count sessions
-            // that survived the restart so capacity is not over-reported.
-            db.prepare(
-              "UPDATE container SET docker_state='running' WHERE container_name=?",
-            ).run(row.container_name)
-            incrementSession()
-          }
+          db.prepare(
+            "UPDATE container SET docker_state='running' WHERE container_name=?",
+          ).run(row.container_name)
+          incrementSession()
           continue
         }
 

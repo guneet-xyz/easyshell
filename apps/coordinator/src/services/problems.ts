@@ -72,12 +72,13 @@ export async function findProblemInfoById(
 }
 
 /**
- * Best-effort lookup of a problem from a testcase image reference such as
- * `easyshell-problems/list-files-1` (optionally registry-prefixed or tagged).
+ * Best-effort lookup of a cached problem entry (info + optional `verify_script`)
+ * from a testcase image reference such as `easyshell-problems/list-files-1`
+ * (optionally registry-prefixed or tagged).
  */
-export async function findProblemInfoByImage(
+export async function findProblemEntryByImage(
   image: string,
-): Promise<ProblemInfo | null> {
+): Promise<CachedProblemEntry | null> {
   const withoutDigest = image.split("@")[0] ?? image
   const lastSlash = withoutDigest.lastIndexOf("/")
   const repoLeaf =
@@ -86,7 +87,25 @@ export async function findProblemInfoByImage(
   const match = /^([a-z0-9-]+)-\d+$/.exec(withoutTag)
   const slug = match?.[1]
   if (!slug) return null
-  return parsedData[slug]?.info ?? null
+  const entry = parsedData[slug]
+  if (!entry?.info) return null
+  return {
+    info: entry.info,
+    ...(entry.verify_script !== undefined
+      ? { verify_script: entry.verify_script }
+      : {}),
+  }
+}
+
+/**
+ * Best-effort lookup of a problem from a testcase image reference such as
+ * `easyshell-problems/list-files-1` (optionally registry-prefixed or tagged).
+ */
+export async function findProblemInfoByImage(
+  image: string,
+): Promise<ProblemInfo | null> {
+  const entry = await findProblemEntryByImage(image)
+  return entry?.info ?? null
 }
 
 export async function getPublicProblemInfo(slug: string) {

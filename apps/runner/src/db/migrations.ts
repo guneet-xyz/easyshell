@@ -4,7 +4,7 @@ import { createLogger } from "@easyshell/logger"
 
 const log = createLogger("runner:migrations")
 
-const CURRENT_VERSION = 1
+const CURRENT_VERSION = 2
 
 const V1_DDL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS cleanup_pending (
 );
 `
 
+const V2_DDL = `
+ALTER TABLE accepted_job ADD COLUMN verify_result TEXT;
+`
+
 export function migrate(db: Database.Database): void {
   // On a fresh DB the `schema_version` table does not exist yet, so the SELECT
   // throws `no such table`. Treat that as version 0.
@@ -100,9 +104,23 @@ export function migrate(db: Database.Database): void {
     { from: currentVersion, to: CURRENT_VERSION },
     "applying SQLite migrations",
   )
-  db.exec(V1_DDL)
-  db.prepare(
-    "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
-  ).run(CURRENT_VERSION, Date.now())
+  db.transaction(() => {
+    if (currentVersion < 1) {
+      db.exec(V1_DDL)
+    }
+    if (currentVersion < 2) {
+      const cols = db
+        .prepare("PRAGMA table_info(accepted_job)")
+        .all() as Array<{
+        name: string
+      }>
+      if (!cols.some((c) => c.name === "verify_result")) {
+        db.exec(V2_DDL)
+      }
+    }
+    db.prepare(
+      "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
+    ).run(CURRENT_VERSION, Date.now())
+  })()
   log.info({ version: CURRENT_VERSION }, "SQLite migrations complete")
 }

@@ -94,4 +94,39 @@ describe("db/sqlite", () => {
     }
     expect(row.value).toBe("hello")
   })
+
+  it("migrates a v1 runner SQLite database to v2 by adding accepted_job.verify_result", async () => {
+    const { migrate } = await import("../../src/db/migrations")
+    const db = mod.getDb(":memory:")
+    // Seed a v1 schema without verify_result
+    db.exec(`
+      CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+      CREATE TABLE accepted_job (
+        job_id TEXT PRIMARY KEY,
+        container_name TEXT NOT NULL UNIQUE,
+        image TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'accepted',
+        accepted_at INTEGER NOT NULL
+      );
+      INSERT INTO schema_version (version, applied_at) VALUES (1, 1700000000);
+    `)
+
+    migrate(db)
+
+    const version = db
+      .prepare(
+        "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
+      )
+      .get() as { version: number }
+    expect(version.version).toBe(2)
+
+    const cols = db.prepare("PRAGMA table_info(accepted_job)").all() as Array<{
+      name: string
+    }>
+    expect(cols.map((c) => c.name)).toContain("verify_result")
+
+    // Re-running migrate is a safe idempotent no-op.
+    expect(() => migrate(db)).not.toThrow()
+  })
 })

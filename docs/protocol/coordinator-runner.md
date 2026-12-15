@@ -122,7 +122,7 @@ CREATE INDEX idx_queue_status_attempts ON easyshell_submission_testcase_queue (s
 
 ## Protocol — Runner SQLite schema
 
-> Single file at `RUNNER_DB_PATH` (default `/var/lib/easyshell-runner/runner.db`). Migrated by runner binary on boot using `better-sqlite3` synchronous PRAGMA + DDL execution. Schema version tracked in `schema_version` table; current version = 1.
+> Single file at `RUNNER_DB_PATH` (default `/var/lib/easyshell-runner/runner.db`). Migrated by runner binary on boot using `better-sqlite3` synchronous PRAGMA + DDL execution. Schema version tracked in `schema_version` table; current version = 2.
 
 ```sql
 CREATE TABLE schema_version (
@@ -144,6 +144,7 @@ CREATE TABLE accepted_job (
   stdout           TEXT,
   stderr           TEXT,
   fs               TEXT,                -- JSON map of /home contents (submission only)
+  verify_result    TEXT,                -- optional JSON-serialized LiveVerifyResult (submission only; v2)
   error_message    TEXT,
   push_attempts    INTEGER NOT NULL DEFAULT 0,
   last_push_at     INTEGER,
@@ -307,7 +308,9 @@ input = z.object({
       stdout: z.string(),
       stderr: z.string(),
       exit_code: z.number().int(),
+      oom_killed: z.boolean().optional(),
       fs: z.record(z.string()).default({}),
+      verify_result: LiveVerifyResultSchema.optional(), // present when verify_script ran
       started_at: z.string(), // ISO 8601
       finished_at: z.string(),
     }),
@@ -514,6 +517,8 @@ output = z.object({ ok: z.literal(true), version: z.string() })
 
 **Runner router — `jobs.*` (Coordinator → Runner dispatch)**
 
+> Submission execution pipeline (`mode: "submission"`): the runner starts each throwaway testcase container detached in `-mode hold` (without `--rm`, mounting `/input.sh` read-only `:ro` and with zero writable `/output.json`), waits for boot scripts and any `/daemon` on TCP port 4000 via a side-effect-free readiness probe, executes `sh /input.sh` in `/home` via `docker exec` (capturing `stdout`, `stderr`, `exit_code`, timeout, output cap, and OOM directly from Docker), snapshots `/home` via `docker exec <container> /entrypoint -mode snapshot`, optionally pipes `verify_script` over stdin via `docker exec -i <container> sh -s` (parsing `LiveVerifyResultSchema` into `verify_result`), and unconditionally removes the container (`docker rm -f`) in `finally`. On runner restart, boot-time recovery sweeps any orphaned detached submission containers as `lost` so the coordinator retries them.
+
 ```ts
 // jobs.accept — auth: per-runner bearer
 input = z.object({
@@ -522,8 +527,15 @@ input = z.object({
   mode: z.enum(["session", "submission"]),
   image: z.string().min(1),
   input: z.string().optional(), // required when mode=submission
+  verify_script: z.string().min(1).max(65_536).optional(), // max 64 KiB UTF-8; piped via stdin after snapshot
   runtime: z
-    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .enum([
+      "alpine-shell",
+      "linux-container",
+      "linux-systemd",
+      "docker-dind",
+      "k8s-cluster",
+    ])
     .optional(),
   resource_limits: z
     .object({
@@ -552,7 +564,9 @@ output = z.discriminatedUnion("status", [
     stdout: z.string(),
     stderr: z.string(),
     exit_code: z.number().int(),
+    oom_killed: z.boolean().optional(),
     fs: z.record(z.string()).default({}),
+    verify_result: LiveVerifyResultSchema.optional(),
     started_at: z.string(),
     finished_at: z.string(),
   }),

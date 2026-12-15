@@ -423,6 +423,130 @@ describe("jobs.reportResult — succeeded path", () => {
     expect(transactionSpy).toHaveBeenCalledTimes(1)
     expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
   })
+
+  it("stores verificationResult and combines computePassed && verify_result.passed when verify_result is present", async () => {
+    const verifyPass = {
+      passed: true,
+      score: 2,
+      max_score: 2,
+      checks: [{ name: "state check", passed: true }],
+    }
+    const submittedAt = new Date("2026-12-14T15:30:00.000Z")
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-verify-pass",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 20,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([{ problemId: 5, userId: "user-1", submittedAt }])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-verify-pass",
+      outcome: { ...successOutcome, verify_result: verifyPass },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(true)
+    expect(insertedRow.verificationResult).toEqual(verifyPass)
+  })
+
+  it("fails the testcase when computePassed is true but verify_result.passed is false", async () => {
+    const verifyFail = {
+      passed: false,
+      score: 0,
+      max_score: 1,
+      checks: [{ name: "check", passed: false, message: "bad permissions" }],
+    }
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-verify-fail",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 21,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-verify-fail",
+      outcome: { ...successOutcome, verify_result: verifyFail },
+    })
+
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.verificationResult).toEqual(verifyFail)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("fails the testcase when verify_result.passed is true but computePassed is false", async () => {
+    const verifyPass = {
+      passed: true,
+      score: 1,
+      max_score: 1,
+      checks: [{ name: "check", passed: true }],
+    }
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-static-fail",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 22,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-static-fail",
+      outcome: {
+        ...successOutcome,
+        stdout: "wrong\n",
+        verify_result: verifyPass,
+      },
+    })
+
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.verificationResult).toEqual(verifyPass)
+  })
 })
 
 describe("jobs.reportResult — timed-out run", () => {

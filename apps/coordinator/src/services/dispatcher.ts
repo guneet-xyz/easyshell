@@ -30,6 +30,7 @@ import {
 } from "@easyshell/problems/schema"
 
 import { db } from "../db"
+import { findProblemEntryByImage } from "./problems"
 import {
   createRunnerClientFromCreds,
   type AcceptJobInput,
@@ -173,12 +174,17 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     runner.id,
   )
 
+  const problemEntry =
+    job.mode === "submission" ? await findProblemEntryByImage(job.image) : null
+  const verifyScript = problemEntry?.verify_script
+
   const acceptInput: AcceptJobInput = {
     job_id: job.id,
     container_name: job.containerName,
     mode: job.mode,
     image: job.image,
     input: job.mode === "submission" ? payload : undefined,
+    ...(verifyScript !== undefined ? { verify_script: verifyScript } : {}),
     runtime,
     resource_limits: {
       memory: `${resolvedLimits.memory_mb}m`,

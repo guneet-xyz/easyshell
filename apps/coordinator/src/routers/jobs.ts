@@ -220,7 +220,7 @@ export const jobsRouter = router({
             const oomKilled =
               outcome.oom_killed === true || outcome.exit_code === 137
             if (testcase && outcome.exit_code >= 0 && !oomKilled) {
-              passed = computePassed(
+              const staticPassed = computePassed(
                 {
                   stdout: outcome.stdout,
                   stderr: outcome.stderr,
@@ -234,6 +234,9 @@ export const jobsRouter = router({
                   expected_fs: testcase.expected_fs,
                 },
               )
+              passed = outcome.verify_result
+                ? staticPassed && outcome.verify_result.passed
+                : staticPassed
             }
           }
         }
@@ -281,6 +284,9 @@ export const jobsRouter = router({
                 startedAt: new Date(outcome.started_at),
                 finishedAt: new Date(outcome.finished_at),
                 passed,
+                ...(outcome.verify_result !== undefined
+                  ? { verificationResult: outcome.verify_result }
+                  : {}),
               })
               .onConflictDoNothing()
 

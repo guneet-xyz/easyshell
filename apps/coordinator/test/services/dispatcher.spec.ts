@@ -61,6 +61,16 @@ vi.mock("../../src/services/secret", () => ({
   decryptSecret: (ct: string, nonce: string) => decryptSecretSpy(ct, nonce),
 }))
 
+const findProblemEntryByImageSpy = vi.fn<
+  (image: string) => Promise<{
+    info: { slug: string }
+    verify_script?: string
+  } | null>
+>()
+vi.mock("../../src/services/problems", () => ({
+  findProblemEntryByImage: (image: string) => findProblemEntryByImageSpy(image),
+}))
+
 // ── Drizzle db mock ─────────────────────────────────────────────────────────
 // Two chains:
 //   - select: db.select().from().where().limit(1)  → resolves to job rows
@@ -135,6 +145,7 @@ beforeEach(() => {
   acceptMutateSpy.mockReset()
   createRunnerClientFromCredsSpy.mockClear()
   decryptSecretSpy.mockReset().mockImplementation((ct) => `decrypted:${ct}`)
+  findProblemEntryByImageSpy.mockReset().mockResolvedValue(null)
 })
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -237,6 +248,44 @@ describe("dispatch — happy path (runner accepts)", () => {
         },
       }),
     )
+  })
+
+  it("forwards bundled verify_script to runner.jobs.accept when the problem defines one", async () => {
+    const verifyScript =
+      '#!/bin/sh\necho \'{"passed":true,"score":1,"max_score":1,"checks":[]}\'\n'
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    findProblemEntryByImageSpy.mockResolvedValueOnce({
+      info: { slug: "list-files" },
+      verify_script: verifyScript,
+    })
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await dispatch("job-1")
+
+    expect(findProblemEntryByImageSpy).toHaveBeenCalledWith(
+      "easyshell-problems/list-files-1",
+    )
+    expect(acceptMutateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job_id: "job-1",
+        verify_script: verifyScript,
+      }),
+    )
+  })
+
+  it("omits verify_script when the problem does not define one", async () => {
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    findProblemEntryByImageSpy.mockResolvedValueOnce({
+      info: { slug: "list-files" },
+    })
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await dispatch("job-1")
+
+    const arg = acceptMutateSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(arg).not.toHaveProperty("verify_script")
   })
 
   it("treats `duplicate` as an idempotent ACK (updates job, no revert)", async () => {

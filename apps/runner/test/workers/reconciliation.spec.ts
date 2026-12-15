@@ -215,7 +215,42 @@ describe("workers/reconciliation", () => {
       expect(pending).toBeUndefined()
     })
 
-    it("leaves rows unchanged when container is still running", async () => {
+    // Behavior update (#585): non-in-flight running submission containers are
+    // orphaned detached `-mode hold` containers and must be swept as `lost`;
+    // live `session` containers remain untouched while running.
+    it("leaves running session rows unchanged when container is still running", async () => {
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at)
+           VALUES (?,?,?,?,?,?)`,
+        )
+        .run(
+          "job-sess-up",
+          "easyshell-job-sess-up",
+          "easyshell-foo",
+          "session",
+          "running",
+          Date.now(),
+        )
+      dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+
+      await scanOnce()
+
+      const row = dbHolder
+        .db!.prepare(
+          "SELECT status, error_message FROM accepted_job WHERE job_id=?",
+        )
+        .get("job-sess-up") as { status: string; error_message: string | null }
+      expect(row.status).toBe("running")
+      expect(row.error_message).toBeNull()
+
+      const pending = dbHolder
+        .db!.prepare("SELECT COUNT(*) AS c FROM cleanup_pending")
+        .get() as { c: number }
+      expect(pending.c).toBe(0)
+    })
+
+    it("marks orphaned non-in-flight running submission containers as lost and enqueues cleanup", async () => {
       seedAcceptedJob(dbHolder.db!, {
         job_id: "job-2",
         container_name: "easyshell-job-2",
@@ -230,13 +265,15 @@ describe("workers/reconciliation", () => {
           "SELECT status, error_message FROM accepted_job WHERE job_id=?",
         )
         .get("job-2") as { status: string; error_message: string | null }
-      expect(row.status).toBe("running")
-      expect(row.error_message).toBeNull()
+      expect(row.status).toBe("lost")
+      expect(row.error_message).toContain("reconciliation")
 
       const pending = dbHolder
-        .db!.prepare("SELECT COUNT(*) AS c FROM cleanup_pending")
-        .get() as { c: number }
-      expect(pending.c).toBe(0)
+        .db!.prepare(
+          "SELECT reason FROM cleanup_pending WHERE container_name=?",
+        )
+        .get("easyshell-job-2") as { reason: string } | undefined
+      expect(pending?.reason).toBe("orphaned")
     })
 
     it("marks lost when container exists but is stopped", async () => {

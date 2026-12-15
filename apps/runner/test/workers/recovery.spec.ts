@@ -176,11 +176,40 @@ describe("workers/recovery", () => {
     expect(dockerState.rm).toHaveBeenCalledWith("easyshell-job-2")
   })
 
-  it("promotes accepted/starting rows to running when container is still up", async () => {
+  // Behavior update (#585): detached `-mode hold` submission containers do not
+  // self-terminate after a runner restart, so recovery sweeps any orphaned
+  // running submission container as `lost` + cleanup_pending while preserving
+  // running interactive `session` containers.
+  it("sweeps orphaned running submission containers as lost and removes them", async () => {
     seedAcceptedJob(dbHolder.db!, {
       job_id: "job-3",
       container_name: "easyshell-job-3",
+      mode: "submission",
       status: "accepted",
+    })
+    dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+    dockerState.rm.mockResolvedValue(undefined)
+
+    await runRecovery()
+
+    const row = dbHolder
+      .db!.prepare(
+        "SELECT status, error_message FROM accepted_job WHERE job_id=?",
+      )
+      .get("job-3") as { status: string; error_message: string | null }
+    expect(row.status).toBe("lost")
+    expect(row.error_message).toContain("orphaned")
+    expect(dockerState.rm).toHaveBeenCalledWith("easyshell-job-3")
+  })
+
+  it("promotes accepted/starting session rows to running when container is still up", async () => {
+    const { getCapacity } = await import("../../src/services/capacity")
+    const before = getCapacity().session_used
+    seedAcceptedJob(dbHolder.db!, {
+      job_id: "sess-starting",
+      container_name: "easyshell-sess-starting",
+      mode: "session",
+      status: "starting",
     })
     dockerState.inspect.mockResolvedValue({ exists: true, running: true })
 
@@ -190,15 +219,10 @@ describe("workers/recovery", () => {
       .db!.prepare(
         "SELECT status, error_message FROM accepted_job WHERE job_id=?",
       )
-      .get("job-3") as { status: string; error_message: string | null }
+      .get("sess-starting") as { status: string; error_message: string | null }
     expect(row.status).toBe("running")
     expect(row.error_message).toBeNull()
-    // No cleanup_pending should be enqueued for a healthy container.
-    const pending = dbHolder
-      .db!.prepare("SELECT COUNT(*) AS c FROM cleanup_pending")
-      .get() as { c: number }
-    expect(pending.c).toBe(0)
-    // No dockerRm calls — nothing to clean up.
+    expect(getCapacity().session_used).toBe(before + 1)
     expect(dockerState.rm).not.toHaveBeenCalled()
   })
 
@@ -236,10 +260,11 @@ describe("workers/recovery", () => {
     expect(container.docker_state).toBe("running")
   })
 
-  it("leaves already-running rows unchanged when container is still up", async () => {
+  it("leaves already-running session rows unchanged when container is still up", async () => {
     seedAcceptedJob(dbHolder.db!, {
       job_id: "job-4",
       container_name: "easyshell-job-4",
+      mode: "session",
       status: "running",
     })
     dockerState.inspect.mockResolvedValue({ exists: true, running: true })
@@ -250,6 +275,7 @@ describe("workers/recovery", () => {
       .db!.prepare("SELECT status FROM accepted_job WHERE job_id=?")
       .get("job-4") as { status: string }
     expect(row.status).toBe("running")
+    expect(dockerState.rm).not.toHaveBeenCalled()
   })
 
   it("ignores jobs already in terminal status (no inspect performed)", async () => {

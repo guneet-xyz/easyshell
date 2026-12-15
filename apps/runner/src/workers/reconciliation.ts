@@ -49,7 +49,7 @@ export async function scanOnce(): Promise<void> {
     if (isInFlight(row.job_id)) continue
     try {
       const inspect = await dockerInspect(row.container_name)
-      if (inspect.exists && inspect.running) continue
+      if (inspect.exists && inspect.running && row.mode === "session") continue
 
       if (row.mode === "session") {
         // Also releases the session capacity slot.

@@ -51,6 +51,16 @@ export const HeartbeatOutputSchema = z.object({
 export const DeregisterInputSchema = z.object({})
 export const DeregisterOutputSchema = z.object({ ok: z.literal(true) })
 
+export const MAX_VERIFY_SCRIPT_BYTES = 65_536
+
+export const VerifyScriptSchema = z
+  .string()
+  .min(1)
+  .max(MAX_VERIFY_SCRIPT_BYTES)
+  .refine((s) => Buffer.byteLength(s, "utf8") <= MAX_VERIFY_SCRIPT_BYTES, {
+    message: `verify_script must not exceed ${MAX_VERIFY_SCRIPT_BYTES} bytes`,
+  })
+
 // ─── jobs.* (Runner → Coordinator push) ──────────────────────────────────────
 
 export const ReportResultInputSchema = z.object({
@@ -63,6 +73,7 @@ export const ReportResultInputSchema = z.object({
       exit_code: z.number().int(),
       oom_killed: z.boolean().optional(),
       fs: z.record(z.string(), z.string()).default({}),
+      verify_result: LiveVerifyResultSchema.optional(),
       started_at: z.string(),
       finished_at: z.string(),
     }),

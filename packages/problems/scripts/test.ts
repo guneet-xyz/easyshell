@@ -397,6 +397,41 @@ const SUBMISSION_CPUS = "0.1"
 /** Twice the runner's limit, so that slow CI machines don't fail tests. */
 const SUBMISSION_TIMEOUT_MS = 60_000
 
+async function _readOptionalVerifyScript(
+  slug: string,
+): Promise<string | undefined> {
+  try {
+    return await readFile(`${PROBLEMS_DIR}/${slug}/verify.sh`, "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined
+    }
+    throw err
+  }
+}
+
+async function _waitForBootScriptsDone(containerName: string): Promise<void> {
+  const deadline = Date.now() + LIVE_VERIFY_READY_TIMEOUT_MS
+  while (true) {
+    const res = await $({
+      reject: false,
+      timeout: LIVE_VERIFY_DAEMON_READY_TIMEOUT_MS,
+    })`docker exec ${containerName} sh -c ${"if [ -e /easyshell-problem-boot.sh ] || [ -e /easyshell-testcase-boot.sh ]; then exit 1; fi"}`
+    if (res.exitCode === 0) return
+    if (!(await defaultIsContainerRunning(containerName))) {
+      const logs = await defaultGetContainerLogs(containerName)
+      throw new Error(
+        `submission container ${containerName} exited before boot completed: ${logs}`,
+      )
+    }
+    if (Date.now() >= deadline) break
+    await sleep(LIVE_VERIFY_POLL_INTERVAL_MS)
+  }
+  throw new Error(
+    `submission container ${containerName} boot scripts did not finish within ${LIVE_VERIFY_READY_TIMEOUT_MS}ms`,
+  )
+}
+
 /**
  * Runs a submission against the locally available testcase image the way the
  * runner does (see apps/runner/src/routers/jobs.ts), and checks that the
@@ -413,13 +448,24 @@ async function _runSubmissionTest(
   )
   if (!testcase) return `testcase ${testcaseId} not found`
 
-  const { error, data: output } = await neverThrow(
-    _runSubmission(problemImageName(slug, testcaseId), input),
+  const verifyScript = await _readOptionalVerifyScript(slug)
+
+  const { error, data } = await neverThrow(
+    _runSubmission(problemImageName(slug, testcaseId), input, verifyScript),
   )
   if (error) return error.message
-  if (!output) return "no output"
+  if (!data) return "no output"
 
-  if (computePassed(output, testcase) !== pass) {
+  const { output, verifyResult } = data
+  const staticPassed =
+    output.exit_code >= 0 &&
+    output.exit_code !== 137 &&
+    computePassed(output, testcase)
+  const actualPassed = verifyResult
+    ? staticPassed && verifyResult.passed
+    : staticPassed
+
+  if (actualPassed !== pass) {
     if (process.env.DEBUG_STDOUT)
       console.debug(`output (${slug}-${testcaseId} stdout): ${output.stdout}`)
     if (process.env.DEBUG_FS)
@@ -433,31 +479,83 @@ async function _runSubmissionTest(
 async function _runSubmission(
   image: string,
   input: string,
-): Promise<ContainerOutput> {
+  verifyScript?: string,
+): Promise<{ output: ContainerOutput; verifyResult?: LiveVerifyResult }> {
   await mkdir(env.WORKING_DIR, { recursive: true })
   const dir = await mkdtemp(`${env.WORKING_DIR}/test-`)
   const inputPath = `${dir}/input.sh`
-  const outputPath = `${dir}/output.json`
   const containerName = `easyshell-test-${randomBytes(8).toString("hex")}`
   try {
     await writeFile(inputPath, input)
-    await writeFile(outputPath, "{}")
-    await chmod(inputPath, 0o644)
-    await chmod(outputPath, 0o666)
+    await chmod(inputPath, 0o444)
 
     // Tests use the image as built or pulled, never a registry copy.
+    // Run detached in `-mode hold` with `/input.sh:ro` (zero writable `/output.json`).
     await $({
       timeout: SUBMISSION_TIMEOUT_MS,
-    })`docker run --rm --pull=never --name ${containerName} --network none --pids-limit 256 --ulimit core=0 -m ${SUBMISSION_MEMORY} --cpus ${SUBMISSION_CPUS} -v ${inputPath}:/input.sh -v ${outputPath}:/output.json ${image} -mode submission`
+    })`docker run -d --pull=never --name ${containerName} --network none --pids-limit 256 --ulimit core=0 -m ${SUBMISSION_MEMORY} --cpus ${SUBMISSION_CPUS} -v ${inputPath}:/input.sh:ro ${image} -mode hold`
 
-    const output = JSON.parse(
-      await readFile(outputPath, "utf8"),
-    ) as Partial<ContainerOutput>
+    await _waitForBootScriptsDone(containerName)
+    await waitForDaemonReady(containerName)
+
+    const execRes = await $({
+      timeout: SUBMISSION_TIMEOUT_MS,
+      reject: false,
+    })`docker exec -w /home ${containerName} sh /input.sh`
+    if (execRes.timedOut) {
+      return {
+        output: {
+          stdout: "",
+          stderr: `Timed out after ${SUBMISSION_TIMEOUT_MS / 1000} seconds.`,
+          exit_code: -1,
+          fs: {},
+        },
+      }
+    }
+
+    const exitCode = execRes.exitCode ?? 1
+    const snapRes = await $({
+      timeout: SUBMISSION_TIMEOUT_MS,
+    })`docker exec ${containerName} /entrypoint -mode snapshot`
+    const fsMap = JSON.parse(snapRes.stdout) as Record<string, string>
+
+    let verifyResult: LiveVerifyResult | undefined
+    if (verifyScript !== undefined) {
+      const verifyRes = await $({
+        input: verifyScript,
+        timeout: SUBMISSION_TIMEOUT_MS,
+        reject: false,
+      })`docker exec -i ${containerName} sh -s`
+      if (verifyRes.timedOut) {
+        verifyResult = {
+          passed: false,
+          score: 0,
+          max_score: 1,
+          checks: [
+            {
+              name: "Verification",
+              passed: false,
+              message: "Verification timed out.",
+            },
+          ],
+        }
+      } else {
+        verifyResult = parseLiveVerifyOutput({
+          stdout: verifyRes.stdout,
+          stderr: verifyRes.stderr,
+          exitCode: verifyRes.exitCode ?? 1,
+        })
+      }
+    }
+
     return {
-      stdout: output.stdout ?? "",
-      stderr: output.stderr ?? "",
-      exit_code: output.exit_code ?? 0,
-      fs: output.fs ?? {},
+      output: {
+        stdout: execRes.stdout,
+        stderr: execRes.stderr,
+        exit_code: exitCode,
+        fs: fsMap,
+      },
+      ...(verifyResult ? { verifyResult } : {}),
     }
   } finally {
     await $({ reject: false })`docker rm --force ${containerName}`

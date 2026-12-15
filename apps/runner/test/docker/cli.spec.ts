@@ -36,6 +36,7 @@ vi.mock("@easyshell/logger", () => ({
 const {
   dockerExec,
   dockerInspect,
+  dockerIsOomKilled,
   dockerKill,
   dockerPing,
   dockerPull,
@@ -168,6 +169,34 @@ describe("docker CLI adapter", () => {
       await expect(dockerInspect("easyshell-x")).rejects.toThrow(
         /Cannot connect to the Docker daemon/,
       )
+    })
+  })
+
+  describe("dockerIsOomKilled", () => {
+    it("returns true when Docker reports State.OOMKilled=true", async () => {
+      execFileMock.mockResolvedValue({ stdout: "true\n", stderr: "" })
+
+      const result = await dockerIsOomKilled("oom-container")
+
+      expect(execFileMock).toHaveBeenCalledWith("docker", [
+        "inspect",
+        "--format",
+        "{{.State.OOMKilled}}",
+        "oom-container",
+      ])
+      expect(result).toBe(true)
+    })
+
+    it("returns false for non-OOM, missing, or unsafe container names", async () => {
+      execFileMock.mockResolvedValueOnce({ stdout: "false\n", stderr: "" })
+      expect(await dockerIsOomKilled("normal-container")).toBe(false)
+
+      execFileMock.mockRejectedValueOnce(new Error("No such object"))
+      expect(await dockerIsOomKilled("gone-container")).toBe(false)
+
+      execFileMock.mockClear()
+      expect(await dockerIsOomKilled("bad;name")).toBe(false)
+      expect(execFileMock).not.toHaveBeenCalled()
     })
   })
 
@@ -365,6 +394,31 @@ describe("docker CLI adapter", () => {
       const cpuIdx = argv.indexOf("--cpus")
       expect(argv[memIdx + 1]).toBe("256m")
       expect(argv[cpuIdx + 1]).toBe("0.5")
+    })
+
+    it("supports detached hold entrypointMode with autoRemove: false and read-only mount", async () => {
+      execFileMock.mockResolvedValue({ stdout: "cid\n", stderr: "" })
+
+      await dockerRun({
+        containerName: "easyshell-sub-hold",
+        image: "easyshell-problems/foo-7",
+        mode: "submission",
+        entrypointMode: "hold",
+        detach: true,
+        autoRemove: false,
+        extraVolumes: ["/tmp/easyshell/submissions/x/input.sh:/input.sh:ro"],
+        pull: false,
+      })
+
+      const [, argv] = execFileMock.mock.calls[0] as [string, string[]]
+      expect(argv).not.toContain("--rm")
+      expect(argv).toContain("-d")
+      expect(argv).toContain("easyshell.mode=submission")
+      expect(argv).toContain(
+        "/tmp/easyshell/submissions/x/input.sh:/input.sh:ro",
+      )
+      expect(argv[argv.length - 2]).toBe("-mode")
+      expect(argv[argv.length - 1]).toBe("hold")
     })
 
     it("flattens extraEnv entries with --env tokens", async () => {
@@ -765,6 +819,36 @@ describe("docker CLI adapter", () => {
         stderr: "check failed\n",
         exitCode: 2,
       })
+    })
+
+    it("passes -w <workdir> when workdir is provided and refuses unsafe workdir", async () => {
+      execFileMock.mockResolvedValue({ stdout: "hi\n", stderr: "" })
+
+      const ok = await dockerExec({
+        containerName: "easyshell-sub-1",
+        command: ["sh", "/input.sh"],
+        workdir: "/home",
+        timeoutMs: 10_000,
+      })
+      expect(ok).toEqual({ stdout: "hi\n", stderr: "", exitCode: 0 })
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        ["exec", "-w", "/home", "easyshell-sub-1", "sh", "/input.sh"],
+        {
+          timeout: 10_000,
+          maxBuffer: 1024 * 1024,
+          killSignal: "SIGKILL",
+        },
+      )
+
+      execFileMock.mockClear()
+      const bad = await dockerExec({
+        containerName: "easyshell-sub-1",
+        command: ["sh", "/input.sh"],
+        workdir: "/home/../etc",
+      })
+      expect(bad.exitCode).toBe(1)
+      expect(execFileMock).not.toHaveBeenCalled()
     })
 
     it("refuses unsafe container name or empty command without invoking docker", async () => {

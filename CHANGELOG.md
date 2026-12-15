@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/guneet-xyz/easyshell/compare/v0.11.0...v0.12.0) (2026-12-14)
+
+
+### Features
+
+* **problems,website:** migrate log-detective series (8 problems) to live_verify ([#578](https://github.com/guneet-xyz/easyshell/issues/578)) ([cdba50c](https://github.com/guneet-xyz/easyshell/commit/cdba50c7ae95a7973151a2447e52cc2a01717f26))
+* **problems,website:** migrate text-surgery series (13 problems) to live_verify ([#574](https://github.com/guneet-xyz/easyshell/issues/574)) ([2512a5d](https://github.com/guneet-xyz/easyshell/commit/2512a5d8f3602a25b3422b6484cec8ee651cd079))
+* **problems:** include man and help pages in alpine-shell and linux-container images ([#579](https://github.com/guneet-xyz/easyshell/issues/579)) ([26d5940](https://github.com/guneet-xyz/easyshell/commit/26d5940f6eb3743ba16fc635e6d68ce3f949cc92))
+* **problems:** migrate archive-janitor and secrets-and-ciphers (14 problems) to live_verify ([#573](https://github.com/guneet-xyz/easyshell/issues/573)) ([5884dfc](https://github.com/guneet-xyz/easyshell/commit/5884dfcfcdb1becd93c2727d611348827bdc980c))
+* **problems:** migrate data-wrangling series (10 problems) to live_verify ([#568](https://github.com/guneet-xyz/easyshell/issues/568)) ([1c5fbc5](https://github.com/guneet-xyz/easyshell/commit/1c5fbc5775f6e5c66a22674b5b1298440d44bc8c))
+* **problems:** migrate file-management series (13 problems) to live_verify ([#564](https://github.com/guneet-xyz/easyshell/issues/564)) ([f563c12](https://github.com/guneet-xyz/easyshell/commit/f563c1226389d8f44907fbf61a892b3e7a58b0ad))
+* **problems:** migrate parsing and talking-to-servers (17 problems) to live_verify ([#575](https://github.com/guneet-xyz/easyshell/issues/575)) ([871f708](https://github.com/guneet-xyz/easyshell/commit/871f708c1c52ece2d25b0338d8f384fe2d9d74c0))
+* **problems:** migrate shell-basics series (14 problems) to live_verify ([#569](https://github.com/guneet-xyz/easyshell/issues/569)) ([2147dce](https://github.com/guneet-xyz/easyshell/commit/2147dce7a7eecf8a6555bbe840e1ae4ab47f269a))
+
 ## [0.11.0](https://github.com/guneet-xyz/easyshell/compare/v0.10.0...v0.11.0) (2026-12-14)
 
 

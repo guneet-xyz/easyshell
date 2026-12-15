@@ -60,7 +60,9 @@ vi.mock("@easyshell/problems/schema", async () => {
 
 const {
   findProblemEntryById,
+  findProblemEntryByImage,
   findProblemInfoById,
+  findProblemInfoByImage,
   getProblemInfo,
   getProblemSlugFromId,
   getProblemVerifyScript,
@@ -157,5 +159,29 @@ describe("verify_script lookup", () => {
 
     expect(await findProblemEntryById(999)).toBeNull()
     expect((await findProblemInfoById(2))?.slug).toBe("find-words")
+  })
+
+  it("finds full cached entry (info + optional verify_script) by testcase image reference", async () => {
+    const withScript = await findProblemEntryByImage(
+      "ghcr.io/org/easyshell-problems/find-words-3:v1",
+    )
+    expect(withScript?.info.slug).toBe("find-words")
+    expect(withScript?.verify_script).toBe(
+      "#!/bin/sh\necho '{\"passed\":true}'\n",
+    )
+
+    const withoutScript = await findProblemEntryByImage(
+      "easyshell-problems/list-files-1",
+    )
+    expect(withoutScript?.info.slug).toBe("list-files")
+    expect(withoutScript?.verify_script).toBeUndefined()
+
+    expect(
+      (await findProblemInfoByImage("easyshell-problems/find-words-1"))?.slug,
+    ).toBe("find-words")
+    expect(
+      await findProblemEntryByImage("easyshell-problems/missing-1"),
+    ).toBeNull()
+    expect(await findProblemEntryByImage("invalid-image")).toBeNull()
   })
 })

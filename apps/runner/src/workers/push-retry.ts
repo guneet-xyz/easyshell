@@ -22,10 +22,15 @@
 import { createTRPCClient, httpBatchLink, TRPCClientError } from "@trpc/client"
 
 import { createLogger } from "@easyshell/logger"
+import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
 import { getDb } from "../db/sqlite"
 import { env } from "../env"
-import { OOM_EXIT_CODE, OOM_STDERR_MESSAGE } from "../schemas"
+import {
+  LiveVerifyResultSchema,
+  OOM_EXIT_CODE,
+  OOM_STDERR_MESSAGE,
+} from "../schemas"
 import {
   emitBlockedStillLog,
   getBackoffMs,
@@ -49,6 +54,7 @@ type ReportResultPayload =
       exit_code: number
       oom_killed?: boolean
       fs: Record<string, string>
+      verify_result?: LiveVerifyResult
       started_at: string
       finished_at: string
     }
@@ -73,6 +79,7 @@ type PendingRow = {
   stderr: string | null
   exit_code: number | null
   fs: string | null
+  verify_result: string | null
   error_message: string | null
   started_at: number | null
   finished_at: number | null
@@ -108,6 +115,19 @@ function is401(err: unknown): boolean {
   return data?.httpStatus === 401 || data?.code === "UNAUTHORIZED"
 }
 
+function parseStoredVerifyResult(
+  raw: string | null,
+): LiveVerifyResult | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const validated = LiveVerifyResultSchema.safeParse(parsed)
+    return validated.success ? validated.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function rowToPayload(row: PendingRow): ReportResultPayload {
   if (row.status === "succeeded") {
     const startedIso = row.started_at
@@ -117,6 +137,7 @@ function rowToPayload(row: PendingRow): ReportResultPayload {
       ? new Date(row.finished_at).toISOString()
       : new Date().toISOString()
     const fsMap = row.fs ? (JSON.parse(row.fs) as Record<string, string>) : {}
+    const verifyResult = parseStoredVerifyResult(row.verify_result)
     const exitCode = row.exit_code ?? 0
     const stderr = row.stderr ?? ""
     const isOom = exitCode === OOM_EXIT_CODE && stderr === OOM_STDERR_MESSAGE
@@ -127,6 +148,7 @@ function rowToPayload(row: PendingRow): ReportResultPayload {
       exit_code: exitCode,
       ...(isOom ? { oom_killed: true } : {}),
       fs: fsMap,
+      ...(verifyResult ? { verify_result: verifyResult } : {}),
       started_at: startedIso,
       finished_at: finishedIso,
     }
@@ -142,7 +164,7 @@ async function pushOnce(): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
   const pending = db
     .prepare(
-      `SELECT job_id, status, stdout, stderr, exit_code, fs,
+      `SELECT job_id, status, stdout, stderr, exit_code, fs, verify_result,
               error_message, started_at, finished_at
          FROM accepted_job
         WHERE status IN ('succeeded','failed','cancelled','lost')

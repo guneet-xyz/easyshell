@@ -25,6 +25,16 @@ export const RunnerResourceLimitsInputSchema = z.object({
 export const OOM_EXIT_CODE = 137
 /** Clear stderr note recorded when a submission container is OOM-killed. */
 export const OOM_STDERR_MESSAGE = "Process killed: out of memory (exit 137)"
+/** Maximum UTF-8 byte length for a host-piped verification script. */
+export const MAX_VERIFY_SCRIPT_BYTES = 65_536
+
+export const VerifyScriptSchema = z
+  .string()
+  .min(1)
+  .max(MAX_VERIFY_SCRIPT_BYTES)
+  .refine((s) => Buffer.byteLength(s, "utf8") <= MAX_VERIFY_SCRIPT_BYTES, {
+    message: `verify_script must not exceed ${MAX_VERIFY_SCRIPT_BYTES} bytes`,
+  })
 
 // ─── jobs.* (Coordinator → Runner dispatch) ───────────────────────────────────
 
@@ -34,6 +44,7 @@ export const AcceptJobInputSchema = z.object({
   mode: z.enum(["session", "submission"]),
   image: z.string().min(1),
   input: z.string().optional(),
+  verify_script: VerifyScriptSchema.optional(),
   runtime: RuntimeSchema.optional(),
   resource_limits: RunnerResourceLimitsInputSchema.optional(),
 })
@@ -55,6 +66,7 @@ export const GetJobOutputSchema = z.discriminatedUnion("status", [
     exit_code: z.number().int(),
     oom_killed: z.boolean().optional(),
     fs: z.record(z.string(), z.string()).default({}),
+    verify_result: LiveVerifyResultSchema.optional(),
     started_at: z.string(),
     finished_at: z.string(),
   }),
@@ -109,8 +121,6 @@ export const IsRunningOutputSchema = z.object({ is_running: z.boolean() })
 
 export const KillSessionInputSchema = z.object({ container_name: z.string() })
 export const KillSessionOutputSchema = z.object({ ok: z.literal(true) })
-
-export const MAX_VERIFY_SCRIPT_BYTES = 65_536
 
 export const VerifySessionInputSchema = z.object({
   container_name: z.string(),

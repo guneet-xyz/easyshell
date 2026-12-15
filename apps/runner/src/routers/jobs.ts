@@ -3,14 +3,20 @@
 //
 // Implements the submission-mode lifecycle:
 //
-//   accept → enqueue the job, spawn the docker run in the background,
-//            and return IMMEDIATELY ({status: accepted|at_capacity|duplicate}).
-//            T20 will extend this to handle session-mode.
+//   accept → enqueue the job, spawn the detached submission pipeline in the
+//            background, and return IMMEDIATELY ({status: accepted|at_capacity|duplicate}).
+//            The pipeline starts a detached `-mode hold` container with
+//            `/input.sh` mounted read-only (zero writable `/output.json`),
+//            waits for boot scripts and optional `/daemon` readiness, executes
+//            the learner's script via `dockerExec`, snapshots `/home` via
+//            `/entrypoint -mode snapshot`, optionally pipes `verify_script`
+//            over stdin via `dockerExec`, and always removes the container in
+//            `finally`.
 //
 //   get    → return the current SQLite-backed status row mapped onto the
 //            jobs.get discriminated union.
 //
-//   cancel → docker kill + mark the SQLite row cancelled. Reports back
+//   cancel → mark the SQLite row cancelled, then docker kill. Reports back
 //            whether the container was actually running.
 //
 // Capacity is owned by services/capacity.ts — the in-memory counter
@@ -26,12 +32,17 @@ import { initTRPC, TRPCError } from "@trpc/server"
 import type { z } from "zod"
 
 import { createLogger } from "@easyshell/logger"
+import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
 import { type Context } from "../context"
 import { getDb } from "../db/sqlite"
 import {
+  dockerExec,
+  dockerInspect,
+  dockerIsOomKilled,
   dockerKill,
   dockerPull,
+  dockerRm,
   dockerRun,
   isSafeContainerName,
 } from "../docker/cli"
@@ -43,6 +54,7 @@ import {
   CancelJobOutputSchema,
   GetJobInputSchema,
   GetJobOutputSchema,
+  LiveVerifyResultSchema,
   OOM_EXIT_CODE,
   OOM_STDERR_MESSAGE,
 } from "../schemas"
@@ -52,7 +64,9 @@ import {
   incrementSubmission,
 } from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
+import { parseLiveVerifyOutput } from "../services/live-verify"
 import {
+  clampExecTimeoutMs,
   ResourceLimitError,
   validateAndClampResourceLimits,
   type NetworkMode,
@@ -81,38 +95,159 @@ type AcceptedJobRow = {
   stderr?: string | null
   exit_code?: number | null
   fs?: string | null
+  verify_result?: string | null
   error_message?: string | null
   started_at?: number | null
   finished_at?: number | null
 }
 
-type EntrypointOutput = {
-  stdout?: string
-  stderr?: string
-  exit_code?: number
-  fs?: Record<string, string>
-}
-
 /** Pulling the testcase image (an infrastructure step, retried on failure). */
 const IMAGE_PULL_TIMEOUT_MS = 120_000
-/** Reported exit code for a timed-out run; the coordinator never passes it. */
+/** Starting the detached `-mode hold` container (infra step). */
+const CONTAINER_START_TIMEOUT_MS = 30_000
+/** Waiting for boot scripts and optional `/daemon` on port 4000. */
+const SUBMISSION_READY_TIMEOUT_MS = 10_000
+const SUBMISSION_READY_POLL_MS = 100
+const READINESS_PROBE_TIMEOUT_MS = 5_000
+/** Taking a `/home` snapshot via `/entrypoint -mode snapshot`. */
+const SNAPSHOT_TIMEOUT_MS = 15_000
+/** Exit code emitted by `/entrypoint -mode snapshot` when `/home` exceeds 1 MiB. */
+export const SNAPSHOT_TOO_LARGE_EXIT_CODE = 2
+/** Reported exit code for a timed-out or oversized run; coordinator never passes it. */
 const TIMED_OUT_EXIT_CODE = -1
 export { OOM_EXIT_CODE, OOM_STDERR_MESSAGE }
-/** User code can write /output.json directly; bound what is read back. */
+/** Upper bound on learner stdout/stderr, snapshot JSON, and verifier output. */
 const MAX_OUTPUT_BYTES = 1024 * 1024
+/** Daemon port used by HTTP problem daemons (side-effect-free TCP probe). */
+const DAEMON_PORT = 4000
+const DAEMON_PORT_HEX = DAEMON_PORT.toString(16).toUpperCase().padStart(4, "0")
+
+/**
+ * Side-effect-free readiness probe for detached submission containers:
+ *   - waits for optional boot scripts (`/easyshell-*-boot.sh`) to finish and self-delete
+ *   - returns 0 immediately when no executable `/daemon` is present
+ *   - when `/daemon` exists, checks TCP port 4000 via `nc -z` or `/proc/net/tcp*`
+ *     without sending any HTTP request (preserving daemon request counters).
+ */
+export const SUBMISSION_READINESS_PROBE_SCRIPT = [
+  "if [ -e /easyshell-problem-boot.sh ] || [ -e /easyshell-testcase-boot.sh ]; then exit 1; fi",
+  "if [ ! -x /daemon ]; then exit 0; fi",
+  `if nc -z 127.0.0.1 ${DAEMON_PORT} 2>/dev/null; then exit 0; fi`,
+  `if grep -qE ':${DAEMON_PORT_HEX}[[:space:]]+[0-9A-Fa-f]+:[0-9A-Fa-f]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then exit 0; fi`,
+  "exit 1",
+].join("; ")
+
+function isJobCancelled(db: ReturnType<typeof getDb>, jobId: string): boolean {
+  const current = db
+    .prepare("SELECT status FROM accepted_job WHERE job_id=?")
+    .get(jobId) as { status: string } | undefined
+  return current?.status === "cancelled"
+}
+
+function recordOomResult(
+  db: ReturnType<typeof getDb>,
+  jobId: string,
+  finishedAt: number,
+): void {
+  db.prepare(
+    `UPDATE accepted_job SET
+      status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?, verify_result=?
+      WHERE job_id=? AND status != 'cancelled'`,
+  ).run(finishedAt, OOM_EXIT_CODE, "", OOM_STDERR_MESSAGE, "{}", null, jobId)
+  log.info(
+    { job_id: jobId, exit_code: OOM_EXIT_CODE },
+    "job.submission.oom-killed",
+  )
+}
+
+function recordLimitExceededResult(
+  db: ReturnType<typeof getDb>,
+  jobId: string,
+  finishedAt: number,
+  message: string,
+): void {
+  db.prepare(
+    `UPDATE accepted_job SET
+      status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?, verify_result=?
+      WHERE job_id=? AND status != 'cancelled'`,
+  ).run(finishedAt, TIMED_OUT_EXIT_CODE, "", message, "{}", null, jobId)
+}
+
+function parseStoredVerifyResult(
+  raw: string | null | undefined,
+): LiveVerifyResult | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const validated = LiveVerifyResultSchema.safeParse(parsed)
+    return validated.success ? validated.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function parseSnapshotOutput(raw: string): Record<string, string> {
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("snapshot payload is not a JSON object")
+  }
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v !== "string") {
+      throw new Error(`snapshot entry "${k}" is not a string`)
+    }
+    out[k] = v
+  }
+  return out
+}
+
+async function waitForSubmissionContainerReady(
+  db: ReturnType<typeof getDb>,
+  jobId: string,
+  containerName: string,
+): Promise<"ready" | "cancelled"> {
+  const deadline = Date.now() + SUBMISSION_READY_TIMEOUT_MS
+  while (true) {
+    if (isJobCancelled(db, jobId)) {
+      return "cancelled"
+    }
+    const probe = await dockerExec({
+      containerName,
+      command: ["sh", "-c", SUBMISSION_READINESS_PROBE_SCRIPT],
+      timeoutMs: READINESS_PROBE_TIMEOUT_MS,
+    })
+    if (probe.exitCode === 0 && !probe.timedOut) {
+      return "ready"
+    }
+    if (isJobCancelled(db, jobId)) {
+      return "cancelled"
+    }
+    const inspect = await dockerInspect(containerName)
+    if (!inspect.exists || !inspect.running) {
+      throw new Error("submission container exited before becoming ready")
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `submission container did not become ready within ${SUBMISSION_READY_TIMEOUT_MS}ms`,
+      )
+    }
+    await new Promise((r) => setTimeout(r, SUBMISSION_READY_POLL_MS))
+  }
+}
 
 // ─── Background submission runner ────────────────────────────────────────────
 //
-// Kicks off the docker run in a detached async IIFE. Does NOT await — the
-// tRPC handler returns "accepted" immediately and this work continues in the
-// background. All terminal state is written to SQLite; the push-retry worker
-// is responsible for relaying it to the coordinator.
+// Kicks off the detached submission pipeline in an async IIFE. Does NOT await
+// — the tRPC handler returns "accepted" immediately and this work continues
+// in the background. All terminal state is written to SQLite; the push-retry
+// worker is responsible for relaying it to the coordinator.
 
 function runSubmissionJob(params: {
   jobId: string
   containerName: string
   image: string
   input: string
+  verifyScript?: string
   memoryMb: number
   cpus: number
   networkMode: NetworkMode
@@ -124,6 +259,7 @@ function runSubmissionJob(params: {
     containerName,
     image,
     input,
+    verifyScript,
     memoryMb,
     cpus,
     networkMode,
@@ -140,7 +276,7 @@ function runSubmissionJob(params: {
       containerName,
     )
     const inputPath = path.join(containerDir, "input.sh")
-    const outputPath = path.join(containerDir, "output.json")
+    let containerAttempted = false
 
     try {
       if (!isSafeContainerName(containerName)) {
@@ -148,11 +284,9 @@ function runSubmissionJob(params: {
       }
       fs.mkdirSync(containerDir, { recursive: true })
       fs.writeFileSync(inputPath, input)
-      fs.writeFileSync(outputPath, "{}")
-      // The sandbox engine remaps container root to an unprivileged host UID:
-      // it must read the input and write the output.
-      fs.chmodSync(inputPath, 0o644)
-      fs.chmodSync(outputPath, 0o666)
+      // Read-only permissions on host + `:ro` bind mount ensure untrusted
+      // learner code cannot tamper with `/input.sh` or any runner artifact.
+      fs.chmodSync(inputPath, 0o444)
 
       // Transition: accepted → running. started_at is set ONCE here.
       db.prepare(
@@ -165,75 +299,39 @@ function runSubmissionJob(params: {
       const pulled = await dockerPull(image, IMAGE_PULL_TIMEOUT_MS)
       if (!pulled.ok) throw new Error(`image pull failed: ${pulled.error}`)
 
-      const result = await dockerRun({
-        containerName,
-        image,
-        mode: "submission",
-        memoryMb,
-        cpus,
-        networkMode,
-        labels: runtime ? { "easyshell.runtime": runtime } : undefined,
-        extraVolumes: [`${inputPath}:/input.sh`, `${outputPath}:/output.json`],
-        timeoutMs,
-        pull: false,
-      })
-
-      const finishedAt = Date.now()
-
-      // If `jobs.cancel` killed the container (which also produces exit 137),
-      // keep the row in `cancelled` rather than misclassifying it as OOM or failed.
-      const current = db
-        .prepare("SELECT status FROM accepted_job WHERE job_id=?")
-        .get(jobId) as { status: string } | undefined
-      if (current?.status === "cancelled") {
+      if (isJobCancelled(db, jobId)) {
         log.info({ job_id: jobId }, "job.submission.cancelled")
         return
       }
 
-      // User code can write more than the limit to /output.json directly, or
-      // leave more files under /home than fit in it.
-      const outputJsonTooLarge =
-        result.exitCode === 0 && fs.statSync(outputPath).size > MAX_OUTPUT_BYTES
+      // 1. Start the throwaway submission container detached (`-mode hold`),
+      //    without `--rm` so State.OOMKilled remains inspectable until our
+      //    finally block removes it explicitly.
+      containerAttempted = true
+      const startResult = await dockerRun({
+        containerName,
+        image,
+        mode: "submission",
+        entrypointMode: "hold",
+        detach: true,
+        autoRemove: false,
+        memoryMb,
+        cpus,
+        networkMode,
+        labels: runtime ? { "easyshell.runtime": runtime } : undefined,
+        extraVolumes: [`${inputPath}:/input.sh:ro`],
+        timeoutMs: CONTAINER_START_TIMEOUT_MS,
+        pull: false,
+      })
 
-      if (result.timedOut || result.outputTooLarge || outputJsonTooLarge) {
-        // The user's code ran too long or printed too much: a result, not an
-        // infrastructure error.
-        db.prepare(
-          `UPDATE accepted_job SET
-            status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?
-            WHERE job_id=? AND status != 'cancelled'`,
-        ).run(
-          finishedAt,
-          TIMED_OUT_EXIT_CODE,
-          "",
-          result.timedOut
-            ? `Timed out after ${timeoutMs / 1000} seconds.`
-            : "Output too large.",
-          "{}",
-          jobId,
-        )
-        log.info({ job_id: jobId }, "job.submission.timed-out")
+      if (isJobCancelled(db, jobId)) {
+        log.info({ job_id: jobId }, "job.submission.cancelled")
         return
       }
 
-      if (result.oomKilled || result.exitCode === OOM_EXIT_CODE) {
-        // The user's code exceeded the container memory limit: report as a
-        // user execution result (non-passing testcase), not an infra error to
-        // retry.
-        db.prepare(
-          `UPDATE accepted_job SET
-            status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?
-            WHERE job_id=? AND status != 'cancelled'`,
-        ).run(finishedAt, OOM_EXIT_CODE, "", OOM_STDERR_MESSAGE, "{}", jobId)
-        log.info(
-          { job_id: jobId, exit_code: OOM_EXIT_CODE },
-          "job.submission.oom-killed",
-        )
-        return
-      }
-
-      if (result.exitCode !== 0) {
-        const errMsg = `docker run failed (exit ${result.exitCode}): ${result.stderr.slice(
+      if (startResult.exitCode !== 0) {
+        const finishedAt = Date.now()
+        const errMsg = `docker run failed (exit ${startResult.exitCode}): ${startResult.stderr.slice(
           0,
           500,
         )}`
@@ -241,44 +339,213 @@ function runSubmissionJob(params: {
           "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
         ).run(finishedAt, errMsg, jobId)
         log.warn(
-          { job_id: jobId, exit_code: result.exitCode },
+          { job_id: jobId, exit_code: startResult.exitCode },
           "job.submission.failed",
         )
         return
       }
 
-      // exitCode === 0 → parse the entrypoint's output.json.
-      let out: EntrypointOutput
+      // 2. Wait for boot scripts and optional `/daemon` on port 4000.
+      const readiness = await waitForSubmissionContainerReady(
+        db,
+        jobId,
+        containerName,
+      )
+      if (readiness === "cancelled") {
+        log.info({ job_id: jobId }, "job.submission.cancelled")
+        return
+      }
+
+      // 3. Execute the learner's script directly via `dockerExec`, capturing
+      //    stdout, stderr, and exit code outside any learner-writable file.
+      const execResult = await dockerExec({
+        containerName,
+        command: ["sh", "/input.sh"],
+        workdir: "/home",
+        timeoutMs,
+        maxOutputBytes: MAX_OUTPUT_BYTES,
+      })
+
+      // If `jobs.cancel` killed the container (which also produces exit 137),
+      // keep the row in `cancelled` rather than misclassifying it as OOM or failed.
+      if (isJobCancelled(db, jobId)) {
+        log.info({ job_id: jobId }, "job.submission.cancelled")
+        return
+      }
+
+      if (execResult.timedOut || execResult.outputTooLarge) {
+        const finishedAt = Date.now()
+        recordLimitExceededResult(
+          db,
+          jobId,
+          finishedAt,
+          execResult.timedOut
+            ? `Timed out after ${timeoutMs / 1000} seconds.`
+            : "Output too large.",
+        )
+        log.info({ job_id: jobId }, "job.submission.timed-out")
+        return
+      }
+
+      const execOomKilled =
+        execResult.oomKilled === true ||
+        execResult.exitCode === OOM_EXIT_CODE ||
+        (execResult.exitCode !== 0 && (await dockerIsOomKilled(containerName)))
+
+      if (execOomKilled) {
+        recordOomResult(db, jobId, Date.now())
+        return
+      }
+
+      // 4. Snapshot `/home` via host-initiated `dockerExec` (no writable `/output.json`).
+      const snapshotResult = await dockerExec({
+        containerName,
+        command: ["/entrypoint", "-mode", "snapshot"],
+        timeoutMs: SNAPSHOT_TIMEOUT_MS,
+        maxOutputBytes: MAX_OUTPUT_BYTES,
+      })
+
+      if (isJobCancelled(db, jobId)) {
+        log.info({ job_id: jobId }, "job.submission.cancelled")
+        return
+      }
+
+      if (
+        snapshotResult.outputTooLarge ||
+        snapshotResult.exitCode === SNAPSHOT_TOO_LARGE_EXIT_CODE
+      ) {
+        recordLimitExceededResult(db, jobId, Date.now(), "Output too large.")
+        log.info({ job_id: jobId }, "job.submission.snapshot-too-large")
+        return
+      }
+
+      if (snapshotResult.timedOut) {
+        db.prepare(
+          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
+        ).run(Date.now(), "fs snapshot timed out", jobId)
+        log.warn({ job_id: jobId }, "job.submission.snapshot-timeout")
+        return
+      }
+
+      if (snapshotResult.exitCode !== 0) {
+        if (await dockerIsOomKilled(containerName)) {
+          recordOomResult(db, jobId, Date.now())
+          return
+        }
+        const errMsg = `fs snapshot failed (exit ${snapshotResult.exitCode}): ${snapshotResult.stderr.slice(
+          0,
+          500,
+        )}`
+        db.prepare(
+          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
+        ).run(Date.now(), errMsg, jobId)
+        log.warn(
+          { job_id: jobId, exit_code: snapshotResult.exitCode },
+          "job.submission.snapshot-failed",
+        )
+        return
+      }
+
+      let fsMap: Record<string, string>
       try {
-        out = JSON.parse(
-          fs.readFileSync(outputPath, "utf8"),
-        ) as EntrypointOutput
+        fsMap = parseSnapshotOutput(snapshotResult.stdout)
       } catch (parseErr: unknown) {
         const msg =
           parseErr instanceof Error ? parseErr.message : String(parseErr)
         db.prepare(
           "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
-        ).run(finishedAt, `failed to parse output.json: ${msg}`, jobId)
+        ).run(Date.now(), `failed to parse fs snapshot: ${msg}`, jobId)
         log.warn(
           { job_id: jobId, error: msg },
-          "job.submission.output-parse-failed",
+          "job.submission.snapshot-parse-failed",
         )
         return
       }
 
+      // 5. Optional host-piped stdin `verify_script` (never written into the
+      //    container filesystem or bind-mounted directory).
+      let verifyResult: LiveVerifyResult | undefined
+      if (verifyScript !== undefined) {
+        const verifyExec = await dockerExec({
+          containerName,
+          command: ["sh", "-s"],
+          stdin: verifyScript,
+          timeoutMs: clampExecTimeoutMs(timeoutMs),
+          maxOutputBytes: MAX_OUTPUT_BYTES,
+        })
+
+        if (isJobCancelled(db, jobId)) {
+          log.info({ job_id: jobId }, "job.submission.cancelled")
+          return
+        }
+
+        const verifyOomKilled =
+          verifyExec.oomKilled === true ||
+          verifyExec.exitCode === OOM_EXIT_CODE ||
+          (verifyExec.exitCode !== 0 &&
+            (await dockerIsOomKilled(containerName)))
+        if (verifyOomKilled) {
+          recordOomResult(db, jobId, Date.now())
+          return
+        }
+
+        if (verifyExec.timedOut) {
+          verifyResult = {
+            passed: false,
+            score: 0,
+            max_score: 1,
+            checks: [
+              {
+                name: "Verification",
+                passed: false,
+                message: "Verification timed out.",
+              },
+            ],
+          }
+        } else if (verifyExec.outputTooLarge) {
+          verifyResult = {
+            passed: false,
+            score: 0,
+            max_score: 1,
+            checks: [
+              {
+                name: "Verification",
+                passed: false,
+                message: "Verification output exceeded maximum size.",
+              },
+            ],
+          }
+        } else {
+          verifyResult = parseLiveVerifyOutput({
+            stdout: verifyExec.stdout,
+            stderr: verifyExec.stderr,
+            exitCode: verifyExec.exitCode,
+          })
+        }
+      }
+
+      const finishedAt = Date.now()
       db.prepare(
         `UPDATE accepted_job SET
-          status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?
+          status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?, verify_result=?
           WHERE job_id=? AND status != 'cancelled'`,
       ).run(
         finishedAt,
-        out.exit_code ?? 0,
-        out.stdout ?? "",
-        out.stderr ?? "",
-        JSON.stringify(out.fs ?? {}),
+        execResult.exitCode,
+        execResult.stdout,
+        execResult.stderr,
+        JSON.stringify(fsMap),
+        verifyResult ? JSON.stringify(verifyResult) : null,
         jobId,
       )
-      log.info({ job_id: jobId }, "job.submission.succeeded")
+      log.info(
+        {
+          job_id: jobId,
+          exit_code: execResult.exitCode,
+          has_verify_result: verifyResult !== undefined,
+        },
+        "job.submission.succeeded",
+      )
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       db.prepare(
@@ -286,11 +553,31 @@ function runSubmissionJob(params: {
       ).run(Date.now(), message, jobId)
       log.error({ job_id: jobId, error: message }, "job.submission.error")
     } finally {
+      if (containerAttempted) {
+        try {
+          await dockerRm(containerName)
+        } catch {
+          // Best-effort; cleanup_pending below will retry if removal fails.
+        }
+      }
+      try {
+        db.prepare(
+          "UPDATE container SET docker_state='removed' WHERE container_name=?",
+        ).run(containerName)
+      } catch {
+        // Never prevent capacity release or cleanup enqueue on a DB error.
+      }
+      try {
+        if (fs.existsSync(containerDir)) {
+          fs.rmSync(containerDir, { recursive: true, force: true })
+        }
+      } catch {
+        // cleanup_pending will retry directory GC.
+      }
       clearInFlight(jobId)
-      // Decrement exactly once, after the docker run lifecycle is fully done.
+      // Decrement exactly once, after the docker lifecycle is fully done.
       decrementSubmission()
-      // Enqueue cleanup for the cleanup worker (T22) to GC the directory and
-      // sweep any leftover container artifacts.
+      // Enqueue cleanup for the cleanup worker as belt-and-suspenders GC.
       db.prepare(
         "INSERT OR IGNORE INTO cleanup_pending (container_name, reason, queued_at) VALUES (?,?,?)",
       ).run(containerName, "finished", Date.now())
@@ -401,6 +688,7 @@ export const jobsRouter = router({
             containerName: input.container_name,
             image: input.image,
             input: input.input ?? "",
+            verifyScript: input.verify_script,
             memoryMb: validatedLimits.memoryMb,
             cpus: validatedLimits.cpus,
             networkMode: validatedLimits.networkMode,
@@ -415,6 +703,7 @@ export const jobsRouter = router({
             job_id: input.job_id,
             container_name: input.container_name,
             mode: input.mode,
+            has_verify_script: input.verify_script !== undefined,
           },
           "job.accepted",
         )
@@ -451,6 +740,7 @@ export const jobsRouter = router({
           const fsMap = row.fs
             ? (JSON.parse(row.fs) as Record<string, string>)
             : {}
+          const verifyResult = parseStoredVerifyResult(row.verify_result)
           const exitCode = row.exit_code ?? 0
           const stderr = row.stderr ?? ""
           const isOom =
@@ -462,6 +752,7 @@ export const jobsRouter = router({
             exit_code: exitCode,
             ...(isOom ? { oom_killed: true } : {}),
             fs: fsMap,
+            ...(verifyResult ? { verify_result: verifyResult } : {}),
             started_at: startedIso,
             finished_at: finishedIso,
           }

@@ -100,6 +100,12 @@ function seedTerminalJob(
     exit_code?: number
     error_message?: string
     fs?: Record<string, string>
+    verify_result?: {
+      passed: boolean
+      score: number
+      max_score: number
+      checks: Array<{ name: string; passed: boolean; message?: string }>
+    }
     started_at?: number
     finished_at?: number
   },
@@ -107,9 +113,9 @@ function seedTerminalJob(
   db.prepare(
     `INSERT INTO accepted_job
        (job_id, container_name, image, mode, status, accepted_at,
-        stdout, stderr, exit_code, fs, error_message,
+        stdout, stderr, exit_code, fs, verify_result, error_message,
         started_at, finished_at, push_acked)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     row.job_id,
     `container-${row.job_id}`,
@@ -121,6 +127,7 @@ function seedTerminalJob(
     row.stderr ?? null,
     row.exit_code ?? null,
     row.fs ? JSON.stringify(row.fs) : null,
+    row.verify_result ? JSON.stringify(row.verify_result) : null,
     row.error_message ?? null,
     row.started_at ?? Date.now() - 30_000,
     row.finished_at ?? Date.now() - 10_000,
@@ -189,6 +196,45 @@ describe("workers/push-retry", () => {
       .db!.prepare("SELECT push_acked FROM accepted_job WHERE job_id=?")
       .get("job-ok") as { push_acked: number }
     expect(row.push_acked).toBe(1)
+  })
+
+  it("includes verify_result on succeeded jobs when stored in SQLite", async () => {
+    const verifyResult = {
+      passed: true,
+      score: 2,
+      max_score: 2,
+      checks: [{ name: "file exists", passed: true }],
+    }
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-verified",
+      status: "succeeded",
+      stdout: "done\n",
+      stderr: "",
+      exit_code: 0,
+      fs: { "out.txt": "ok" },
+      verify_result: verifyResult,
+      started_at: 1_700_000_000_000,
+      finished_at: 1_700_000_001_000,
+    })
+    reportResultMock.mockResolvedValue({ acked: true })
+
+    const { pushRetryLoop } = await import("../../src/workers/push-retry")
+    void pushRetryLoop().catch(() => {})
+    await tick(10_001)
+
+    expect(reportResultMock).toHaveBeenCalledWith({
+      job_id: "job-verified",
+      outcome: {
+        status: "succeeded",
+        stdout: "done\n",
+        stderr: "",
+        exit_code: 0,
+        fs: { "out.txt": "ok" },
+        verify_result: verifyResult,
+        started_at: new Date(1_700_000_000_000).toISOString(),
+        finished_at: new Date(1_700_000_001_000).toISOString(),
+      },
+    })
   })
 
   it("pushes an OOM-killed succeeded job with exit_code 137 and oom_killed: true", async () => {

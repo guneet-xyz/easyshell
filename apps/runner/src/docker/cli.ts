@@ -92,6 +92,10 @@ export interface DockerRunArgs {
   containerName: string
   image: string
   mode: "session" | "submission"
+  /** Override the entrypoint `-mode` argument (defaults to `mode`). */
+  entrypointMode?: "session" | "submission" | "hold" | "pty"
+  /** Pass `--rm` to `docker run` (default: true). */
+  autoRemove?: boolean
   /** Validated memory limit in MiB (preferred over legacy `memory`). */
   memoryMb?: number
   /** Legacy Docker memory string (e.g. "64m"), used only when `memoryMb` is omitted. */
@@ -128,6 +132,8 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     containerName,
     image,
     mode,
+    entrypointMode = mode,
+    autoRemove = true,
     memoryMb,
     memory = "64m",
     cpus = "0.1",
@@ -194,7 +200,7 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
 
   const argv: string[] = [
     "run",
-    "--rm",
+    ...(autoRemove ? ["--rm"] : []),
     "--name",
     containerName,
     // User code is untrusted: default no network (problem daemons use loopback)
@@ -223,7 +229,7 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     ...extraEnv.flatMap((e) => ["--env", e]),
     fullImage,
     "-mode",
-    mode,
+    entrypointMode,
   ]
 
   log.debug(
@@ -372,6 +378,7 @@ function execFileWithStdin(
 export async function dockerExec(args: {
   containerName: string
   command: string[]
+  workdir?: string
   stdin?: string
   timeoutMs?: number
   maxOutputBytes?: number
@@ -379,11 +386,16 @@ export async function dockerExec(args: {
   const {
     containerName,
     command,
+    workdir,
     stdin,
     timeoutMs = 15_000,
     maxOutputBytes = MAX_CLI_OUTPUT_BYTES,
   } = args
-  if (!isSafeContainerName(containerName) || command.length === 0) {
+  if (
+    !isSafeContainerName(containerName) ||
+    command.length === 0 ||
+    (workdir !== undefined && !isSafeVerifyCommand(workdir))
+  ) {
     log.warn({ container_name: containerName }, "docker.exec.refused")
     return {
       stdout: "",
@@ -392,10 +404,13 @@ export async function dockerExec(args: {
     }
   }
 
-  const argv =
-    stdin !== undefined
-      ? ["exec", "-i", containerName, ...command]
-      : ["exec", containerName, ...command]
+  const argv = [
+    "exec",
+    ...(stdin !== undefined ? ["-i"] : []),
+    ...(workdir !== undefined ? ["-w", workdir] : []),
+    containerName,
+    ...command,
+  ]
   log.debug(
     { container_name: containerName, argv, has_stdin: stdin !== undefined },
     "docker.exec",
@@ -522,6 +537,28 @@ export async function dockerInspect(
     // unknown. Callers must not treat it as gone (that would end live
     // sessions on a daemon blip).
     throw new Error(`docker inspect failed: ${detail.slice(0, 300)}`)
+  }
+}
+
+/**
+ * Checks whether Docker recorded `State.OOMKilled=true` on a container.
+ * Returns `false` if the container is missing or cannot be inspected.
+ */
+export async function dockerIsOomKilled(
+  containerName: string,
+): Promise<boolean> {
+  log.debug({ container_name: containerName }, "docker.inspect.oom")
+  if (!isSafeContainerName(containerName)) return false
+  try {
+    const { stdout } = await execFileAsync("docker", [
+      "inspect",
+      "--format",
+      "{{.State.OOMKilled}}",
+      containerName,
+    ])
+    return stdout.trim() === "true"
+  } catch {
+    return false
   }
 }
 

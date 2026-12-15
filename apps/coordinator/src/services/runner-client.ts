@@ -43,6 +43,7 @@ export type AcceptJobInput = {
   mode: "session" | "submission"
   image: string
   input?: string
+  verify_script?: string
   runtime?: ProblemRuntime
   resource_limits?: RunnerResourceLimitsPayload
 }
@@ -61,6 +62,7 @@ export type GetJobOutput =
       exit_code: number
       oom_killed?: boolean
       fs: Record<string, string>
+      verify_result?: LiveVerifyResult
       started_at: string
       finished_at: string
     }

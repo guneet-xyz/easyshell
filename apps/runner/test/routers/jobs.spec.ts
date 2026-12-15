@@ -1,21 +1,12 @@
 // ==========================================
 // Unit tests for the jobs.* tRPC router.
 //
-// We mock:
-//   • `../../src/docker/cli` so dockerRun / dockerKill never spawn a
-//     real `docker` process
-//   • `../../src/db/sqlite` so getDb returns a real in-memory
-//     better-sqlite3 instance with the production schema applied
-//   • `../../src/services/capacity` so we can drive submissionUsed
-//     deterministically per test
-//
-// `accept` fires the submission runner in the background. We let the
-// background promise complete (it writes input.sh / output.json on disk
-// under a unique WORKING_DIR, runs the mocked dockerRun, reads back
-// the "{}" output.json, and updates the row to status='succeeded'). The
-// test assertions only care that the row was inserted and that
-// dockerRun was invoked — the final status is allowed to be anywhere
-// in {accepted, running, succeeded} depending on microtask timing.
+// Behavior update (#585): `runSubmissionJob` now runs a detached `-mode hold`
+// container (autoRemove: false) with `/input.sh:ro` (no writable `/output.json`),
+// waits for boot/daemon readiness, executes `sh /input.sh` in `/home` via
+// `dockerExec`, snapshots `/home` via `/entrypoint -mode snapshot`, optionally
+// pipes `verify_script` over stdin via `dockerExec`, and removes the container
+// unconditionally via `dockerRm` in `finally`.
 // ==========================================
 
 import fs from "node:fs"
@@ -33,8 +24,11 @@ const { TEST_WORKING_DIR, dockerState, dbHolder, capacityState } = vi.hoisted(
       TEST_WORKING_DIR: dir,
       dockerState: {
         run: vi.fn(),
+        exec: vi.fn(),
         kill: vi.fn(),
+        rm: vi.fn(),
         inspect: vi.fn(),
+        isOomKilled: vi.fn(),
         pull: vi.fn(),
       },
       dbHolder: { db: null as Database.Database | null },
@@ -81,9 +75,12 @@ vi.mock("@easyshell/logger", () => ({
 
 vi.mock("../../src/docker/cli", () => ({
   dockerRun: (...args: unknown[]) => dockerState.run(...args),
+  dockerExec: (...args: unknown[]) => dockerState.exec(...args),
   dockerPull: (...args: unknown[]) => dockerState.pull(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
+  dockerRm: (...args: unknown[]) => dockerState.rm(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
+  dockerIsOomKilled: (...args: unknown[]) => dockerState.isOomKilled(...args),
   isSafeContainerName: (name: string) =>
     /^[a-z0-9][a-z0-9_.-]{0,127}$/.test(name),
   SESSION_EXPIRES_LABEL: "easyshell.session-expires",
@@ -129,6 +126,7 @@ function buildInput(overrides: {
   mode?: "submission" | "session"
   image?: string
   input?: string
+  verify_script?: string
   runtime?: ProblemRuntime
   resource_limits?: {
     memory?: string
@@ -144,6 +142,9 @@ function buildInput(overrides: {
     mode: overrides.mode ?? ("submission" as const),
     image: overrides.image ?? "easyshell-foo",
     input: overrides.input ?? "echo hi",
+    ...(overrides.verify_script !== undefined
+      ? { verify_script: overrides.verify_script }
+      : {}),
     runtime: overrides.runtime,
     resource_limits: overrides.resource_limits ?? {
       memory: "64m",
@@ -152,14 +153,62 @@ function buildInput(overrides: {
   }
 }
 
-// Wait for queued microtasks so the background runSubmissionJob IIFE
-// has a chance to write its UPDATE statements. Tests still treat the
-// final row status as a don't-care.
+type ExecArg = {
+  containerName: string
+  command: string[]
+  workdir?: string
+  stdin?: string
+  timeoutMs?: number
+  maxOutputBytes?: number
+}
+
+function mockHappyExec(opts?: {
+  stdout?: string
+  stderr?: string
+  exitCode?: number
+  fs?: Record<string, string>
+  verifyStdout?: string
+  verifyStderr?: string
+  verifyExitCode?: number
+}) {
+  dockerState.exec.mockImplementation(async (arg: ExecArg) => {
+    if (arg.command[0] === "sh" && arg.command[1] === "-c") {
+      return { stdout: "", stderr: "", exitCode: 0 }
+    }
+    if (arg.command[0] === "sh" && arg.command[1] === "/input.sh") {
+      return {
+        stdout: opts?.stdout ?? "hi\n",
+        stderr: opts?.stderr ?? "",
+        exitCode: opts?.exitCode ?? 0,
+      }
+    }
+    if (arg.command[0] === "/entrypoint" && arg.command[2] === "snapshot") {
+      return {
+        stdout: JSON.stringify(opts?.fs ?? {}),
+        stderr: "",
+        exitCode: 0,
+      }
+    }
+    if (arg.command[0] === "sh" && arg.command[1] === "-s") {
+      return {
+        stdout: opts?.verifyStdout ?? "",
+        stderr: opts?.verifyStderr ?? "",
+        exitCode: opts?.verifyExitCode ?? 0,
+      }
+    }
+    throw new Error(`unexpected dockerExec command: ${arg.command.join(" ")}`)
+  })
+}
+
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
 
-const { jobsRouter } = await import("../../src/routers/jobs")
+const {
+  jobsRouter,
+  SNAPSHOT_TOO_LARGE_EXIT_CODE,
+  SUBMISSION_READINESS_PROBE_SCRIPT,
+} = await import("../../src/routers/jobs")
 
 afterAll(() => {
   if (fs.existsSync(TEST_WORKING_DIR)) {
@@ -170,13 +219,16 @@ afterAll(() => {
 describe("routers/jobs", () => {
   beforeEach(() => {
     dockerState.run.mockReset()
+    dockerState.exec.mockReset()
     dockerState.kill.mockReset()
-    dockerState.inspect.mockReset()
+    dockerState.rm.mockReset().mockResolvedValue(undefined)
+    dockerState.inspect
+      .mockReset()
+      .mockResolvedValue({ exists: true, running: true })
+    dockerState.isOomKilled.mockReset().mockResolvedValue(false)
     dockerState.pull.mockReset().mockResolvedValue({ ok: true })
     capacityState.submission_used = 0
     dbHolder.db = makeMemDb()
-    // Pre-create the WORKING_DIR so the background runner's mkdirSync
-    // doesn't race with the test assertions.
     fs.mkdirSync(TEST_WORKING_DIR, { recursive: true })
   })
 
@@ -202,17 +254,16 @@ describe("routers/jobs", () => {
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
       const result = await caller.accept(buildInput({ job_id: "capped" }))
       expect(result).toEqual({ status: "at_capacity" })
-      // No row should have been inserted.
       const row = dbHolder
         .db!.prepare("SELECT job_id FROM accepted_job WHERE job_id=?")
         .get("capped")
       expect(row).toBeUndefined()
-      // dockerRun must NOT have been spawned.
       expect(dockerState.run).not.toHaveBeenCalled()
     })
 
     it("inserts accepted_job + container rows and returns 'accepted'", async () => {
       dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+      mockHappyExec()
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
 
       const result = await caller.accept(buildInput({ job_id: "j-accept" }))
@@ -235,13 +286,13 @@ describe("routers/jobs", () => {
         .get("cnt-j-accept") as { job_id: string } | undefined
       expect(container?.job_id).toBe("j-accept")
 
-      // Allow the background IIFE to fire its `await dockerRun(...)`.
       await flushMicrotasks()
       expect(dockerState.run).toHaveBeenCalledTimes(1)
     })
 
     it("returns 'duplicate' when the same job_id is accepted twice", async () => {
       dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+      mockHappyExec()
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
 
       await caller.accept(
@@ -252,7 +303,6 @@ describe("routers/jobs", () => {
       )
       expect(second).toEqual({ status: "duplicate" })
 
-      // Still only one row + only one dockerRun call (the first accept).
       const count = dbHolder
         .db!.prepare("SELECT COUNT(*) AS c FROM accepted_job WHERE job_id=?")
         .get("j-dup") as { c: number }
@@ -260,10 +310,6 @@ describe("routers/jobs", () => {
     })
 
     it("increments submissionUsed exactly once per accepted submission", async () => {
-      // Never-resolving dockerRun → the background IIFE hangs at `await
-      // dockerRun(...)` and the `finally { decrementSubmission() }`
-      // branch never fires, so we observe the post-increment count
-      // without any decrement racing in.
       dockerState.run.mockReturnValue(new Promise(() => undefined))
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
 
@@ -274,8 +320,9 @@ describe("routers/jobs", () => {
       expect(capacityState.submission_used).toBe(2)
     })
 
-    it("clamps oversized resource_limits against runner ceilings before invoking dockerRun", async () => {
+    it("clamps oversized resource_limits against runner ceilings before invoking dockerRun and dockerExec", async () => {
       dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+      mockHappyExec()
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
 
       await caller.accept(
@@ -296,14 +343,21 @@ describe("routers/jobs", () => {
           memoryMb: 256,
           cpus: 0.5,
           networkMode: "none",
-          timeoutMs: 120_000,
           labels: { "easyshell.runtime": "linux-systemd" },
+        }),
+      )
+      expect(dockerState.exec).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: ["sh", "/input.sh"],
+          workdir: "/home",
+          timeoutMs: 120_000,
         }),
       )
     })
 
     it("accepts runtime='linux-container' and forwards the runtime label to dockerRun", async () => {
       dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+      mockHappyExec()
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
 
       const res = await caller.accept(
@@ -354,11 +408,44 @@ describe("routers/jobs", () => {
         .get("j-bridge-blocked")
       expect(row).toBeUndefined()
     })
+
+    it("rejects verify_script exceeding 64 KiB UTF-8 or empty string", async () => {
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      await expect(
+        caller.accept(
+          buildInput({
+            job_id: "j-verify-too-big-ascii",
+            verify_script: "a".repeat(65_537),
+          }),
+        ),
+      ).rejects.toThrow()
+
+      await expect(
+        caller.accept(
+          buildInput({
+            job_id: "j-verify-too-big-utf8",
+            verify_script: "€".repeat(22_000), // 66,000 UTF-8 bytes
+          }),
+        ),
+      ).rejects.toThrow(/65536/)
+
+      await expect(
+        caller.accept(
+          buildInput({
+            job_id: "j-verify-empty",
+            verify_script: "",
+          }),
+        ),
+      ).rejects.toThrow()
+
+      expect(dockerState.run).not.toHaveBeenCalled()
+    })
   })
 
-  describe("background run", () => {
+  describe("background detached submission pipeline", () => {
     async function settle(jobId: string) {
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < 100; i++) {
         const row = dbHolder
           .db!.prepare("SELECT * FROM accepted_job WHERE job_id=?")
           .get(jobId) as Record<string, unknown>
@@ -368,41 +455,307 @@ describe("routers/jobs", () => {
       throw new Error("job did not finish")
     }
 
-    it("pulls first, then runs without pulling, with a 30s limit", async () => {
-      dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
+    it("starts detached -mode hold with /input.sh:ro (zero /output.json), execs user script, snapshots /home, and always removes container", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({
+        stdout: "hello world\n",
+        stderr: "minor warning\n",
+        exitCode: 0,
+        fs: { "result.txt": "42\n" },
+      })
+
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
-      await caller.accept(buildInput({ job_id: "j-pull" }))
-      await settle("j-pull")
+      await caller.accept(buildInput({ job_id: "j-detached" }))
+      const row = await settle("j-detached")
+
       expect(dockerState.pull).toHaveBeenCalledWith("easyshell-foo", 120_000)
       expect(dockerState.run).toHaveBeenCalledWith(
-        expect.objectContaining({ pull: false, timeoutMs: 30_000 }),
+        expect.objectContaining({
+          containerName: "cnt-j-detached",
+          mode: "submission",
+          entrypointMode: "hold",
+          detach: true,
+          autoRemove: false,
+          pull: false,
+        }),
       )
+
+      // Verify read-only /input.sh mount and ZERO writable /output.json mount.
+      const runCall = dockerState.run.mock.calls[0]?.[0] as {
+        extraVolumes: string[]
+      }
+      expect(runCall.extraVolumes).toHaveLength(1)
+      expect(runCall.extraVolumes[0]).toMatch(/input\.sh:\/input\.sh:ro$/)
+      expect(runCall.extraVolumes.some((v) => v.includes("output.json"))).toBe(
+        false,
+      )
+
+      // Verify exact sequence of dockerExec calls: readiness → user script → snapshot.
+      expect(dockerState.exec).toHaveBeenCalledTimes(3)
+      expect(dockerState.exec.mock.calls[0]?.[0]).toMatchObject({
+        containerName: "cnt-j-detached",
+        command: ["sh", "-c", SUBMISSION_READINESS_PROBE_SCRIPT],
+      })
+      expect(dockerState.exec.mock.calls[1]?.[0]).toMatchObject({
+        containerName: "cnt-j-detached",
+        command: ["sh", "/input.sh"],
+        workdir: "/home",
+        timeoutMs: 30_000,
+      })
+      expect(dockerState.exec.mock.calls[2]?.[0]).toMatchObject({
+        containerName: "cnt-j-detached",
+        command: ["/entrypoint", "-mode", "snapshot"],
+      })
+
+      // Container unconditionally removed in finally and capacity released.
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-detached")
+      expect(capacityState.submission_used).toBe(0)
+
+      expect(row).toMatchObject({
+        status: "succeeded",
+        exit_code: 0,
+        stdout: "hello world\n",
+        stderr: "minor warning\n",
+        fs: JSON.stringify({ "result.txt": "42\n" }),
+        verify_result: null,
+      })
     })
 
-    it("reports a timed-out run as a result with exit code -1", async () => {
+    it("pipes optional verify_script over stdin via `sh -s` and stores parsed LiveVerifyResult", async () => {
+      const verifyScript =
+        '#!/bin/sh\necho \'{"passed":true,"score":2,"max_score":2,"checks":[{"name":"ok","passed":true}]}\'\n'
+      const verifyPayload = {
+        passed: true,
+        score: 2,
+        max_score: 2,
+        checks: [{ name: "ok", passed: true }],
+      }
       dockerState.run.mockResolvedValue({
-        stdout: "",
-        stderr: "timed out",
-        exitCode: 124,
-        timedOut: true,
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
       })
+      mockHappyExec({
+        stdout: "ok\n",
+        fs: { "a.txt": "1" },
+        verifyStdout: `${JSON.stringify(verifyPayload)}\n`,
+        verifyExitCode: 0,
+      })
+
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
-      await caller.accept(buildInput({ job_id: "j-slow" }))
+      await caller.accept(
+        buildInput({ job_id: "j-verify-pass", verify_script: verifyScript }),
+      )
+      const row = await settle("j-verify-pass")
+
+      expect(dockerState.exec).toHaveBeenCalledTimes(4)
+      expect(dockerState.exec.mock.calls[3]?.[0]).toMatchObject({
+        containerName: "cnt-j-verify-pass",
+        command: ["sh", "-s"],
+        stdin: verifyScript,
+      })
+      expect(row.status).toBe("succeeded")
+      expect(JSON.parse(row.verify_result as string)).toEqual(verifyPayload)
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-verify-pass")
+    })
+
+    it("stores failing verify_result when stdin verify_script fails", async () => {
+      const verifyScript = "#!/bin/sh\necho 'missing file' >&2; exit 1\n"
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({
+        stdout: "ok\n",
+        verifyStdout: "",
+        verifyStderr: "missing file\n",
+        verifyExitCode: 1,
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({ job_id: "j-verify-fail", verify_script: verifyScript }),
+      )
+      const row = await settle("j-verify-fail")
+
+      expect(row.status).toBe("succeeded")
+      expect(JSON.parse(row.verify_result as string)).toEqual({
+        passed: false,
+        score: 0,
+        max_score: 1,
+        checks: [
+          { name: "Verification", passed: false, message: "missing file" },
+        ],
+      })
+    })
+
+    it("records a failed verification check when stdin verify_script times out", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "ok\n", stderr: "", exitCode: 0 }) // script
+        .mockResolvedValueOnce({ stdout: "{}", stderr: "", exitCode: 0 }) // snapshot
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "timed out",
+          exitCode: 124,
+          timedOut: true,
+        })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({ job_id: "j-verify-to", verify_script: "sleep 99\n" }),
+      )
+      const row = await settle("j-verify-to")
+
+      expect(row.status).toBe("succeeded")
+      expect(JSON.parse(row.verify_result as string)).toMatchObject({
+        passed: false,
+        score: 0,
+        checks: [{ passed: false, message: "Verification timed out." }],
+      })
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-verify-to")
+    })
+
+    it("polls side-effect-free readiness probe until /daemon listens on port 4000", async () => {
+      expect(SUBMISSION_READINESS_PROBE_SCRIPT).toContain(
+        "nc -z 127.0.0.1 4000",
+      )
+      expect(SUBMISSION_READINESS_PROBE_SCRIPT).toContain(":0FA0")
+      expect(SUBMISSION_READINESS_PROBE_SCRIPT).not.toContain("curl")
+
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      let probes = 0
+      dockerState.exec.mockImplementation(async (arg: ExecArg) => {
+        if (arg.command[0] === "sh" && arg.command[1] === "-c") {
+          probes++
+          return { stdout: "", stderr: "", exitCode: probes < 2 ? 1 : 0 }
+        }
+        if (arg.command[0] === "sh" && arg.command[1] === "/input.sh") {
+          return { stdout: "fortune\n", stderr: "", exitCode: 0 }
+        }
+        return { stdout: "{}", stderr: "", exitCode: 0 }
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-daemon" }))
+      const row = await settle("j-daemon")
+
+      expect(probes).toBe(2)
+      expect(dockerState.inspect).toHaveBeenCalledWith("cnt-j-daemon")
+      expect(row).toMatchObject({ status: "succeeded", stdout: "fortune\n" })
+    })
+
+    it("fails fast if the detached container exits before readiness completes", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: "",
+        stderr: "container not running",
+        exitCode: 1,
+      })
+      dockerState.inspect.mockResolvedValueOnce({
+        exists: true,
+        running: false,
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-dead-boot" }))
+      const row = await settle("j-dead-boot")
+
+      expect(row.status).toBe("failed")
+      expect(row.error_message).toContain("exited before becoming ready")
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-dead-boot")
+    })
+
+    it("preserves non-zero learner script exit codes as succeeded user results", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({
+        stdout: "partial\n",
+        stderr: "command not found\n",
+        exitCode: 127,
+        fs: { "partial.txt": "x" },
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-nonzero" }))
+      const row = await settle("j-nonzero")
+
+      expect(row).toMatchObject({
+        status: "succeeded",
+        exit_code: 127,
+        stdout: "partial\n",
+        stderr: "command not found\n",
+        fs: JSON.stringify({ "partial.txt": "x" }),
+      })
+    })
+
+    it("reports a timed-out learner script as a result with exit code -1 and skips snapshot/verify", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "timed out",
+          exitCode: 124,
+          timedOut: true,
+        })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({ job_id: "j-slow", verify_script: "echo ok\n" }),
+      )
       const row = await settle("j-slow")
       expect(row).toMatchObject({
         status: "succeeded",
         exit_code: -1,
         stderr: "Timed out after 30 seconds.",
+        verify_result: null,
       })
+      // Snapshot & verify must NOT have been called after timeout.
+      expect(dockerState.exec).toHaveBeenCalledTimes(2)
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-slow")
     })
 
-    it("reports oversized output as a result, not a retry", async () => {
+    it("reports oversized learner output as a result, not a retry", async () => {
       dockerState.run.mockResolvedValue({
-        stdout: "",
-        stderr: "output too large",
-        exitCode: 1,
-        outputTooLarge: true,
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
       })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "output too large",
+          exitCode: 1,
+          outputTooLarge: true,
+        })
+
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
       await caller.accept(buildInput({ job_id: "j-loud" }))
       const row = await settle("j-loud")
@@ -411,24 +764,33 @@ describe("routers/jobs", () => {
         exit_code: -1,
         stderr: "Output too large.",
       })
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-loud")
     })
 
-    it("reports an oversized output.json as a result, not a retry", async () => {
-      dockerState.run.mockImplementation(
-        async (args: { extraVolumes: string[] }) => {
-          const outputPath = args.extraVolumes[1]!.split(":")[0]!
-          fs.writeFileSync(outputPath, "x".repeat(1024 * 1024 + 1))
-          return { stdout: "", stderr: "", exitCode: 0 }
-        },
-      )
+    it("reports an oversized /home snapshot (exit 2) as a result, not a retry", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "ok\n", stderr: "", exitCode: 0 }) // script
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "snapshot too large",
+          exitCode: SNAPSHOT_TOO_LARGE_EXIT_CODE,
+        })
+
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
-      await caller.accept(buildInput({ job_id: "j-bigjson" }))
-      const row = await settle("j-bigjson")
+      await caller.accept(buildInput({ job_id: "j-bigsnap" }))
+      const row = await settle("j-bigsnap")
       expect(row).toMatchObject({
         status: "succeeded",
         exit_code: -1,
         stderr: "Output too large.",
       })
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-bigsnap")
     })
 
     it("fails (for retry) when the image cannot be pulled", async () => {
@@ -439,17 +801,27 @@ describe("routers/jobs", () => {
       expect(row.status).toBe("failed")
       expect(row.error_message).toContain("image pull failed: not found")
       expect(dockerState.run).not.toHaveBeenCalled()
+      expect(dockerState.rm).not.toHaveBeenCalled()
     })
 
-    it("reports container OOM (exit 137) as a user result, not an infra retry", async () => {
+    it("reports learner exec exit 137 (OOM) as a user result, not an infra retry", async () => {
       dockerState.run.mockResolvedValue({
-        stdout: "",
+        stdout: "cid",
         stderr: "",
-        exitCode: 137,
-        oomKilled: true,
+        exitCode: 0,
       })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "",
+          exitCode: 137,
+        })
+
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
-      await caller.accept(buildInput({ job_id: "j-oom-137" }))
+      await caller.accept(
+        buildInput({ job_id: "j-oom-137", verify_script: "echo ok\n" }),
+      )
       const row = await settle("j-oom-137")
       expect(row).toMatchObject({
         status: "succeeded",
@@ -457,42 +829,61 @@ describe("routers/jobs", () => {
         stdout: "",
         stderr: "Process killed: out of memory (exit 137)",
         fs: "{}",
+        verify_result: null,
       })
+      // Must NOT run snapshot or verify after OOM.
+      expect(dockerState.exec).toHaveBeenCalledTimes(2)
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-oom-137")
     })
 
-    it("reports oomKilled: true as a user result even without exitCode 137", async () => {
+    it("detects container-level State.OOMKilled via dockerIsOomKilled even on non-137 exec exit", async () => {
       dockerState.run.mockResolvedValue({
-        stdout: "",
-        stderr: "killed",
-        exitCode: 1,
-        oomKilled: true,
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
       })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "killed",
+          exitCode: 1,
+        })
+      dockerState.isOomKilled.mockResolvedValueOnce(true)
+
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
-      await caller.accept(buildInput({ job_id: "j-oom-flag" }))
-      const row = await settle("j-oom-flag")
+      await caller.accept(buildInput({ job_id: "j-oom-inspect" }))
+      const row = await settle("j-oom-inspect")
+      expect(dockerState.isOomKilled).toHaveBeenCalledWith("cnt-j-oom-inspect")
       expect(row).toMatchObject({
         status: "succeeded",
         exit_code: 137,
         stderr: "Process killed: out of memory (exit 137)",
       })
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-oom-inspect")
     })
 
     it("keeps status='cancelled' when jobs.cancel kills a running job with exit 137", async () => {
-      let resolveRun!: (v: {
+      let resolveExec!: (v: {
         stdout: string
         stderr: string
         exitCode: number
-        oomKilled?: boolean
       }) => void
-      dockerState.run.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            resolveRun = resolve
-          }),
-      )
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveExec = resolve
+            }),
+        )
       dockerState.kill.mockImplementation(async () => {
-        // Simulate docker container kill causing docker run to exit 137.
-        resolveRun({ stdout: "", stderr: "", exitCode: 137, oomKilled: true })
+        resolveExec({ stdout: "", stderr: "", exitCode: 137 })
         return { ok: true }
       })
 
@@ -511,9 +902,10 @@ describe("routers/jobs", () => {
         .get("j-cancel-137") as { status: string; exit_code: number | null }
       expect(row.status).toBe("cancelled")
       expect(row.exit_code).toBeNull()
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-cancel-137")
     })
 
-    it("still marks non-OOM docker run failures (e.g. exit 125) as failed for infra retry", async () => {
+    it("marks non-OOM docker run startup failures (e.g. exit 125) as failed for infra retry", async () => {
       dockerState.run.mockResolvedValue({
         stdout: "",
         stderr: "daemon error",
@@ -524,6 +916,26 @@ describe("routers/jobs", () => {
       const row = await settle("j-infra-125")
       expect(row.status).toBe("failed")
       expect(row.error_message).toContain("docker run failed (exit 125)")
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-infra-125")
+    })
+
+    it("marks invalid snapshot JSON as failed for infra retry", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.exec
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+        .mockResolvedValueOnce({ stdout: "hi\n", stderr: "", exitCode: 0 })
+        .mockResolvedValueOnce({ stdout: "not-json", stderr: "", exitCode: 0 })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(buildInput({ job_id: "j-bad-snap" }))
+      const row = await settle("j-bad-snap")
+      expect(row.status).toBe("failed")
+      expect(row.error_message).toContain("failed to parse fs snapshot")
+      expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-bad-snap")
     })
   })
 
@@ -556,7 +968,7 @@ describe("routers/jobs", () => {
       expect(result).toEqual({ status: "running" })
     })
 
-    it("returns the full payload for a succeeded row", async () => {
+    it("returns the full payload for a succeeded row (with and without verify_result)", async () => {
       const startedAt = 1_700_000_000_000
       const finishedAt = 1_700_000_001_000
       dbHolder
@@ -588,6 +1000,46 @@ describe("routers/jobs", () => {
         stderr: "stderr-bytes",
         exit_code: 0,
         fs: { "/tmp/foo": "bar" },
+        started_at: new Date(startedAt).toISOString(),
+        finished_at: new Date(finishedAt).toISOString(),
+      })
+
+      const verifyResult = {
+        passed: true,
+        score: 1,
+        max_score: 1,
+        checks: [{ name: "check", passed: true }],
+      }
+      dbHolder
+        .db!.prepare(
+          `INSERT INTO accepted_job
+             (job_id, container_name, image, mode, status, accepted_at,
+              started_at, finished_at, exit_code, stdout, stderr, fs, verify_result)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          "j-ok-verify",
+          "cnt-ok-verify",
+          "img",
+          "submission",
+          "succeeded",
+          Date.now(),
+          startedAt,
+          finishedAt,
+          0,
+          "out",
+          "",
+          "{}",
+          JSON.stringify(verifyResult),
+        )
+      const verifiedRes = await caller.get({ job_id: "j-ok-verify" })
+      expect(verifiedRes).toEqual({
+        status: "succeeded",
+        stdout: "out",
+        stderr: "",
+        exit_code: 0,
+        fs: {},
+        verify_result: verifyResult,
         started_at: new Date(startedAt).toISOString(),
         finished_at: new Date(finishedAt).toISOString(),
       })
@@ -711,8 +1163,6 @@ describe("routers/jobs", () => {
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
       const result = await caller.cancel({ job_id: "j-done" })
       expect(result).toEqual({ ok: true, was_running: false })
-      // dockerKill is still called for idempotency, but the row was
-      // already terminal — the status moves to 'cancelled' regardless.
       const row = dbHolder
         .db!.prepare("SELECT status FROM accepted_job WHERE job_id=?")
         .get("j-done") as { status: string }

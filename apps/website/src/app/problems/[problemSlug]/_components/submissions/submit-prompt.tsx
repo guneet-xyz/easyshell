@@ -1,7 +1,7 @@
 "use client"
 
 import { Send, Settings2 } from "lucide-react"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { usePostHog } from "posthog-js/react"
 import { useState, useSyncExternalStore } from "react"
 import { ImSpinner3 } from "react-icons/im"
@@ -26,7 +26,9 @@ import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
 import { clientOS } from "@/lib/client"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
+import { markNewlyCreatedSubmission } from "@/lib/client/problem-status-sync"
 import { trackEvent } from "@/lib/client/telemetry"
+import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { newSubmission } from "@/lib/server/actions/new-submission"
 import { cn } from "@/lib/utils"
 
@@ -55,6 +57,7 @@ export function SubmitPrompt({
 }) {
   const pathname = usePathname()
   const router = useRouter()
+  const searchParams = useSearchParams()
   const posthog = usePostHog()
 
   const [input, setInput] = useState("")
@@ -115,12 +118,16 @@ export function SubmitPrompt({
         )
         return
       }
+      markNewlyCreatedSubmission(resp.submissionId)
       setDiagnosticContext({
         problemSlug,
         lastSubmissionId: resp.submissionId,
       })
       router.replace(
-        `${pathname}?tab=submissions&submission=${resp.submissionId}`,
+        buildWorkspaceHref(pathname, searchParams, {
+          tab: "submissions",
+          submission: resp.submissionId,
+        }),
       )
     } catch {
       toast.error("Failed to submit command", {

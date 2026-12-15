@@ -1,4 +1,7 @@
-import type { ProblemNavContext } from "@/lib/problem-navigation"
+import type {
+  ProblemNavContext,
+  ProblemNavDrawerData,
+} from "@/lib/problem-navigation"
 import type { ProblemRelations as ProblemRelationsData } from "@/lib/problem-relations"
 import type { ProblemSolveStatus } from "@/lib/series"
 import { auth } from "@/lib/server/auth"
@@ -18,19 +21,25 @@ import { ProblemRelatedWiki } from "./wiki"
 export async function Problem({
   slug,
   navigation = null,
+  drawer = null,
   relations = null,
   problemStatus,
+  isAuthenticated,
 }: {
   slug: string
   navigation?: ProblemNavContext | null
+  drawer?: ProblemNavDrawerData | null
   relations?: ProblemRelationsData | null
   problemStatus?: ProblemSolveStatus | null
+  isAuthenticated?: boolean
 }) {
   const [session, daily] = await Promise.all([
     auth(),
     getDailyChallengeForDate(),
   ])
   const userId = session?.user?.id
+  const effectiveIsAuthenticated =
+    isAuthenticated !== undefined ? isAuthenticated : Boolean(userId)
   let status: ProblemSolveStatus | undefined
   if (problemStatus !== undefined) {
     status = problemStatus ?? undefined
@@ -43,7 +52,11 @@ export async function Problem({
 
   return (
     <div className="flex h-full min-h-0 flex-col py-2 dark:bg-neutral-900">
-      <ProblemNavBar navigation={navigation} />
+      <ProblemNavBar
+        navigation={navigation}
+        drawer={drawer}
+        isAuthenticated={effectiveIsAuthenticated}
+      />
       <div className="shrink-0">
         <ProblemHeading slug={slug} problemStatus={status ?? null} />
       </div>

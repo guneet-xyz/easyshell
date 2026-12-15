@@ -9,6 +9,7 @@ import { Suspense } from "react"
 import type { GradingMode } from "@easyshell/problems/schema"
 
 import { Button } from "@/components/ui/button"
+import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
 import { PastSubmissions } from "./past-submissions"
@@ -64,7 +65,11 @@ export function Submissions({
                 </p>
               </div>
               <Button asChild size="sm" variant="outline" className="gap-1.5">
-                <Link href={`${pathname}?tab=testcases`}>
+                <Link
+                  href={buildWorkspaceHref(pathname, searchParams, {
+                    tab: "testcases",
+                  })}
+                >
                   <TerminalIcon className="h-3.5 w-3.5" />
                   <span>Open Terminal</span>
                 </Link>
@@ -93,7 +98,11 @@ export function Submissions({
   return (
     <Suspense fallback={<div>Loading</div>}>
       <div className="px-1 pt-1 pb-4">
-        <Submission submissionId={submission} gradingMode={gradingMode} />
+        <Submission
+          problemSlug={problemSlug}
+          submissionId={submission}
+          gradingMode={gradingMode}
+        />
       </div>
     </Suspense>
   )

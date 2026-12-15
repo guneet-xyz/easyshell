@@ -1,7 +1,6 @@
 import Link from "next/link"
 import { PiCalendarCheckDuotone } from "react-icons/pi"
 
-import { AlternativeProblemStatus } from "@/components/problem-status"
 import type { ProblemSolveStatus } from "@/lib/series"
 import { auth } from "@/lib/server/auth"
 import { getDailyChallengeForDate } from "@/lib/server/daily-activity"
@@ -13,6 +12,7 @@ import {
 import { cn } from "@/lib/utils"
 
 import { ProblemBookmark } from "./bookmark"
+import { ProblemHeadingStatus } from "./heading-status"
 
 export async function ProblemHeading({
   slug,
@@ -71,12 +71,8 @@ export async function ProblemHeading({
           </div>
           <p className="font-mono text-sm text-neutral-500">{slug}</p>
         </div>
-        <div className="flex items-center">
-          <AlternativeProblemStatus
-            status={status}
-            showNotAttempted
-            showTooltip
-          />
+        <div className="flex items-center gap-1.5">
+          <ProblemHeadingStatus slug={slug} initialStatus={status ?? null} />
           <ProblemBookmark isBookmarked={isBookmarked} problemId={id} />
         </div>
       </div>

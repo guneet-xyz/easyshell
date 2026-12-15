@@ -44,6 +44,7 @@ import {
   recordDiagnosticError,
   setDiagnosticContext,
 } from "@/lib/client/diagnostics"
+import { notifyProblemStatusChange } from "@/lib/client/problem-status-sync"
 import { trackEvent } from "@/lib/client/telemetry"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import {
@@ -1268,6 +1269,10 @@ function LoadedTestcaseTerminal({
           result: resp.result,
         })
       } else {
+        notifyProblemStatusChange(
+          problemSlug,
+          resp.result.passed ? "solved" : "attempted",
+        )
         if (resp.result.passed) {
           toast.success("All environment checks passed!")
         } else {

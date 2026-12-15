@@ -266,6 +266,64 @@ export async function getUserProblemStatuses(
   return statuses
 }
 
+/**
+ * Single indexed SQL query returning at most one `(problem_id, passed)` row per
+ * attempted/solved problem for a user via `GROUP BY problem_id`.
+ *
+ * Uses `submissions_user_problem_submitted_at_idx` (`WHERE user_id = $1`) and
+ * aggregates per-submission pass status inside PostgreSQL so Node.js never loads
+ * full submission history (even for users with thousands of submissions).
+ */
+export function buildAllUserProblemStatusesQuery(
+  userId: string,
+  database: typeof db = db,
+) {
+  const perSubmission = database.$with("user_submission_results").as(
+    database
+      .select({
+        problemId: submissions.problemId,
+        solved:
+          sql<boolean>`(count(${submissionTestcases.testcaseId}) > 0 and coalesce(bool_and(${submissionTestcases.passed}), false))`.as(
+            "solved",
+          ),
+      })
+      .from(submissions)
+      .leftJoin(
+        submissionTestcases,
+        eq(submissions.id, submissionTestcases.submissionId),
+      )
+      .where(eq(submissions.userId, userId))
+      .groupBy(submissions.problemId, submissions.id),
+  )
+
+  return database
+    .with(perSubmission)
+    .select({
+      problemId: perSubmission.problemId,
+      passed:
+        sql<boolean>`coalesce(bool_or(${perSubmission.solved}), false)`.as(
+          "passed",
+        ),
+    })
+    .from(perSubmission)
+    .groupBy(perSubmission.problemId)
+}
+
+export async function getAllUserProblemStatuses(
+  userId: string,
+): Promise<Record<number, "solved" | "attempted">> {
+  if (!userId) return {}
+
+  const rows = await buildAllUserProblemStatusesQuery(userId)
+
+  const statuses: Record<number, "solved" | "attempted"> = {}
+  for (const row of rows) {
+    statuses[row.problemId] = row.passed ? "solved" : "attempted"
+  }
+
+  return statuses
+}
+
 export async function getUserSubmissionStats(
   userId: string,
 ): Promise<{ problems: Record<string, "solved" | "attempted"> }> {

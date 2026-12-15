@@ -21,14 +21,23 @@ import { Back } from "@/components/back"
 import { Button } from "@/components/ui/button"
 import {
   celebrateSubmissionIfEligible,
+  isSubmissionAllPassed,
   isSubmissionInProgress,
 } from "@/lib/client/celebration"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
+import {
+  clearSubmissionRefreshed,
+  hasSubmissionRefreshed,
+  isNewlyCreatedSubmission,
+  markSubmissionRefreshed,
+  notifyProblemStatusChange,
+} from "@/lib/client/problem-status-sync"
 import {
   canRetrySubmission,
   getInlineVerificationResult,
   isLiveVerifySubmission,
 } from "@/lib/client/submission-display"
+import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
 import { getTestcaseInfo } from "@/lib/server/actions/get-testcase-info"
 import { retryAllFailedTestcases } from "@/lib/server/actions/retry-all-failed-testcases"
@@ -39,9 +48,11 @@ import { FsDiff } from "./fs-diff"
 import { LiveVerifyResults } from "./live-verify-results"
 
 export function Submission({
+  problemSlug,
   submissionId,
   gradingMode = "script",
 }: {
+  problemSlug: string
   submissionId: number
   gradingMode?: GradingMode
 }) {
@@ -53,12 +64,13 @@ export function Submission({
   const selectedTestcaseId = _testcase ? parseInt(_testcase) : null
 
   function setSelectedTestcaseId(tc: number | null) {
-    if (tc === null)
-      router.replace(`${pathname}?tab=submissions&submission=${submissionId}`)
-    else
-      router.replace(
-        `${pathname}?tab=submissions&submission=${submissionId}&testcase=${tc}`,
-      )
+    router.replace(
+      buildWorkspaceHref(pathname, searchParams, {
+        tab: "submissions",
+        submission: submissionId,
+        testcase: tc,
+      }),
+    )
   }
 
   const [info, setInfo] = useState<Awaited<
@@ -77,6 +89,7 @@ export function Submission({
   }, [])
 
   function refetchSubmissionInfo() {
+    clearSubmissionRefreshed(submissionId)
     setInfo(null)
     setPollingRun((run) => run + 1)
   }
@@ -155,7 +168,7 @@ export function Submission({
 
   useEffect(() => {
     let cancelled = false
-    let sawInProgress = false
+    let sawInProgress = isNewlyCreatedSubmission(submissionId)
     let cleanupCelebration: (() => void) | null = null
 
     void (async () => {
@@ -168,11 +181,23 @@ export function Submission({
         if (fetchAgain) {
           sawInProgress = true
         } else {
+          const allPassed = isSubmissionAllPassed(newInfo.testcases)
           cleanupCelebration = celebrateSubmissionIfEligible({
             submissionId,
             sawInProgress,
             testcases: newInfo.testcases,
           })
+
+          if (allPassed) {
+            notifyProblemStatusChange(problemSlug, "solved")
+          } else if (sawInProgress && newInfo.testcases.length > 0) {
+            notifyProblemStatusChange(problemSlug, "attempted")
+          }
+
+          if (sawInProgress && !hasSubmissionRefreshed(submissionId)) {
+            markSubmissionRefreshed(submissionId)
+            router.refresh()
+          }
           break
         }
         await sleep(1000)
@@ -183,12 +208,17 @@ export function Submission({
       cancelled = true
       cleanupCelebration?.()
     }
-  }, [submissionId, pollingRun])
+  }, [problemSlug, router, submissionId, pollingRun])
 
   if (selectedTestcaseId)
     return (
       <div className="flex h-full flex-col gap-3">
-        <Back href={`${pathname}?tab=submissions&submission=${submissionId}`} />
+        <Back
+          href={buildWorkspaceHref(pathname, searchParams, {
+            tab: "submissions",
+            submission: submissionId,
+          })}
+        />
         <Testcase
           key={`${submissionId}-${selectedTestcaseId}`}
           submissionId={submissionId}
@@ -266,7 +296,11 @@ export function Submission({
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Back href={`${pathname}?tab=submissions`} />
+        <Back
+          href={buildWorkspaceHref(pathname, searchParams, {
+            tab: "submissions",
+          })}
+        />
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="font-semibold text-foreground">
             Attempt #{info.submission.attempt}
@@ -676,10 +710,15 @@ function Diff({ expected, actual }: { expected: string; actual: string }) {
 
 function SubmissionSkeleton() {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2">
-        <Back href={`${pathname}?tab=submissions`} />
+        <Back
+          href={buildWorkspaceHref(pathname, searchParams, {
+            tab: "submissions",
+          })}
+        />
         <div className="h-4 w-28 animate-pulse rounded bg-muted" />
       </div>
       <div className="h-11 animate-pulse rounded-xl border border-border bg-muted/50" />

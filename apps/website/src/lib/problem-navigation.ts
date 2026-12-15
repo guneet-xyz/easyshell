@@ -1,5 +1,13 @@
-import { getUniqueSeriesProblems, type SeriesDefinition } from "@/lib/series"
+import {
+  getUniqueSeriesProblems,
+  type ProblemSolveStatus,
+  type SeriesDefinition,
+} from "@/lib/series"
 import type { CertificationTrack } from "@/lib/tracks"
+
+export const DRAWER_SEARCH_THRESHOLD = 15
+
+export type ProblemDrawerStatusFilter = "all" | "unsolved" | "solved"
 
 export interface ProblemNavRef {
   id: number
@@ -22,6 +30,39 @@ export interface ProblemNavContext {
   next: ProblemNavLink | null
 }
 
+export interface ProblemDrawerItem extends ProblemNavLink {
+  status: ProblemSolveStatus | null
+}
+
+export interface ProblemDrawerGroup {
+  id: string
+  title: string
+  /** Optional exam weight percentage for certification track domains (e.g. 20). */
+  weight?: number
+  items: Array<ProblemDrawerItem>
+}
+
+export interface ProblemNavDrawerData {
+  kind: "series" | "track" | "catalog"
+  label: string
+  overviewHref: string
+  overviewLabel: string
+  currentSlug: string
+  currentProblemId: number
+  /** Unique problem IDs present in this navigation context. */
+  problemIds: Array<number>
+  groups: Array<ProblemDrawerGroup>
+  total: number
+}
+
+export interface ProblemDrawerProgressSummary {
+  total: number
+  solved: number
+  attempted: number
+  unsolved: number
+  percentage: number
+}
+
 export interface ResolveProblemNavigationInput {
   currentSlug: string
   problems: ReadonlyArray<ProblemNavRef>
@@ -29,6 +70,10 @@ export interface ResolveProblemNavigationInput {
   tracks?: ReadonlyArray<CertificationTrack>
   requestedSeriesSlug?: string | null
   requestedTrackSlug?: string | null
+}
+
+export interface BuildProblemNavDrawerInput extends ResolveProblemNavigationInput {
+  statusByProblemId?: Readonly<Record<number, ProblemSolveStatus>> | null
 }
 
 export function extractSingleSearchParam(
@@ -188,4 +233,372 @@ export function resolveProblemNavigation(
     label: "All Problems",
     href: "/browse",
   })
+}
+
+function mergeSolveStatus(
+  base: ProblemSolveStatus | null | undefined,
+  override: ProblemSolveStatus | null | undefined,
+): ProblemSolveStatus | null {
+  if (base === "solved" || override === "solved") return "solved"
+  if (base === "attempted" || override === "attempted") return "attempted"
+  return null
+}
+
+function toDrawerItem(
+  problem: ProblemNavRef,
+  linkContext: { series?: string | null; track?: string | null } | undefined,
+  statusByProblemId?: Readonly<Record<number, ProblemSolveStatus>> | null,
+): ProblemDrawerItem {
+  return {
+    ...problem,
+    href: buildProblemHref(problem.slug, linkContext),
+    status: statusByProblemId?.[problem.id] ?? null,
+  }
+}
+
+/**
+ * Builds the structured problem list for the interactive `ProblemNavBar` drawer.
+ * Follows the exact same context precedence as `resolveProblemNavigation`:
+ * 1. Series (grouped by series sections in `/series/[slug]` order)
+ * 2. Track (grouped by official exam domains with weights in `/tracks/[slug]` order)
+ * 3. All Problems (flat list ordered strictly by problem `#number` ascending)
+ */
+export function buildProblemNavDrawer(
+  input: BuildProblemNavDrawerInput,
+): ProblemNavDrawerData | null {
+  const canonical = [...input.problems].sort(
+    (a, b) => a.id - b.id || a.slug.localeCompare(b.slug),
+  )
+
+  const bySlug = new Map<string, ProblemNavRef>()
+  for (const problem of canonical) {
+    if (!bySlug.has(problem.slug)) {
+      bySlug.set(problem.slug, problem)
+    }
+  }
+
+  const currentProblem = bySlug.get(input.currentSlug)
+  if (!currentProblem) {
+    return null
+  }
+
+  const seriesSlug = input.requestedSeriesSlug?.trim() || null
+  if (seriesSlug && input.seriesList) {
+    const matchedSeries = input.seriesList.find((s) => s.slug === seriesSlug)
+    if (matchedSeries) {
+      const uniqueSlugs = getUniqueSeriesProblems(matchedSeries).filter(
+        (slug) => bySlug.has(slug),
+      )
+      if (uniqueSlugs.includes(input.currentSlug)) {
+        const linkContext = { series: matchedSeries.slug }
+        const groups: Array<ProblemDrawerGroup> = []
+        matchedSeries.sections.forEach((section, index) => {
+          const seenInSection = new Set<string>()
+          const items: Array<ProblemDrawerItem> = []
+          for (const slug of section.problems) {
+            if (seenInSection.has(slug)) continue
+            const problem = bySlug.get(slug)
+            if (!problem) continue
+            seenInSection.add(slug)
+            items.push(
+              toDrawerItem(problem, linkContext, input.statusByProblemId),
+            )
+          }
+          if (items.length > 0) {
+            groups.push({
+              id: `section-${index}`,
+              title: section.title,
+              items,
+            })
+          }
+        })
+
+        const problemIds = uniqueSlugs.map((slug) => bySlug.get(slug)!.id)
+
+        return {
+          kind: "series",
+          label: matchedSeries.name,
+          overviewHref: `/series/${matchedSeries.slug}`,
+          overviewLabel: "View series overview",
+          currentSlug: currentProblem.slug,
+          currentProblemId: currentProblem.id,
+          problemIds,
+          groups,
+          total: problemIds.length,
+        }
+      }
+    }
+  }
+
+  const trackSlug = input.requestedTrackSlug?.trim() || null
+  if (trackSlug && input.tracks) {
+    const matchedTrack = input.tracks.find((t) => t.slug === trackSlug)
+    if (matchedTrack) {
+      const uniqueSlugs: Array<string> = []
+      const seenOverall = new Set<string>()
+      const linkContext = { track: matchedTrack.slug }
+      const groups: Array<ProblemDrawerGroup> = []
+
+      for (const domain of matchedTrack.domains) {
+        const seenInDomain = new Set<string>()
+        const items: Array<ProblemDrawerItem> = []
+        for (const slug of domain.problemSlugs) {
+          if (seenInDomain.has(slug)) continue
+          const problem = bySlug.get(slug)
+          if (!problem) continue
+          seenInDomain.add(slug)
+          items.push(
+            toDrawerItem(problem, linkContext, input.statusByProblemId),
+          )
+          if (!seenOverall.has(slug)) {
+            seenOverall.add(slug)
+            uniqueSlugs.push(slug)
+          }
+        }
+        if (items.length > 0) {
+          groups.push({
+            id: `domain-${domain.slug}`,
+            title: domain.name,
+            weight: domain.weight,
+            items,
+          })
+        }
+      }
+
+      if (seenOverall.has(input.currentSlug)) {
+        const problemIds = uniqueSlugs.map((slug) => bySlug.get(slug)!.id)
+        return {
+          kind: "track",
+          label: `${matchedTrack.code} Track`,
+          overviewHref: `/tracks/${matchedTrack.slug}`,
+          overviewLabel: "View track overview",
+          currentSlug: currentProblem.slug,
+          currentProblemId: currentProblem.id,
+          problemIds,
+          groups,
+          total: problemIds.length,
+        }
+      }
+    }
+  }
+
+  const items = canonical.map((problem) =>
+    toDrawerItem(problem, undefined, input.statusByProblemId),
+  )
+
+  return {
+    kind: "catalog",
+    label: "All Problems",
+    overviewHref: "/browse",
+    overviewLabel: "Open full catalog",
+    currentSlug: currentProblem.slug,
+    currentProblemId: currentProblem.id,
+    problemIds: canonical.map((p) => p.id),
+    groups: [
+      {
+        id: "all-problems",
+        title: "All Problems",
+        items,
+      },
+    ],
+    total: canonical.length,
+  }
+}
+
+export function applyDrawerStatusesById(
+  drawer: ProblemNavDrawerData,
+  statusByProblemId?: Readonly<Record<number, ProblemSolveStatus>> | null,
+): ProblemNavDrawerData {
+  if (!statusByProblemId || Object.keys(statusByProblemId).length === 0) {
+    return drawer
+  }
+
+  return {
+    ...drawer,
+    groups: drawer.groups.map((group) => ({
+      ...group,
+      items: group.items.map((item) => ({
+        ...item,
+        status: mergeSolveStatus(item.status, statusByProblemId[item.id]),
+      })),
+    })),
+  }
+}
+
+export function applyDrawerStatusesBySlug(
+  drawer: ProblemNavDrawerData,
+  statusBySlug?: Readonly<Record<string, ProblemSolveStatus>> | null,
+): ProblemNavDrawerData {
+  if (!statusBySlug || Object.keys(statusBySlug).length === 0) {
+    return drawer
+  }
+
+  let anyChanged = false
+  const nextGroups = drawer.groups.map((group) => {
+    let groupChanged = false
+    const nextItems = group.items.map((item) => {
+      const merged = mergeSolveStatus(item.status, statusBySlug[item.slug])
+      if (merged !== item.status) {
+        groupChanged = true
+        anyChanged = true
+        return { ...item, status: merged }
+      }
+      return item
+    })
+    return groupChanged ? { ...group, items: nextItems } : group
+  })
+
+  return anyChanged ? { ...drawer, groups: nextGroups } : drawer
+}
+
+export function summarizeDrawerProgress(
+  drawer: Pick<ProblemNavDrawerData, "groups">,
+): ProblemDrawerProgressSummary {
+  const statusBySlug = new Map<string, ProblemSolveStatus | null>()
+  for (const group of drawer.groups) {
+    for (const item of group.items) {
+      const existing = statusBySlug.get(item.slug)
+      statusBySlug.set(item.slug, mergeSolveStatus(existing, item.status))
+    }
+  }
+
+  let solved = 0
+  let attempted = 0
+  for (const status of statusBySlug.values()) {
+    if (status === "solved") solved += 1
+    else if (status === "attempted") attempted += 1
+  }
+
+  const total = statusBySlug.size
+  const unsolved = Math.max(0, total - solved)
+  const percentage = total === 0 ? 0 : Math.round((solved / total) * 100)
+
+  return {
+    total,
+    solved,
+    attempted,
+    unsolved,
+    percentage,
+  }
+}
+
+export function summarizeDrawerGroupProgress(
+  group: Pick<ProblemDrawerGroup, "items">,
+): { solved: number; total: number } {
+  let solved = 0
+  for (const item of group.items) {
+    if (item.status === "solved") solved += 1
+  }
+  return { solved, total: group.items.length }
+}
+
+export function shouldShowDrawerSearch(total: number): boolean {
+  return total > DRAWER_SEARCH_THRESHOLD
+}
+
+export function filterDrawerGroups(
+  groups: ReadonlyArray<ProblemDrawerGroup>,
+  options: {
+    status: ProblemDrawerStatusFilter
+    search?: string
+  },
+): Array<ProblemDrawerGroup> {
+  const rawQuery = (options.search ?? "").trim().toLowerCase()
+  const hashNumericQuery =
+    rawQuery.startsWith("#") && /^#\d+$/.test(rawQuery)
+      ? rawQuery.slice(1)
+      : null
+
+  const filteredGroups: Array<ProblemDrawerGroup> = []
+
+  for (const group of groups) {
+    const matchingItems = group.items.filter((item) => {
+      if (options.status === "solved" && item.status !== "solved") {
+        return false
+      }
+      if (options.status === "unsolved" && item.status === "solved") {
+        return false
+      }
+
+      if (rawQuery.length > 0) {
+        const idStr = String(item.id)
+        if (hashNumericQuery !== null) {
+          if (!idStr.startsWith(hashNumericQuery)) {
+            return false
+          }
+        } else {
+          const matchesId = idStr === rawQuery || `#${idStr}` === rawQuery
+          const matchesTitle = item.title.toLowerCase().includes(rawQuery)
+          const matchesSlug = item.slug.toLowerCase().includes(rawQuery)
+          const matchesIdPartial =
+            /^\d+$/.test(rawQuery) && idStr.includes(rawQuery)
+          if (
+            !matchesId &&
+            !matchesIdPartial &&
+            !matchesTitle &&
+            !matchesSlug
+          ) {
+            return false
+          }
+        }
+      }
+
+      return true
+    })
+
+    if (matchingItems.length > 0) {
+      filteredGroups.push({
+        ...group,
+        items: matchingItems,
+      })
+    }
+  }
+
+  return filteredGroups
+}
+
+/**
+ * Builds an in-workspace URL (for tabs, testcases, or submissions) while
+ * preserving active `?series=` or `?track=` navigation context.
+ */
+export function buildWorkspaceHref(
+  pathname: string,
+  currentSearchParams:
+    | Pick<URLSearchParams, "get">
+    | Readonly<Record<string, string | undefined>>
+    | null
+    | undefined,
+  updates: Readonly<Record<string, string | number | null | undefined>>,
+): string {
+  const params = new URLSearchParams()
+
+  const readParam = (key: string): string | null => {
+    if (!currentSearchParams) return null
+    if (typeof (currentSearchParams as URLSearchParams).get === "function") {
+      return (currentSearchParams as URLSearchParams).get(key)
+    }
+    const val = (
+      currentSearchParams as Readonly<Record<string, string | undefined>>
+    )[key]
+    return typeof val === "string" ? val : null
+  }
+
+  const series = readParam("series")?.trim()
+  const track = readParam("track")?.trim()
+  if (series) {
+    params.set("series", series)
+  } else if (track) {
+    params.set("track", track)
+  }
+
+  for (const [key, value] of Object.entries(updates)) {
+    if (value === null || value === undefined || String(value).length === 0) {
+      params.delete(key)
+    } else {
+      params.set(key, String(value))
+    }
+  }
+
+  const query = params.toString()
+  return query.length > 0 ? `${pathname}?${query}` : pathname
 }

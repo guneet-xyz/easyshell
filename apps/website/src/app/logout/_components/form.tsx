@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { authClient } from "@/lib/auth-client"
+import { clearProblemStatusOverrides } from "@/lib/client/problem-status-sync"
 
 export function LogoutForm() {
   const router = useRouter()
@@ -21,6 +22,7 @@ export function LogoutForm() {
           variant={"destructive"}
           onClick={async () => {
             await authClient.signOut()
+            clearProblemStatusOverrides()
             router.push("/")
             router.refresh()
           }}

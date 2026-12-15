@@ -9,7 +9,7 @@ import {
 } from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
@@ -28,6 +28,7 @@ import {
   type PastSubmissionsPaginationState,
 } from "@/lib/client/past-submissions-pagination"
 import { formatSubmissionCommandPreview } from "@/lib/client/submission-display"
+import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { getMoreUserSubmissions } from "@/lib/server/actions/get-user-submissions"
 import type { getUserSubmissions } from "@/lib/server/queries"
 import { cn } from "@/lib/utils"
@@ -44,6 +45,7 @@ export function PastSubmissions({
   gradingMode?: GradingMode
 }) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const activeKey = getPaginationKey(problemId, pastSubmissions.totalCount)
   const mountedRef = useRef(true)
   const activeKeyRef = useRef(activeKey)
@@ -218,7 +220,14 @@ export function PastSubmissions({
             <Link
               prefetch={true}
               key={submission.id}
-              href={`/problems/${problemSlug}?tab=submissions&submission=${submission.id}`}
+              href={buildWorkspaceHref(
+                `/problems/${problemSlug}`,
+                searchParams,
+                {
+                  tab: "submissions",
+                  submission: submission.id,
+                },
+              )}
               className="group flex flex-col gap-1.5 rounded-lg border border-border bg-card/50 px-3.5 py-2.5 transition-colors hover:border-foreground/20 hover:bg-accent/40"
             >
               <div className="flex items-center justify-between gap-2">

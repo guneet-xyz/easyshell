@@ -1,6 +1,8 @@
 import type { Metadata } from "next"
 
 import {
+  applyDrawerStatusesById,
+  buildProblemNavDrawer,
   extractSingleSearchParam,
   resolveProblemNavigation,
 } from "@/lib/problem-navigation"
@@ -14,6 +16,7 @@ import {
   getPublicTestcaseInfo,
 } from "@/lib/server/problems"
 import {
+  getAllUserProblemStatuses,
   getUserProblemStatuses,
   getUserSubmissions,
 } from "@/lib/server/queries"
@@ -92,8 +95,17 @@ export default async function Page({
     requestedTrackSlug,
   })
 
+  const baseDrawer = buildProblemNavDrawer({
+    currentSlug: problemSlug,
+    problems: allProblemInfos,
+    seriesList: allSeries,
+    tracks,
+    requestedSeriesSlug,
+    requestedTrackSlug,
+  })
+
   // Compute recommendations first (candidate selection is pure & status-independent)
-  // so we only query statuses for the bounded set of <= 8 displayed problem IDs.
+  // so we only query statuses for the active navigation context + <= 8 related IDs.
   const baseRelations = resolveProblemRelations({
     currentSlug: problemSlug,
     problems: allProblemInfos,
@@ -103,10 +115,15 @@ export default async function Page({
     requestedTrackSlug,
   })
 
-  const targetProblemIds = [
+  const relationProblemIds = [
     problemId,
     ...baseRelations.prerequisites.map((p) => p.id),
     ...baseRelations.related.map((p) => p.id),
+  ]
+
+  const targetProblemIds = [
+    ...relationProblemIds,
+    ...(baseDrawer?.problemIds ?? []),
   ]
 
   const user = session?.user
@@ -114,7 +131,9 @@ export default async function Page({
   const [submissions, statusByProblemId] = user
     ? await Promise.all([
         getUserSubmissions({ problemId, userId: user.id }),
-        getUserProblemStatuses(user.id, targetProblemIds),
+        navigation?.kind === "catalog"
+          ? getAllUserProblemStatuses(user.id)
+          : getUserProblemStatuses(user.id, targetProblemIds),
       ])
     : [
         { submissions: [], totalCount: 0, hasMore: false },
@@ -124,11 +143,15 @@ export default async function Page({
   const currentProblemStatus = statusByProblemId[problemId] ?? null
   const isCurrentSolved = currentProblemStatus === "solved"
 
+  const drawer = baseDrawer
+    ? applyDrawerStatusesById(baseDrawer, statusByProblemId)
+    : null
+
   const relations = user
     ? (() => {
         const slugById = new Map(allProblemInfos.map((p) => [p.id, p.slug]))
         const problemStatusesBySlug: Record<string, "solved" | "attempted"> = {}
-        for (const id of targetProblemIds) {
+        for (const id of relationProblemIds) {
           const slug = slugById.get(id)
           const status = statusByProblemId[id]
           if (slug && status) {
@@ -158,8 +181,11 @@ export default async function Page({
           <Problem
             slug={problemSlug}
             navigation={navigation}
+            drawer={drawer}
             relations={relations}
             problemStatus={currentProblemStatus}
+            isAuthenticated={Boolean(user)}
+            userId={user?.id ?? null}
           />
         }
         testcaseIds={testcaseIds}

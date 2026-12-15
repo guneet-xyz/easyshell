@@ -1,4 +1,7 @@
-import type { ProblemNavContext } from "@/lib/problem-navigation"
+import type {
+  ProblemNavContext,
+  ProblemNavDrawerData,
+} from "@/lib/problem-navigation"
 import type { ProblemRelations as ProblemRelationsData } from "@/lib/problem-relations"
 import type { ProblemSolveStatus } from "@/lib/series"
 import { auth } from "@/lib/server/auth"
@@ -18,34 +21,52 @@ import { ProblemRelatedWiki } from "./wiki"
 export async function Problem({
   slug,
   navigation = null,
+  drawer = null,
   relations = null,
   problemStatus,
+  isAuthenticated,
+  userId: userIdProp,
 }: {
   slug: string
   navigation?: ProblemNavContext | null
+  drawer?: ProblemNavDrawerData | null
   relations?: ProblemRelationsData | null
   problemStatus?: ProblemSolveStatus | null
+  isAuthenticated?: boolean
+  userId?: string | null
 }) {
   const [session, daily] = await Promise.all([
     auth(),
     getDailyChallengeForDate(),
   ])
-  const userId = session?.user?.id
+  const effectiveUserId =
+    userIdProp !== undefined ? userIdProp : (session?.user?.id ?? null)
+  const effectiveIsAuthenticated =
+    isAuthenticated !== undefined ? isAuthenticated : Boolean(effectiveUserId)
   let status: ProblemSolveStatus | undefined
   if (problemStatus !== undefined) {
     status = problemStatus ?? undefined
-  } else if (userId) {
+  } else if (effectiveUserId) {
     const { id } = await getProblemInfo(slug)
-    status = (await getUserProblemStatuses(userId, [id]))[id]
+    status = (await getUserProblemStatuses(effectiveUserId, [id]))[id]
   }
   const isSolved = status === "solved"
   const isDailyChallenge = daily.problem.slug === slug
 
   return (
     <div className="flex h-full min-h-0 flex-col py-2 dark:bg-neutral-900">
-      <ProblemNavBar navigation={navigation} />
+      <ProblemNavBar
+        navigation={navigation}
+        drawer={drawer}
+        isAuthenticated={effectiveIsAuthenticated}
+        userId={effectiveUserId}
+      />
       <div className="shrink-0">
-        <ProblemHeading slug={slug} problemStatus={status ?? null} />
+        <ProblemHeading
+          slug={slug}
+          problemStatus={status ?? null}
+          userId={effectiveUserId}
+        />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <ProblemBody slug={slug} />

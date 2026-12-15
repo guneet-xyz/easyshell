@@ -12,8 +12,20 @@ vi.mock("@/env", () => ({
   },
 }))
 
-const { buildProblemHref, extractSingleSearchParam, resolveProblemNavigation } =
-  await import("@/lib/problem-navigation")
+const {
+  DRAWER_SEARCH_THRESHOLD,
+  applyDrawerStatusesById,
+  applyDrawerStatusesBySlug,
+  buildProblemHref,
+  buildProblemNavDrawer,
+  buildWorkspaceHref,
+  extractSingleSearchParam,
+  filterDrawerGroups,
+  resolveProblemNavigation,
+  shouldShowDrawerSearch,
+  summarizeDrawerGroupProgress,
+  summarizeDrawerProgress,
+} = await import("@/lib/problem-navigation")
 
 const PROBLEMS: Array<ProblemNavRef> = [
   { id: 3, slug: "prob-c", title: "Problem C", difficulty: "hard" },
@@ -208,5 +220,238 @@ describe("buildProblemHref & extractSingleSearchParam", () => {
     expect(extractSingleSearchParam("   ")).toBeNull()
     expect(extractSingleSearchParam(undefined)).toBeNull()
     expect(extractSingleSearchParam([])).toBeNull()
+  })
+
+  it("builds workspace hrefs while preserving active series or track context", () => {
+    const seriesParams = new URLSearchParams(
+      "series=starter-series&tab=testcases",
+    )
+    expect(
+      buildWorkspaceHref("/problems/prob-a", seriesParams, {
+        tab: "submissions",
+        submission: 42,
+      }),
+    ).toBe(
+      "/problems/prob-a?series=starter-series&tab=submissions&submission=42",
+    )
+
+    const trackParams = new URLSearchParams(
+      "track=lfcs&tab=submissions&submission=42",
+    )
+    expect(
+      buildWorkspaceHref("/problems/prob-a", trackParams, {
+        tab: "submissions",
+        submission: null,
+      }),
+    ).toBe("/problems/prob-a?track=lfcs&tab=submissions")
+
+    expect(
+      buildWorkspaceHref("/problems/prob-a", null, {
+        tab: "testcases",
+        testcase: 2,
+      }),
+    ).toBe("/problems/prob-a?tab=testcases&testcase=2")
+  })
+})
+
+describe("buildProblemNavDrawer & progress/filter helpers", () => {
+  it("groups series problems by sections in /series/[slug] order and preserves ?series= hrefs", () => {
+    const drawer = buildProblemNavDrawer({
+      currentSlug: "prob-a",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+      requestedSeriesSlug: "starter-series",
+      statusByProblemId: { 1: "solved", 2: "attempted" },
+    })
+
+    expect(drawer).not.toBeNull()
+    expect(drawer).toMatchObject({
+      kind: "series",
+      label: "Starter Series",
+      overviewHref: "/series/starter-series",
+      currentSlug: "prob-a",
+      currentProblemId: 1,
+      total: 3,
+      problemIds: [2, 1, 4],
+    })
+    expect(drawer?.groups.map((g) => g.title)).toEqual(["Part 1", "Part 2"])
+    expect(
+      drawer?.groups[0]?.items.map((i) => [i.slug, i.status, i.href]),
+    ).toEqual([
+      ["prob-b", "attempted", "/problems/prob-b?series=starter-series"],
+      ["prob-a", "solved", "/problems/prob-a?series=starter-series"],
+    ])
+    // Missing slug is omitted while valid slugs remain in order
+    expect(drawer?.groups[1]?.items.map((i) => i.slug)).toEqual([
+      "prob-a",
+      "prob-d",
+    ])
+
+    const summary = summarizeDrawerProgress(drawer!)
+    expect(summary).toEqual({
+      total: 3,
+      solved: 1,
+      attempted: 1,
+      unsolved: 2,
+      percentage: 33,
+    })
+    expect(summarizeDrawerGroupProgress(drawer!.groups[0]!)).toEqual({
+      solved: 1,
+      total: 2,
+    })
+  })
+
+  it("groups track problems by weighted exam domains without double-counting shared problems in overall progress", () => {
+    const drawer = buildProblemNavDrawer({
+      currentSlug: "prob-c",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+      requestedTrackSlug: "lfcs",
+      statusByProblemId: { 3: "solved", 1: "attempted" },
+    })
+
+    expect(drawer).not.toBeNull()
+    expect(drawer).toMatchObject({
+      kind: "track",
+      label: "LFCS Track",
+      overviewHref: "/tracks/lfcs",
+      currentSlug: "prob-c",
+      currentProblemId: 3,
+      total: 3,
+      problemIds: [1, 3, 4],
+    })
+    expect(
+      drawer?.groups.map((g) => ({ title: g.title, weight: g.weight })),
+    ).toEqual([
+      { title: "Domain 1", weight: 50 },
+      { title: "Domain 2", weight: 50 },
+    ])
+    // prob-c appears in both domains, but overall progress deduplicates by slug!
+    expect(summarizeDrawerProgress(drawer!)).toEqual({
+      total: 3,
+      solved: 1,
+      attempted: 1,
+      unsolved: 2,
+      percentage: 33,
+    })
+    expect(summarizeDrawerGroupProgress(drawer!.groups[0]!)).toEqual({
+      solved: 1,
+      total: 2,
+    })
+    expect(summarizeDrawerGroupProgress(drawer!.groups[1]!)).toEqual({
+      solved: 1,
+      total: 2,
+    })
+  })
+
+  it("orders All Problems strictly by problem #number ascending when no series/track is active", () => {
+    const drawer = buildProblemNavDrawer({
+      currentSlug: "prob-c",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      tracks: TRACKS,
+    })
+
+    expect(drawer).not.toBeNull()
+    expect(drawer?.kind).toBe("catalog")
+    expect(drawer?.label).toBe("All Problems")
+    expect(drawer?.overviewHref).toBe("/browse")
+    expect(drawer?.groups).toHaveLength(1)
+    expect(drawer?.groups[0]?.items.map((i) => i.id)).toEqual([1, 2, 3, 4])
+    expect(drawer?.groups[0]?.items[0]?.href).toBe("/problems/prob-a")
+  })
+
+  it("applies server ID statuses and optimistic slug overrides monotonically", () => {
+    const base = buildProblemNavDrawer({
+      currentSlug: "prob-a",
+      problems: PROBLEMS,
+    })!
+
+    const withServer = applyDrawerStatusesById(base, {
+      1: "solved",
+      2: "attempted",
+    })
+    expect(summarizeDrawerProgress(withServer).solved).toBe(1)
+
+    // Optimistic solve on prob-b upgrades progress; attempted on prob-a does NOT downgrade solved
+    const withLive = applyDrawerStatusesBySlug(withServer, {
+      "prob-a": "attempted",
+      "prob-b": "solved",
+    })
+    expect(summarizeDrawerProgress(withLive)).toEqual({
+      total: 4,
+      solved: 2,
+      attempted: 0,
+      unsolved: 2,
+      percentage: 50,
+    })
+
+    // No-op override preserves object reference
+    expect(applyDrawerStatusesBySlug(withLive, { "prob-a": "solved" })).toBe(
+      withLive,
+    )
+  })
+
+  it("filters drawer groups by status (All / Unsolved / Solved) and #id/title/slug search", () => {
+    const drawer = buildProblemNavDrawer({
+      currentSlug: "prob-a",
+      problems: PROBLEMS,
+      seriesList: SERIES,
+      requestedSeriesSlug: "starter-series",
+      statusByProblemId: { 1: "solved", 2: "attempted" },
+    })!
+
+    const solvedOnly = filterDrawerGroups(drawer.groups, { status: "solved" })
+    expect(solvedOnly.flatMap((g) => g.items.map((i) => i.slug))).toEqual([
+      "prob-a",
+      "prob-a",
+    ])
+
+    // Unsolved includes both attempted (prob-b) and never-attempted (prob-d)
+    const unsolvedOnly = filterDrawerGroups(drawer.groups, {
+      status: "unsolved",
+    })
+    expect(unsolvedOnly.map((g) => g.items.map((i) => i.slug))).toEqual([
+      ["prob-b"],
+      ["prob-d"],
+    ])
+
+    // Search by #id matches exact/prefix problem number
+    const byHashId = filterDrawerGroups(drawer.groups, {
+      status: "all",
+      search: "#4",
+    })
+    expect(byHashId).toHaveLength(1)
+    expect(byHashId[0]?.items.map((i) => i.slug)).toEqual(["prob-d"])
+
+    // Search by title
+    const byTitle = filterDrawerGroups(drawer.groups, {
+      status: "all",
+      search: "problem b",
+    })
+    expect(byTitle.flatMap((g) => g.items.map((i) => i.slug))).toEqual([
+      "prob-b",
+    ])
+
+    // Non-matching search drops all empty groups
+    expect(
+      filterDrawerGroups(drawer.groups, { status: "all", search: "zzzzz" }),
+    ).toEqual([])
+
+    expect(shouldShowDrawerSearch(DRAWER_SEARCH_THRESHOLD)).toBe(false)
+    expect(shouldShowDrawerSearch(DRAWER_SEARCH_THRESHOLD + 1)).toBe(true)
+  })
+
+  it("failure path: returns null when currentSlug is not present in the catalog", () => {
+    expect(
+      buildProblemNavDrawer({
+        currentSlug: "does-not-exist",
+        problems: PROBLEMS,
+        seriesList: SERIES,
+        tracks: TRACKS,
+      }),
+    ).toBeNull()
   })
 })

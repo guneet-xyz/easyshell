@@ -5,6 +5,7 @@ import { Suspense, useEffect } from "react"
 
 import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
 
+import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { cn } from "@/lib/utils"
 
 import { TestcaseTerminal } from "./terminal"
@@ -40,15 +41,28 @@ export function TestcaseTabs({
       ? parsedTestcase
       : defaultTestcase
 
+  const searchParamsString = searchParams.toString()
+
   useEffect(() => {
     if (testcases.length <= 1) return
+    const currentParams = new URLSearchParams(searchParamsString)
     for (const tc of testcases) {
-      router.prefetch(`${pathname}?tab=testcases&testcase=${tc}`)
+      router.prefetch(
+        buildWorkspaceHref(pathname, currentParams, {
+          tab: "testcases",
+          testcase: tc,
+        }),
+      )
     }
-  }, [testcases, pathname, router])
+  }, [testcases, pathname, router, searchParamsString])
 
   function setTestcase(tc: number) {
-    router.push(`${pathname}?tab=testcases&testcase=${tc}`)
+    router.push(
+      buildWorkspaceHref(pathname, searchParams, {
+        tab: "testcases",
+        testcase: tc,
+      }),
+    )
   }
 
   return (

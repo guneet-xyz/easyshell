@@ -30,6 +30,7 @@ const withSpy = vi.fn()
 const dollarWithSpy = vi.fn()
 const statusWhereSpy = vi.fn()
 const statusGroupBySpy = vi.fn()
+const allStatusesGroupBySpy = vi.fn()
 
 vi.mock("@/db", () => ({
   db: {
@@ -42,6 +43,8 @@ vi.mock("@/db", () => ({
           id: { name: "id" },
           input: { name: "input_preview" },
           submittedAt: { name: "submitted_at" },
+          problemId: { name: "problem_id" },
+          solved: { name: "solved" },
         })),
       }
     }),
@@ -80,6 +83,7 @@ vi.mock("@/db", () => ({
           outerSelectSpy(cols)
           return {
             from: vi.fn(() => ({
+              groupBy: allStatusesGroupBySpy,
               leftJoin: vi.fn(() => ({
                 leftJoin: vi.fn(() => ({
                   groupBy: vi.fn(() => ({
@@ -100,7 +104,9 @@ const {
   DEFAULT_USER_SUBMISSIONS_LIMIT,
   MAX_USER_SUBMISSIONS_LIMIT,
   SUBMISSION_INPUT_PREVIEW_LENGTH,
+  buildAllUserProblemStatusesQuery,
   buildUserProblemStatusesQuery,
+  getAllUserProblemStatuses,
   getUserProblemStatuses,
   getUserSubmissions,
 } = await import("@/lib/server/queries")
@@ -121,6 +127,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   outerOrderBySpy.mockResolvedValue([])
   statusGroupBySpy.mockResolvedValue([])
+  allStatusesGroupBySpy.mockResolvedValue([])
 })
 
 describe("getUserSubmissions", () => {
@@ -422,6 +429,67 @@ describe("getUserProblemStatuses", () => {
 
     await expect(getUserProblemStatuses("user-1", [1, 2])).rejects.toThrow(
       "db timeout",
+    )
+  })
+})
+
+describe("getAllUserProblemStatuses", () => {
+  it("compiles a single indexed CTE query grouped by problem_id returning at most 1 row per problem (.toSQL())", () => {
+    const compiled = buildAllUserProblemStatusesQuery(
+      "user-99",
+      mockPgDb as never,
+    ).toSQL()
+
+    const sqlLower = compiled.sql.toLowerCase()
+    expect(sqlLower).toContain('with "user_submission_results" as (')
+    expect(sqlLower).toContain('from "easyshell_submissions"')
+    expect(sqlLower).toContain('left join "easyshell_submission_testcase"')
+    expect(sqlLower).toContain('where "easyshell_submissions"."user_id" = $1')
+    expect(sqlLower).toContain("count(")
+    expect(sqlLower).toContain("coalesce(bool_and(")
+    expect(sqlLower).toContain(
+      'group by "easyshell_submissions"."problem_id", "easyshell_submissions"."id"',
+    )
+    expect(sqlLower).toContain('coalesce(bool_or("solved"), false)')
+    expect(sqlLower).toContain(
+      'from "user_submission_results" group by "user_submission_results"."problem_id"',
+    )
+    // Never selects submission input or JSONB blobs
+    expect(sqlLower).not.toContain('"input"')
+    expect(sqlLower).not.toContain("verification_result")
+    expect(compiled.params).toEqual(["user-99"])
+  })
+
+  it("short-circuits without querying the database when userId is empty", async () => {
+    expect(await getAllUserProblemStatuses("")).toEqual({})
+    expect(dollarWithSpy).not.toHaveBeenCalled()
+    expect(allStatusesGroupBySpy).not.toHaveBeenCalled()
+  })
+
+  it("maps grouped SQL (problemId, passed) rows directly into solved / attempted statuses", async () => {
+    allStatusesGroupBySpy.mockResolvedValueOnce([
+      { problemId: 1, passed: true },
+      { problemId: 2, passed: false },
+      { problemId: 42, passed: true },
+    ])
+
+    const statuses = await getAllUserProblemStatuses("user-99")
+
+    expect(dollarWithSpy).toHaveBeenCalledTimes(1)
+    expect(withSpy).toHaveBeenCalledTimes(1)
+    expect(allStatusesGroupBySpy).toHaveBeenCalledTimes(1)
+    expect(statuses).toEqual({
+      1: "solved",
+      2: "attempted",
+      42: "solved",
+    })
+  })
+
+  it("propagates database errors on failure", async () => {
+    allStatusesGroupBySpy.mockRejectedValueOnce(new Error("connection lost"))
+
+    await expect(getAllUserProblemStatuses("user-99")).rejects.toThrow(
+      "connection lost",
     )
   })
 })

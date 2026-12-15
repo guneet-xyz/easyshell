@@ -43,9 +43,9 @@ import {
   dockerKill,
   dockerNetworkCreateInternal,
   dockerNetworkRm,
-  dockerPull,
   dockerRm,
   dockerRun,
+  ensureImageAvailable,
   isSafeContainerName,
   MANAGED_LABEL,
   OWNER_LABEL,
@@ -327,16 +327,25 @@ function runSubmissionJob(params: {
         "UPDATE container SET docker_state='running' WHERE container_name=?",
       ).run(containerName)
 
-      const pulled = await dockerPull(image, IMAGE_PULL_TIMEOUT_MS)
-      if (!pulled.ok) throw new Error(`image pull failed: ${pulled.error}`)
+      try {
+        await ensureImageAvailable(image, {
+          coldPullTimeoutMs: IMAGE_PULL_TIMEOUT_MS,
+        })
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        throw new Error(`image pull failed: ${msg}`)
+      }
 
       if (sidecar && sidecarName && networkName && sidecarDir) {
-        const sidecarPulled = await dockerPull(
-          sidecar.image,
-          IMAGE_PULL_TIMEOUT_MS,
-        )
-        if (!sidecarPulled.ok) {
-          throw new Error(`sidecar image pull failed: ${sidecarPulled.error}`)
+        if (sidecar.image !== image) {
+          try {
+            await ensureImageAvailable(sidecar.image, {
+              coldPullTimeoutMs: IMAGE_PULL_TIMEOUT_MS,
+            })
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err)
+            throw new Error(`sidecar image pull failed: ${msg}`)
+          }
         }
 
         if (isJobCancelled(db, jobId)) {

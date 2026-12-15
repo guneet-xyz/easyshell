@@ -11,6 +11,10 @@
 //     without actually opening a socket; the mock returns a tiny
 //     EventEmitter pair that lets each test script the HTTP response
 //     (200 with body, 423 Locked, 5xx error, or a request-level error)
+// Behavior update (#598): `terminalSessions.create` now ensures learner and
+// optional sidecar images via `ensureImageAvailable` (best-effort pull with
+// local-cache fallback) and passes `pull: false` to `dockerRun` to prevent
+// double-pulling.
 // ==========================================
 
 import { EventEmitter } from "node:events"
@@ -44,6 +48,7 @@ const {
     kill: vi.fn(),
     rm: vi.fn(),
     inspect: vi.fn(),
+    ensureImageAvailable: vi.fn(),
     networkCreateInternal: vi.fn(),
     networkRm: vi.fn(),
   },
@@ -99,6 +104,8 @@ vi.mock("../../src/docker/cli", () => ({
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
   dockerRm: (...args: unknown[]) => dockerState.rm(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
+  ensureImageAvailable: (...args: unknown[]) =>
+    dockerState.ensureImageAvailable(...args),
   dockerNetworkCreateInternal: (...args: unknown[]) =>
     dockerState.networkCreateInternal(...args),
   dockerNetworkRm: (...args: unknown[]) => dockerState.networkRm(...args),
@@ -246,6 +253,9 @@ describe("routers/terminal-sessions", () => {
     dockerState.kill.mockReset()
     dockerState.rm.mockReset().mockResolvedValue(undefined)
     dockerState.inspect.mockReset()
+    dockerState.ensureImageAvailable
+      .mockReset()
+      .mockResolvedValue({ source: "pulled" })
     dockerState.networkCreateInternal
       .mockReset()
       .mockResolvedValue({ ok: true })
@@ -690,6 +700,115 @@ describe("routers/terminal-sessions", () => {
         "rm:easyshell-sess-rb-sidecar",
         `netrm:${job.network_name}`,
       ])
+    })
+
+    it("ensures learner and sidecar images once via ensureImageAvailable and passes pull:false to dockerRun (no double-pull)", async () => {
+      dockerState.ensureImageAvailable
+        .mockResolvedValueOnce({ source: "cache" })
+        .mockResolvedValueOnce({ source: "cache" })
+      dockerState.run.mockResolvedValue({
+        stdout: "cid\n",
+        stderr: "",
+        exitCode: 0,
+      })
+      dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.create({
+        container_name: "easyshell-sess-cached-sc",
+        image: "easyshell-problems/get-it-curl-1",
+        sidecar: {
+          image: "easyshell-problems/get-it-curl-1-sidecar",
+          alias: "api",
+        },
+      })
+
+      expect(res).toEqual({ ok: true })
+      expect(dockerState.ensureImageAvailable).toHaveBeenCalledTimes(2)
+      expect(dockerState.ensureImageAvailable).toHaveBeenNthCalledWith(
+        1,
+        "easyshell-problems/get-it-curl-1",
+      )
+      expect(dockerState.ensureImageAvailable).toHaveBeenNthCalledWith(
+        2,
+        "easyshell-problems/get-it-curl-1-sidecar",
+      )
+      expect(dockerState.run).toHaveBeenCalledTimes(2)
+      expect(dockerState.run.mock.calls[0]?.[0]).toMatchObject({
+        containerName: "easyshell-sess-cached-sc-sidecar",
+        pull: false,
+      })
+      expect(dockerState.run.mock.calls[1]?.[0]).toMatchObject({
+        containerName: "easyshell-sess-cached-sc",
+        pull: false,
+      })
+    })
+
+    it("rolls back and releases capacity when uncached learner image pull fails", async () => {
+      dockerState.ensureImageAvailable.mockRejectedValueOnce(
+        new Error("502 Bad Gateway"),
+      )
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-pull-fail",
+          image: "easyshell-problems/missing-1",
+        }),
+      ).rejects.toThrow(/image pull failed: 502 Bad Gateway/)
+
+      expect(capState.sessionUsed).toBe(0)
+      expect(dockerState.run).not.toHaveBeenCalled()
+      const job = dbHolder
+        .db!.prepare(
+          "SELECT status, error_message FROM accepted_job WHERE container_name=?",
+        )
+        .get("easyshell-sess-pull-fail") as {
+        status: string
+        error_message: string | null
+      }
+      expect(job.status).toBe("failed")
+      expect(job.error_message).toContain("image pull failed: 502 Bad Gateway")
+    })
+
+    it("rolls back without creating network or containers when uncached sidecar image pull fails", async () => {
+      dockerState.ensureImageAvailable
+        .mockResolvedValueOnce({ source: "pulled" })
+        .mockRejectedValueOnce(new Error("manifest unknown"))
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-sc-pull-fail",
+          image: "easyshell-problems/get-it-curl-1",
+          sidecar: {
+            image: "easyshell-problems/get-it-curl-1-sidecar",
+            alias: "api",
+          },
+        }),
+      ).rejects.toThrow(/sidecar image pull failed: manifest unknown/)
+
+      expect(capState.sessionUsed).toBe(0)
+      expect(dockerState.networkCreateInternal).not.toHaveBeenCalled()
+      expect(dockerState.run).not.toHaveBeenCalled()
+      const job = dbHolder
+        .db!.prepare(
+          "SELECT status, error_message FROM accepted_job WHERE container_name=?",
+        )
+        .get("easyshell-sess-sc-pull-fail") as {
+        status: string
+        error_message: string | null
+      }
+      expect(job.status).toBe("failed")
+      expect(job.error_message).toContain(
+        "sidecar image pull failed: manifest unknown",
+      )
     })
   })
 

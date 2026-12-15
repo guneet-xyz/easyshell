@@ -45,6 +45,7 @@ import {
   dockerKill,
   dockerNetworkCreateInternal,
   dockerRun,
+  ensureImageAvailable,
   isSafeContainerName,
   isSafeVerifyCommand,
   MANAGED_LABEL,
@@ -464,6 +465,47 @@ export const terminalSessionsRouter = router({
             ).run(input.container_name, jobId, socketPath, now)
           })()
 
+          try {
+            await ensureImageAvailable(input.image)
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err)
+            await rollbackFailedCreate(`image pull failed: ${msg}`)
+            log.error(
+              {
+                container_name: input.container_name,
+                image: input.image,
+                error: msg,
+              },
+              "terminal-session.image-pull-failed",
+            )
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: `image pull failed: ${msg}`,
+            })
+          }
+
+          if (validatedSidecar && validatedSidecar.image !== input.image) {
+            try {
+              await ensureImageAvailable(validatedSidecar.image)
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : String(err)
+              await rollbackFailedCreate(`sidecar image pull failed: ${msg}`)
+              log.error(
+                {
+                  container_name: input.container_name,
+                  sidecar_name: sidecarName,
+                  image: validatedSidecar.image,
+                  error: msg,
+                },
+                "terminal-session.sidecar-image-pull-failed",
+              )
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: `sidecar image pull failed: ${msg}`,
+              })
+            }
+          }
+
           if (validatedSidecar && sidecarName && networkName) {
             const netRes = await dockerNetworkCreateInternal(
               networkName,
@@ -514,6 +556,7 @@ export const terminalSessionsRouter = router({
                   [OWNER_LABEL]: input.container_name,
                 },
                 timeoutMs: 120_000,
+                pull: false,
               })
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : String(err)
@@ -600,8 +643,9 @@ export const terminalSessionsRouter = router({
                   ? { "easyshell.runtime": input.runtime }
                   : {}),
               },
-              // Covers pulling the testcase image from the registry.
+              // Image availability is ensured upfront via ensureImageAvailable.
               timeoutMs: 120_000,
+              pull: false,
             })
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err)

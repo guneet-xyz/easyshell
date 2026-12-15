@@ -165,10 +165,11 @@ describe("newSubmission", () => {
 
     const res = await newSubmission({ problemId: 1, input: "ls -la" })
 
+    // Deliberate copy update: aligned error copy with the renamed "Submit & Evaluate" button.
     expect(res).toEqual({
       error: "unsupported_grading_mode",
       message:
-        "This problem uses live environment verification. Open the terminal and click Evaluate Environment instead.",
+        "This problem uses live environment verification. Open the terminal and click Submit & Evaluate instead.",
     })
     expect(checkSubmissionRateLimitMock).not.toHaveBeenCalled()
     expect(countPendingTestcasesMock).not.toHaveBeenCalled()

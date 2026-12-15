@@ -39,7 +39,7 @@ export async function newSubmission({
     return {
       error: "unsupported_grading_mode" as const,
       message:
-        "This problem uses live environment verification. Open the terminal and click Evaluate Environment instead.",
+        "This problem uses live environment verification. Open the terminal and click Submit & Evaluate instead.",
     }
   }
   const isAnonymous = Boolean(user.isAnonymous)

@@ -11,9 +11,9 @@ Me want cookie. Me _need_ cookie.
 # Instructions
 
 1. `login.txt` contains two lines: the **username** on the first line and the **password** on the second.
-2. Log in by sending a `POST` request to `http://localhost:4000/login` with the form fields `username` and `password`. Values must be form-encoded: the password may contain spaces and characters like `&`, `=`, `+` and `%`.
+2. Log in by sending a `POST` request to `http://api:4000/login` with the form fields `username` and `password`. Values must be form-encoded: the password may contain spaces and characters like `&`, `=`, `+` and `%`.
 3. A successful login responds with status `200` and sets a cookie named `session` (with the `Set-Cookie` response header).
-4. Send a `GET` request to `http://localhost:4000/dashboard` with that cookie. It responds with:
+4. Send a `GET` request to `http://api:4000/dashboard` with that cookie. It responds with:
 
    ```json
    {

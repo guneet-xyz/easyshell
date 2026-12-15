@@ -297,7 +297,7 @@ export const SeriesList: Array<{
     slug: "talking-to-servers",
     name: "Talking to Servers",
     description:
-      "Your Twitter clone at `localhost:4000` is back, and it has learned new tricks. Headers, status codes, auth, cookies, pagination and retries: all with `curl`.",
+      "Your Twitter clone at `api:4000` is back, and it has learned new tricks. Headers, status codes, auth, cookies, pagination and retries: all with `curl`.",
     image: "",
     sections: [
       {

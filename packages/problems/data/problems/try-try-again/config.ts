@@ -27,7 +27,7 @@ async function testcaseConfig({
     id: id,
     public: isPublic,
     expected_stdout: fortune,
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
@@ -37,9 +37,9 @@ async function testcaseConfig({
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -52,6 +52,14 @@ const config: ProblemConfig = {
   description: `The fortune server is having a bad day. Keep asking nicely until it answers. 🔁`,
   difficulty: "medium",
   tags: ["http", "scripting"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: false,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -89,19 +97,19 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `until out=$(curl -sf http://localhost:4000/fortune); do :; done
+      input: `until out=$(curl -sf http://api:4000/fortune); do :; done
 echo "$out"`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -sf --retry 10 --retry-delay 1 http://localhost:4000/fortune`,
+      input: `curl -sf --retry 10 --retry-delay 1 http://api:4000/fortune`,
     },
     {
       testcase: "all",
       pass: true,
       input: `while true; do
-  code=$(curl -s -o body.txt -w '%{http_code}' localhost:4000/fortune)
+  code=$(curl -s -o body.txt -w '%{http_code}' api:4000/fortune)
   [ "$code" = 200 ] && break
 done
 cat body.txt`,
@@ -109,17 +117,17 @@ cat body.txt`,
     {
       testcase: [1, 3, 4],
       pass: false,
-      input: `curl -s http://localhost:4000/fortune`,
+      input: `curl -s http://api:4000/fortune`,
     },
     {
       testcase: [1, 3, 4],
       pass: false,
-      input: `curl -s --retry 10 --retry-delay 1 http://localhost:4000/fortune`,
+      input: `curl -s --retry 10 --retry-delay 1 http://api:4000/fortune`,
     },
     {
       testcase: [4],
       pass: false,
-      input: `until out=$(curl -s http://localhost:4000/fortune | grep 'fortune'); do :; done
+      input: `until out=$(curl -s http://api:4000/fortune | grep 'fortune'); do :; done
 echo "$out"`,
     },
   ],

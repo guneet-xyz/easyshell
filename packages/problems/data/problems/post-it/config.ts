@@ -1,4 +1,4 @@
-import { cp, readFile, writeFile } from "fs/promises"
+import { cp, writeFile } from "fs/promises"
 
 import type { ProblemConfig } from "@easyshell/problems/schema"
 
@@ -15,21 +15,16 @@ async function testcaseConfig({
     id: id,
     public: isPublic,
     expected_stdout: (replace.id + 1).toString(),
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
-
-      let mainGo = await readFile(`${image_dir}/daemon/main.go`, "utf-8")
-      mainGo = mainGo.replaceAll("__ID__", replace.id.toString())
-      mainGo = mainGo.replaceAll("__CONTENT__", replace.content)
-      mainGo = mainGo.replaceAll("__AUTHOR__", replace.author)
-      await writeFile(`${image_dir}/daemon/main.go`, mainGo)
+      await writeFile(`${image_dir}/daemon/data.json`, JSON.stringify(replace))
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -42,6 +37,14 @@ const config: ProblemConfig = {
   description: `Good job on fetching the most recent post! Now, let's make a post of our own.`,
   difficulty: "medium",
   tags: ["http", "json"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: true,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -67,7 +70,22 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `curl -s -XPOST http://localhost:4000/new-post -d '{"content": "test", "author": "test"}' | jq .post_id`,
+      input: `curl -s -XPOST http://api:4000/new-post -d '{"content": "test", "author": "test"}' | jq .post_id`,
+    },
+    {
+      testcase: 1,
+      pass: false,
+      input: `echo 101`,
+    },
+    {
+      testcase: "all",
+      pass: false,
+      input: `curl -s http://api:4000/most-recent-post | jq '.id + 1'`,
+    },
+    {
+      testcase: "all",
+      pass: false,
+      input: `curl -s -XPOST http://api:4000/new-post -d '{}' | jq .post_id`,
     },
   ],
 }

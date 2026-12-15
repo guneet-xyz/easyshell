@@ -7,7 +7,7 @@ Start at `page=1` and loop while `page` is not `null`, following the `.next` poi
 ```bash
 p=1
 while [ "$p" != "null" ]; do
-  r=$(curl -s "http://localhost:4000/posts?page=$p")
+  r=$(curl -s "http://api:4000/posts?page=$p")
   printf '%s\n' "$r" | jq '.posts[] | select(.author == "The Strokes") | 1'
   p=$(printf '%s\n' "$r" | jq -r '.next')
 done | wc -l

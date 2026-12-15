@@ -8,9 +8,9 @@ Use `curl`'s built-in cookie jar flags: log in with `-c jar.txt` (save received 
 curl -s -c jar.txt \
   --data-urlencode "username=$(sed -n '1p' login.txt)" \
   --data-urlencode "password=$(sed -n '2p' login.txt)" \
-  http://localhost:4000/login > /dev/null
+  http://api:4000/login > /dev/null
 
-curl -s -b jar.txt http://localhost:4000/dashboard | jq -r .welcome
+curl -s -b jar.txt http://api:4000/dashboard | jq -r .welcome
 ```
 
 ## Step-by-Step Breakdown

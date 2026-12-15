@@ -19,7 +19,7 @@ async function testcaseConfig({
     id: id,
     public: isPublic,
     expected_stdout: status.toString(),
-    daemonSetup: async ({ image_dir, problem_dir }) => {
+    sidecarSetup: async ({ image_dir, problem_dir }) => {
       await cp(`${problem_dir}/daemon`, `${image_dir}/daemon`, {
         recursive: true,
       })
@@ -29,9 +29,9 @@ async function testcaseConfig({
       )
 
       return `
-RUN apk add go
+RUN apk add --no-cache go
 COPY daemon /src/daemon
-RUN go build -C /src/daemon -o /daemon && go clean -cache
+RUN CGO_ENABLED=0 go build -C /src/daemon -ldflags="-s -w" -o /sidecar
 `
     },
   }
@@ -44,6 +44,14 @@ const config: ProblemConfig = {
   description: `It's 2 a.m. and the pager is screaming. Is the server alive? Just give me the number. 🩺`,
   difficulty: "easy",
   tags: ["http"],
+  sidecar: {
+    alias: "api",
+    memory_mb: 32,
+    cpus: 0.1,
+    pids_limit: 64,
+    read_only: true,
+    verify_via_admin_sock: false,
+  },
   testcases: [
     await testcaseConfig({
       id: 1,
@@ -107,27 +115,27 @@ const config: ProblemConfig = {
     {
       testcase: "all",
       pass: true,
-      input: `curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/health`,
+      input: `curl -s -o /dev/null -w '%{http_code}' http://api:4000/health`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -sI http://localhost:4000/health | head -n 1 | cut -d ' ' -f 2`,
+      input: `curl -sI http://api:4000/health | head -n 1 | cut -d ' ' -f 2`,
     },
     {
       testcase: "all",
       pass: true,
-      input: `curl -s -D - -o /dev/null localhost:4000/health | head -n 1 | awk '{ print $2 }'`,
+      input: `curl -s -D - -o /dev/null api:4000/health | head -n 1 | awk '{ print $2 }'`,
     },
     {
       testcase: "all",
       pass: false,
-      input: `curl -s http://localhost:4000/health`,
+      input: `curl -s http://api:4000/health`,
     },
     {
       testcase: 4,
       pass: false,
-      input: `curl -s http://localhost:4000/health | grep -o '[0-9][0-9][0-9]' | head -n 1`,
+      input: `curl -s http://api:4000/health | grep -o '[0-9][0-9][0-9]' | head -n 1`,
     },
   ],
 }

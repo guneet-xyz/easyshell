@@ -4,7 +4,7 @@ Good job on fetching the most recent post! Now, let's make a post of our own.
 
 # Instructions
 
-1. Make a `POST` request on `http://localhost:4000` at the `/new-post` route.
+1. Make a `POST` request on `http://api:4000` at the `/new-post` route.
 2. The post body should be a JSON object as such:
 
    ```json

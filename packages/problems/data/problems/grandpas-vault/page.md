@@ -10,7 +10,7 @@ The whole family has been trying to get in since Thanksgiving. Grandpa says whoe
 
 1. `creds.txt` contains the credentials on a single line in the form `username:password`, followed by a newline. The newline is not part of the credentials.
 2. Only the **first** `:` separates the username from the password. The password itself may contain `:`, spaces and other special characters.
-3. Send a `GET` request to `http://localhost:4000/vault`, authenticating with HTTP Basic auth using these credentials.
+3. Send a `GET` request to `http://api:4000/vault`, authenticating with HTTP Basic auth using these credentials.
 4. If the credentials are right, the vault responds with:
 
    ```json

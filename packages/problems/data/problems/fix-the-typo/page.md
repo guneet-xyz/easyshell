@@ -21,7 +21,7 @@ Fix it. Quietly.
    }
    ```
 
-2. Send a `PUT` request to `http://localhost:4000/posts/<id>`, with `<id>` replaced by the post's `id`.
+2. Send a `PUT` request to `http://api:4000/posts/<id>`, with `<id>` replaced by the post's `id`.
 3. Authenticate with the bearer token from `token.txt`, in the `Authorization` header:
 
    ```
@@ -29,7 +29,8 @@ Fix it. Quietly.
    ```
 
 4. The request body must be a JSON object whose `content` field is **exactly** the `content` from `fix.json`. The content may contain quotes, backslashes, tabs, newlines and emoji, so make sure your body is valid JSON.
-5. The server replaces the post and responds with the updated post:
+5. Leave every other post on the server untouched.
+6. The server replaces the post and responds with the updated post:
 
    ```json
    {
@@ -40,16 +41,4 @@ Fix it. Quietly.
    }
    ```
 
-   The `revision` is the number of edits followed by a hash of the content, so it changes if the content is even one character off.
-
-6. Print **only** the value of the `revision` field, without quotes.
-
-> **Note:** Send only one `PUT` request. Every edit bumps the revision number, so a second edit gives a different revision.
-
-# Example
-
-For the response above, you should print:
-
-```
-2-39c91a50
-```
+> **Note:** Grading inspects the live API server state directly to verify that the target post was updated with the exact content from `fix.json` and no other posts were modified.

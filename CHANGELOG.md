@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/guneet-xyz/easyshell/compare/v0.14.0...v0.15.0) (2026-12-15)
+
+
+### Features
+
+* **website:** update solved status icon immediately on solve and add ProblemNavBar progress drawer ([#596](https://github.com/guneet-xyz/easyshell/issues/596)) ([6a22f6f](https://github.com/guneet-xyz/easyshell/commit/6a22f6fb62e02e527a3dd89955b9940164958ccc))
+
 ## [0.14.0](https://github.com/guneet-xyz/easyshell/compare/v0.13.0...v0.14.0) (2026-12-15)
 
 

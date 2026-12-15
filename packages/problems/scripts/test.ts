@@ -501,6 +501,7 @@ async function _runSubmission(
     const execRes = await $({
       timeout: SUBMISSION_TIMEOUT_MS,
       reject: false,
+      stripFinalNewline: false,
     })`docker exec -w /home ${containerName} sh /input.sh`
     if (execRes.timedOut) {
       return {

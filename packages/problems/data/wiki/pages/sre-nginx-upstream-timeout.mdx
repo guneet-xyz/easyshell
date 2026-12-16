@@ -1,0 +1,33 @@
+## Approach
+
+Check `/var/log/nginx/error.log` to confirm `upstream timed out (110: Connection timed out) while reading response header from upstream`. Inspect `/etc/nginx/sites-available/reports`, where `proxy_connect_timeout`, `proxy_send_timeout`, and `proxy_read_timeout` are all pinned to `1s`, raise `proxy_read_timeout` to at least `10s` (for example `15s`) along with healthy connect/send timeouts, reload Nginx, and confirm `/api/reports/daily` completes with HTTP `200`.
+
+## Verified Solution
+
+```bash
+tail -n 20 /var/log/nginx/error.log
+
+sed -i \
+  -e 's/proxy_connect_timeout 1s;/proxy_connect_timeout 5s;/' \
+  -e 's/proxy_send_timeout 1s;/proxy_send_timeout 15s;/' \
+  -e 's/proxy_read_timeout 1s;/proxy_read_timeout 15s;/' \
+  /etc/nginx/sites-available/reports
+
+nginx -t
+nginx -s reload
+sleep 0.3
+
+curl -fsS --max-time 8 http://127.0.0.1:8080/api/reports/daily
+```
+
+## Step-by-Step Breakdown
+
+- `/var/log/nginx/error.log` pinpoints that the TCP connection succeeded, and the timeout occurred while waiting for response headers (`proxy_read_timeout`), producing `504 Gateway Timeout`.
+- Updating `proxy_read_timeout` to `15s` satisfies both the ~2.2s live upstream aggregation time and the `>= 10s` SLA requirement (covering p99 spikes up to 8s).
+- Raising `proxy_connect_timeout` to `5s` and `proxy_send_timeout` to `15s` prevents transient connect/send failures under load.
+- `nginx -t && nginx -s reload` applies the updated timeouts live, and `curl` verifies a full `200 OK` response from `reports-engine`.
+
+## Common Pitfalls
+
+- **Only raising `proxy_connect_timeout`**: Connect timeout only governs TCP handshake; waiting for a slow upstream response is controlled by `proxy_read_timeout`.
+- **Setting `proxy_read_timeout` below `10s` (e.g., `5s`)**: Even if a single ~2.2s request succeeds, values under `10s` violate the runbook's p99 SLA policy.

@@ -1,0 +1,37 @@
+## Approach
+
+Inspect `/var/log/sre-backup.log`, `/var/run/sre-backup.lock`, `/usr/local/bin/run-backup.sh`, and `/etc/cron.d/sre-backup` to catalog all four issues: a stale lockfile from a dead PID, missing execute permissions and a missing `then` keyword in `/usr/local/bin/run-backup.sh`, and a broken `/etc/cron.d/sre-backup` missing `/opt/sre-tools/bin` on `PATH` and the `root` username column. Fix each defect, execute a live backup run, and verify both `latest.tar.gz` and `latest.tar.gz.sha256`.
+
+## Verified Solution
+
+```bash
+rm -f /var/run/sre-backup.lock
+
+sed -i 's|if \[ ! -d "\$BACKUP_DIR" \]; mkdir -p "\$BACKUP_DIR"; fi|if [ ! -d "$BACKUP_DIR" ]; then mkdir -p "$BACKUP_DIR"; fi|' /usr/local/bin/run-backup.sh
+bash -n /usr/local/bin/run-backup.sh
+chmod 0755 /usr/local/bin/run-backup.sh
+
+cat <<'EOF' > /etc/cron.d/sre-backup
+SHELL=/bin/bash
+PATH=/opt/sre-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 2 * * * root /usr/local/bin/run-backup.sh >> /var/log/sre-backup.log 2>&1
+EOF
+chown root:root /etc/cron.d/sre-backup
+chmod 0644 /etc/cron.d/sre-backup
+
+PATH=/opt/sre-tools/bin:/usr/local/bin:/usr/bin:/bin /usr/local/bin/run-backup.sh
+tar -tzf /var/backups/sre/latest.tar.gz
+sha256sum -c /var/backups/sre/latest.tar.gz.sha256
+```
+
+## Step-by-Step Breakdown
+
+- `rm -f /var/run/sre-backup.lock` removes the stale lockfile left behind by dead PID `99999` after confirming no backup process is active.
+- Adding the missing `then` keyword in `/usr/local/bin/run-backup.sh` fixes the Bash syntax error (`bash -n` verifies cleanly), and `chmod 0755` makes the script executable.
+- Updating `/etc/cron.d/sre-backup` adds `/opt/sre-tools/bin` to `PATH` (so `sre-checksum` resolves under cron) and inserts the required `root` user field in the 6-column `/etc/cron.d/` entry (`0 2 * * * root ...`).
+- Running `/usr/local/bin/run-backup.sh` produces `/var/backups/sre/latest.tar.gz` and `/var/backups/sre/latest.tar.gz.sha256`, which are verified with `tar -tzf` and `sha256sum -c`.
+
+## Common Pitfalls
+
+- **Omitting the username column in `/etc/cron.d/`**: System cron drop-ins under `/etc/cron.d/` require 6 fields (`min hour dom mon dow user command`), unlike personal `crontab -e` entries.
+- **Fixing the script and cron file without running a manual verification backup**: Always run the job once after recovery to prove the archive and checksum generate cleanly and that the lockfile cleans up on exit.

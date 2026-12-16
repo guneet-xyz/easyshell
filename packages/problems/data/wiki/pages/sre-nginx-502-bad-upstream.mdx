@@ -1,0 +1,31 @@
+## Approach
+
+Start from `/var/log/nginx/error.log`, which reports `connect() failed (111: Connection refused)` while connecting to `backend:9090`. Confirm the isolated upstream sidecar is healthy on `backend:8080`, update the `upstream checkout_backend` block in `/etc/nginx/sites-available/checkout`, validate with `nginx -t`, reload Nginx live with `nginx -s reload`, and verify both `/healthz` and `/api/orders` through `http://127.0.0.1:8080`.
+
+## Verified Solution
+
+```bash
+tail -n 20 /var/log/nginx/error.log
+curl -fsS http://backend:8080/healthz
+
+sed -i 's/backend:9090/backend:8080/g' /etc/nginx/sites-available/checkout
+nginx -t
+nginx -s reload
+sleep 0.3
+
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/api/orders
+```
+
+## Step-by-Step Breakdown
+
+- `tail -n 20 /var/log/nginx/error.log` reveals the root cause immediately: Nginx is attempting to connect to `backend:9090`, which refuses connections and produces `502 Bad Gateway`.
+- `curl -fsS http://backend:8080/healthz` confirms the isolated upstream container is reachable and serving on port `8080`.
+- `sed -i 's/backend:9090/backend:8080/g' /etc/nginx/sites-available/checkout` fixes the port inside the `upstream checkout_backend` block.
+- `nginx -t && nginx -s reload` validates syntax and applies the updated upstream without restarting or dropping the listener on `127.0.0.1:8080`.
+- Probing `/healthz` and `/api/orders` through `http://127.0.0.1:8080` confirms HTTP `200` responses from the live `checkout-backend` sidecar.
+
+## Common Pitfalls
+
+- **Editing `/etc/nginx/sites-available/checkout` without running `nginx -s reload`**: Running `nginx -t` validates the file on disk but does not update running worker processes.
+- **Returning a static `200` response in Nginx**: Verification checks both dynamic probe IDs and the isolated sidecar's admin verification socket to ensure real traffic reached `backend:8080`.

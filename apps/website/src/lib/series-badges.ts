@@ -16,6 +16,7 @@ export type BadgeIconName =
   | "scan-search"
   | "globe"
   | "shield-check"
+  | "flame"
   | "award"
 
 export type BadgeAccent =
@@ -204,6 +205,19 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     icon: "shield-check",
     accent: "rose",
     href: "/series/lfcs-labs",
+  },
+  "sre-incidents": {
+    id: "sre-incidents",
+    slug: "sre-incidents",
+    kind: "series",
+    tier: "series",
+    title: "Incident Responder",
+    shortTitle: "Incident Responder",
+    description:
+      "Diagnosed and resolved multi-service outages, TLS mismatches, FD leaks, and broken automation.",
+    icon: "flame",
+    accent: "orange",
+    href: "/series/sre-incidents",
   },
 }
 

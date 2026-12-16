@@ -1,0 +1,32 @@
+## Approach
+
+Inspect `/var/log/nginx/error.log` to see `limiting requests, excess: ... by zone "api_limit"`. Update the zone rate in `/etc/nginx/conf.d/ratelimit.conf` from `1r/m` to a healthy sustained rate between `5r/s` and `20r/s` (such as `10r/s`), add `burst=10 nodelay` to `limit_req zone=api_limit` in `/etc/nginx/sites-available/catalog` while keeping rate limiting enabled, reload Nginx, and confirm a 5-request burst returns HTTP `200` on every request.
+
+## Verified Solution
+
+```bash
+grep "limiting requests" /var/log/nginx/error.log
+
+sed -i 's|rate=1r/m;|rate=10r/s;|' /etc/nginx/conf.d/ratelimit.conf
+sed -i 's|limit_req zone=api_limit;|limit_req zone=api_limit burst=10 nodelay;|' /etc/nginx/sites-available/catalog
+
+nginx -t
+nginx -s reload
+sleep 0.3
+
+for i in 1 2 3 4 5; do
+  curl -fsS -o /dev/null -w "req ${i}: %{http_code}\n" http://127.0.0.1:8080/api/items
+done
+```
+
+## Step-by-Step Breakdown
+
+- `/etc/nginx/conf.d/ratelimit.conf` defines `limit_req_zone` in the `http` context; changing `rate=1r/m` to `rate=10r/s` allows 10 requests per second instead of 1 per minute.
+- Adding `burst=10 nodelay` to `limit_req zone=api_limit` in `/etc/nginx/sites-available/catalog` allows short bursts of concurrent page-load requests to be served immediately without artificial pacing delays or `503` rejections.
+- Keeping both `limit_req_zone` and `limit_req` active preserves DDoS protection while unblocking legitimate users.
+- `nginx -t && nginx -s reload` applies the policy live, and the 5-request loop confirms all requests reach `catalog-api` cleanly.
+
+## Common Pitfalls
+
+- **Deleting `limit_req` completely**: Disabling rate limiting altogether fails the security policy check.
+- **Raising `rate` without `burst` and `nodelay`**: Even at `10r/s` (one slot every 100ms), rapid sequential requests arriving milliseconds apart still trigger `503` unless `burst` with `nodelay` is configured.

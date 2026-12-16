@@ -3,11 +3,17 @@ import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
+import { PassThrough } from "node:stream"
 import Database from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { WebSocket, type RawData } from "ws"
 
 import { migrate } from "../../src/db/migrations"
+import {
+  RuntimeRegistry,
+  type PtyAttachment,
+  type RuntimeBackend,
+} from "../../src/runtime"
 
 // ── Mocks MUST be registered before importing the SUT ────────────────────────
 const { envState, dbHolder, loggerSpies } = vi.hoisted(() => ({
@@ -864,6 +870,209 @@ describe("services/pty-ws attachPtyWebSocketServer integration", () => {
       expect(status).toBe(401)
     } finally {
       await closeAll()
+    }
+  })
+
+  function makeMockPtyRegistry(
+    attachPtyImpl: RuntimeBackend["attachPty"],
+  ): RuntimeRegistry {
+    const backend: RuntimeBackend = {
+      name: "mock-pty",
+      supportedRuntimes: ["alpine-shell"],
+      init: vi.fn(),
+      checkHealth: vi.fn(),
+      prepareImage: vi.fn(),
+      startInstance: vi.fn(),
+      exec: vi.fn(),
+      execSessionCommand: vi.fn(),
+      attachPty: attachPtyImpl,
+      inspectInstance: vi.fn(),
+      isOomKilled: vi.fn(),
+      snapshotHome: vi.fn(),
+      verifyLive: vi.fn(),
+      killInstance: vi.fn(),
+      destroyInstance: vi.fn(),
+      listExpiredSessions: vi.fn(),
+      recoverOrphans: vi.fn(),
+    }
+    return new RuntimeRegistry([backend])
+  }
+
+  function makeTestAttachment(): {
+    attachment: PtyAttachment
+    stream: PassThrough
+    closeSpy: ReturnType<typeof vi.fn>
+  } {
+    const stream = new PassThrough()
+    const closeSpy = vi.fn(() => {
+      if (!stream.destroyed) {
+        stream.destroy()
+      }
+    })
+    const attachment: PtyAttachment = {
+      stream,
+      writeInput: vi.fn(() => true),
+      resize: vi.fn(() => true),
+      close: closeSpy,
+    }
+    return { attachment, stream, closeSpy }
+  }
+
+  it("closes PtyAttachment and avoids uncaught stream error when wss.handleUpgrade rejects malformed WebSocket handshake", async () => {
+    const containerName = "easyshell-malformed-ws"
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
+
+    const { attachment, stream, closeSpy } = makeTestAttachment()
+    const registry = makeMockPtyRegistry(vi.fn().mockResolvedValue(attachment))
+
+    const httpServer = http.createServer()
+    const wss = attachPtyWebSocketServer(httpServer, undefined, registry)
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, "127.0.0.1", resolve),
+    )
+    const { port } = httpServer.address() as net.AddressInfo
+
+    try {
+      const { token } = signRunnerPtyToken(
+        envState.RUNNER_TOKEN,
+        containerName,
+        60_000,
+      )
+
+      // Send valid Upgrade + auth token, but omit Sec-WebSocket-Key and use wrong version
+      // so wss.handleUpgrade rejects with 400 without invoking its callback.
+      const rawResponse = await new Promise<string>((resolve, reject) => {
+        const client = net.createConnection({ host: "127.0.0.1", port }, () => {
+          client.write(
+            [
+              `GET /ws/terminal/${containerName}?token=${encodeURIComponent(token)} HTTP/1.1`,
+              `Host: 127.0.0.1:${port}`,
+              "Connection: Upgrade",
+              "Upgrade: websocket",
+              "Sec-WebSocket-Version: 99",
+              "",
+              "",
+            ].join("\r\n"),
+          )
+        })
+        const chunks: Buffer[] = []
+        client.on("data", (c) => chunks.push(c))
+        client.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
+        client.on("error", reject)
+      })
+
+      expect(rawResponse).toContain("400 Bad Request")
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+
+      // Emitting an error on the rejected attachment's stream must NOT crash the process.
+      expect(() =>
+        stream.emit("error", new Error("ECONNREFUSED")),
+      ).not.toThrow()
+    } finally {
+      wss.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+    }
+  })
+
+  it("handles client TCP socket error/disconnect mid-attachPty without crashing and closes resolved PtyAttachment", async () => {
+    const containerName = "easyshell-mid-attach-drop"
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
+
+    let resolveAttach!: (att: PtyAttachment | null) => void
+    const attachMock = vi.fn(
+      () =>
+        new Promise<PtyAttachment | null>((resolve) => {
+          resolveAttach = resolve
+        }),
+    )
+    const registry = makeMockPtyRegistry(attachMock)
+
+    const httpServer = http.createServer()
+    const wss = attachPtyWebSocketServer(httpServer, undefined, registry)
+
+    try {
+      const { token } = signRunnerPtyToken(
+        envState.RUNNER_TOKEN,
+        containerName,
+        60_000,
+      )
+      const fakeReq = {
+        url: `/ws/terminal/${containerName}?token=${encodeURIComponent(token)}`,
+        headers: {
+          host: "127.0.0.1:4200",
+          upgrade: "websocket",
+          connection: "Upgrade",
+          "sec-websocket-version": "13",
+          "sec-websocket-key":
+            Buffer.from("0123456789abcdef").toString("base64"),
+        },
+        method: "GET",
+      } as unknown as http.IncomingMessage
+      const fakeSocket = new PassThrough()
+
+      httpServer.emit("upgrade", fakeReq, fakeSocket, Buffer.alloc(0))
+      expect(attachMock).toHaveBeenCalledTimes(1)
+
+      // Client TCP reset arrives while backend.attachPty() is still pending.
+      expect(() =>
+        fakeSocket.emit("error", new Error("read ECONNRESET")),
+      ).not.toThrow()
+      expect(fakeSocket.destroyed).toBe(true)
+
+      // Now attachPty() finishes resolving; pty-ws must immediately close it.
+      const { attachment, stream, closeSpy } = makeTestAttachment()
+      resolveAttach(attachment)
+      await new Promise((r) => setTimeout(r, 20))
+
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+      expect(() => stream.emit("error", new Error("EPIPE"))).not.toThrow()
+    } finally {
+      wss.close()
+    }
+  })
+
+  it("invokes attachment.close() on normal WebSocket teardown", async () => {
+    const containerName = "easyshell-normal-close"
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
+
+    const { attachment, closeSpy } = makeTestAttachment()
+    const registry = makeMockPtyRegistry(vi.fn().mockResolvedValue(attachment))
+
+    const httpServer = http.createServer()
+    const wss = attachPtyWebSocketServer(httpServer, undefined, registry)
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, "127.0.0.1", resolve),
+    )
+    const { port } = httpServer.address() as net.AddressInfo
+
+    try {
+      const { token } = signRunnerPtyToken(
+        envState.RUNNER_TOKEN,
+        containerName,
+        60_000,
+      )
+
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${port}/ws/terminal/${containerName}?token=${encodeURIComponent(token)}`,
+      )
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", resolve)
+        ws.once("error", reject)
+      })
+      expect(closeSpy).not.toHaveBeenCalled()
+
+      const closedPromise = new Promise<void>((resolve) =>
+        ws.once("close", () => resolve()),
+      )
+      ws.close(1000, "bye")
+      await closedPromise
+      // Allow server-side close handler to run.
+      await new Promise((r) => setTimeout(r, 20))
+
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      wss.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
     }
   })
 })

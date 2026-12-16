@@ -2,6 +2,7 @@ import { createLogger } from "@easyshell/logger"
 
 import { dockerPing } from "../docker/cli"
 import { env } from "../env"
+import type { RuntimeRegistry } from "../runtime/registry"
 
 const log = createLogger("runner:startup-probe")
 
@@ -250,6 +251,13 @@ export interface RunnerStartupProbeOptions {
   coordinatorUrl?: string
   dockerHost?: string
   pingDocker?: (timeoutMs: number) => Promise<{ ok: boolean; error?: string }>
+  /**
+   * When provided (and `pingDocker` is not explicitly overridden), probes the
+   * health of every backend registered in `runtimeRegistry` instead of
+   * hardcoding a Docker daemon probe — allowing non-Docker hosts (e.g.
+   * KVM-only Firecracker runners) to boot without Docker installed.
+   */
+  runtimeRegistry?: RuntimeRegistry
   fetchImpl?: typeof fetch
   now?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -257,12 +265,13 @@ export interface RunnerStartupProbeOptions {
 }
 
 /**
- * Probes Docker daemon reachability (`docker info`) and Coordinator health
- * (`GET ${COORDINATOR_URL}/health.ping?input=%7B%7D`) in parallel with bounded
- * retry before the runner begins recovery, heartbeats, or accepting traffic.
+ * Probes registered runtime backends (Docker daemon by default) and
+ * Coordinator health (`GET ${COORDINATOR_URL}/health.ping?input=%7B%7D`) in
+ * parallel with bounded retry before the runner begins recovery, heartbeats,
+ * or accepting traffic.
  *
  * Throws `StartupProbeError` (after emitting a structured `fatal` log) if
- * either dependency remains unreachable after `timeoutMs`.
+ * any dependency remains unreachable after `timeoutMs`.
  */
 export async function runRunnerStartupProbes(
   options: RunnerStartupProbeOptions = {},
@@ -270,7 +279,7 @@ export async function runRunnerStartupProbes(
   const skip = options.skip ?? env.SKIP_STARTUP_PROBES ?? false
   if (skip) {
     log.warn(
-      "runner.boot.startup-probes-skipped — SKIP_STARTUP_PROBES is enabled; skipping Docker daemon and Coordinator startup probes",
+      "runner.boot.startup-probes-skipped — SKIP_STARTUP_PROBES is enabled; skipping runtime backend and Coordinator startup probes",
     )
     return
   }
@@ -285,7 +294,6 @@ export async function runRunnerStartupProbes(
     options.attemptTimeoutMs ?? DEFAULT_PROBE_ATTEMPT_TIMEOUT_MS
   const coordinatorUrl = options.coordinatorUrl ?? env.COORDINATOR_URL
   const dockerHost = options.dockerHost ?? process.env.DOCKER_HOST ?? "default"
-  const pingDocker = options.pingDocker ?? dockerPing
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const now = options.now ?? (() => Date.now())
   const sleep =
@@ -308,16 +316,48 @@ export async function runRunnerStartupProbes(
       ? "default (/var/run/docker.sock)"
       : redactUrl(dockerHost)
 
-  const [dockerResult, coordinatorResult] = await Promise.all([
-    runWithBoundedRetry({
-      timeoutMs,
-      retryIntervalMs,
-      attemptTimeoutMs,
-      now,
-      sleep,
-      signal: options.signal,
-      probe: (perAttemptTimeout) => pingDocker(perAttemptTimeout),
-    }),
+  type RuntimeProbeTarget = {
+    name: string
+    probe: (
+      perAttemptTimeout: number,
+    ) => Promise<{ ok: boolean; error?: string }>
+  }
+
+  const runtimeTargets: RuntimeProbeTarget[] =
+    options.runtimeRegistry && !options.pingDocker
+      ? options.runtimeRegistry.getBackends().map((backend) => ({
+          name: backend.name,
+          probe: async (perAttemptTimeout) => {
+            try {
+              await backend.checkHealth({ timeoutMs: perAttemptTimeout })
+              return { ok: true }
+            } catch (err: unknown) {
+              return { ok: false, error: sanitizeErrorMessage(err) }
+            }
+          },
+        }))
+      : [
+          {
+            name: "docker",
+            probe: options.pingDocker ?? dockerPing,
+          },
+        ]
+
+  const [runtimeResults, coordinatorResult] = await Promise.all([
+    Promise.all(
+      runtimeTargets.map(async (target) => ({
+        name: target.name,
+        result: await runWithBoundedRetry({
+          timeoutMs,
+          retryIntervalMs,
+          attemptTimeoutMs,
+          now,
+          sleep,
+          signal: options.signal,
+          probe: target.probe,
+        }),
+      })),
+    ),
     runWithBoundedRetry({
       timeoutMs,
       retryIntervalMs,
@@ -337,29 +377,54 @@ export async function runRunnerStartupProbes(
 
   const failures: string[] = []
 
-  if (!dockerResult.ok) {
-    log.fatal(
-      {
-        dependency: "docker",
-        docker_host: safeDockerHost,
-        attempts: dockerResult.attempts,
-        elapsed_ms: dockerResult.elapsedMs,
-        timeout_ms: timeoutMs,
-        error: dockerResult.error,
-      },
-      "runner.boot.docker-unreachable — Docker daemon did not respond to `docker version`; check DOCKER_HOST and that the Docker socket is mounted and healthy",
-    )
-    failures.push(`docker (${dockerResult.error})`)
-  } else {
-    log.info(
-      {
-        dependency: "docker",
-        docker_host: safeDockerHost,
-        attempts: dockerResult.attempts,
-        elapsed_ms: dockerResult.elapsedMs,
-      },
-      "runner.boot.docker-ok",
-    )
+  for (const { name, result } of runtimeResults) {
+    if (name === "docker") {
+      if (!result.ok) {
+        log.fatal(
+          {
+            dependency: "docker",
+            docker_host: safeDockerHost,
+            attempts: result.attempts,
+            elapsed_ms: result.elapsedMs,
+            timeout_ms: timeoutMs,
+            error: result.error,
+          },
+          "runner.boot.docker-unreachable — Docker daemon did not respond to `docker version`; check DOCKER_HOST and that the Docker socket is mounted and healthy",
+        )
+        failures.push(`docker (${result.error})`)
+      } else {
+        log.info(
+          {
+            dependency: "docker",
+            docker_host: safeDockerHost,
+            attempts: result.attempts,
+            elapsed_ms: result.elapsedMs,
+          },
+          "runner.boot.docker-ok",
+        )
+      }
+    } else if (!result.ok) {
+      log.fatal(
+        {
+          dependency: name,
+          attempts: result.attempts,
+          elapsed_ms: result.elapsedMs,
+          timeout_ms: timeoutMs,
+          error: result.error,
+        },
+        `runner.boot.runtime-unreachable — Runtime backend "${name}" health check failed; check host configuration before starting the runner`,
+      )
+      failures.push(`${name} (${result.error})`)
+    } else {
+      log.info(
+        {
+          dependency: name,
+          attempts: result.attempts,
+          elapsed_ms: result.elapsedMs,
+        },
+        "runner.boot.runtime-ok",
+      )
+    }
   }
 
   if (!coordinatorResult.ok) {

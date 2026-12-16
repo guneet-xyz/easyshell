@@ -26,24 +26,30 @@ export function endSession(
     .run(containerName).changes
   const jobMeta = db
     .prepare(
-      "SELECT sidecar_name, network_name FROM accepted_job WHERE container_name=?",
+      "SELECT sidecar_name, network_name, runtime FROM accepted_job WHERE container_name=?",
     )
     .get(containerName) as
-    { sidecar_name: string | null; network_name: string | null } | undefined
+    | {
+        sidecar_name: string | null
+        network_name: string | null
+        runtime: string | null
+      }
+    | undefined
   db.prepare(
     `UPDATE accepted_job SET status=?, finished_at=?, error_message=COALESCE(?, error_message)
       WHERE container_name=? AND status IN ('accepted','starting','running')`,
   ).run(jobStatus, Date.now(), errorMessage ?? null, containerName)
   db.prepare(
     `INSERT OR IGNORE INTO cleanup_pending
-      (container_name, reason, queued_at, sidecar_name, network_name)
-      VALUES (?,?,?,?,?)`,
+      (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+      VALUES (?,?,?,?,?,?)`,
   ).run(
     containerName,
     reason,
     Date.now(),
     jobMeta?.sidecar_name ?? null,
     jobMeta?.network_name ?? null,
+    jobMeta?.runtime ?? null,
   )
   if (changed > 0 && previous?.docker_state === "running") decrementSession()
   return changed > 0

@@ -2,8 +2,9 @@ import { initTRPC, TRPCError } from "@trpc/server"
 import type { z } from "zod"
 
 import { type Context } from "./context"
-import { jobsRouter } from "./routers/jobs"
-import { terminalSessionsRouter } from "./routers/terminal-sessions"
+import { createJobsRouter } from "./routers/jobs"
+import { createTerminalSessionsRouter } from "./routers/terminal-sessions"
+import { createDefaultRuntimeRegistry, type RuntimeRegistry } from "./runtime"
 import {
   HealthCapacityInputSchema,
   HealthCapacityOutputSchema,
@@ -25,21 +26,27 @@ const coordinatorProcedure = t.procedure.use(({ ctx, next }) => {
   return next({ ctx })
 })
 
-export const appRouter = router({
-  jobs: jobsRouter,
-  terminalSessions: terminalSessionsRouter,
-  health: router({
-    // INTENTIONALLY unauth — this is the compose healthcheck endpoint.
-    ping: publicProcedure
-      .input(HealthPingInputSchema)
-      .query((): z.infer<typeof HealthPingOutputSchema> => ({
-        ok: true as const,
-        version: "0.1.0",
-      })),
-    capacity: coordinatorProcedure
-      .input(HealthCapacityInputSchema)
-      .query((): z.infer<typeof HealthCapacityOutputSchema> => getCapacity()),
-  }),
-})
+export function createAppRouter(
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+) {
+  return router({
+    jobs: createJobsRouter(runtimeRegistry),
+    terminalSessions: createTerminalSessionsRouter(runtimeRegistry),
+    health: router({
+      // INTENTIONALLY unauth — this is the compose healthcheck endpoint.
+      ping: publicProcedure
+        .input(HealthPingInputSchema)
+        .query((): z.infer<typeof HealthPingOutputSchema> => ({
+          ok: true as const,
+          version: "0.1.0",
+        })),
+      capacity: coordinatorProcedure
+        .input(HealthCapacityInputSchema)
+        .query((): z.infer<typeof HealthCapacityOutputSchema> => getCapacity()),
+    }),
+  })
+}
+
+export const appRouter = createAppRouter()
 
 export type AppRouter = typeof appRouter

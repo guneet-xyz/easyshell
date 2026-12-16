@@ -358,4 +358,98 @@ describe("runRunnerStartupProbes", () => {
       expect.stringContaining("runner.boot.invalid-coordinator-url"),
     )
   })
+
+  it("probes registered non-Docker runtime backends via runtimeRegistry without requiring Docker", async () => {
+    const { RuntimeRegistry } = await import("../../src/runtime/registry")
+    const clock = makeFakeClock()
+    const checkHealth = vi.fn().mockResolvedValue(undefined)
+    const kvmRegistry = new RuntimeRegistry([
+      {
+        name: "firecracker",
+        supportedRuntimes: ["linux-systemd"],
+        init: vi.fn(),
+        checkHealth,
+        prepareImage: vi.fn(),
+        startInstance: vi.fn(),
+        exec: vi.fn(),
+        execSessionCommand: vi.fn(),
+        attachPty: vi.fn(),
+        inspectInstance: vi.fn(),
+        isOomKilled: vi.fn(),
+        snapshotHome: vi.fn(),
+        verifyLive: vi.fn(),
+        killInstance: vi.fn(),
+        destroyInstance: vi.fn(),
+        listExpiredSessions: vi.fn(),
+        recoverOrphans: vi.fn(),
+      },
+    ])
+    const fetchImpl = vi.fn().mockResolvedValue(makeOkHealthResponse())
+
+    await expect(
+      runRunnerStartupProbes({
+        runtimeRegistry: kvmRegistry,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        now: clock.now,
+        sleep: clock.sleep,
+      }),
+    ).resolves.toBeUndefined()
+
+    expect(dockerPingMock).not.toHaveBeenCalled()
+    expect(checkHealth).toHaveBeenCalledTimes(1)
+    expect(loggerMock.info).toHaveBeenCalledWith(
+      expect.objectContaining({ dependency: "firecracker", attempts: 1 }),
+      "runner.boot.runtime-ok",
+    )
+  })
+
+  it("fails fast with runner.boot.runtime-unreachable when a registered non-Docker backend is unhealthy", async () => {
+    const { RuntimeRegistry } = await import("../../src/runtime/registry")
+    const clock = makeFakeClock()
+    const checkHealth = vi
+      .fn()
+      .mockRejectedValue(new Error("/dev/kvm is not accessible"))
+    const kvmRegistry = new RuntimeRegistry([
+      {
+        name: "firecracker",
+        supportedRuntimes: ["linux-systemd"],
+        init: vi.fn(),
+        checkHealth,
+        prepareImage: vi.fn(),
+        startInstance: vi.fn(),
+        exec: vi.fn(),
+        execSessionCommand: vi.fn(),
+        attachPty: vi.fn(),
+        inspectInstance: vi.fn(),
+        isOomKilled: vi.fn(),
+        snapshotHome: vi.fn(),
+        verifyLive: vi.fn(),
+        killInstance: vi.fn(),
+        destroyInstance: vi.fn(),
+        listExpiredSessions: vi.fn(),
+        recoverOrphans: vi.fn(),
+      },
+    ])
+    const fetchImpl = vi.fn().mockResolvedValue(makeOkHealthResponse())
+
+    await expect(
+      runRunnerStartupProbes({
+        timeoutMs: 1_000,
+        retryIntervalMs: 500,
+        runtimeRegistry: kvmRegistry,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        now: clock.now,
+        sleep: clock.sleep,
+      }),
+    ).rejects.toThrow(/firecracker \(\/dev\/kvm is not accessible\)/)
+
+    expect(dockerPingMock).not.toHaveBeenCalled()
+    expect(loggerMock.fatal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dependency: "firecracker",
+        error: "/dev/kvm is not accessible",
+      }),
+      expect.stringContaining("runner.boot.runtime-unreachable"),
+    )
+  })
 })

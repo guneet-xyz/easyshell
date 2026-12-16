@@ -95,12 +95,12 @@ describe("db/sqlite", () => {
     expect(row.value).toBe("hello")
   })
 
-  // Behavior update (#584): runner SQLite schema advanced from v2 to v3 to add
-  // `sidecar_name` and `network_name` on `accepted_job` and `cleanup_pending`.
-  it("migrates a v1 runner SQLite database to v3 (verify_result + sidecar_name/network_name)", async () => {
+  // Behavior update (#584, #612): runner SQLite schema advanced to v4 to add
+  // `sidecar_name`/`network_name` (v3) and `runtime` (v4) on `accepted_job` and `cleanup_pending`.
+  it("migrates a v1 runner SQLite database to v4 (verify_result + sidecar_name/network_name + runtime)", async () => {
     const { migrate } = await import("../../src/db/migrations")
     const db = mod.getDb(":memory:")
-    // Seed a v1 schema without verify_result or sidecar columns
+    // Seed a v1 schema without verify_result, sidecar, or runtime columns
     db.exec(`
       CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
       CREATE TABLE accepted_job (
@@ -128,7 +128,7 @@ describe("db/sqlite", () => {
         "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
       )
       .get() as { version: number }
-    expect(version.version).toBe(3)
+    expect(version.version).toBe(4)
 
     const jobCols = db
       .prepare("PRAGMA table_info(accepted_job)")
@@ -136,21 +136,26 @@ describe("db/sqlite", () => {
       name: string
     }>
     expect(jobCols.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["verify_result", "sidecar_name", "network_name"]),
+      expect.arrayContaining([
+        "verify_result",
+        "sidecar_name",
+        "network_name",
+        "runtime",
+      ]),
     )
 
     const cleanupCols = db
       .prepare("PRAGMA table_info(cleanup_pending)")
       .all() as Array<{ name: string }>
     expect(cleanupCols.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["sidecar_name", "network_name"]),
+      expect.arrayContaining(["sidecar_name", "network_name", "runtime"]),
     )
 
     // Re-running migrate is a safe idempotent no-op.
     expect(() => migrate(db)).not.toThrow()
   })
 
-  it("migrates a v2 runner SQLite database to v3 idempotently", async () => {
+  it("migrates a v2 runner SQLite database to v4 idempotently", async () => {
     const { migrate } = await import("../../src/db/migrations")
     const db = mod.getDb(":memory:")
     db.exec(`
@@ -181,13 +186,61 @@ describe("db/sqlite", () => {
         "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
       )
       .get() as { version: number }
-    expect(version.version).toBe(3)
+    expect(version.version).toBe(4)
 
     const jobCols = db
       .prepare("PRAGMA table_info(accepted_job)")
       .all() as Array<{ name: string }>
     expect(jobCols.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["sidecar_name", "network_name"]),
+      expect.arrayContaining(["sidecar_name", "network_name", "runtime"]),
     )
+  })
+
+  it("migrates a v3 runner SQLite database to v4 adding runtime column idempotently", async () => {
+    const { migrate } = await import("../../src/db/migrations")
+    const db = mod.getDb(":memory:")
+    db.exec(`
+      CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+      CREATE TABLE accepted_job (
+        job_id TEXT PRIMARY KEY,
+        container_name TEXT NOT NULL UNIQUE,
+        image TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'accepted',
+        accepted_at INTEGER NOT NULL,
+        verify_result TEXT,
+        sidecar_name TEXT,
+        network_name TEXT
+      );
+      CREATE TABLE cleanup_pending (
+        container_name TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        last_attempt_at INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        sidecar_name TEXT,
+        network_name TEXT
+      );
+      INSERT INTO schema_version (version, applied_at) VALUES (3, 1700000000);
+    `)
+
+    migrate(db)
+
+    const version = db
+      .prepare(
+        "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
+      )
+      .get() as { version: number }
+    expect(version.version).toBe(4)
+
+    const jobCols = db
+      .prepare("PRAGMA table_info(accepted_job)")
+      .all() as Array<{ name: string }>
+    expect(jobCols.map((c) => c.name)).toContain("runtime")
+
+    const cleanupCols = db
+      .prepare("PRAGMA table_info(cleanup_pending)")
+      .all() as Array<{ name: string }>
+    expect(cleanupCols.map((c) => c.name)).toContain("runtime")
   })
 })

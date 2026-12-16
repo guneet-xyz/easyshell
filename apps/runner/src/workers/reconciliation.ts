@@ -3,23 +3,16 @@
 //
 // Runs every 30s for the lifetime of the runner. Same shape as the
 // boot-time recovery worker but lighter: it only flips live in-flight
-// rows whose containers have silently vanished (crashed daemon, OOM
+// rows whose instances have silently vanished (crashed daemon, OOM
 // kill, manual `docker rm`, etc.) and enqueues them for cleanup. The
 // push-retry loop relays the resulting `lost` rows to the coordinator.
-//
-// The in-memory capacity counters are NOT touched here — for
-// submission jobs the dockerRun finally{} in jobs.ts already
-// decrements when the process exits. Session counters are tracked at
-// the create/kill router boundary; a stale counter for a crashed
-// session container is an accepted tradeoff for T22 (informational
-// only; heartbeat re-publishes every 5s).
 // ==========================================
 
 import { createLogger } from "@easyshell/logger"
 
 import { getDb } from "../db/sqlite"
-import { dockerInspect, dockerKill, listExpiredSessions } from "../docker/cli"
 import { env } from "../env"
+import { createDefaultRuntimeRegistry, type RuntimeRegistry } from "../runtime"
 import { isInFlight } from "../services/in-flight"
 import { endSession } from "../services/session-lifecycle"
 import { drainCleanupQueue, sweepOrphanedManagedNetworks } from "./recovery"
@@ -36,29 +29,33 @@ interface ActiveJobRow {
   mode: "session" | "submission"
   sidecar_name: string | null
   network_name: string | null
+  runtime: string | null
 }
 
-export async function scanOnce(): Promise<void> {
+export async function scanOnce(
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
   const active = db
     .prepare(
-      "SELECT job_id, container_name, mode, sidecar_name, network_name FROM accepted_job WHERE status IN ('accepted','starting','running')",
+      "SELECT job_id, container_name, mode, sidecar_name, network_name, runtime FROM accepted_job WHERE status IN ('accepted','starting','running')",
     )
     .all() as ActiveJobRow[]
 
   if (active.length === 0) return
 
   for (const row of active) {
-    // Its docker run is still being awaited here and will record the outcome.
+    // Its run is still being awaited here and will record the outcome.
     if (isInFlight(row.job_id)) continue
     try {
-      const inspect = await dockerInspect(row.container_name)
+      const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
+      const inspect = await backend.inspectInstance(row.container_name)
       if (inspect.exists && inspect.running && row.mode === "session") {
         if (!row.sidecar_name) continue
-        const sidecarInspect = await dockerInspect(row.sidecar_name)
+        const sidecarInspect = await backend.inspectInstance(row.sidecar_name)
         if (sidecarInspect.exists && sidecarInspect.running) continue
         // Sidecar died while session was running — kill learner and mark lost.
-        await dockerKill(row.container_name)
+        await backend.killInstance(row.container_name)
         endSession(
           db,
           row.container_name,
@@ -106,14 +103,15 @@ export async function scanOnce(): Promise<void> {
       if (changed === 0) continue
       db.prepare(
         `INSERT OR IGNORE INTO cleanup_pending
-          (container_name, reason, queued_at, sidecar_name, network_name)
-          VALUES (?,?,?,?,?)`,
+          (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+          VALUES (?,?,?,?,?,?)`,
       ).run(
         row.container_name,
         "orphaned",
         Date.now(),
         row.sidecar_name,
         row.network_name,
+        row.runtime,
       )
       log.warn(
         { job_id: row.job_id, container_name: row.container_name },
@@ -131,16 +129,21 @@ export async function scanOnce(): Promise<void> {
   }
 }
 
-/** Kill session containers past their expiry label (sessions last one hour). */
-export async function reapExpiredSessions(): Promise<void> {
+/** Kill session instances past their expiry label (sessions last one hour). */
+export async function reapExpiredSessions(
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
-  for (const name of await listExpiredSessions()) {
+  for (const {
+    backend,
+    instanceName: name,
+  } of await runtimeRegistry.listExpiredSessionsAll()) {
     const jobMeta = db
       .prepare("SELECT sidecar_name FROM accepted_job WHERE container_name=?")
       .get(name) as { sidecar_name: string | null } | undefined
-    await dockerKill(name)
+    await backend.killInstance(name)
     if (jobMeta?.sidecar_name) {
-      await dockerKill(jobMeta.sidecar_name)
+      await backend.killInstance(jobMeta.sidecar_name)
     }
     endSession(db, name, "cancelled", "cancelled")
     log.info({ container_name: name }, "reconciliation.session-expired")
@@ -151,23 +154,27 @@ interface IdleSessionRow {
   job_id: string
   container_name: string
   sidecar_name: string | null
+  runtime: string | null
   created_at: number
   last_exec_at: number | null
 }
 
 /**
- * Kill running session containers that have been idle for at least
+ * Kill running session instances that have been idle for at least
  * `env.SESSION_IDLE_TIMEOUT_MS` (measured from `last_exec_at`, falling back
  * to `created_at` when no command has run yet). Ending the session marks its
  * `accepted_job` row `cancelled` (push-retry notifies the coordinator),
- * enqueues container/workdir cleanup, and releases the capacity slot once.
+ * enqueues instance/workdir cleanup, and releases the capacity slot once.
  */
-export async function reapIdleSessions(now = Date.now()): Promise<number> {
+export async function reapIdleSessions(
+  now = Date.now(),
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+): Promise<number> {
   const db = getDb(env.RUNNER_DB_PATH)
   const cutoff = now - env.SESSION_IDLE_TIMEOUT_MS
   const idle = db
     .prepare(
-      `SELECT ts.job_id, ts.container_name, aj.sidecar_name, ts.created_at, ts.last_exec_at
+      `SELECT ts.job_id, ts.container_name, aj.sidecar_name, aj.runtime, ts.created_at, ts.last_exec_at
          FROM terminal_session ts
          JOIN accepted_job aj ON aj.job_id = ts.job_id
          JOIN container c ON c.container_name = ts.container_name
@@ -182,9 +189,10 @@ export async function reapIdleSessions(now = Date.now()): Promise<number> {
   for (const row of idle) {
     if (isInFlight(row.job_id)) continue
     try {
-      await dockerKill(row.container_name)
+      const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
+      await backend.killInstance(row.container_name)
       if (row.sidecar_name) {
-        await dockerKill(row.sidecar_name)
+        await backend.killInstance(row.sidecar_name)
       }
       const ended = endSession(
         db,
@@ -219,21 +227,23 @@ export async function reapIdleSessions(now = Date.now()): Promise<number> {
   return reaped
 }
 
-async function tick(): Promise<void> {
-  await scanOnce()
-  await reapExpiredSessions()
-  await reapIdleSessions()
-  // Remove finished containers' working directories, sidecars, and managed
+async function tick(runtimeRegistry: RuntimeRegistry): Promise<void> {
+  await scanOnce(runtimeRegistry)
+  await reapExpiredSessions(runtimeRegistry)
+  await reapIdleSessions(Date.now(), runtimeRegistry)
+  // Remove finished instances' working directories, sidecars, and managed
   // networks during normal operation, not only at boot, so the shared work
   // volume and Docker address pool never fill up.
   const db = getDb(env.RUNNER_DB_PATH)
-  await drainCleanupQueue(db)
-  await sweepOrphanedManagedNetworks(db)
+  await drainCleanupQueue(db, runtimeRegistry)
+  await sweepOrphanedManagedNetworks(db, runtimeRegistry)
 }
 
-export function startReconciliation(): void {
+export function startReconciliation(
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+): void {
   setInterval(() => {
-    tick().catch((err: unknown) => {
+    tick(runtimeRegistry).catch((err: unknown) => {
       log.error(
         { error: err instanceof Error ? err.message : String(err) },
         "reconciliation.error",

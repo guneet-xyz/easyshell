@@ -3,7 +3,7 @@
 import { MDXRemote, type MDXRemoteSerializeResult } from "next-mdx-remote"
 
 import { ProblemLink } from "@/components/problem-link/client"
-import { WikiLink } from "@/components/wiki-link/client"
+import { ConceptLink, WikiLink } from "@/components/wiki-link/client"
 import { customComponents } from "@/mdx-components"
 
 const wikiComponents: typeof customComponents = {
@@ -25,7 +25,20 @@ const wikiComponents: typeof customComponents = {
     <ol className="list-inside list-decimal pl-4">{children}</ol>
   ),
   ProblemLink: ({ slug }: { slug: string }) => <ProblemLink slug={slug} />,
-  WikiLink: ({ slug }: { slug: string }) => <WikiLink slug={slug} />,
+  WikiLink: ({
+    slug,
+    children,
+  }: {
+    slug: string
+    children?: React.ReactNode
+  }) => <WikiLink slug={slug}>{children}</WikiLink>,
+  ConceptLink: ({
+    slug,
+    children,
+  }: {
+    slug: string
+    children?: React.ReactNode
+  }) => <ConceptLink slug={slug}>{children}</ConceptLink>,
 }
 
 export default function MarkdownClient({

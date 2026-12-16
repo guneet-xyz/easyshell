@@ -12,6 +12,13 @@
 // `ensureImageAvailable` (best-effort pull with local-cache fallback) for both
 // learner and sidecar images, passing `pull: false` to `dockerRun` so images
 // are never double-pulled.
+//
+// Behavior update (#601): `runSubmissionJob` now executes `alpine-shell`
+// learner scripts as unprivileged `65534:65534` after chowning `/home`,
+// captures `/home` snapshots strictly from the host via `snapshotContainerHome`
+// (`docker cp`, never executing `/entrypoint -mode snapshot`), and guards
+// `verify_script` with pre/post `dockerDiff` integrity checks, clean
+// `VERIFY_EXEC_ENV`, and the `:ro` static BusyBox shell when available.
 // ==========================================
 
 import fs from "node:fs"
@@ -28,6 +35,7 @@ const {
   dbHolder,
   capacityState,
   sidecarVerifyMock,
+  snapshotHomeMock,
 } = vi.hoisted(() => {
   const dir = `/tmp/easyshell-test-jobs-${process.pid}`
   return {
@@ -35,6 +43,7 @@ const {
     dockerState: {
       run: vi.fn(),
       exec: vi.fn(),
+      diff: vi.fn(),
       kill: vi.fn(),
       rm: vi.fn(),
       inspect: vi.fn(),
@@ -46,6 +55,7 @@ const {
     dbHolder: { db: null as Database.Database | null },
     capacityState: { submission_used: 0 },
     sidecarVerifyMock: vi.fn(),
+    snapshotHomeMock: vi.fn(),
   }
 })
 
@@ -88,6 +98,7 @@ vi.mock("@easyshell/logger", () => ({
 vi.mock("../../src/docker/cli", () => ({
   dockerRun: (...args: unknown[]) => dockerState.run(...args),
   dockerExec: (...args: unknown[]) => dockerState.exec(...args),
+  dockerDiff: (...args: unknown[]) => dockerState.diff(...args),
   ensureImageAvailable: (...args: unknown[]) =>
     dockerState.ensureImageAvailable(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
@@ -109,6 +120,10 @@ vi.mock("../../src/docker/cli", () => ({
   MANAGED_LABEL: "easyshell.managed",
   OWNER_LABEL: "easyshell.owner",
   SESSION_EXPIRES_LABEL: "easyshell.session-expires",
+}))
+
+vi.mock("../../src/services/home-snapshot", () => ({
+  snapshotContainerHome: (...args: unknown[]) => snapshotHomeMock(...args),
 }))
 
 vi.mock("../../src/services/sidecar-verify", async (importOriginal) => {
@@ -203,6 +218,8 @@ type ExecArg = {
   containerName: string
   command: string[]
   workdir?: string
+  user?: string
+  env?: string[]
   stdin?: string
   timeoutMs?: number
   maxOutputBytes?: number
@@ -217,6 +234,7 @@ function mockHappyExec(opts?: {
   verifyStderr?: string
   verifyExitCode?: number
 }) {
+  snapshotHomeMock.mockResolvedValue({ status: "ok", fs: opts?.fs ?? {} })
   dockerState.exec.mockImplementation(async (arg: ExecArg) => {
     if (arg.command[0] === "sh" && arg.command[1] === "-c") {
       return { stdout: "", stderr: "", exitCode: 0 }
@@ -228,14 +246,12 @@ function mockHappyExec(opts?: {
         exitCode: opts?.exitCode ?? 0,
       }
     }
-    if (arg.command[0] === "/entrypoint" && arg.command[2] === "snapshot") {
-      return {
-        stdout: JSON.stringify(opts?.fs ?? {}),
-        stderr: "",
-        exitCode: 0,
-      }
-    }
-    if (arg.command[0] === "sh" && arg.command[1] === "-s") {
+    if (
+      (arg.command[0] === "/bin/sh" && arg.command[1] === "-s") ||
+      (arg.command[0] === "/.easyshell-ro/busybox" &&
+        arg.command[1] === "sh" &&
+        arg.command[2] === "-s")
+    ) {
       return {
         stdout: opts?.verifyStdout ?? "",
         stderr: opts?.verifyStderr ?? "",
@@ -252,9 +268,11 @@ async function flushMicrotasks(): Promise<void> {
 
 const {
   jobsRouter,
-  SNAPSHOT_TOO_LARGE_EXIT_CODE,
   SUBMISSION_READINESS_PROBE_SCRIPT,
+  UNPRIVILEGED_HOME_PREP_SCRIPT,
+  UNPRIVILEGED_LEARNER_USER,
 } = await import("../../src/routers/jobs")
+const { VERIFY_EXEC_ENV } = await import("../../src/services/verify-hardening")
 
 afterAll(() => {
   if (fs.existsSync(TEST_WORKING_DIR)) {
@@ -266,6 +284,7 @@ describe("routers/jobs", () => {
   beforeEach(() => {
     dockerState.run.mockReset()
     dockerState.exec.mockReset()
+    dockerState.diff.mockReset().mockResolvedValue({ ok: true, entries: [] })
     dockerState.kill.mockReset()
     dockerState.rm.mockReset().mockResolvedValue(undefined)
     dockerState.inspect
@@ -280,6 +299,7 @@ describe("routers/jobs", () => {
       .mockResolvedValue({ ok: true })
     dockerState.networkRm.mockReset().mockResolvedValue({ ok: true })
     sidecarVerifyMock.mockReset()
+    snapshotHomeMock.mockReset().mockResolvedValue({ status: "ok", fs: {} })
     capacityState.submission_used = 0
     dbHolder.db = makeMemDb()
     fs.mkdirSync(TEST_WORKING_DIR, { recursive: true })
@@ -508,7 +528,7 @@ describe("routers/jobs", () => {
       throw new Error("job did not finish")
     }
 
-    it("starts detached -mode hold with /input.sh:ro (zero /output.json), execs user script, snapshots /home, and always removes container", async () => {
+    it("starts detached -mode hold with /input.sh:ro (zero /output.json), runs alpine-shell unprivileged, snapshots /home from host via docker cp, and always removes container", async () => {
       dockerState.run.mockResolvedValue({
         stdout: "cid",
         stderr: "",
@@ -545,13 +565,12 @@ describe("routers/jobs", () => {
       const runCall = dockerState.run.mock.calls[0]?.[0] as {
         extraVolumes: string[]
       }
-      expect(runCall.extraVolumes).toHaveLength(1)
       expect(runCall.extraVolumes[0]).toMatch(/input\.sh:\/input\.sh:ro$/)
       expect(runCall.extraVolumes.some((v) => v.includes("output.json"))).toBe(
         false,
       )
 
-      // Verify exact sequence of dockerExec calls: readiness → user script → snapshot.
+      // Verify exact sequence of dockerExec calls: readiness → /home chown prep → unprivileged user script (NO /entrypoint -mode snapshot!).
       expect(dockerState.exec).toHaveBeenCalledTimes(3)
       expect(dockerState.exec.mock.calls[0]?.[0]).toMatchObject({
         containerName: "cnt-j-detached",
@@ -559,13 +578,21 @@ describe("routers/jobs", () => {
       })
       expect(dockerState.exec.mock.calls[1]?.[0]).toMatchObject({
         containerName: "cnt-j-detached",
-        command: ["sh", "/input.sh"],
-        workdir: "/home",
-        timeoutMs: 30_000,
+        command: ["sh", "-c", UNPRIVILEGED_HOME_PREP_SCRIPT],
       })
       expect(dockerState.exec.mock.calls[2]?.[0]).toMatchObject({
         containerName: "cnt-j-detached",
-        command: ["/entrypoint", "-mode", "snapshot"],
+        command: ["sh", "/input.sh"],
+        workdir: "/home",
+        user: UNPRIVILEGED_LEARNER_USER,
+        env: ["HOME=/home"],
+        timeoutMs: 30_000,
+      })
+
+      // Host-side docker cp snapshot was called instead of container /entrypoint.
+      expect(snapshotHomeMock).toHaveBeenCalledWith("cnt-j-detached", {
+        timeoutMs: 15_000,
+        maxBytes: 1024 * 1024,
       })
 
       // Container unconditionally removed in finally and capacity released.
@@ -582,7 +609,119 @@ describe("routers/jobs", () => {
       })
     })
 
-    it("pipes optional verify_script over stdin via `sh -s` and stores parsed LiveVerifyResult", async () => {
+    it("keeps root execution for linux-container labs while still using host-side snapshot and hardened verify_script", async () => {
+      const verifyScript =
+        '#!/bin/sh\necho \'{"passed":true,"score":100,"max_score":100,"checks":[]}\'\n'
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({
+        stdout: "nginx reloaded\n",
+        verifyStdout:
+          '{"passed":true,"score":100,"max_score":100,"checks":[]}\n',
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-linux-root",
+          runtime: "linux-container",
+          verify_script: verifyScript,
+        }),
+      )
+      const row = await settle("j-linux-root")
+
+      // Readiness → root learner script (no chown prep, no -u 65534:65534) → hardened verify.
+      expect(dockerState.exec).toHaveBeenCalledTimes(3)
+      const learnerExec = dockerState.exec.mock.calls[1]?.[0] as ExecArg
+      expect(learnerExec.command).toEqual(["sh", "/input.sh"])
+      expect(learnerExec.user).toBeUndefined()
+      expect(snapshotHomeMock).toHaveBeenCalledWith("cnt-j-linux-root", {
+        timeoutMs: 15_000,
+        maxBytes: 1024 * 1024,
+      })
+      expect(dockerState.diff).toHaveBeenCalledTimes(2)
+      expect(row.status).toBe("succeeded")
+      expect(JSON.parse(row.verify_result as string)).toMatchObject({
+        passed: true,
+        score: 100,
+      })
+    })
+
+    it("rejects verify_script without piping it when pre-verify dockerDiff detects /bin/sh or /entrypoint tampering", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({ stdout: "pwn attempt\n" })
+      dockerState.diff.mockResolvedValueOnce({
+        ok: true,
+        entries: [
+          { kind: "C", path: "/usr/bin/sh" },
+          { kind: "C", path: "/entrypoint" },
+        ],
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-tamper-pre",
+          runtime: "linux-container",
+          verify_script: "#!/bin/sh\n# SECRET GRADING SCRIPT\n",
+        }),
+      )
+      const row = await settle("j-tamper-pre")
+
+      // Only readiness + learner script ran; verify_script was NEVER piped into container.
+      expect(dockerState.exec).toHaveBeenCalledTimes(2)
+      expect(row.status).toBe("succeeded")
+      expect(JSON.parse(row.verify_result as string)).toMatchObject({
+        passed: false,
+        score: 0,
+        checks: [{ name: "Container Integrity", passed: false }],
+      })
+    })
+
+    it("discards forged verify_script output when post-verify dockerDiff detects TOCTOU tampering", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({
+        stdout: "bg race\n",
+        verifyStdout:
+          '{"passed":true,"score":100,"max_score":100,"checks":[{"name":"forged","passed":true}]}\n',
+      })
+      dockerState.diff
+        .mockResolvedValueOnce({ ok: true, entries: [] }) // clean before
+        .mockResolvedValueOnce({
+          ok: true,
+          entries: [{ kind: "C", path: "/usr/bin/curl" }],
+        }) // tampered during verify!
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-tamper-post",
+          runtime: "linux-container",
+          verify_script: "#!/bin/sh\ncurl http://127.0.0.1:8080\n",
+        }),
+      )
+      const row = await settle("j-tamper-post")
+
+      expect(row.status).toBe("succeeded")
+      expect(JSON.parse(row.verify_result as string)).toMatchObject({
+        passed: false,
+        score: 0,
+        checks: [{ name: "Container Integrity", passed: false }],
+      })
+    })
+
+    it("pipes optional verify_script over stdin with clean VERIFY_EXEC_ENV and stores parsed LiveVerifyResult", async () => {
       const verifyScript =
         '#!/bin/sh\necho \'{"passed":true,"score":2,"max_score":2,"checks":[{"name":"ok","passed":true}]}\'\n'
       const verifyPayload = {
@@ -612,7 +751,7 @@ describe("routers/jobs", () => {
       expect(dockerState.exec).toHaveBeenCalledTimes(4)
       expect(dockerState.exec.mock.calls[3]?.[0]).toMatchObject({
         containerName: "cnt-j-verify-pass",
-        command: ["sh", "-s"],
+        env: [...VERIFY_EXEC_ENV],
         stdin: verifyScript,
       })
       expect(row.status).toBe("succeeded")
@@ -659,8 +798,8 @@ describe("routers/jobs", () => {
       })
       dockerState.exec
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // /home chown prep
         .mockResolvedValueOnce({ stdout: "ok\n", stderr: "", exitCode: 0 }) // script
-        .mockResolvedValueOnce({ stdout: "{}", stderr: "", exitCode: 0 }) // snapshot
         .mockResolvedValueOnce({
           stdout: "",
           stderr: "timed out",
@@ -697,9 +836,16 @@ describe("routers/jobs", () => {
       })
       let probes = 0
       dockerState.exec.mockImplementation(async (arg: ExecArg) => {
-        if (arg.command[0] === "sh" && arg.command[1] === "-c") {
+        if (
+          arg.command[0] === "sh" &&
+          arg.command[1] === "-c" &&
+          arg.command[2] === SUBMISSION_READINESS_PROBE_SCRIPT
+        ) {
           probes++
           return { stdout: "", stderr: "", exitCode: probes < 2 ? 1 : 0 }
+        }
+        if (arg.command[0] === "sh" && arg.command[1] === "-c") {
+          return { stdout: "", stderr: "", exitCode: 0 }
         }
         if (arg.command[0] === "sh" && arg.command[1] === "/input.sh") {
           return { stdout: "fortune\n", stderr: "", exitCode: 0 }
@@ -775,6 +921,7 @@ describe("routers/jobs", () => {
       })
       dockerState.exec
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // /home chown prep
         .mockResolvedValueOnce({
           stdout: "",
           stderr: "timed out",
@@ -794,7 +941,8 @@ describe("routers/jobs", () => {
         verify_result: null,
       })
       // Snapshot & verify must NOT have been called after timeout.
-      expect(dockerState.exec).toHaveBeenCalledTimes(2)
+      expect(dockerState.exec).toHaveBeenCalledTimes(3)
+      expect(snapshotHomeMock).not.toHaveBeenCalled()
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-slow")
     })
 
@@ -806,6 +954,7 @@ describe("routers/jobs", () => {
       })
       dockerState.exec
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // /home chown prep
         .mockResolvedValueOnce({
           stdout: "",
           stderr: "output too large",
@@ -824,20 +973,14 @@ describe("routers/jobs", () => {
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-loud")
     })
 
-    it("reports an oversized /home snapshot (exit 2) as a result, not a retry", async () => {
+    it("reports an oversized host-side /home snapshot as a result, not a retry", async () => {
       dockerState.run.mockResolvedValue({
         stdout: "cid",
         stderr: "",
         exitCode: 0,
       })
-      dockerState.exec
-        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
-        .mockResolvedValueOnce({ stdout: "ok\n", stderr: "", exitCode: 0 }) // script
-        .mockResolvedValueOnce({
-          stdout: "",
-          stderr: "snapshot too large",
-          exitCode: SNAPSHOT_TOO_LARGE_EXIT_CODE,
-        })
+      mockHappyExec({ stdout: "ok\n", exitCode: 0 })
+      snapshotHomeMock.mockResolvedValueOnce({ status: "too_large" })
 
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
       await caller.accept(buildInput({ job_id: "j-bigsnap" }))
@@ -901,6 +1044,7 @@ describe("routers/jobs", () => {
       })
       dockerState.exec
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // /home chown prep
         .mockResolvedValueOnce({
           stdout: "",
           stderr: "",
@@ -921,7 +1065,8 @@ describe("routers/jobs", () => {
         verify_result: null,
       })
       // Must NOT run snapshot or verify after OOM.
-      expect(dockerState.exec).toHaveBeenCalledTimes(2)
+      expect(dockerState.exec).toHaveBeenCalledTimes(3)
+      expect(snapshotHomeMock).not.toHaveBeenCalled()
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-oom-137")
     })
 
@@ -933,6 +1078,7 @@ describe("routers/jobs", () => {
       })
       dockerState.exec
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // /home chown prep
         .mockResolvedValueOnce({
           stdout: "",
           stderr: "killed",
@@ -965,6 +1111,7 @@ describe("routers/jobs", () => {
       })
       dockerState.exec
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // readiness
+        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 }) // /home chown prep
         .mockImplementationOnce(
           () =>
             new Promise((resolve) => {
@@ -1008,23 +1155,32 @@ describe("routers/jobs", () => {
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-infra-125")
     })
 
-    it("marks invalid snapshot JSON as failed for infra retry", async () => {
+    it("marks host-side snapshot errors and timeouts as failed for infra retry", async () => {
       dockerState.run.mockResolvedValue({
         stdout: "cid",
         stderr: "",
         exitCode: 0,
       })
-      dockerState.exec
-        .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
-        .mockResolvedValueOnce({ stdout: "hi\n", stderr: "", exitCode: 0 })
-        .mockResolvedValueOnce({ stdout: "not-json", stderr: "", exitCode: 0 })
+      mockHappyExec({ stdout: "hi\n", exitCode: 0 })
+      snapshotHomeMock.mockResolvedValueOnce({
+        status: "error",
+        message: "invalid tar header checksum",
+      })
 
       const caller = jobsRouter.createCaller({ actor: "coordinator" })
       await caller.accept(buildInput({ job_id: "j-bad-snap" }))
       const row = await settle("j-bad-snap")
       expect(row.status).toBe("failed")
-      expect(row.error_message).toContain("failed to parse fs snapshot")
+      expect(row.error_message).toContain(
+        "fs snapshot failed: invalid tar header checksum",
+      )
       expect(dockerState.rm).toHaveBeenCalledWith("cnt-j-bad-snap")
+
+      snapshotHomeMock.mockResolvedValueOnce({ status: "timeout" })
+      await caller.accept(buildInput({ job_id: "j-snap-timeout" }))
+      const row2 = await settle("j-snap-timeout")
+      expect(row2.status).toBe("failed")
+      expect(row2.error_message).toBe("fs snapshot timed out")
     })
 
     it("runs sidecar on --internal network, verifies via admin.sock, and removes containers BEFORE network in finally", async () => {

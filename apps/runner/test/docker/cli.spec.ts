@@ -40,7 +40,9 @@ vi.mock("@easyshell/logger", () => ({
 const {
   DEFAULT_CACHED_PULL_TIMEOUT_MS,
   DEFAULT_COLD_PULL_TIMEOUT_MS,
+  dockerDiff,
   dockerExec,
+  dockerHasReadOnlyMount,
   dockerImageExists,
   dockerInspect,
   dockerIsOomKilled,
@@ -1169,6 +1171,147 @@ describe("docker CLI adapter", () => {
 
       expect(badName.exitCode).toBe(1)
       expect(emptyCmd.exitCode).toBe(1)
+      expect(execFileMock).not.toHaveBeenCalled()
+    })
+
+    it("passes -u and -e flags cleanly and refuses unsafe user/env specs", async () => {
+      execFileMock.mockResolvedValue({ stdout: "nobody\n", stderr: "" })
+
+      const ok = await dockerExec({
+        containerName: "easyshell-sub-u",
+        command: ["sh", "/input.sh"],
+        user: "65534:65534",
+        workdir: "/home",
+        env: ["HOME=/home", "ENV="],
+      })
+      expect(ok.exitCode).toBe(0)
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        [
+          "exec",
+          "-u",
+          "65534:65534",
+          "-w",
+          "/home",
+          "-e",
+          "HOME=/home",
+          "-e",
+          "ENV=",
+          "easyshell-sub-u",
+          "sh",
+          "/input.sh",
+        ],
+        {
+          timeout: 15_000,
+          maxBuffer: 1024 * 1024,
+          killSignal: "SIGKILL",
+        },
+      )
+
+      execFileMock.mockClear()
+      expect(
+        (
+          await dockerExec({
+            containerName: "easyshell-sub-u",
+            command: ["id"],
+            user: "0;id",
+          })
+        ).exitCode,
+      ).toBe(1)
+      expect(
+        (
+          await dockerExec({
+            containerName: "easyshell-sub-u",
+            command: ["id"],
+            env: ["NOT_AN_ASSIGNMENT"],
+          })
+        ).exitCode,
+      ).toBe(1)
+      expect(execFileMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("dockerDiff", () => {
+    it("parses A/C/D lines from docker diff via argv array", async () => {
+      execFileMock.mockResolvedValueOnce({
+        stdout: "C /usr/bin\nC /usr/bin/sh\nA /home/a.txt\nD /boot.sh\n",
+        stderr: "",
+      })
+
+      const res = await dockerDiff("easyshell-diff-1")
+      expect(res).toEqual({
+        ok: true,
+        entries: [
+          { kind: "C", path: "/usr/bin" },
+          { kind: "C", path: "/usr/bin/sh" },
+          { kind: "A", path: "/home/a.txt" },
+          { kind: "D", path: "/boot.sh" },
+        ],
+      })
+      expect(execFileMock).toHaveBeenCalledWith(
+        "docker",
+        ["diff", "easyshell-diff-1"],
+        expect.objectContaining({ killSignal: "SIGKILL" }),
+      )
+    })
+
+    it("refuses unsafe container names and reports daemon errors / timeouts", async () => {
+      expect(await dockerDiff("bad;name")).toEqual({
+        ok: false,
+        error: "invalid container name",
+      })
+      expect(execFileMock).not.toHaveBeenCalled()
+
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("killed"), { killed: true, signal: "SIGKILL" }),
+      )
+      expect(await dockerDiff("easyshell-slow", 2_000)).toEqual({
+        ok: false,
+        error: "docker diff timed out after 2000ms",
+      })
+
+      execFileMock.mockRejectedValueOnce(
+        Object.assign(new Error("exit 1"), {
+          stderr: "Error response from daemon: No such container\n",
+        }),
+      )
+      expect(await dockerDiff("easyshell-gone")).toEqual({
+        ok: false,
+        error: "Error response from daemon: No such container",
+      })
+    })
+  })
+
+  describe("dockerHasReadOnlyMount", () => {
+    it("returns true only when destination exists with RW === false", async () => {
+      execFileMock.mockResolvedValueOnce({
+        stdout: JSON.stringify([
+          { Destination: "/tmp/easyshell", RW: true },
+          { Destination: "/.easyshell-ro", RW: false },
+        ]),
+        stderr: "",
+      })
+      expect(
+        await dockerHasReadOnlyMount("easyshell-m1", "/.easyshell-ro"),
+      ).toBe(true)
+
+      execFileMock.mockResolvedValueOnce({
+        stdout: JSON.stringify([{ Destination: "/.easyshell-ro", RW: true }]),
+        stderr: "",
+      })
+      expect(
+        await dockerHasReadOnlyMount("easyshell-m2", "/.easyshell-ro"),
+      ).toBe(false)
+
+      execFileMock.mockRejectedValueOnce(new Error("no such container"))
+      expect(
+        await dockerHasReadOnlyMount("easyshell-m3", "/.easyshell-ro"),
+      ).toBe(false)
+
+      execFileMock.mockClear()
+      expect(await dockerHasReadOnlyMount("bad;name", "/.easyshell-ro")).toBe(
+        false,
+      )
       expect(execFileMock).not.toHaveBeenCalled()
     })
   })

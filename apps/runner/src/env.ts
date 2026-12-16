@@ -49,6 +49,7 @@ export const env = createEnv({
     RUNNER_TOKEN: z.string().min(1),
     COORDINATOR_URL: z.url(),
     DOCKER_REGISTRY: z.string().optional(),
+    TRUSTED_SHELL_PATH: z.string().optional(),
     WORKING_DIR: z.string().default("/tmp/easyshell"),
     SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),
     SESSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(64),

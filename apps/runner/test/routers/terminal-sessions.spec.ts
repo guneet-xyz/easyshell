@@ -15,6 +15,12 @@
 // optional sidecar images via `ensureImageAvailable` (best-effort pull with
 // local-cache fallback) and passes `pull: false` to `dockerRun` to prevent
 // double-pulling.
+//
+// Behavior update (#601): `terminalSessions.create` mounts the host-owned `:ro`
+// static BusyBox directory at `/.easyshell-ro` when available, and
+// `terminalSessions.verify` guards both stdin `verifyScript` and `verify_command`
+// with pre/post `dockerDiff` integrity checks, clean `VERIFY_EXEC_ENV`, and the
+// `:ro` static BusyBox shell when mounted.
 // ==========================================
 
 import { EventEmitter } from "node:events"
@@ -45,6 +51,8 @@ const {
   dockerState: {
     run: vi.fn(),
     exec: vi.fn(),
+    diff: vi.fn(),
+    hasReadOnlyMount: vi.fn(),
     kill: vi.fn(),
     rm: vi.fn(),
     inspect: vi.fn(),
@@ -101,6 +109,9 @@ vi.mock("@easyshell/logger", () => ({
 vi.mock("../../src/docker/cli", () => ({
   dockerRun: (...args: unknown[]) => dockerState.run(...args),
   dockerExec: (...args: unknown[]) => dockerState.exec(...args),
+  dockerDiff: (...args: unknown[]) => dockerState.diff(...args),
+  dockerHasReadOnlyMount: (...args: unknown[]) =>
+    dockerState.hasReadOnlyMount(...args),
   dockerKill: (...args: unknown[]) => dockerState.kill(...args),
   dockerRm: (...args: unknown[]) => dockerState.rm(...args),
   dockerInspect: (...args: unknown[]) => dockerState.inspect(...args),
@@ -239,6 +250,8 @@ function mockSocketRequestError(err: Error): FakeReq {
 
 const { terminalSessionsRouter } =
   await import("../../src/routers/terminal-sessions")
+const { TRUSTED_SHELL_BIN_PATH, VERIFY_EXEC_ENV } =
+  await import("../../src/services/verify-hardening")
 
 afterAll(() => {
   if (fs.existsSync(TEST_WORKING_DIR)) {
@@ -250,6 +263,8 @@ describe("routers/terminal-sessions", () => {
   beforeEach(() => {
     dockerState.run.mockReset()
     dockerState.exec.mockReset()
+    dockerState.diff.mockReset().mockResolvedValue({ ok: true, entries: [] })
+    dockerState.hasReadOnlyMount.mockReset().mockResolvedValue(true)
     dockerState.kill.mockReset()
     dockerState.rm.mockReset().mockResolvedValue(undefined)
     dockerState.inspect.mockReset()
@@ -1318,6 +1333,7 @@ describe("routers/terminal-sessions", () => {
       expect(dockerState.exec).toHaveBeenCalledWith({
         containerName: "easyshell-verify-json",
         command: ["/verify.sh"],
+        env: [...VERIFY_EXEC_ENV],
         timeoutMs: 15_000,
       })
 
@@ -1460,7 +1476,8 @@ describe("routers/terminal-sessions", () => {
       }
       expect(dockerState.exec).toHaveBeenCalledWith({
         containerName: "easyshell-verify-stdin",
-        command: ["sh", "-s"],
+        command: [TRUSTED_SHELL_BIN_PATH, "sh", "-s"],
+        env: [...VERIFY_EXEC_ENV],
         stdin: script,
         timeoutMs: 15_000,
       })
@@ -1502,7 +1519,8 @@ describe("routers/terminal-sessions", () => {
       expect(res.status).toBe("success")
       expect(dockerState.exec).toHaveBeenCalledWith({
         containerName: "easyshell-verify-prefer",
-        command: ["sh", "-s"],
+        command: [TRUSTED_SHELL_BIN_PATH, "sh", "-s"],
+        env: [...VERIFY_EXEC_ENV],
         stdin: script,
         timeoutMs: 8_000,
       })
@@ -1564,10 +1582,98 @@ describe("routers/terminal-sessions", () => {
       })
       expect(dockerState.exec).toHaveBeenCalledWith({
         containerName: "easyshell-verify-stdin-timeout",
-        command: ["sh", "-s"],
+        command: [TRUSTED_SHELL_BIN_PATH, "sh", "-s"],
+        env: [...VERIFY_EXEC_ENV],
         stdin: "sleep 999\n",
         timeoutMs: 3_000,
       })
+    })
+
+    it("falls back to /bin/sh -s with VERIFY_EXEC_ENV when /.easyshell-ro is not mounted", async () => {
+      seedVerifySession("easyshell-verify-legacy")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.hasReadOnlyMount.mockResolvedValueOnce(false)
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: '{"passed":true,"score":1,"max_score":1,"checks":[]}',
+        stderr: "",
+        exitCode: 0,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-legacy",
+        verifyScript: "echo ok\n",
+      })
+
+      expect(res.status).toBe("success")
+      expect(dockerState.exec).toHaveBeenCalledWith({
+        containerName: "easyshell-verify-legacy",
+        command: ["/bin/sh", "-s"],
+        env: [...VERIFY_EXEC_ENV],
+        stdin: "echo ok\n",
+        timeoutMs: 15_000,
+      })
+    })
+
+    it("refuses to pipe verifyScript and returns failed Container Integrity check when /bin/sh was tampered", async () => {
+      seedVerifySession("easyshell-verify-tampered")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.diff.mockResolvedValueOnce({
+        ok: true,
+        entries: [{ kind: "C", path: "/usr/bin/sh" }],
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-tampered",
+        verifyScript: "#!/bin/sh\n# SECRET\n",
+      })
+
+      expect(dockerState.exec).not.toHaveBeenCalled()
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.exit_code).toBe(1)
+        expect(res.result).toMatchObject({
+          passed: false,
+          score: 0,
+          checks: [{ name: "Container Integrity", passed: false }],
+        })
+      }
+    })
+
+    it("discards forged verify output when post-verify dockerDiff detects TOCTOU tampering", async () => {
+      seedVerifySession("easyshell-verify-toctou")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.diff
+        .mockResolvedValueOnce({ ok: true, entries: [] })
+        .mockResolvedValueOnce({
+          ok: true,
+          entries: [{ kind: "C", path: "/usr/bin/jq" }],
+        })
+      dockerState.exec.mockResolvedValueOnce({
+        stdout: '{"passed":true,"score":100,"max_score":100,"checks":[]}\n',
+        stderr: "",
+        exitCode: 0,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-toctou",
+        verifyScript: "#!/bin/sh\njq .\n",
+      })
+
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.exit_code).toBe(1)
+        expect(res.result.passed).toBe(false)
+        expect(res.result.checks[0]?.name).toBe("Container Integrity")
+      }
     })
 
     it("verifies purely via sidecar admin.sock when verify_via_admin_sock is true and no verifyScript/verify_command is passed", async () => {

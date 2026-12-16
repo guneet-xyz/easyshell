@@ -157,8 +157,10 @@ runner)
     --env NODE_ENV=production \
     "$image" >/dev/null
   expect_http 4200 '/health.ping?input=%7B%7D' '"ok":true'
-  # The runner drives user containers with the Docker CLI.
+  # The runner drives user containers with the Docker CLI and mounts
+  # /bin/busybox.static read-only for tamper-resistant verification.
   docker run --rm --entrypoint docker "$image" --version
+  docker run --rm --entrypoint /bin/busybox.static "$image" sh -c 'echo busybox-static-ok'
   ;;
 website)
   start_database

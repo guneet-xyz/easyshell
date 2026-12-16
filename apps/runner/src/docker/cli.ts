@@ -37,6 +37,10 @@ const SAFE_CONTAINER_NAME = /^[a-z0-9][a-z0-9_.-]{0,127}$/
 const SAFE_IMAGE = /^[a-z0-9][a-z0-9._/:@-]{0,254}$/
 /** Absolute path to an in-container verifier executable (no shell metachars or traversal). */
 const SAFE_VERIFY_COMMAND = /^\/[a-zA-Z0-9._/@-]{1,255}$/
+/** Valid `docker exec -u` user/uid[:group/gid] specification. */
+const SAFE_DOCKER_USER = /^[a-z0-9_.-]+(?::[a-z0-9_.-]+)?$/i
+/** Valid `docker exec -e` KEY=VALUE environment entry (no NUL bytes). */
+const SAFE_DOCKER_ENV = /^[A-Za-z_][A-Za-z0-9_]*=[^\0]*$/
 /** Runner-managed per-session/per-job internal Docker bridge network prefix. */
 export const MANAGED_NETWORK_PREFIX = "easyshell-net-"
 const SAFE_MANAGED_NETWORK_NAME = /^easyshell-net-[a-z0-9][a-z0-9_-]{0,63}$/
@@ -574,6 +578,8 @@ export async function dockerExec(args: {
   containerName: string
   command: string[]
   workdir?: string
+  user?: string
+  env?: string[]
   stdin?: string
   timeoutMs?: number
   maxOutputBytes?: number
@@ -582,6 +588,8 @@ export async function dockerExec(args: {
     containerName,
     command,
     workdir,
+    user,
+    env: execEnv = [],
     stdin,
     timeoutMs = 15_000,
     maxOutputBytes = MAX_CLI_OUTPUT_BYTES,
@@ -589,7 +597,9 @@ export async function dockerExec(args: {
   if (
     !isSafeContainerName(containerName) ||
     command.length === 0 ||
-    (workdir !== undefined && !isSafeVerifyCommand(workdir))
+    (workdir !== undefined && !isSafeVerifyCommand(workdir)) ||
+    (user !== undefined && !SAFE_DOCKER_USER.test(user)) ||
+    execEnv.some((entry) => !SAFE_DOCKER_ENV.test(entry))
   ) {
     log.warn({ container_name: containerName }, "docker.exec.refused")
     return {
@@ -602,7 +612,9 @@ export async function dockerExec(args: {
   const argv = [
     "exec",
     ...(stdin !== undefined ? ["-i"] : []),
+    ...(user !== undefined ? ["-u", user] : []),
     ...(workdir !== undefined ? ["-w", workdir] : []),
+    ...execEnv.flatMap((entry) => ["-e", entry]),
     containerName,
     ...command,
   ]
@@ -732,6 +744,115 @@ export async function dockerInspect(
     // unknown. Callers must not treat it as gone (that would end live
     // sessions on a daemon blip).
     throw new Error(`docker inspect failed: ${detail.slice(0, 300)}`)
+  }
+}
+
+export interface DockerDiffEntry {
+  kind: "A" | "C" | "D"
+  path: string
+}
+
+export type DockerDiffResult =
+  { ok: true; entries: DockerDiffEntry[] } | { ok: false; error: string }
+
+/** Maximum bytes read from `docker diff` output. */
+const MAX_DOCKER_DIFF_BYTES = 4 * 1024 * 1024
+/** Default timeout for `docker diff`. */
+const DEFAULT_DOCKER_DIFF_TIMEOUT_MS = 10_000
+
+/**
+ * Inspects host-side overlayfs filesystem changes in a container via
+ * `docker diff <container>` without executing anything inside the container.
+ */
+export async function dockerDiff(
+  containerName: string,
+  timeoutMs = DEFAULT_DOCKER_DIFF_TIMEOUT_MS,
+): Promise<DockerDiffResult> {
+  log.debug({ container_name: containerName }, "docker.diff")
+  if (!isSafeContainerName(containerName)) {
+    return { ok: false, error: "invalid container name" }
+  }
+  try {
+    const { stdout } = await execFileAsync("docker", ["diff", containerName], {
+      timeout: timeoutMs,
+      maxBuffer: MAX_DOCKER_DIFF_BYTES,
+      killSignal: "SIGKILL",
+    })
+    const entries: DockerDiffEntry[] = []
+    for (const rawLine of stdout.split(/\r?\n/)) {
+      const line = rawLine.trimEnd()
+      if (!line) continue
+      const match = /^([ACD])\s+(.+)$/.exec(line)
+      if (!match) continue
+      entries.push({
+        kind: match[1] as "A" | "C" | "D",
+        path: match[2]!,
+      })
+    }
+    return { ok: true, entries }
+  } catch (err: unknown) {
+    const e = err as {
+      stderr?: string
+      message?: string
+      killed?: boolean
+      signal?: string
+      code?: string
+    }
+    const detail =
+      e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        ? "docker diff output exceeded maximum size"
+        : e.killed || e.signal
+          ? `docker diff timed out after ${timeoutMs}ms`
+          : (e.stderr?.trim() || e.message || "docker diff failed").slice(
+              0,
+              500,
+            )
+    log.warn(
+      { container_name: containerName, error: detail },
+      "docker.diff.failed",
+    )
+    return { ok: false, error: detail }
+  }
+}
+
+/**
+ * Checks whether a container has a read-only mount at `destination` via
+ * `docker inspect --format '{{json .Mounts}}'`. Returns `false` on missing
+ * mount, writable mount, unsafe inputs, or inspect errors.
+ */
+export async function dockerHasReadOnlyMount(
+  containerName: string,
+  destination: string,
+): Promise<boolean> {
+  log.debug(
+    { container_name: containerName, destination },
+    "docker.inspect.mounts",
+  )
+  if (
+    !isSafeContainerName(containerName) ||
+    !isSafeVerifyCommand(destination)
+  ) {
+    return false
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      "docker",
+      ["inspect", "--format", "{{json .Mounts}}", containerName],
+      {
+        timeout: IMAGE_INSPECT_TIMEOUT_MS,
+        maxBuffer: 256 * 1024,
+        killSignal: "SIGKILL",
+      },
+    )
+    const parsed: unknown = JSON.parse(stdout.trim() || "[]")
+    if (!Array.isArray(parsed)) return false
+    return parsed.some((mount) => {
+      if (!mount || typeof mount !== "object") return false
+      const m = mount as { Destination?: unknown; RW?: unknown }
+      return m.Destination === destination && m.RW === false
+    })
+  } catch {
+    return false
   }
 }
 

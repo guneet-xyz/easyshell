@@ -8,10 +8,12 @@
 //            The pipeline starts a detached `-mode hold` container with
 //            `/input.sh` mounted read-only (zero writable `/output.json`),
 //            waits for boot scripts and optional `/daemon` readiness, executes
-//            the learner's script via `dockerExec`, snapshots `/home` via
-//            `/entrypoint -mode snapshot`, optionally pipes `verify_script`
-//            over stdin via `dockerExec`, and always removes the container in
-//            `finally`.
+//            the learner's script via `dockerExec` (as non-root `65534:65534`
+//            for `alpine-shell`), snapshots `/home` from the host via
+//            `docker cp` (never executing container binaries), optionally pipes
+//            `verify_script` over stdin through a `:ro` statically-linked host
+//            shell guarded by pre/post `docker diff` integrity checks, and
+//            always removes the container in `finally`.
 //
 //   get    → return the current SQLite-backed status row mapped onto the
 //            jobs.get discriminated union.
@@ -67,6 +69,7 @@ import {
   getCapacity,
   incrementSubmission,
 } from "../services/capacity"
+import { snapshotContainerHome } from "../services/home-snapshot"
 import { clearInFlight, markInFlight } from "../services/in-flight"
 import { parseLiveVerifyOutput } from "../services/live-verify"
 import {
@@ -91,6 +94,10 @@ import {
   sidecarSocketDir,
   verifyViaAdminSocket,
 } from "../services/sidecar-verify"
+import {
+  prepareTrustedShellDir,
+  runHardenedVerifyScript,
+} from "../services/verify-hardening"
 
 const log = createLogger("runner:jobs")
 
@@ -129,10 +136,13 @@ const CONTAINER_START_TIMEOUT_MS = 30_000
 const SUBMISSION_READY_TIMEOUT_MS = 10_000
 const SUBMISSION_READY_POLL_MS = 100
 const READINESS_PROBE_TIMEOUT_MS = 5_000
-/** Taking a `/home` snapshot via `/entrypoint -mode snapshot`. */
+/** Taking a host-side `/home` snapshot via `docker cp <container>:/home -`. */
 const SNAPSHOT_TIMEOUT_MS = 15_000
-/** Exit code emitted by `/entrypoint -mode snapshot` when `/home` exceeds 1 MiB. */
-export const SNAPSHOT_TOO_LARGE_EXIT_CODE = 2
+/** Unprivileged UID:GID (`nobody:nogroup`) used to execute `alpine-shell` learner scripts. */
+export const UNPRIVILEGED_LEARNER_USER = "65534:65534"
+/** Command executed as root before unprivileged `alpine-shell` scripts so `/home` is writable. */
+export const UNPRIVILEGED_HOME_PREP_SCRIPT =
+  "if [ -d /home ]; then chown -Rh 65534:65534 /home; fi"
 /** Reported exit code for a timed-out or oversized run; coordinator never passes it. */
 const TIMED_OUT_EXIT_CODE = -1
 export { OOM_EXIT_CODE, OOM_STDERR_MESSAGE }
@@ -204,21 +214,6 @@ function parseStoredVerifyResult(
   } catch {
     return undefined
   }
-}
-
-function parseSnapshotOutput(raw: string): Record<string, string> {
-  const parsed: unknown = JSON.parse(raw)
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("snapshot payload is not a JSON object")
-  }
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof v !== "string") {
-      throw new Error(`snapshot entry "${k}" is not a string`)
-    }
-    out[k] = v
-  }
-  return out
 }
 
 async function waitForSubmissionContainerReady(
@@ -415,7 +410,14 @@ function runSubmissionJob(params: {
 
       // 1. Start the throwaway submission container detached (`-mode hold`),
       //    without `--rm` so State.OOMKilled remains inspectable until our
-      //    finally block removes it explicitly.
+      //    finally block removes it explicitly. Bind-mount the host-owned
+      //    statically-linked `:ro` shell directory at `/.easyshell-ro` when
+      //    available so even a root learner cannot tamper with verification.
+      const trustedShellMount = prepareTrustedShellDir(env.WORKING_DIR)
+      const extraVolumes = [`${inputPath}:/input.sh:ro`]
+      if (trustedShellMount) {
+        extraVolumes.push(trustedShellMount.volumeMount)
+      }
       containerAttempted = true
       const startResult = await dockerRun({
         containerName,
@@ -428,7 +430,7 @@ function runSubmissionJob(params: {
         cpus,
         ...(networkName ? { managedNetwork: networkName } : { networkMode }),
         labels: runtime ? { "easyshell.runtime": runtime } : undefined,
-        extraVolumes: [`${inputPath}:/input.sh:ro`],
+        extraVolumes,
         timeoutMs: CONTAINER_START_TIMEOUT_MS,
         pull: false,
       })
@@ -465,12 +467,40 @@ function runSubmissionJob(params: {
         return
       }
 
+      // 2b. `alpine-shell` submissions never require root inside the container;
+      //     hand `/home` ownership to `nobody` (`65534:65534`) so the learner
+      //     script runs unprivileged and cannot write to `/entrypoint`, `/bin`,
+      //     `/usr`, `/etc`, or signal/inspect `/daemon`. `linux-container` and
+      //     other system-admin runtimes legitimately require uid 0 and are
+      //     protected by host-side `docker cp` + `docker diff` + `:ro` shell.
+      const runAsUnprivileged =
+        runtime === undefined || runtime === "alpine-shell"
+      if (runAsUnprivileged) {
+        const prepResult = await dockerExec({
+          containerName,
+          command: ["sh", "-c", UNPRIVILEGED_HOME_PREP_SCRIPT],
+          timeoutMs: READINESS_PROBE_TIMEOUT_MS,
+        })
+        if (isJobCancelled(db, jobId)) {
+          log.info({ job_id: jobId }, "job.submission.cancelled")
+          return
+        }
+        if (prepResult.exitCode !== 0 || prepResult.timedOut) {
+          throw new Error(
+            `failed to prepare /home for unprivileged execution (exit ${prepResult.exitCode}): ${prepResult.stderr.slice(0, 300)}`,
+          )
+        }
+      }
+
       // 3. Execute the learner's script directly via `dockerExec`, capturing
       //    stdout, stderr, and exit code outside any learner-writable file.
       const execResult = await dockerExec({
         containerName,
         command: ["sh", "/input.sh"],
         workdir: "/home",
+        ...(runAsUnprivileged
+          ? { user: UNPRIVILEGED_LEARNER_USER, env: ["HOME=/home"] }
+          : {}),
         timeoutMs,
         maxOutputBytes: MAX_OUTPUT_BYTES,
       })
@@ -506,12 +536,11 @@ function runSubmissionJob(params: {
         return
       }
 
-      // 4. Snapshot `/home` via host-initiated `dockerExec` (no writable `/output.json`).
-      const snapshotResult = await dockerExec({
-        containerName,
-        command: ["/entrypoint", "-mode", "snapshot"],
+      // 4. Snapshot `/home` strictly from the host via `docker cp` (NEVER
+      //    executing `/entrypoint` or any binary inside the tainted container).
+      const snapshotResult = await snapshotContainerHome(containerName, {
         timeoutMs: SNAPSHOT_TIMEOUT_MS,
-        maxOutputBytes: MAX_OUTPUT_BYTES,
+        maxBytes: MAX_OUTPUT_BYTES,
       })
 
       if (isJobCancelled(db, jobId)) {
@@ -519,16 +548,13 @@ function runSubmissionJob(params: {
         return
       }
 
-      if (
-        snapshotResult.outputTooLarge ||
-        snapshotResult.exitCode === SNAPSHOT_TOO_LARGE_EXIT_CODE
-      ) {
+      if (snapshotResult.status === "too_large") {
         recordLimitExceededResult(db, jobId, Date.now(), "Output too large.")
         log.info({ job_id: jobId }, "job.submission.snapshot-too-large")
         return
       }
 
-      if (snapshotResult.timedOut) {
+      if (snapshotResult.status === "timeout") {
         db.prepare(
           "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
         ).run(Date.now(), "fs snapshot timed out", jobId)
@@ -536,51 +562,35 @@ function runSubmissionJob(params: {
         return
       }
 
-      if (snapshotResult.exitCode !== 0) {
+      if (snapshotResult.status === "error") {
         if (await dockerIsOomKilled(containerName)) {
           recordOomResult(db, jobId, Date.now())
           return
         }
-        const errMsg = `fs snapshot failed (exit ${snapshotResult.exitCode}): ${snapshotResult.stderr.slice(
-          0,
-          500,
-        )}`
+        const errMsg = `fs snapshot failed: ${snapshotResult.message.slice(0, 500)}`
         db.prepare(
           "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
         ).run(Date.now(), errMsg, jobId)
         log.warn(
-          { job_id: jobId, exit_code: snapshotResult.exitCode },
+          { job_id: jobId, error: snapshotResult.message },
           "job.submission.snapshot-failed",
         )
         return
       }
 
-      let fsMap: Record<string, string>
-      try {
-        fsMap = parseSnapshotOutput(snapshotResult.stdout)
-      } catch (parseErr: unknown) {
-        const msg =
-          parseErr instanceof Error ? parseErr.message : String(parseErr)
-        db.prepare(
-          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
-        ).run(Date.now(), `failed to parse fs snapshot: ${msg}`, jobId)
-        log.warn(
-          { job_id: jobId, error: msg },
-          "job.submission.snapshot-parse-failed",
-        )
-        return
-      }
+      const fsMap = snapshotResult.fs
 
-      // 5. Optional host-piped stdin `verify_script` (never written into the
-      //    container filesystem or bind-mounted directory).
+      // 5. Optional host-piped stdin `verify_script`, guarded by pre/post
+      //    `docker diff` integrity checks, clean `PATH`/linker env, and the
+      //    `:ro` statically-linked host shell when mounted.
       let verifyResult: LiveVerifyResult | undefined
       if (verifyScript !== undefined) {
-        const verifyExec = await dockerExec({
+        const verifyOutcome = await runHardenedVerifyScript({
           containerName,
-          command: ["sh", "-s"],
-          stdin: verifyScript,
+          verifyScript,
           timeoutMs: clampExecTimeoutMs(timeoutMs),
           maxOutputBytes: MAX_OUTPUT_BYTES,
+          useTrustedShell: trustedShellMount !== null,
         })
 
         if (isJobCancelled(db, jobId)) {
@@ -588,48 +598,59 @@ function runSubmissionJob(params: {
           return
         }
 
-        const verifyOomKilled =
-          verifyExec.oomKilled === true ||
-          verifyExec.exitCode === OOM_EXIT_CODE ||
-          (verifyExec.exitCode !== 0 &&
-            (await dockerIsOomKilled(containerName)))
-        if (verifyOomKilled) {
-          recordOomResult(db, jobId, Date.now())
-          return
-        }
-
-        if (verifyExec.timedOut) {
-          verifyResult = {
-            passed: false,
-            score: 0,
-            max_score: 1,
-            checks: [
-              {
-                name: "Verification",
-                passed: false,
-                message: "Verification timed out.",
-              },
-            ],
+        if (verifyOutcome.status === "tampered") {
+          verifyResult = verifyOutcome.result
+        } else if (verifyOutcome.status === "integrity_error") {
+          if (await dockerIsOomKilled(containerName)) {
+            recordOomResult(db, jobId, Date.now())
+            return
           }
-        } else if (verifyExec.outputTooLarge) {
-          verifyResult = {
-            passed: false,
-            score: 0,
-            max_score: 1,
-            checks: [
-              {
-                name: "Verification",
-                passed: false,
-                message: "Verification output exceeded maximum size.",
-              },
-            ],
-          }
+          verifyResult = verifyOutcome.result
         } else {
-          verifyResult = parseLiveVerifyOutput({
-            stdout: verifyExec.stdout,
-            stderr: verifyExec.stderr,
-            exitCode: verifyExec.exitCode,
-          })
+          const verifyExec = verifyOutcome.execResult
+          const verifyOomKilled =
+            verifyExec.oomKilled === true ||
+            verifyExec.exitCode === OOM_EXIT_CODE ||
+            (verifyExec.exitCode !== 0 &&
+              (await dockerIsOomKilled(containerName)))
+          if (verifyOomKilled) {
+            recordOomResult(db, jobId, Date.now())
+            return
+          }
+
+          if (verifyExec.timedOut) {
+            verifyResult = {
+              passed: false,
+              score: 0,
+              max_score: 1,
+              checks: [
+                {
+                  name: "Verification",
+                  passed: false,
+                  message: "Verification timed out.",
+                },
+              ],
+            }
+          } else if (verifyExec.outputTooLarge) {
+            verifyResult = {
+              passed: false,
+              score: 0,
+              max_score: 1,
+              checks: [
+                {
+                  name: "Verification",
+                  passed: false,
+                  message: "Verification output exceeded maximum size.",
+                },
+              ],
+            }
+          } else {
+            verifyResult = parseLiveVerifyOutput({
+              stdout: verifyExec.stdout,
+              stderr: verifyExec.stderr,
+              exitCode: verifyExec.exitCode,
+            })
+          }
         }
       }
 

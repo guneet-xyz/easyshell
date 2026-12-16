@@ -6,7 +6,10 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { getAdminTelemetryOverview } from "@/lib/server/actions/admin-telemetry"
 import { requireAdmin } from "@/lib/server/admin"
-import { formatTelemetryPercent } from "@/lib/telemetry-diagnostics"
+import {
+  formatLandingCtaLabel,
+  formatTelemetryPercent,
+} from "@/lib/telemetry-diagnostics"
 import { cn } from "@/lib/utils"
 
 import { AdminNav } from "../_components/admin-nav"
@@ -269,12 +272,13 @@ export default async function AdminTelemetryPage({
                       {activationFunnel.landingCtaBreakdown.map((item) => (
                         <span
                           key={item.cta}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-geist-mono text-xs dark:border-neutral-800 dark:bg-neutral-900"
+                          title={item.cta}
+                          className="inline-flex items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs dark:border-neutral-800 dark:bg-neutral-900"
                         >
-                          <span className="text-neutral-700 dark:text-neutral-300">
-                            {item.cta}
+                          <span className="font-medium text-neutral-700 dark:text-neutral-300">
+                            {formatLandingCtaLabel(item.cta)}
                           </span>
-                          <span className="font-semibold text-neutral-950 dark:text-white">
+                          <span className="font-geist-mono font-semibold text-neutral-950 dark:text-white">
                             {item.count.toLocaleString()}
                           </span>
                         </span>

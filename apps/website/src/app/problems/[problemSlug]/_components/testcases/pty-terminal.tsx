@@ -1014,10 +1014,11 @@ export function PtyTerminal({
                   : "Terminal connection closed.")}
             </span>
             <Button
+              type="button"
               size="sm"
               variant="secondary"
               onClick={handleReconnect}
-              className="h-7 shrink-0 gap-1.5 text-xs"
+              className="h-7 shrink-0 gap-1.5 border border-neutral-300 bg-white text-xs text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Reconnect

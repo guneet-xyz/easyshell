@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import { LANDING_CTA_VALUES } from "@/lib/telemetry"
 import {
   computeActivationFunnel,
   computeHighFrictionLabs,
+  formatLandingCtaLabel,
   formatTelemetryPercent,
+  LANDING_CTA_LABELS,
   roundRatePercent,
 } from "@/lib/telemetry-diagnostics"
 
@@ -28,6 +31,36 @@ describe("roundRatePercent & formatTelemetryPercent", () => {
 
     expect(formatTelemetryPercent(null)).toBe("—")
     expect(formatTelemetryPercent(Number.NaN)).toBe("—")
+  })
+})
+
+describe("formatLandingCtaLabel", () => {
+  it("maps every allowlisted LandingCta key to a crisp human-readable label", () => {
+    expect(formatLandingCtaLabel("hero_live_sandbox")).toBe(
+      "Hero · Try Live Sandbox",
+    )
+    expect(formatLandingCtaLabel("preview_try_lab")).toBe("Preview · Try Lab")
+    expect(formatLandingCtaLabel("  lfcs_track_start  ")).toBe(
+      "LFCS · Start Track",
+    )
+
+    for (const cta of LANDING_CTA_VALUES) {
+      const label = formatLandingCtaLabel(cta)
+      expect(label).toBe(LANDING_CTA_LABELS[cta])
+      expect(label.length).toBeGreaterThan(0)
+      expect(label).not.toContain("_")
+    }
+  })
+
+  it("falls back cleanly to Title Case for unknown CTA keys and handles blank input", () => {
+    expect(formatLandingCtaLabel("sidebar_new_cta")).toBe("Sidebar New CTA")
+    expect(formatLandingCtaLabel("custom-banner_click")).toBe(
+      "Custom Banner Click",
+    )
+    expect(formatLandingCtaLabel("lfcs_pty_sre_api")).toBe("LFCS PTY SRE API")
+    expect(formatLandingCtaLabel("")).toBe("Unknown CTA")
+    expect(formatLandingCtaLabel("   ")).toBe("Unknown CTA")
+    expect(formatLandingCtaLabel("___---")).toBe("Unknown CTA")
   })
 })
 

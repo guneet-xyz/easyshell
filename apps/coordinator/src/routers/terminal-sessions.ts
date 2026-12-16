@@ -40,6 +40,7 @@ import {
   IssuePtyTicketOutputSchema,
   KillTerminalSessionInputSchema,
   KillTerminalSessionOutputSchema,
+  LiveVerifyResultSchema,
 } from "../schemas"
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob } from "../services/jobs"
@@ -675,6 +676,27 @@ export const terminalSessionsRouter = router({
         }
       }
 
+      const parsedVerifyResult = LiveVerifyResultSchema.safeParse(
+        verifyResp.result,
+      )
+      if (!parsedVerifyResult.success) {
+        log.warn(
+          {
+            terminal_session_id: session.id,
+            runner_id: route.runnerId,
+            problem_id: session.problemId,
+            testcase_id: session.testcaseId,
+          },
+          "terminal-session.evaluate.invalid-verify-result",
+        )
+        return {
+          status: "error" as const,
+          type: "critical_server_error" as const,
+          message: "Runner returned missing or invalid verification result",
+        }
+      }
+      const verifyResult = parsedVerifyResult.data
+
       const inserted = (
         await db
           .insert(submissions)
@@ -711,11 +733,11 @@ export const terminalSessionsRouter = router({
         exitCode: verifyResp.exit_code,
         startedAt: new Date(verifyResp.started_at),
         finishedAt: new Date(verifyResp.finished_at),
-        passed: verifyResp.result.passed,
-        verificationResult: verifyResp.result,
+        passed: verifyResult.passed,
+        verificationResult: verifyResult,
       })
 
-      if (verifyResp.result.passed) {
+      if (verifyResult.passed) {
         try {
           await recordUserDailySolve(
             db,
@@ -740,9 +762,9 @@ export const terminalSessionsRouter = router({
           terminal_session_id: session.id,
           submission_id: inserted.id,
           testcase_id: session.testcaseId,
-          passed: verifyResp.result.passed,
-          score: verifyResp.result.score,
-          max_score: verifyResp.result.max_score,
+          passed: verifyResult.passed,
+          score: verifyResult.score,
+          max_score: verifyResult.max_score,
         },
         "terminal-session.evaluated",
       )
@@ -751,7 +773,7 @@ export const terminalSessionsRouter = router({
         status: "success" as const,
         submission_id: inserted.id,
         testcase_id: session.testcaseId,
-        result: verifyResp.result,
+        result: verifyResult,
       }
     }),
 })

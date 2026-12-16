@@ -38,7 +38,10 @@ import {
   ReportResultInputSchema,
   ReportResultOutputSchema,
 } from "../schemas"
-import { getProblemInfo, getProblemSlugFromId } from "../services/problems"
+import {
+  findProblemEntryById,
+  getSidecarForTestcase,
+} from "../services/problems"
 
 const log = createLogger("coordinator:jobs")
 
@@ -207,36 +210,75 @@ export const jobsRouter = router({
 
           if (submissionRow) {
             submissionMeta = submissionRow
-            const problemSlug = await getProblemSlugFromId(
+            const problemEntry = await findProblemEntryById(
               submissionRow.problemId,
             )
-            const problem = await getProblemInfo(problemSlug)
-            const testcase = problem.testcases.find(
-              (tc) => tc.id === job.testcaseId,
-            )
-            // A negative exit code means the run timed out or was killed by
-            // a signal; exit 137 / oom_killed means the container was killed
-            // by the OOM killer. Neither ever passes, whatever the expectations.
-            const oomKilled =
-              outcome.oom_killed === true || outcome.exit_code === 137
-            if (testcase && outcome.exit_code >= 0 && !oomKilled) {
-              const staticPassed = computePassed(
+            if (!problemEntry) {
+              log.warn(
                 {
-                  stdout: outcome.stdout,
-                  stderr: outcome.stderr,
-                  exit_code: outcome.exit_code,
-                  fs: outcome.fs,
+                  job_id: input.job_id,
+                  submission_id: job.submissionId,
+                  testcase_id: job.testcaseId,
+                  problem_id: submissionRow.problemId,
                 },
-                {
-                  expected_stdout: testcase.expected_stdout,
-                  expected_stderr: testcase.expected_stderr,
-                  expected_exit_code: testcase.expected_exit_code,
-                  expected_fs: testcase.expected_fs,
-                },
+                "reportResult.problem-not-found",
               )
-              passed = outcome.verify_result
-                ? staticPassed && outcome.verify_result.passed
-                : staticPassed
+            } else {
+              const testcase = problemEntry.info.testcases.find(
+                (tc) => tc.id === job.testcaseId,
+              )
+              const sidecar = getSidecarForTestcase(
+                problemEntry,
+                job.testcaseId,
+              )
+              const requiresVerify =
+                Boolean(problemEntry.verify_script) ||
+                sidecar?.verify_via_admin_sock === true ||
+                problemEntry.info.grading_mode === "live_verify"
+              // A negative exit code means the run timed out or was killed by
+              // a signal; exit 137 / oom_killed means the container was killed
+              // by the OOM killer. Neither ever passes, whatever the expectations.
+              const oomKilled =
+                outcome.oom_killed === true || outcome.exit_code === 137
+              if (testcase && outcome.exit_code >= 0 && !oomKilled) {
+                if (requiresVerify && outcome.verify_result == null) {
+                  log.warn(
+                    {
+                      job_id: input.job_id,
+                      runner_id: ctx.runnerId,
+                      submission_id: job.submissionId,
+                      testcase_id: job.testcaseId,
+                      problem_id: submissionRow.problemId,
+                      problem_slug: problemEntry.info.slug,
+                      requires_verify_script: Boolean(
+                        problemEntry.verify_script,
+                      ),
+                      requires_admin_sock:
+                        sidecar?.verify_via_admin_sock === true,
+                    },
+                    "reportResult.missing-required-verify-result",
+                  )
+                  passed = false
+                } else {
+                  const staticPassed = computePassed(
+                    {
+                      stdout: outcome.stdout,
+                      stderr: outcome.stderr,
+                      exit_code: outcome.exit_code,
+                      fs: outcome.fs,
+                    },
+                    {
+                      expected_stdout: testcase.expected_stdout,
+                      expected_stderr: testcase.expected_stderr,
+                      expected_exit_code: testcase.expected_exit_code,
+                      expected_fs: testcase.expected_fs,
+                    },
+                  )
+                  passed = outcome.verify_result
+                    ? staticPassed && outcome.verify_result.passed
+                    : staticPassed
+                }
+              }
             }
           }
         }

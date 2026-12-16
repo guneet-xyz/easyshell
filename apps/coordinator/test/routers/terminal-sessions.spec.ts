@@ -1297,4 +1297,51 @@ describe("terminalSessions.evaluate", () => {
       verify_via_admin_sock: true,
     })
   })
+
+  it("fails closed without DB writes when runner returns status=success with missing or invalid verify result", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 203,
+          userId: "u-1",
+          problemId: 44,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 203,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-5",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: undefined,
+      stdout: "",
+      stderr: "",
+      exit_code: 0,
+      started_at: "2026-12-10T10:00:00.000Z",
+      finished_at: "2026-12-10T10:00:01.000Z",
+    })
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 203,
+      user_id: "u-1",
+    })
+
+    expect(res).toEqual({
+      status: "error",
+      type: "critical_server_error",
+      message: "Runner returned missing or invalid verification result",
+    })
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
 })

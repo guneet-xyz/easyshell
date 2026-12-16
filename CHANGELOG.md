@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.0](https://github.com/guneet-xyz/easyshell/compare/v0.15.1...v0.16.0) (2026-12-16)
+
+
+### Features
+
+* **problems,website:** add 8-lab Production SRE Incidents series with isolated sidecars ([#607](https://github.com/guneet-xyz/easyshell/issues/607)) ([03bd532](https://github.com/guneet-xyz/easyshell/commit/03bd532629cdcb5739f2eacffd6a5293bd845dab))
+* **website:** add inline "Read More" concept dialog for wiki & study guide links ([#608](https://github.com/guneet-xyz/easyshell/issues/608)) ([b59aefc](https://github.com/guneet-xyz/easyshell/commit/b59aefcd69e22106fc500b69edbf238b1cfe0193))
+* **website:** add route-specific OpenGraph social cards and pre-launch UX polish ([#605](https://github.com/guneet-xyz/easyshell/issues/605)) ([939a769](https://github.com/guneet-xyz/easyshell/commit/939a769abd2548bd4c56efd0935b17517a3b154e))
+
 ## [0.15.1](https://github.com/guneet-xyz/easyshell/compare/v0.15.0...v0.15.1) (2026-12-15)
 
 

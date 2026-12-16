@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.1](https://github.com/guneet-xyz/easyshell/compare/v0.16.0...v0.16.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **coordinator:** fail closed in jobs.reportResult when required verify_result is missing ([#609](https://github.com/guneet-xyz/easyshell/issues/609)) ([73290c3](https://github.com/guneet-xyz/easyshell/commit/73290c32ab748b91d9a002c56571308259612b0c))
+* **runner:** prevent container binary tampering from forging snapshots or verify_script results ([#611](https://github.com/guneet-xyz/easyshell/issues/611)) ([04b233a](https://github.com/guneet-xyz/easyshell/commit/04b233a750502cf9092e6abc709ea5558890446e))
+
 ## [0.16.0](https://github.com/guneet-xyz/easyshell/compare/v0.15.1...v0.16.0) (2026-12-16)
 
 

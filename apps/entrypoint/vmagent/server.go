@@ -196,7 +196,14 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 
 	fw := newFrameWriter(conn)
 
+	stopWake := context.AfterFunc(ctx, func() {
+		_ = conn.SetReadDeadline(time.Now())
+	})
 	frame, err := ReadFrame(conn)
+	if !stopWake() {
+		// Server context was cancelled while waiting for REQ; abort promptly.
+		return
+	}
 	if err != nil {
 		if errors.Is(err, ErrFrameTooLarge) {
 			_ = fw.WriteJSON(FrameResp, Response{

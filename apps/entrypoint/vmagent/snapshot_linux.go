@@ -139,7 +139,10 @@ func readSnapshotFileAt(
 ) error {
 	fileFD, err := unix.Openat(dirFD, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EISDIR) {
+		if errors.Is(err, unix.ENOENT) ||
+			errors.Is(err, unix.ELOOP) ||
+			errors.Is(err, unix.EISDIR) ||
+			errors.Is(err, unix.ENXIO) {
 			return nil
 		}
 		return err

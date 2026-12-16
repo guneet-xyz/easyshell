@@ -80,7 +80,10 @@ func (l *vsockListener) Accept() (net.Conn, error) {
 	err := l.rawConn.Read(func(fd uintptr) bool {
 		for {
 			nfd, peerSA, acceptErr = unix.Accept4(int(fd), unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC)
-			if errors.Is(acceptErr, unix.EINTR) {
+			if errors.Is(acceptErr, unix.EINTR) ||
+				errors.Is(acceptErr, unix.ECONNABORTED) ||
+				errors.Is(acceptErr, unix.ECONNRESET) ||
+				errors.Is(acceptErr, unix.EPROTO) {
 				continue
 			}
 			if errors.Is(acceptErr, unix.EAGAIN) || errors.Is(acceptErr, unix.EWOULDBLOCK) {

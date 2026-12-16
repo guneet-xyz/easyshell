@@ -114,7 +114,20 @@ func makeNonBlockingFile(orig *os.File, name string) (*os.File, error) {
 }
 
 func resizePTY(ptmx *os.File, cols, rows uint16) error {
-	return pty.Setsize(ptmx, &pty.Winsize{Rows: rows, Cols: cols})
+	rawConn, err := ptmx.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ioctlErr error
+	if err := rawConn.Control(func(fd uintptr) {
+		ioctlErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{
+			Row: rows,
+			Col: cols,
+		})
+	}); err != nil {
+		return err
+	}
+	return ioctlErr
 }
 
 func killProcessGroup(pgid int, sig syscall.Signal) {

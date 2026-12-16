@@ -611,6 +611,51 @@ func TestSnapshotRPC(t *testing.T) {
 			t.Fatalf("expected snapshot_too_large for small cap, got %+v", respSmall)
 		}
 	})
+
+	t.Run("skips_unix_socket", func(t *testing.T) {
+		sockDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(sockDir, "ok.txt"), []byte("kept"), 0o644); err != nil {
+			t.Fatalf("write ok.txt: %v", err)
+		}
+		sockPath := filepath.Join(sockDir, "app.sock")
+		ln, err := net.Listen("unix", sockPath)
+		if err != nil {
+			t.Fatalf("listen unix: %v", err)
+		}
+		defer func() { _ = ln.Close() }()
+
+		// 1. End-to-end snapshot RPC must cleanly skip the Unix socket.
+		resp, err := client.Snapshot(sockDir, 0)
+		if err != nil {
+			t.Fatalf("Snapshot(sockDir) failed: %v", err)
+		}
+		if !resp.OK {
+			t.Fatalf("expected ok=true, got %+v", resp)
+		}
+		var fsMap map[string]string
+		if err := json.Unmarshal([]byte(resp.Snapshot), &fsMap); err != nil {
+			t.Fatalf("unmarshal snapshot: %v", err)
+		}
+		if len(fsMap) != 1 || fsMap["ok.txt"] != "kept" {
+			t.Fatalf("unexpected snapshot map with unix socket: %+v", fsMap)
+		}
+
+		// 2. Simulate TOCTOU swap to Unix socket directly on readSnapshotFileAt (ENXIO).
+		dirFD, err := unix.Open(sockDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatalf("open sockDir: %v", err)
+		}
+		defer func() { _ = unix.Close(dirFD) }()
+
+		var total int64
+		directMap := make(map[string]string)
+		if err := readSnapshotFileAt(dirFD, "app.sock", "app.sock", 1024, &total, directMap); err != nil {
+			t.Fatalf("readSnapshotFileAt on Unix socket returned error (expected ENXIO skip): %v", err)
+		}
+		if len(directMap) != 0 {
+			t.Fatalf("expected Unix socket to be skipped, got %+v", directMap)
+		}
+	})
 }
 
 func TestProtocolErrorResponses(t *testing.T) {
@@ -780,4 +825,70 @@ func TestConcurrentRPCsAndGracefulShutdown(t *testing.T) {
 	}
 
 	waitForProcessGone(t, ptySess.PID, 2*time.Second)
+}
+
+func TestGracefulShutdownWithIdlePreReqConn(t *testing.T) {
+	client, cancel, errCh := startTestServer(t, Config{})
+
+	// Open an idle connection and send NOTHING (pre-REQ state).
+	idleConn, err := client.Dial()
+	if err != nil {
+		cancel()
+		t.Fatalf("dial idle conn: %v", err)
+	}
+	defer func() { _ = idleConn.Close() }()
+
+	// Give the server goroutine a moment to park inside ReadFrame(conn).
+	time.Sleep(50 * time.Millisecond)
+
+	cancel()
+
+	select {
+	case serveErr := <-errCh:
+		if serveErr != nil {
+			t.Fatalf("Serve returned unexpected error: %v", serveErr)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("Serve hung on graceful shutdown with an idle pre-REQ connection")
+	}
+}
+
+func TestPTYRPC_ConcurrentResizeAndTeardown(t *testing.T) {
+	workDir := t.TempDir()
+	client, cancel, errCh := startTestServer(t, Config{
+		KillGracePeriod: 100 * time.Millisecond,
+	})
+	defer func() {
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Errorf("Serve returned error: %v", err)
+		}
+	}()
+
+	for iter := 0; iter < 5; iter++ {
+		ptySess, err := client.OpenPTY(Request{
+			Shell: "/bin/sh",
+			Cwd:   workDir,
+		})
+		if err != nil {
+			t.Fatalf("iter %d: OpenPTY failed: %v", iter, err)
+		}
+
+		// Rapidly send RESIZE frames while tearing down the PTY from another goroutine.
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				if err := ptySess.Resize(80+(i%40), 24+(i%20)); err != nil {
+					return
+				}
+			}
+		}()
+
+		time.Sleep(10 * time.Millisecond)
+		_ = ptySess.Close()
+		wg.Wait()
+		waitForProcessGone(t, ptySess.PID, 2*time.Second)
+	}
 }

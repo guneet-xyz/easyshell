@@ -11,6 +11,8 @@ vi.mock("@/env", () => ({
 const {
   DEFAULT_SITE_URL,
   absoluteUrl,
+  buildDailyMetadata,
+  buildExamsCatalogMetadata,
   buildProblemMetadata,
   buildSeriesCatalogMetadata,
   buildSeriesMetadata,
@@ -70,7 +72,9 @@ describe("buildProblemMetadata", () => {
     expect(meta.alternates?.canonical).toBe("/problems/five-hundred-reasons")
     expect(meta.openGraph?.title).toBe("Five Hundred Reasons | easyshell")
     expect(meta.openGraph?.url).toBe("/problems/five-hundred-reasons")
+    expect(meta.openGraph?.images).toEqual(["/opengraph-image"])
     expect(meta.twitter?.title).toBe("Five Hundred Reasons | easyshell")
+    expect(meta.twitter?.images).toEqual(["/opengraph-image"])
   })
 
   it("returns noindex metadata for missing problems", () => {
@@ -81,14 +85,19 @@ describe("buildProblemMetadata", () => {
 })
 
 describe("buildSeriesCatalogMetadata & buildSeriesMetadata", () => {
-  it("builds series directory catalog metadata with canonical /series URL", () => {
+  it("builds series directory catalog metadata with canonical /series URL and lets route OG image resolve", () => {
     const meta = buildSeriesCatalogMetadata()
     expect(meta.title).toBe("Practice Series")
     expect(meta.description).toContain("series")
     expect(meta.alternates?.canonical).toBe("/series")
     expect(meta.openGraph?.title).toBe("Practice Series | easyshell")
     expect(meta.openGraph?.url).toBe("/series")
-    expect(meta.twitter?.title).toBe("Practice Series | easyshell")
+    expect(meta.openGraph?.images).toBeUndefined()
+    expect(meta.twitter).toMatchObject({
+      card: "summary_large_image",
+      title: "Practice Series | easyshell",
+    })
+    expect(meta.twitter?.images).toBeUndefined()
   })
 
   it("builds track title, deduplicated problem count, clean description, and canonical URL", () => {
@@ -109,6 +118,8 @@ describe("buildSeriesCatalogMetadata & buildSeriesMetadata", () => {
     expect(meta.alternates?.canonical).toBe("/series/text-surgery")
     expect(meta.openGraph?.title).toBe("Text Surgery Track | easyshell")
     expect(meta.openGraph?.url).toBe("/series/text-surgery")
+    expect(meta.openGraph?.images).toEqual(["/series/opengraph-image"])
+    expect(meta.twitter?.images).toEqual(["/series/opengraph-image"])
   })
 
   it("returns noindex metadata for missing series", () => {
@@ -183,11 +194,51 @@ describe("buildTracksCatalogMetadata & buildTrackMetadata", () => {
     expect(meta.description).toContain("67% passing score")
     expect(meta.alternates?.canonical).toBe("/tracks/lfcs")
     expect(meta.openGraph?.title).toBe("LFCS Certification Track | easyshell")
+    expect(meta.openGraph?.images).toBeUndefined()
+    expect(meta.twitter).toMatchObject({
+      card: "summary_large_image",
+      title: "LFCS Certification Track | easyshell",
+    })
+    expect(meta.twitter?.images).toBeUndefined()
   })
 
   it("returns noindex metadata for missing tracks", () => {
     const meta = buildTrackMetadata(null)
     expect(meta.title).toBe("Certification Track Not Found")
     expect(meta.robots).toEqual({ index: false, follow: false })
+  })
+})
+
+describe("buildExamsCatalogMetadata & buildDailyMetadata", () => {
+  it("builds /exams metadata with summary_large_image and no hardcoded root OG image override", () => {
+    const meta = buildExamsCatalogMetadata()
+
+    expect(meta.title).toBe("Timed Mock Exams")
+    expect(meta.description).toContain("LFCS mock exams")
+    expect(meta.alternates?.canonical).toBe("/exams")
+    expect(meta.openGraph?.title).toBe("Timed Mock Exams | easyshell")
+    expect(meta.openGraph?.url).toBe("/exams")
+    expect(meta.openGraph?.images).toBeUndefined()
+    expect(meta.twitter).toMatchObject({
+      card: "summary_large_image",
+      title: "Timed Mock Exams | easyshell",
+    })
+    expect(meta.twitter?.images).toBeUndefined()
+  })
+
+  it("builds /daily metadata with summary_large_image and no hardcoded root OG image override", () => {
+    const meta = buildDailyMetadata()
+
+    expect(meta.title).toBe("Daily Linux Challenge")
+    expect(meta.description).toContain("daily streak")
+    expect(meta.alternates?.canonical).toBe("/daily")
+    expect(meta.openGraph?.title).toBe("Daily Linux Challenge | easyshell")
+    expect(meta.openGraph?.url).toBe("/daily")
+    expect(meta.openGraph?.images).toBeUndefined()
+    expect(meta.twitter).toMatchObject({
+      card: "summary_large_image",
+      title: "Daily Linux Challenge | easyshell",
+    })
+    expect(meta.twitter?.images).toBeUndefined()
   })
 })

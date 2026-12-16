@@ -114,13 +114,11 @@ export function buildSeriesCatalogMetadata(): Metadata {
       url: canonicalPath,
       type: "website",
       siteName: SITE_NAME,
-      images: ["/opengraph-image"],
     },
     twitter: {
       card: "summary_large_image",
       title: socialTitle,
       description,
-      images: ["/opengraph-image"],
     },
   }
 }
@@ -162,13 +160,13 @@ export function buildSeriesMetadata(
       url: canonicalPath,
       type: "website",
       siteName: SITE_NAME,
-      images: ["/opengraph-image"],
+      images: ["/series/opengraph-image"],
     },
     twitter: {
       card: "summary_large_image",
       title: socialTitle,
       description,
-      images: ["/opengraph-image"],
+      images: ["/series/opengraph-image"],
     },
   }
 }
@@ -245,13 +243,11 @@ export function buildTrackMetadata(track: TrackMetadataInput | null): Metadata {
       url: canonicalPath,
       type: "website",
       siteName: SITE_NAME,
-      images: ["/opengraph-image"],
     },
     twitter: {
       card: "summary_large_image",
       title: socialTitle,
       description,
-      images: ["/opengraph-image"],
     },
   }
 }
@@ -275,13 +271,39 @@ export function buildExamsCatalogMetadata(): Metadata {
       url: canonicalPath,
       type: "website",
       siteName: SITE_NAME,
-      images: ["/opengraph-image"],
     },
     twitter: {
       card: "summary_large_image",
       title: socialTitle,
       description,
-      images: ["/opengraph-image"],
+    },
+  }
+}
+
+export function buildDailyMetadata(): Metadata {
+  const title = "Daily Linux Challenge"
+  const description =
+    "Solve today's rotating Linux shell and log forensics challenge in a live browser sandbox, build your daily streak, and share your result card."
+  const canonicalPath = "/daily"
+  const socialTitle = `${title} | ${SITE_NAME}`
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      url: canonicalPath,
+      type: "website",
+      siteName: SITE_NAME,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
     },
   }
 }

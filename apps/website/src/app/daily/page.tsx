@@ -1,3 +1,4 @@
+import type { Metadata } from "next"
 import Link from "next/link"
 import {
   PiArrowRight,
@@ -15,6 +16,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { formatHintsUsedBadge } from "@/lib/client/spoiler-confirm"
+import { buildDailyMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import {
   getDailyChallengeForDate,
@@ -33,10 +35,8 @@ import { ShareResultCard } from "./_components/share-result-card"
 
 export const dynamic = "force-dynamic"
 
-export const metadata = {
-  title: "easyshell - Daily Challenge",
-  description:
-    "Solve today's rotating shell challenge, build your daily streak, and share your result.",
+export function generateMetadata(): Metadata {
+  return buildDailyMetadata()
 }
 
 export default async function DailyPage() {

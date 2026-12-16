@@ -106,6 +106,42 @@ export function formatTelemetryPercent(value: number | null): string {
   return `${Number.isInteger(value) ? value : value.toFixed(1)}%`
 }
 
+export const LANDING_CTA_LABELS: Readonly<Record<LandingCta, string>> = {
+  hero_live_sandbox: "Hero · Try Live Sandbox",
+  hero_browse: "Hero · Explore All Labs",
+  hero_lfcs: "Hero · LFCS Track",
+  preview_try_lab: "Preview · Try Lab",
+  daily_solve: "Daily · Solve Today's Challenge",
+  daily_hub: "Daily · Hub & Streak",
+  exam_start: "Exams · Start Mock Exam",
+  lfcs_track_start: "LFCS · Start Track",
+  bottom_live_sandbox: "Footer · Try Live Sandbox",
+  bottom_browse: "Footer · Explore All Labs",
+}
+
+const UPPERCASE_CTA_TOKENS = new Set(["cta", "lfcs", "pty", "sre", "api"])
+
+/**
+ * Formats a landing CTA telemetry key into a crisp human-readable label for
+ * `/admin/telemetry`, falling back gracefully to Title Case for unknown keys.
+ */
+export function formatLandingCtaLabel(cta: string): string {
+  const normalized = cta.trim()
+  if (!normalized) return "Unknown CTA"
+  if (isValidLandingCta(normalized)) {
+    return LANDING_CTA_LABELS[normalized]
+  }
+  const words = normalized
+    .split(/[_\-\s]+/)
+    .filter((token) => token.length > 0)
+    .map((token) => {
+      const lower = token.toLowerCase()
+      if (UPPERCASE_CTA_TOKENS.has(lower)) return lower.toUpperCase()
+      return lower.charAt(0).toUpperCase() + lower.slice(1)
+    })
+  return words.length > 0 ? words.join(" ") : "Unknown CTA"
+}
+
 /**
  * Computes the PM activation funnel (`landing.cta_click` -> `problem.view` ->
  * `terminal.launch` -> `submission.submit + submission.evaluate`) along with

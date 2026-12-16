@@ -1,8 +1,11 @@
+import { BookOpen } from "lucide-react"
 import moment from "moment"
-import Link from "next/link"
 
 import { EditorialConfirmTrigger } from "@/components/editorial-confirm-dialog"
+import { ConceptDialogTrigger } from "@/components/wiki-link/concept-dialog"
+import { getAllConcepts } from "@/lib/concepts"
 import { getWikiPages } from "@/lib/server/wiki"
+import { getAllTracks } from "@/lib/tracks"
 
 export async function ProblemRelatedWiki({
   slug,
@@ -16,37 +19,90 @@ export async function ProblemRelatedWiki({
     (page) => page.slug === slug && page.type === "editorial",
   )
 
-  const relatedWikiPages = [...(editorial ? [editorial] : [])]
+  const domainGuideSlugs = new Set<string>()
+  for (const track of getAllTracks()) {
+    for (const domain of track.domains) {
+      if (domain.studyGuideSlug && domain.problemSlugs.includes(slug)) {
+        domainGuideSlugs.add(domain.studyGuideSlug)
+      }
+    }
+  }
+
+  const relatedGuides = wikiPages.filter(
+    (page) => page.type === "guide" && domainGuideSlugs.has(page.slug),
+  )
+
+  const relatedWikiPages = [...(editorial ? [editorial] : []), ...relatedGuides]
+  const concepts = getAllConcepts()
+
   return (
-    <div className="mx-4 mt-8 border-t dark:text-gray-300">
-      <div className="mt-6 mb-4 text-xl font-bold">Related Wiki</div>
+    <div className="mx-4 mt-8 border-t dark:text-neutral-200">
+      <div className="mt-6 mb-4 text-xl font-bold text-neutral-950 dark:text-neutral-100">
+        Related Wiki
+      </div>
       {relatedWikiPages.length === 0 ? (
-        <div>This problem does not have any related wiki pages.</div>
+        <div className="text-sm text-neutral-600 dark:text-neutral-300">
+          This problem does not have any related wiki pages.
+        </div>
       ) : (
-        <div>
+        <div className="space-y-2.5">
           {relatedWikiPages.map((page) => (
-            <WikiPage key={page.slug} page={page} isSolved={isSolved} />
+            <WikiPageCard key={page.slug} page={page} isSolved={isSolved} />
           ))}
         </div>
       )}
+
+      <div className="mt-5">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+            Quick Concept Guides
+          </h3>
+          <span className="text-xs text-neutral-600 dark:text-neutral-300">
+            Opens inline — keeps your terminal active
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {concepts.map((concept) => (
+            <ConceptDialogTrigger
+              key={concept.slug}
+              slug={concept.slug}
+              title={concept.title}
+              kind="concept"
+              summary={concept.summary}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-neutral-300 bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-neutral-900 shadow-2xs transition-colors hover:border-emerald-600/40 hover:bg-emerald-50/70 hover:text-emerald-900 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none dark:border-neutral-700 dark:bg-neutral-800/80 dark:text-neutral-100 dark:hover:border-emerald-500/40 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-200"
+            >
+              <BookOpen
+                className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-300"
+                aria-hidden="true"
+              />
+              <span>{concept.title}</span>
+            </ConceptDialogTrigger>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }
 
-function WikiPage({
+export function WikiPageCard({
   page,
   isSolved,
 }: {
-  page: Awaited<ReturnType<typeof getWikiPages>>[number]
+  page: {
+    slug: string
+    title: string
+    type: "editorial" | "guide"
+    lastEdited: Date
+  }
   isSolved: boolean
 }) {
   const cardClasses =
-    "flex w-full cursor-pointer flex-col rounded-md border bg-neutral-100 p-2 text-left shadow transition-colors hover:bg-neutral-200/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none dark:border-neutral-800 dark:bg-neutral-800 dark:hover:bg-neutral-700/50"
+    "flex w-full cursor-pointer flex-col rounded-md border bg-neutral-100 p-2.5 text-left text-neutral-900 shadow transition-colors hover:bg-neutral-200/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700/60"
 
   const cardBody = (
     <>
       <div className="font-clash-display font-semibold">{page.title}</div>
-      <div className="flex flex-wrap items-center justify-between gap-2 font-clash-display text-xs text-neutral-500">
+      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 font-clash-display text-xs text-neutral-600 dark:text-neutral-300">
         <div>{moment(page.lastEdited).format("MMMM Do YYYY")}</div>
         <div className="flex items-center gap-1.5">
           {page.type === "editorial" && !isSolved ? (
@@ -54,7 +110,14 @@ function WikiPage({
               SPOILERS
             </span>
           ) : null}
-          <span>{page.type === "editorial" ? "EDITORIAL" : null}</span>
+          {page.type === "guide" ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <BookOpen className="size-3 shrink-0" aria-hidden="true" />
+              <span>STUDY GUIDE · READ INLINE</span>
+            </span>
+          ) : (
+            <span>EDITORIAL</span>
+          )}
         </div>
       </div>
     </>
@@ -74,8 +137,14 @@ function WikiPage({
   }
 
   return (
-    <Link prefetch={true} href={`/wiki/${page.slug}`} className={cardClasses}>
+    <ConceptDialogTrigger
+      slug={page.slug}
+      title={page.title}
+      kind="guide"
+      lastEdited={page.lastEdited}
+      className={cardClasses}
+    >
       {cardBody}
-    </Link>
+    </ConceptDialogTrigger>
   )
 }

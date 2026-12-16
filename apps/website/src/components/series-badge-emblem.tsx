@@ -4,6 +4,7 @@ import {
   Braces,
   Check,
   Database,
+  Flame,
   FolderTree,
   Globe,
   KeyRound,
@@ -181,6 +182,7 @@ const BADGE_ICON_MAP: Readonly<Record<BadgeIconName, LucideIcon>> = {
   "scan-search": ScanSearch,
   globe: Globe,
   "shield-check": ShieldCheck,
+  flame: Flame,
   award: Award,
 }
 

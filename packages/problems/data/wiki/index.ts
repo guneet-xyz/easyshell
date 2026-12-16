@@ -693,4 +693,44 @@ export const wiki_pages: Array<{
     title: "LFCS Study Guide: Storage (20%)",
     type: "guide",
   },
+  {
+    slug: "sre-nginx-502-bad-upstream",
+    title: "Triage Nginx 502 Bad Gateway",
+    type: "editorial",
+  },
+  {
+    slug: "sre-nginx-proxy-headers",
+    title: "Fix Dropped Reverse Proxy Headers",
+    type: "editorial",
+  },
+  {
+    slug: "sre-nginx-upstream-timeout",
+    title: "Resolve Nginx 504 Gateway Timeout",
+    type: "editorial",
+  },
+  {
+    slug: "sre-nginx-rate-limit-lockout",
+    title: "Tune Overzealous Nginx Rate Limiting",
+    type: "editorial",
+  },
+  {
+    slug: "sre-api-token-rotation",
+    title: "Recover Inventory Sync After API Token Rotation",
+    type: "editorial",
+  },
+  {
+    slug: "sre-nginx-tls-cert-mismatch",
+    title: "Fix Nginx TLS Certificate & Key Mismatch",
+    type: "editorial",
+  },
+  {
+    slug: "sre-deleted-log-fd-leak",
+    title: "Reclaim Deleted Log File Descriptor Without Killing Sibling Daemon",
+    type: "editorial",
+  },
+  {
+    slug: "sre-broken-backup-cron",
+    title: "Repair Stalled Nightly Backup Cron Job",
+    type: "editorial",
+  },
 ]

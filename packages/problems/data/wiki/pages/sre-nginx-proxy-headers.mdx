@@ -1,0 +1,45 @@
+## Approach
+
+Probe `http://127.0.0.1:8080/api/profile` with `-H "Host: portal.internal"` to read the upstream `403 Forbidden` JSON error listing the missing/rewritten proxy headers. Add `proxy_set_header` directives for `Host`, `X-Real-IP`, `X-Forwarded-For` (using `$proxy_add_x_forwarded_for`), and `X-Forwarded-Proto` inside `/etc/nginx/sites-available/portal`, validate with `nginx -t`, reload with `nginx -s reload`, and verify both standard and chained `X-Forwarded-For` requests.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/nginx/sites-available/portal
+server {
+    listen 127.0.0.1:8080;
+    server_name portal.internal;
+
+    access_log /var/log/nginx/portal-access.log;
+    error_log /var/log/nginx/error.log warn;
+
+    location / {
+        proxy_pass http://app:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+EOF
+
+nginx -t
+nginx -s reload
+sleep 0.3
+
+curl -fsS -H "Host: portal.internal" http://127.0.0.1:8080/api/profile
+curl -fsS -H "Host: portal.internal" -H "X-Forwarded-For: 203.0.113.10" http://127.0.0.1:8080/api/profile
+```
+
+## Step-by-Step Breakdown
+
+- `proxy_set_header Host $host;` stops Nginx from rewriting `Host` to `$proxy_host` (`app:8080`), preserving `portal.internal`.
+- `proxy_set_header X-Real-IP $remote_addr;` passes the direct client IP address to the upstream API.
+- `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends the client IP to any existing `X-Forwarded-For` chain rather than discarding upstream load-balancer entries.
+- `proxy_set_header X-Forwarded-Proto $scheme;` tells the upstream whether the incoming request arrived over `http` or `https`.
+- `nginx -t && nginx -s reload` applies the header configuration cleanly without downtime.
+
+## Common Pitfalls
+
+- **Using `$remote_addr` for `X-Forwarded-For`**: Setting `proxy_set_header X-Forwarded-For $remote_addr;` overwrites existing proxy chains instead of appending with `$proxy_add_x_forwarded_for`.
+- **Forgetting `Host $host`**: Without overriding `Host`, Nginx sends `Host: app:8080`, causing virtual-host-aware upstreams to reject the request.

@@ -414,4 +414,35 @@ export const SeriesList: Array<{
       },
     ],
   },
+  {
+    slug: "sre-incidents",
+    name: "Production SRE Incidents",
+    description:
+      "Respond to realistic multi-service outages and host-level production incidents in Ubuntu 24.04 containers with isolated upstream sidecars and live environment verification.",
+    image: "",
+    sections: [
+      {
+        title: "Reverse Proxy & Upstream Incidents",
+        description:
+          "Triage 502 bad upstream routes, dropped reverse-proxy headers, 504 upstream timeouts, overzealous rate-limiting lockouts, and rotated API bearer tokens against isolated multi-service sidecars.",
+        problems: [
+          "sre-nginx-502-bad-upstream",
+          "sre-nginx-proxy-headers",
+          "sre-nginx-upstream-timeout",
+          "sre-nginx-rate-limit-lockout",
+          "sre-api-token-rotation",
+        ],
+      },
+      {
+        title: "Host, TLS & Automation Triage",
+        description:
+          "Resolve broken Nginx TLS certificate/key mismatches, reclaim deleted open log file descriptors without interrupting sibling daemons, and repair stalled nightly backup cron automation.",
+        problems: [
+          "sre-nginx-tls-cert-mismatch",
+          "sre-deleted-log-fd-leak",
+          "sre-broken-backup-cron",
+        ],
+      },
+    ],
+  },
 ]

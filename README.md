@@ -33,11 +33,11 @@
 | `/`                                  | Landing page with interactive terminal preview and featured tracks                                                                                                                                                 |
 | `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, and URL-synced search, Status, Difficulty, 23-tag, Series, Track, Runtime, and Grading filters, sorting, and pagination |
 | `/problems/[problemSlug]`            | Problem workspace with live PTY terminal, Reset Sandbox, context-aware Previous/Next navigation, spoiler-guarded hints, submission history, and live environment evaluation                                        |
-| `/series`, `/series/[slug]`          | Directory of all 10 curated problem series with section progress and quick-jump navigation                                                                                                                         |
+| `/series`, `/series/[slug]`          | Directory of all 11 curated problem series with section progress and quick-jump navigation                                                                                                                         |
 | `/tracks`, `/tracks/lfcs`            | Weighted 5-domain LFCS certification syllabus tracker (`Essential Commands 20%`, `Users & Groups 10%`, `Operations & Deployment 25%`, `Networking 25%`, `Storage 20%`)                                             |
 | `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS Full Mock Exam** (120 min, 15 tasks) and **LFCS Quick Practice Exam** (45 min, 6 tasks), 67% passing threshold, with domain-weighted score reports                                   |
 | `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                                                          |
-| `/wiki`, `/wiki/[slug]`              | 133 problem editorials and 5 LFCS domain study guides                                                                                                                                                              |
+| `/wiki`, `/wiki/[slug]`              | 141 problem editorials and 5 LFCS domain study guides                                                                                                                                                              |
 | `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, terminal font, and prompt settings                                   |
 | `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d activation funnel, feature, & lab-friction telemetry                                       |
 
@@ -47,12 +47,13 @@
 
 All problems, series, and wiki content live in [`packages/problems/`](packages/problems/README.md):
 
-- **133 problems** (58 Easy, 59 Medium, 16 Hard):
+- **141 problems** (60 Easy, 64 Medium, 17 Hard):
   - **89 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`script` grading)
   - **44 Stage-A LFCS `linux-container` labs** — unprivileged Ubuntu 24.04 containers (`live_verify` grading)
-- **10 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, and _LFCS Hands-On Labs_.
+  - **8 Production SRE Incidents `linux-container` labs** — Ubuntu 24.04 incident triage labs (`live_verify` grading, including 5 isolated multi-service sidecar labs)
+- **11 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, _LFCS Hands-On Labs_, and _Production SRE Incidents_.
 - **23 canonical tags** (`packages/problems/schema.ts`, 1–4 tags per problem): `shell-basics`, `scripting`, `files`, `text-processing`, `regex`, `json`, `csv`, `logs`, `archives`, `encoding`, `http`, `networking`, `storage`, `permissions`, `users`, `processes`, `services`, `scheduling`, `operations`, `security`, `troubleshooting`, `git`, `lfcs`.
-- **138 Wiki pages** (`packages/problems/data/wiki/`): 133 problem editorials plus **5 LFCS domain study guides**.
+- **146 Wiki pages** (`packages/problems/data/wiki/`): 141 problem editorials plus **5 LFCS domain study guides**.
 
 ### Problem Layout
 
@@ -107,7 +108,7 @@ flowchart LR
 | Package             | Role                                                                                                |
 | ------------------- | --------------------------------------------------------------------------------------------------- |
 | `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities |
-| `packages/problems` | 133 problems, 10 series, 138 wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
+| `packages/problems` | 141 problems, 11 series, 146 wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
 | `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                 |
 | `packages/utils`    | Shared build and process execution helpers (`@easyshell/utils`)                                     |
 

@@ -1,0 +1,46 @@
+## Approach
+
+Run `nginx -t` to confirm the TLS private key mismatch error on `legacy-mismatch.crt` and `legacy-mismatch.key`. Audit every candidate certificate and key in `/etc/ssl/sre/` with `openssl x509` and `openssl pkey` to find the valid, matching pair whose CN and SAN cover `app.sre.internal` (`prod-app.crt` and `prod-app.key`), lock down `prod-app.key` to `0600`, update `/etc/nginx/sites-available/secure-app`, start Nginx, and verify both the served certificate and HTTP `200` content.
+
+## Verified Solution
+
+```bash
+nginx -t || true
+
+for crt in /etc/ssl/sre/*.crt; do
+  echo "=== $crt ==="
+  openssl x509 -noout -subject -ext subjectAltName -dates -in "$crt"
+done
+
+openssl x509 -noout -pubkey -in /etc/ssl/sre/prod-app.crt | sha256sum
+openssl pkey -pubout -in /etc/ssl/sre/prod-app.key | sha256sum
+
+chown root:root /etc/ssl/sre/prod-app.key
+chmod 0600 /etc/ssl/sre/prod-app.key
+
+sed -i \
+  -e 's|/etc/ssl/sre/legacy-mismatch.crt|/etc/ssl/sre/prod-app.crt|' \
+  -e 's|/etc/ssl/sre/legacy-mismatch.key|/etc/ssl/sre/prod-app.key|' \
+  /etc/nginx/sites-available/secure-app
+
+nginx -t
+nginx
+
+openssl s_client -connect 127.0.0.1:8443 -servername app.sre.internal </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -ext subjectAltName
+curl -kfsS --resolve app.sre.internal:8443:127.0.0.1 https://app.sre.internal:8443/
+```
+
+## Step-by-Step Breakdown
+
+- `nginx -t` surfaces the exact OpenSSL error (`key values mismatch`) explaining why Nginx failed to start.
+- Inspecting all certificates under `/etc/ssl/sre/` shows `staging.crt` is for `staging.internal` (decoy), `legacy-mismatch.crt` does not match its key, and `prod-app.crt` + `prod-app.key` match and cover `CN=app.sre.internal` and `DNS:app.sre.internal`.
+- Comparing `openssl x509 -noout -pubkey` and `openssl pkey -pubout` hashes proves the certificate and private key belong to the same keypair.
+- `chmod 0600 /etc/ssl/sre/prod-app.key` restricts private key access to `root` only.
+- Updating `/etc/nginx/sites-available/secure-app`, running `nginx -t && nginx`, and probing `127.0.0.1:8443` with `openssl s_client` and `curl` confirms HTTPS recovery.
+
+## Common Pitfalls
+
+- **Picking `staging.crt` / `staging.key`**: Although the staging pair matches and lets Nginx start, it serves the wrong CN/SAN (`staging.internal` instead of `app.sre.internal`).
+- **Leaving `/etc/ssl/sre/prod-app.key` at `0644`**: Private keys must be hardened to `0600` (`root:root`).
+- **Generating a brand-new cert instead of using `/etc/ssl/sre/prod-app.crt`**: Verification checks the live certificate fingerprint against the approved certificate in `/etc/ssl/sre/prod-app.crt`.

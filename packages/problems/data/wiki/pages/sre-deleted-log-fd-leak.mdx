@@ -1,0 +1,30 @@
+## Approach
+
+Use `lsof +L1` to identify which running process holds an open file descriptor to `/var/log/ingest/events.log (deleted)`. Confirm the leaking process is `/usr/local/bin/ingest-daemon` (not the healthy sibling `/usr/local/bin/payments-worker`), then send `SIGHUP` (`kill -HUP <pid>`) to `ingest-daemon` so it releases the deleted 16 MiB inode and cleanly reopens `/var/log/ingest/events.log` without interrupting `payments-worker`.
+
+## Verified Solution
+
+```bash
+lsof +L1
+pgrep -af 'ingest-daemon|payments-worker'
+
+ingest_pid=$(pgrep -f '/usr/local/bin/ingest-daemon' | head -n 1)
+kill -HUP "$ingest_pid"
+sleep 0.2
+
+lsof +L1
+ls -lh /var/log/ingest/events.log
+ls -l "/proc/${ingest_pid}/fd"
+```
+
+## Step-by-Step Breakdown
+
+- `lsof +L1` lists open files with a link count below 1 (unlinked/deleted files still occupying disk blocks), pinpointing `ingest-daemon` and `/var/log/ingest/events.log (deleted)`.
+- `pgrep -f '/usr/local/bin/ingest-daemon'` targets only the leaking daemon so `/usr/local/bin/payments-worker` stays running at its original PID.
+- `kill -HUP "$ingest_pid"` triggers `ingest-daemon`'s `SIGHUP` handler, which closes the deleted descriptor (`FD 3`), frees the 16 MiB unlinked inode, and opens a fresh `/var/log/ingest/events.log`.
+- Re-running `lsof +L1` and inspecting `/proc/<pid>/fd` confirms the deleted inode is gone and `ingest-daemon` is actively logging to the new `/var/log/ingest/events.log`.
+
+## Common Pitfalls
+
+- **Killing `ingest-daemon` with `SIGKILL` without restarting it**: That frees the deleted FD, but leaves the ingestion service down.
+- **Using a broad `pkill` or touching `payments-worker`**: The healthy sibling daemon `/usr/local/bin/payments-worker` must remain undisturbed with its original PID.

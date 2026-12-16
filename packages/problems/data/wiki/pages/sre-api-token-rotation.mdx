@@ -1,0 +1,33 @@
+## Approach
+
+Review `/var/log/inventory-sync.log` to confirm `401 Unauthorized` failures and inspect `/etc/inventory/` to spot the overly permissive `0644` mode on `/etc/inventory/api.env`. Read the newly rotated bearer token from `/etc/inventory/new-token.secret`, update `API_TOKEN` in `/etc/inventory/api.env` while preserving `API_URL`, harden permissions to `0600` (`root:root`), and run `/usr/local/bin/sync-inventory.sh` so the isolated `api:4000` service receives an authenticated `POST /v1/sync`.
+
+## Verified Solution
+
+```bash
+cat /var/log/inventory-sync.log
+ls -la /etc/inventory/
+
+NEW_TOKEN="$(tr -d ' \t\r\n' < /etc/inventory/new-token.secret)"
+cat <<EOF > /etc/inventory/api.env
+API_URL=http://api:4000/v1/sync
+API_TOKEN=${NEW_TOKEN}
+EOF
+chown root:root /etc/inventory/api.env
+chmod 0600 /etc/inventory/api.env
+
+/usr/local/bin/sync-inventory.sh
+tail -n 3 /var/log/inventory-sync.log
+```
+
+## Step-by-Step Breakdown
+
+- Reading `/etc/inventory/new-token.secret` with `tr -d ' \t\r\n'` strips any trailing newline before writing `API_TOKEN` into `/etc/inventory/api.env`.
+- Preserving `API_URL=http://api:4000/v1/sync` ensures `/usr/local/bin/sync-inventory.sh` continues targeting the isolated sidecar endpoint.
+- `chown root:root /etc/inventory/api.env && chmod 0600 /etc/inventory/api.env` remediates the world-readable secret file finding.
+- Running `/usr/local/bin/sync-inventory.sh` sends the authenticated `POST /v1/sync` with `/etc/inventory/payload.json` to `api:4000` and logs a `status=200` / `"status":"synced"` entry to `/var/log/inventory-sync.log`.
+
+## Common Pitfalls
+
+- **Forgetting `chmod 0600 /etc/inventory/api.env`**: Rotating the token alone leaves the secret world-readable (`0644`).
+- **Editing the log without executing the sync**: The isolated sidecar independently verifies over its admin socket that `api:4000` actually received an authenticated `POST /v1/sync` with the expected payload.

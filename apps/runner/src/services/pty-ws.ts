@@ -1,7 +1,4 @@
-import fs from "node:fs"
 import type http from "node:http"
-import net from "node:net"
-import path from "node:path"
 import type { Duplex } from "node:stream"
 import { WebSocket, WebSocketServer, type RawData } from "ws"
 
@@ -10,12 +7,15 @@ import { createLogger } from "@easyshell/logger"
 import { getDb } from "../db/sqlite"
 import { isSafeContainerName } from "../docker/cli"
 import { env } from "../env"
+import {
+  createDefaultRuntimeRegistry,
+  type PtyAttachment,
+  type RuntimeRegistry,
+} from "../runtime"
 import { verifyRunnerPtyToken } from "./pty-auth"
 
 const log = createLogger("runner:pty-ws")
 
-// Linux O_PATH (not exported by node:fs); same value on x86_64 and arm64.
-const O_PATH = 0o10000000
 export const MAX_WS_PAYLOAD_BYTES = 64 * 1024
 /** Maximum UTF-8 byte length for a single newline-delimited PTY output line. */
 export const MAX_PTY_LINE_BYTES = 256 * 1024
@@ -67,20 +67,6 @@ function resolveLimits(overrides?: Partial<PtyWsLimits>): PtyWsLimits {
     merged.wsHighWaterMarkBytes,
   )
   return merged
-}
-
-function openPtySocket(socketPath: string): number | null {
-  let fd: number
-  try {
-    fd = fs.openSync(socketPath, O_PATH | fs.constants.O_NOFOLLOW)
-  } catch {
-    return null
-  }
-  if (!fs.fstatSync(fd).isSocket()) {
-    fs.closeSync(fd)
-    return null
-  }
-  return fd
 }
 
 function rejectUpgrade(socket: Duplex, statusLine: string): void {
@@ -192,6 +178,7 @@ function safeCloseWs(ws: WebSocket, code = 1000, reason = ""): void {
 export function attachPtyWebSocketServer(
   httpServer: http.Server,
   limits?: Partial<PtyWsLimits>,
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
 ): WebSocketServer {
   const wss = new WebSocketServer({
     noServer: true,
@@ -246,58 +233,72 @@ export function attachPtyWebSocketServer(
     const db = getDb(env.RUNNER_DB_PATH)
     const row = db
       .prepare(
-        "SELECT socket_path FROM terminal_session WHERE container_name=?",
+        `SELECT ts.socket_path, aj.runtime
+           FROM terminal_session ts
+           LEFT JOIN accepted_job aj ON aj.job_id = ts.job_id
+          WHERE ts.container_name=?`,
       )
-      .get(containerName) as { socket_path: string } | undefined
+      .get(containerName) as
+      { socket_path: string; runtime: string | null } | undefined
 
     if (!row) {
       rejectUpgrade(socket, "404 Not Found")
       return
     }
 
-    const ptySocketPath = path.join(path.dirname(row.socket_path), "pty.sock")
-    const fd = openPtySocket(ptySocketPath)
-    if (fd === null) {
-      log.warn(
-        { container_name: containerName, pty_socket: ptySocketPath },
-        "pty-ws.socket-unavailable",
-      )
-      rejectUpgrade(socket, "503 Service Unavailable")
-      return
-    }
+    void (async () => {
+      let attachment: PtyAttachment | null
+      try {
+        const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
+        attachment = await backend.attachPty({
+          instanceName: containerName,
+          sessionSocketPath: row.socket_path,
+        })
+      } catch (err: unknown) {
+        log.warn(
+          {
+            container_name: containerName,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          "pty-ws.attach-failed",
+        )
+        rejectUpgrade(socket, "503 Service Unavailable")
+        return
+      }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      bridgeWebSocketToPty(ws, containerName, fd, limits)
+      if (!attachment) {
+        log.warn({ container_name: containerName }, "pty-ws.socket-unavailable")
+        rejectUpgrade(socket, "503 Service Unavailable")
+        return
+      }
+
+      if (socket.destroyed) {
+        attachment.close()
+        return
+      }
+
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        bridgePtyStreams(ws, attachment.stream, containerName, {
+          onConnect: attachment.onConnect,
+          onCleanup: attachment.cleanup,
+          limits,
+        })
+      })
+    })().catch((err: unknown) => {
+      log.error(
+        {
+          container_name: containerName,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        "pty-ws.upgrade-error",
+      )
+      if (!socket.destroyed) {
+        rejectUpgrade(socket, "500 Internal Server Error")
+      }
     })
   })
 
   return wss
-}
-
-function bridgeWebSocketToPty(
-  ws: WebSocket,
-  containerName: string,
-  fd: number,
-  limits?: Partial<PtyWsLimits>,
-): void {
-  let fdClosed = false
-  const closeFd = () => {
-    if (!fdClosed) {
-      fdClosed = true
-      try {
-        fs.closeSync(fd)
-      } catch {
-        // Ignore close errors.
-      }
-    }
-  }
-
-  const ptyConn = net.createConnection({ path: `/proc/self/fd/${fd}` })
-  bridgePtyStreams(ws, ptyConn, containerName, {
-    onConnect: closeFd,
-    onCleanup: closeFd,
-    limits,
-  })
 }
 
 export interface BridgePtyStreamsOptions {
@@ -308,7 +309,7 @@ export interface BridgePtyStreamsOptions {
 
 export function bridgePtyStreams(
   ws: WebSocket,
-  ptyConn: net.Socket,
+  ptyConn: Duplex,
   containerName: string,
   options?: BridgePtyStreamsOptions,
 ): void {

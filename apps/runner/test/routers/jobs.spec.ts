@@ -393,6 +393,9 @@ describe("routers/jobs", () => {
       expect(capacityState.submission_used).toBe(2)
     })
 
+    // Behavior update (#612): unregistered runtimes (e.g. `linux-systemd` on a
+    // Docker-only runner) now fail fast via `RuntimeRegistry` with BAD_REQUEST;
+    // clamping is verified with the supported `linux-container` runtime.
     it("clamps oversized resource_limits against runner ceilings before invoking dockerRun and dockerExec", async () => {
       dockerState.run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 })
       mockHappyExec()
@@ -401,7 +404,7 @@ describe("routers/jobs", () => {
       await caller.accept(
         buildInput({
           job_id: "j-clamped",
-          runtime: "linux-systemd",
+          runtime: "linux-container",
           resource_limits: {
             memory_mb: 2048,
             cpus: 4,
@@ -416,7 +419,7 @@ describe("routers/jobs", () => {
           memoryMb: 256,
           cpus: 0.5,
           networkMode: "none",
-          labels: { "easyshell.runtime": "linux-systemd" },
+          labels: { "easyshell.runtime": "linux-container" },
         }),
       )
       expect(dockerState.exec).toHaveBeenCalledWith(
@@ -426,6 +429,29 @@ describe("routers/jobs", () => {
           timeoutMs: 120_000,
         }),
       )
+    })
+
+    it("fails fast with BAD_REQUEST when requesting an unregistered runtime without reserving capacity", async () => {
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      await expect(
+        caller.accept(
+          buildInput({
+            job_id: "j-unsupported-rt",
+            runtime: "linux-systemd",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Unsupported runtime "linux-systemd"'),
+      })
+
+      expect(capacityState.submission_used).toBe(0)
+      expect(dockerState.run).not.toHaveBeenCalled()
+      const row = dbHolder
+        .db!.prepare("SELECT job_id FROM accepted_job WHERE job_id=?")
+        .get("j-unsupported-rt")
+      expect(row).toBeUndefined()
     })
 
     it("accepts runtime='linux-container' and forwards the runtime label to dockerRun", async () => {

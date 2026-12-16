@@ -8,14 +8,14 @@ import { createContext } from "./context"
 import { migrate } from "./db/migrations"
 import { getDb } from "./db/sqlite"
 import { env } from "./env"
-import { appRouter } from "./router"
+import { createAppRouter } from "./router"
+import { createDefaultRuntimeRegistry } from "./runtime"
 import { getCapacity } from "./services/capacity"
 import { attachPtyWebSocketServer } from "./services/pty-ws"
 import {
   runRunnerStartupProbes,
   StartupProbeError,
 } from "./services/startup-probe"
-import { prepareTrustedShellDir } from "./services/verify-hardening"
 import { heartbeatLoop } from "./workers/heartbeat"
 import { pushRetryLoop } from "./workers/push-retry"
 import { startReconciliation } from "./workers/reconciliation"
@@ -24,6 +24,8 @@ import { runRecovery } from "./workers/recovery"
 const log = createLogger("runner", { env: env.NODE_ENV })
 
 async function main(): Promise<void> {
+  const runtimeRegistry = createDefaultRuntimeRegistry()
+
   const bootAbort = new AbortController()
   const onBootSignal = () => {
     bootAbort.abort()
@@ -32,7 +34,10 @@ async function main(): Promise<void> {
   process.once("SIGTERM", onBootSignal)
   process.once("SIGINT", onBootSignal)
   try {
-    await runRunnerStartupProbes({ signal: bootAbort.signal })
+    await runRunnerStartupProbes({
+      signal: bootAbort.signal,
+      runtimeRegistry,
+    })
   } finally {
     process.off("SIGTERM", onBootSignal)
     process.off("SIGINT", onBootSignal)
@@ -43,7 +48,7 @@ async function main(): Promise<void> {
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
   }
 
-  prepareTrustedShellDir(env.WORKING_DIR)
+  await runtimeRegistry.initAll()
 
   const dbDir = path.dirname(env.RUNNER_DB_PATH)
   if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })
@@ -51,11 +56,11 @@ async function main(): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
   migrate(db)
 
-  // Reconcile SQLite ↔ docker once before exposing capacity to the coordinator.
-  await runRecovery()
+  // Reconcile SQLite ↔ runtime backends once before exposing capacity to the coordinator.
+  await runRecovery(runtimeRegistry)
 
   // Periodic 30s reconciliation sweep — non-blocking.
-  startReconciliation()
+  startReconciliation(runtimeRegistry)
 
   // Heartbeat loop — non-blocking. Reads live counters from services/capacity.ts.
   heartbeatLoop(getCapacity).catch((err: unknown) => {
@@ -75,7 +80,7 @@ async function main(): Promise<void> {
   })
 
   const server = createHTTPServer({
-    router: appRouter,
+    router: createAppRouter(runtimeRegistry),
     createContext,
     onError({ error, path: p }) {
       if (error.message === "not implemented") return
@@ -83,10 +88,16 @@ async function main(): Promise<void> {
     },
   })
 
-  attachPtyWebSocketServer(server)
+  attachPtyWebSocketServer(server, undefined, runtimeRegistry)
 
   server.listen(env.RUNNER_PORT, () => {
-    log.info({ port: env.RUNNER_PORT }, "runner listening")
+    log.info(
+      {
+        port: env.RUNNER_PORT,
+        runtimes: runtimeRegistry.getSupportedRuntimes(),
+      },
+      "runner listening",
+    )
   })
 }
 

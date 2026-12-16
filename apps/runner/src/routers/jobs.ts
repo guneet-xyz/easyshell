@@ -1,31 +1,32 @@
 // ==========================================
 // jobs.* — Coordinator → Runner dispatch
 //
-// Implements the submission-mode lifecycle:
+// Implements the submission-mode lifecycle via the pluggable `RuntimeBackend`
+// interface resolved from `RuntimeRegistry`:
 //
-//   accept → enqueue the job, spawn the detached submission pipeline in the
-//            background, and return IMMEDIATELY ({status: accepted|at_capacity|duplicate}).
-//            The pipeline starts a detached `-mode hold` container with
-//            `/input.sh` mounted read-only (zero writable `/output.json`),
+//   accept → validate runtime/limits/sidecar, enqueue the job, spawn the
+//            detached submission pipeline in the background, and return
+//            IMMEDIATELY ({status: accepted|at_capacity|duplicate}).
+//            The pipeline starts a detached hold instance with `/input.sh:ro`,
 //            waits for boot scripts and optional `/daemon` readiness, executes
-//            the learner's script via `dockerExec` (as non-root `65534:65534`
+//            the learner's script via `backend.exec` (as non-root `65534:65534`
 //            for `alpine-shell`), snapshots `/home` from the host via
-//            `docker cp` (never executing container binaries), optionally pipes
-//            `verify_script` over stdin through a `:ro` statically-linked host
-//            shell guarded by pre/post `docker diff` integrity checks, and
-//            always removes the container in `finally`.
+//            `backend.snapshotHome`, optionally runs hardened `verify_script`
+//            via `backend.verifyLive` (plus optional sidecar `admin.sock`
+//            verification short-circuited on tamper), and always tears down
+//            the instance in `finally`.
 //
 //   get    → return the current SQLite-backed status row mapped onto the
 //            jobs.get discriminated union.
 //
-//   cancel → mark the SQLite row cancelled, then docker kill. Reports back
-//            whether the container was actually running.
+//   cancel → mark the SQLite row cancelled, then kill via the owning backend.
+//            Reports back whether the instance was actually running.
 //
 // Capacity is owned by services/capacity.ts — the in-memory counter
 // shared with the heartbeat loop and the health.capacity tRPC procedure.
 // The accept gate increments BEFORE spawning so two parallel accepts
 // cannot both squeak past the limit; the background runner's finally
-// block decrements exactly once after the docker lifecycle ends.
+// block decrements exactly once after the runtime lifecycle ends.
 // ==========================================
 
 import fs from "node:fs"
@@ -34,25 +35,21 @@ import { initTRPC, TRPCError } from "@trpc/server"
 import type { z } from "zod"
 
 import { createLogger } from "@easyshell/logger"
-import type { LiveVerifyResult } from "@easyshell/problems/schema"
+import type {
+  LiveVerifyResult,
+  ProblemRuntime,
+} from "@easyshell/problems/schema"
 
 import { type Context } from "../context"
 import { getDb } from "../db/sqlite"
-import {
-  dockerExec,
-  dockerInspect,
-  dockerIsOomKilled,
-  dockerKill,
-  dockerNetworkCreateInternal,
-  dockerNetworkRm,
-  dockerRm,
-  dockerRun,
-  ensureImageAvailable,
-  isSafeContainerName,
-  MANAGED_LABEL,
-  OWNER_LABEL,
-} from "../docker/cli"
+import { isSafeContainerName } from "../docker/cli"
 import { env } from "../env"
+import {
+  createDefaultRuntimeRegistry,
+  UnsupportedRuntimeError,
+  type RuntimeBackend,
+  type RuntimeRegistry,
+} from "../runtime"
 import {
   AcceptJobInputSchema,
   AcceptJobOutputSchema,
@@ -69,7 +66,6 @@ import {
   getCapacity,
   incrementSubmission,
 } from "../services/capacity"
-import { snapshotContainerHome } from "../services/home-snapshot"
 import { clearInFlight, markInFlight } from "../services/in-flight"
 import { parseLiveVerifyOutput } from "../services/live-verify"
 import {
@@ -83,21 +79,12 @@ import {
   SidecarConfigError,
   sidecarContainerName,
   validateAndClampSidecarSpec,
-  waitForSidecarReady,
   type ValidatedSidecarSpec,
 } from "../services/sidecar-lifecycle"
 import {
   combineVerifyResults,
   DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS,
-  SIDECAR_ADMIN_MOUNT_PATH,
-  sidecarAdminSocketPath,
-  sidecarSocketDir,
-  verifyViaAdminSocket,
 } from "../services/sidecar-verify"
-import {
-  prepareTrustedShellDir,
-  runHardenedVerifyScript,
-} from "../services/verify-hardening"
 
 const log = createLogger("runner:jobs")
 
@@ -130,13 +117,13 @@ type AcceptedJobRow = {
 
 /** Pulling the testcase image (an infrastructure step, retried on failure). */
 const IMAGE_PULL_TIMEOUT_MS = 120_000
-/** Starting the detached `-mode hold` container (infra step). */
+/** Starting the detached `-mode hold` instance (infra step). */
 const CONTAINER_START_TIMEOUT_MS = 30_000
 /** Waiting for boot scripts and optional `/daemon` on port 4000. */
 const SUBMISSION_READY_TIMEOUT_MS = 10_000
 const SUBMISSION_READY_POLL_MS = 100
 const READINESS_PROBE_TIMEOUT_MS = 5_000
-/** Taking a host-side `/home` snapshot via `docker cp <container>:/home -`. */
+/** Taking a host-side `/home` snapshot. */
 const SNAPSHOT_TIMEOUT_MS = 15_000
 /** Unprivileged UID:GID (`nobody:nogroup`) used to execute `alpine-shell` learner scripts. */
 export const UNPRIVILEGED_LEARNER_USER = "65534:65534"
@@ -153,7 +140,7 @@ const DAEMON_PORT = 4000
 const DAEMON_PORT_HEX = DAEMON_PORT.toString(16).toUpperCase().padStart(4, "0")
 
 /**
- * Side-effect-free readiness probe for detached submission containers:
+ * Side-effect-free readiness probe for detached submission instances:
  *   - waits for optional boot scripts (`/easyshell-*-boot.sh`) to finish and self-delete
  *   - returns 0 immediately when no executable `/daemon` is present
  *   - when `/daemon` exists, checks TCP port 4000 via `nc -z` or `/proc/net/tcp*`
@@ -220,14 +207,15 @@ async function waitForSubmissionContainerReady(
   db: ReturnType<typeof getDb>,
   jobId: string,
   containerName: string,
+  backend: RuntimeBackend,
 ): Promise<"ready" | "cancelled"> {
   const deadline = Date.now() + SUBMISSION_READY_TIMEOUT_MS
   while (true) {
     if (isJobCancelled(db, jobId)) {
       return "cancelled"
     }
-    const probe = await dockerExec({
-      containerName,
+    const probe = await backend.exec({
+      instanceName: containerName,
       command: ["sh", "-c", SUBMISSION_READINESS_PROBE_SCRIPT],
       timeoutMs: READINESS_PROBE_TIMEOUT_MS,
     })
@@ -237,7 +225,7 @@ async function waitForSubmissionContainerReady(
     if (isJobCancelled(db, jobId)) {
       return "cancelled"
     }
-    const inspect = await dockerInspect(containerName)
+    const inspect = await backend.inspectInstance(containerName)
     if (!inspect.exists || !inspect.running) {
       throw new Error("submission container exited before becoming ready")
     }
@@ -258,6 +246,7 @@ async function waitForSubmissionContainerReady(
 // worker is responsible for relaying it to the coordinator.
 
 function runSubmissionJob(params: {
+  backend: RuntimeBackend
   jobId: string
   containerName: string
   image: string
@@ -267,12 +256,13 @@ function runSubmissionJob(params: {
   cpus: number
   networkMode: NetworkMode
   timeoutMs: number
-  runtime?: string
+  runtime?: ProblemRuntime
   sidecar?: ValidatedSidecarSpec
   sidecarName?: string | null
   networkName?: string | null
 }): void {
   const {
+    backend,
     jobId,
     containerName,
     image,
@@ -296,9 +286,6 @@ function runSubmissionJob(params: {
       "submissions",
       containerName,
     )
-    const sidecarDir = sidecar
-      ? sidecarSocketDir(env.WORKING_DIR, containerName)
-      : null
     const inputPath = path.join(containerDir, "input.sh")
     let networkCreated = false
     let sidecarAttempted = false
@@ -323,7 +310,7 @@ function runSubmissionJob(params: {
       ).run(containerName)
 
       try {
-        await ensureImageAvailable(image, {
+        await backend.prepareImage(image, {
           coldPullTimeoutMs: IMAGE_PULL_TIMEOUT_MS,
         })
       } catch (err: unknown) {
@@ -331,10 +318,15 @@ function runSubmissionJob(params: {
         throw new Error(`image pull failed: ${msg}`)
       }
 
-      if (sidecar && sidecarName && networkName && sidecarDir) {
+      if (sidecar && sidecarName && networkName) {
+        if (!backend.startSidecar) {
+          throw new Error(
+            `sidecars are not supported by runtime backend "${backend.name}"`,
+          )
+        }
         if (sidecar.image !== image) {
           try {
-            await ensureImageAvailable(sidecar.image, {
+            await backend.prepareImage(sidecar.image, {
               coldPullTimeoutMs: IMAGE_PULL_TIMEOUT_MS,
             })
           } catch (err: unknown) {
@@ -343,64 +335,38 @@ function runSubmissionJob(params: {
           }
         }
 
-        if (isJobCancelled(db, jobId)) {
-          log.info({ job_id: jobId }, "job.submission.cancelled")
-          return
-        }
-
-        const netRes = await dockerNetworkCreateInternal(
-          networkName,
-          containerName,
-        )
-        if (!netRes.ok) {
-          throw new Error(`sidecar network create failed: ${netRes.error}`)
-        }
-        networkCreated = true
-
-        fs.mkdirSync(sidecarDir, { recursive: true })
-        // Runner-only sidecar socket dir — NEVER mounted into learner container.
-        fs.chmodSync(sidecarDir, 0o777)
-
-        sidecarAttempted = true
-        const sidecarStart = await dockerRun({
-          containerName: sidecarName,
-          image: sidecar.image,
-          mode: "sidecar",
-          passEntrypointMode: false,
-          autoRemove: false,
-          detach: true,
-          managedNetwork: networkName,
-          networkAlias: sidecar.alias,
-          memoryMb: sidecar.memoryMb,
-          cpus: sidecar.cpus,
-          pidsLimit: sidecar.pidsLimit,
-          readOnly: sidecar.readOnly,
-          extraVolumes: [`${sidecarDir}:${SIDECAR_ADMIN_MOUNT_PATH}`],
-          labels: {
-            [MANAGED_LABEL]: "true",
-            [OWNER_LABEL]: containerName,
-          },
-          timeoutMs: CONTAINER_START_TIMEOUT_MS,
-          pull: false,
-        })
-
-        if (isJobCancelled(db, jobId)) {
-          log.info({ job_id: jobId }, "job.submission.cancelled")
-          return
-        }
-
-        if (sidecarStart.exitCode !== 0) {
-          throw new Error(
-            `sidecar docker run failed (exit ${sidecarStart.exitCode}): ${sidecarStart.stderr.slice(0, 500)}`,
-          )
-        }
-
-        await waitForSidecarReady({
-          containerName,
+        const sidecarResult = await backend.startSidecar({
+          ownerInstanceName: containerName,
           sidecarName,
-          workingDir: env.WORKING_DIR,
-          verifyViaAdminSock: sidecar.verifyViaAdminSock,
+          networkName,
+          spec: sidecar,
+          timeoutMs: CONTAINER_START_TIMEOUT_MS,
+          isCancelled: () => isJobCancelled(db, jobId),
         })
+        networkCreated = sidecarResult.networkCreated
+        sidecarAttempted = sidecarResult.sidecarAttempted
+
+        if (sidecarResult.status === "cancelled") {
+          log.info({ job_id: jobId }, "job.submission.cancelled")
+          return
+        }
+
+        if (sidecarResult.status === "error") {
+          if (sidecarResult.stage === "network") {
+            throw new Error(
+              `sidecar network create failed: ${sidecarResult.message}`,
+            )
+          }
+          if (sidecarResult.stage === "run") {
+            const detail = (
+              sidecarResult.stderr ?? sidecarResult.message
+            ).slice(0, 500)
+            throw new Error(
+              `sidecar docker run failed (exit ${sidecarResult.exitCode ?? 1}): ${detail}`,
+            )
+          }
+          throw new Error(sidecarResult.message)
+        }
       }
 
       if (isJobCancelled(db, jobId)) {
@@ -408,31 +374,18 @@ function runSubmissionJob(params: {
         return
       }
 
-      // 1. Start the throwaway submission container detached (`-mode hold`),
-      //    without `--rm` so State.OOMKilled remains inspectable until our
-      //    finally block removes it explicitly. Bind-mount the host-owned
-      //    statically-linked `:ro` shell directory at `/.easyshell-ro` when
-      //    available so even a root learner cannot tamper with verification.
-      const trustedShellMount = prepareTrustedShellDir(env.WORKING_DIR)
-      const extraVolumes = [`${inputPath}:/input.sh:ro`]
-      if (trustedShellMount) {
-        extraVolumes.push(trustedShellMount.volumeMount)
-      }
+      // 1. Start the throwaway submission instance detached (`-mode hold`),
+      //    preserving OOM inspectability until `finally` tears it down.
       containerAttempted = true
-      const startResult = await dockerRun({
-        containerName,
-        image,
+      const startResult = await backend.startInstance({
         mode: "submission",
-        entrypointMode: "hold",
-        detach: true,
-        autoRemove: false,
-        memoryMb,
-        cpus,
-        ...(networkName ? { managedNetwork: networkName } : { networkMode }),
-        labels: runtime ? { "easyshell.runtime": runtime } : undefined,
-        extraVolumes,
+        instanceName: containerName,
+        image,
+        runtime,
+        limits: { memoryMb, cpus, networkMode },
+        inputPath,
+        managedNetwork: networkName,
         timeoutMs: CONTAINER_START_TIMEOUT_MS,
-        pull: false,
       })
 
       if (isJobCancelled(db, jobId)) {
@@ -461,23 +414,24 @@ function runSubmissionJob(params: {
         db,
         jobId,
         containerName,
+        backend,
       )
       if (readiness === "cancelled") {
         log.info({ job_id: jobId }, "job.submission.cancelled")
         return
       }
 
-      // 2b. `alpine-shell` submissions never require root inside the container;
+      // 2b. `alpine-shell` submissions never require root inside the instance;
       //     hand `/home` ownership to `nobody` (`65534:65534`) so the learner
       //     script runs unprivileged and cannot write to `/entrypoint`, `/bin`,
       //     `/usr`, `/etc`, or signal/inspect `/daemon`. `linux-container` and
       //     other system-admin runtimes legitimately require uid 0 and are
-      //     protected by host-side `docker cp` + `docker diff` + `:ro` shell.
+      //     protected by host-side snapshots + integrity checks + `:ro` shell.
       const runAsUnprivileged =
         runtime === undefined || runtime === "alpine-shell"
       if (runAsUnprivileged) {
-        const prepResult = await dockerExec({
-          containerName,
+        const prepResult = await backend.exec({
+          instanceName: containerName,
           command: ["sh", "-c", UNPRIVILEGED_HOME_PREP_SCRIPT],
           timeoutMs: READINESS_PROBE_TIMEOUT_MS,
         })
@@ -492,10 +446,10 @@ function runSubmissionJob(params: {
         }
       }
 
-      // 3. Execute the learner's script directly via `dockerExec`, capturing
+      // 3. Execute the learner's script directly via `backend.exec`, capturing
       //    stdout, stderr, and exit code outside any learner-writable file.
-      const execResult = await dockerExec({
-        containerName,
+      const execResult = await backend.exec({
+        instanceName: containerName,
         command: ["sh", "/input.sh"],
         workdir: "/home",
         ...(runAsUnprivileged
@@ -505,7 +459,7 @@ function runSubmissionJob(params: {
         maxOutputBytes: MAX_OUTPUT_BYTES,
       })
 
-      // If `jobs.cancel` killed the container (which also produces exit 137),
+      // If `jobs.cancel` killed the instance (which also produces exit 137),
       // keep the row in `cancelled` rather than misclassifying it as OOM or failed.
       if (isJobCancelled(db, jobId)) {
         log.info({ job_id: jobId }, "job.submission.cancelled")
@@ -529,16 +483,17 @@ function runSubmissionJob(params: {
       const execOomKilled =
         execResult.oomKilled === true ||
         execResult.exitCode === OOM_EXIT_CODE ||
-        (execResult.exitCode !== 0 && (await dockerIsOomKilled(containerName)))
+        (execResult.exitCode !== 0 &&
+          (await backend.isOomKilled(containerName)))
 
       if (execOomKilled) {
         recordOomResult(db, jobId, Date.now())
         return
       }
 
-      // 4. Snapshot `/home` strictly from the host via `docker cp` (NEVER
-      //    executing `/entrypoint` or any binary inside the tainted container).
-      const snapshotResult = await snapshotContainerHome(containerName, {
+      // 4. Snapshot `/home` strictly from the host via `backend.snapshotHome`
+      //    (NEVER executing `/entrypoint` or any binary inside the tainted instance).
+      const snapshotResult = await backend.snapshotHome(containerName, {
         timeoutMs: SNAPSHOT_TIMEOUT_MS,
         maxBytes: MAX_OUTPUT_BYTES,
       })
@@ -563,7 +518,7 @@ function runSubmissionJob(params: {
       }
 
       if (snapshotResult.status === "error") {
-        if (await dockerIsOomKilled(containerName)) {
+        if (await backend.isOomKilled(containerName)) {
           recordOomResult(db, jobId, Date.now())
           return
         }
@@ -580,18 +535,18 @@ function runSubmissionJob(params: {
 
       const fsMap = snapshotResult.fs
 
-      // 5. Optional host-piped stdin `verify_script`, guarded by pre/post
-      //    `docker diff` integrity checks, clean `PATH`/linker env, and the
-      //    `:ro` statically-linked host shell when mounted.
+      // 5. Optional host-piped stdin `verify_script`, guarded by backend
+      //    integrity checks, clean env, and `:ro` trusted shell when mounted.
       let verifyResult: LiveVerifyResult | undefined
       let integrityRejected = false
       if (verifyScript !== undefined) {
-        const verifyOutcome = await runHardenedVerifyScript({
-          containerName,
+        const verifyOutcome = await backend.verifyLive({
+          kind: "script",
+          instanceName: containerName,
           verifyScript,
           timeoutMs: clampExecTimeoutMs(timeoutMs),
           maxOutputBytes: MAX_OUTPUT_BYTES,
-          useTrustedShell: trustedShellMount !== null,
+          useTrustedShell: startResult.hasTrustedShell,
         })
 
         if (isJobCancelled(db, jobId)) {
@@ -603,7 +558,7 @@ function runSubmissionJob(params: {
           integrityRejected = true
           verifyResult = verifyOutcome.result
         } else if (verifyOutcome.status === "integrity_error") {
-          if (await dockerIsOomKilled(containerName)) {
+          if (await backend.isOomKilled(containerName)) {
             recordOomResult(db, jobId, Date.now())
             return
           }
@@ -615,7 +570,7 @@ function runSubmissionJob(params: {
             verifyExec.oomKilled === true ||
             verifyExec.exitCode === OOM_EXIT_CODE ||
             (verifyExec.exitCode !== 0 &&
-              (await dockerIsOomKilled(containerName)))
+              (await backend.isOomKilled(containerName)))
           if (verifyOomKilled) {
             recordOomResult(db, jobId, Date.now())
             return
@@ -661,12 +616,15 @@ function runSubmissionJob(params: {
       //     Short-circuited on container integrity failure so tampered
       //     submissions stay strictly at score 0 with only the integrity check.
       if (sidecar?.verifyViaAdminSock && !integrityRejected) {
-        const adminOutcome = await verifyViaAdminSocket(
-          sidecarAdminSocketPath(env.WORKING_DIR, containerName),
-          {
-            timeoutMs: Math.min(timeoutMs, DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS),
-          },
-        )
+        if (!backend.verifySidecar) {
+          throw new Error(
+            `sidecar verification is not supported by runtime backend "${backend.name}"`,
+          )
+        }
+        const adminOutcome = await backend.verifySidecar({
+          instanceName: containerName,
+          timeoutMs: Math.min(timeoutMs, DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS),
+        })
 
         if (isJobCancelled(db, jobId)) {
           log.info({ job_id: jobId }, "job.submission.cancelled")
@@ -723,28 +681,19 @@ function runSubmissionJob(params: {
       ).run(Date.now(), message, jobId)
       log.error({ job_id: jobId, error: message }, "job.submission.error")
     } finally {
-      // Strict teardown order: ALWAYS remove learner + sidecar containers
+      // Strict teardown order: ALWAYS remove learner + sidecar instances
       // BEFORE removing the managed `--internal` network and temp dirs.
-      if (containerAttempted) {
-        try {
-          await dockerRm(containerName)
-        } catch {
-          // Best-effort; cleanup_pending below will retry if removal fails.
-        }
-      }
-      if (sidecarAttempted && sidecarName) {
-        try {
-          await dockerRm(sidecarName)
-        } catch {
-          // Best-effort; cleanup_pending below will retry if removal fails.
-        }
-      }
-      if (networkCreated && networkName) {
-        try {
-          await dockerNetworkRm(networkName)
-        } catch {
-          // Best-effort; cleanup_pending below will retry if removal fails.
-        }
+      try {
+        await backend.destroyInstance({
+          ...(containerAttempted ? { instanceName: containerName } : {}),
+          ...(sidecarAttempted && sidecarName ? { sidecarName } : {}),
+          ...(networkCreated && networkName ? { networkName } : {}),
+          workingDirOwner: containerName,
+          cleanupDirs: sidecar ? ["submission", "sidecar"] : ["submission"],
+          bestEffort: true,
+        })
+      } catch {
+        // Best-effort; cleanup_pending below will retry if teardown fails.
       }
       try {
         db.prepare(
@@ -753,36 +702,21 @@ function runSubmissionJob(params: {
       } catch {
         // Never prevent capacity release or cleanup enqueue on a DB error.
       }
-      try {
-        if (fs.existsSync(containerDir)) {
-          fs.rmSync(containerDir, { recursive: true, force: true })
-        }
-      } catch {
-        // cleanup_pending will retry directory GC.
-      }
-      if (sidecarDir) {
-        try {
-          if (fs.existsSync(sidecarDir)) {
-            fs.rmSync(sidecarDir, { recursive: true, force: true })
-          }
-        } catch {
-          // cleanup_pending will retry directory GC.
-        }
-      }
       clearInFlight(jobId)
-      // Decrement exactly once, after the docker lifecycle is fully done.
+      // Decrement exactly once, after the runtime lifecycle is fully done.
       decrementSubmission()
       // Enqueue cleanup for the cleanup worker as belt-and-suspenders GC.
       db.prepare(
         `INSERT OR IGNORE INTO cleanup_pending
-          (container_name, reason, queued_at, sidecar_name, network_name)
-          VALUES (?,?,?,?,?)`,
+          (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+          VALUES (?,?,?,?,?,?)`,
       ).run(
         containerName,
         "finished",
         Date.now(),
         sidecarName ?? null,
         networkName ?? null,
+        runtime ?? null,
       )
     }
   })().catch((err: unknown) => {
@@ -799,49 +733,34 @@ function runSubmissionJob(params: {
   })
 }
 
-// ─── Router ──────────────────────────────────────────────────────────────────
+// ─── Router factory ──────────────────────────────────────────────────────────
 
-export const jobsRouter = router({
-  accept: coordinatorProcedure
-    .input(AcceptJobInputSchema)
-    .mutation(
-      async ({ input }): Promise<z.infer<typeof AcceptJobOutputSchema>> => {
-        const db = getDb(env.RUNNER_DB_PATH)
+export function createJobsRouter(
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+) {
+  return router({
+    accept: coordinatorProcedure
+      .input(AcceptJobInputSchema)
+      .mutation(
+        async ({ input }): Promise<z.infer<typeof AcceptJobOutputSchema>> => {
+          const db = getDb(env.RUNNER_DB_PATH)
 
-        // 1. Idempotency: a previously-accepted job_id is a no-op.
-        const existing = db
-          .prepare("SELECT job_id FROM accepted_job WHERE job_id=?")
-          .get(input.job_id) as { job_id: string } | undefined
-        if (existing) {
-          log.info({ job_id: input.job_id }, "job.accept.duplicate")
-          return { status: "duplicate" }
-        }
-
-        // 1b. Validate & clamp requested resource limits against runner ceilings
-        //     before reserving capacity or touching SQLite.
-        let validatedLimits
-        try {
-          validatedLimits = validateAndClampResourceLimits(
-            input.resource_limits,
-            input.mode,
-          )
-        } catch (err: unknown) {
-          if (err instanceof ResourceLimitError) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: err.message,
-            })
+          // 1. Idempotency: a previously-accepted job_id is a no-op.
+          const existing = db
+            .prepare("SELECT job_id FROM accepted_job WHERE job_id=?")
+            .get(input.job_id) as { job_id: string } | undefined
+          if (existing) {
+            log.info({ job_id: input.job_id }, "job.accept.duplicate")
+            return { status: "duplicate" }
           }
-          throw err
-        }
 
-        // 1c. Validate & clamp optional sidecar spec before reserving capacity.
-        let validatedSidecar: ValidatedSidecarSpec | undefined
-        if (input.sidecar) {
+          // 1a. Resolve the runtime backend before reserving capacity or
+          //     writing SQLite rows so unsupported runtimes fail fast.
+          let backend: RuntimeBackend
           try {
-            validatedSidecar = validateAndClampSidecarSpec(input.sidecar)
+            backend = runtimeRegistry.getBackend(input.runtime)
           } catch (err: unknown) {
-            if (err instanceof SidecarConfigError) {
+            if (err instanceof UnsupportedRuntimeError) {
               throw new TRPCError({
                 code: "BAD_REQUEST",
                 message: err.message,
@@ -849,200 +768,255 @@ export const jobsRouter = router({
             }
             throw err
           }
-        }
 
-        // 2. Capacity gate — only submission mode is implemented in T19.
-        //    Session mode (T20) will get its own counter.
-        const submissionUsed = getCapacity().submission_used
-        if (
-          input.mode === "submission" &&
-          submissionUsed >= env.SUBMISSION_MAX_CONCURRENCY
-        ) {
-          log.warn(
+          // 1b. Validate & clamp requested resource limits against runner ceilings
+          //     before reserving capacity or touching SQLite.
+          let validatedLimits
+          try {
+            validatedLimits = validateAndClampResourceLimits(
+              input.resource_limits,
+              input.mode,
+            )
+          } catch (err: unknown) {
+            if (err instanceof ResourceLimitError) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: err.message,
+              })
+            }
+            throw err
+          }
+
+          // 1c. Validate & clamp optional sidecar spec before reserving capacity.
+          let validatedSidecar: ValidatedSidecarSpec | undefined
+          if (input.sidecar) {
+            if (!backend.startSidecar) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: `sidecars are not supported by runtime backend "${backend.name}"`,
+              })
+            }
+            try {
+              validatedSidecar = validateAndClampSidecarSpec(input.sidecar)
+            } catch (err: unknown) {
+              if (err instanceof SidecarConfigError) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: err.message,
+                })
+              }
+              throw err
+            }
+          }
+
+          // 2. Capacity gate — only submission mode is implemented in T19.
+          //    Session mode (T20) will get its own counter.
+          const submissionUsed = getCapacity().submission_used
+          if (
+            input.mode === "submission" &&
+            submissionUsed >= env.SUBMISSION_MAX_CONCURRENCY
+          ) {
+            log.warn(
+              {
+                job_id: input.job_id,
+                used: submissionUsed,
+                max: env.SUBMISSION_MAX_CONCURRENCY,
+              },
+              "job.accept.at-capacity",
+            )
+            return { status: "at_capacity" }
+          }
+
+          // 3. Insert the accepted_job + container rows in a single transaction
+          //    so the runner never has a container row without its parent job.
+          const now = Date.now()
+          const workingDir = path.join(
+            env.WORKING_DIR,
+            input.mode === "submission" ? "submissions" : "sessions",
+            input.container_name,
+          )
+          const sidecarName = validatedSidecar
+            ? sidecarContainerName(input.container_name)
+            : null
+          const networkName = validatedSidecar ? managedNetworkName() : null
+
+          db.transaction(() => {
+            db.prepare(
+              `INSERT INTO accepted_job
+                (job_id, container_name, image, mode, input, status, accepted_at, sidecar_name, network_name, runtime)
+                VALUES (?,?,?,?,?,?,?,?,?,?)`,
+            ).run(
+              input.job_id,
+              input.container_name,
+              input.image,
+              input.mode,
+              input.input ?? null,
+              "accepted",
+              now,
+              sidecarName,
+              networkName,
+              input.runtime ?? null,
+            )
+            db.prepare(
+              `INSERT INTO container
+                (container_name, job_id, docker_state, working_dir, created_at)
+                VALUES (?,?,?,?,?)`,
+            ).run(
+              input.container_name,
+              input.job_id,
+              "starting",
+              workingDir,
+              now,
+            )
+          })()
+
+          // 4. Spawn the background runner. Increment BEFORE spawning so two
+          //    parallel accepts can't both pass the capacity gate.
+          if (input.mode === "submission") {
+            incrementSubmission()
+            runSubmissionJob({
+              backend,
+              jobId: input.job_id,
+              containerName: input.container_name,
+              image: input.image,
+              input: input.input ?? "",
+              verifyScript: input.verify_script,
+              memoryMb: validatedLimits.memoryMb,
+              cpus: validatedLimits.cpus,
+              networkMode: validatedLimits.networkMode,
+              timeoutMs: validatedLimits.timeoutMs,
+              runtime: input.runtime,
+              ...(validatedSidecar
+                ? { sidecar: validatedSidecar, sidecarName, networkName }
+                : {}),
+            })
+          }
+          // Session-mode dispatch happens in T20 (terminalSessions router).
+
+          log.info(
             {
               job_id: input.job_id,
-              used: submissionUsed,
-              max: env.SUBMISSION_MAX_CONCURRENCY,
+              container_name: input.container_name,
+              mode: input.mode,
+              backend: backend.name,
+              has_verify_script: input.verify_script !== undefined,
             },
-            "job.accept.at-capacity",
+            "job.accepted",
           )
-          return { status: "at_capacity" }
-        }
-
-        // 3. Insert the accepted_job + container rows in a single transaction
-        //    so the runner never has a container row without its parent job.
-        const now = Date.now()
-        const workingDir = path.join(
-          env.WORKING_DIR,
-          input.mode === "submission" ? "submissions" : "sessions",
-          input.container_name,
-        )
-        const sidecarName = validatedSidecar
-          ? sidecarContainerName(input.container_name)
-          : null
-        const networkName = validatedSidecar ? managedNetworkName() : null
-
-        db.transaction(() => {
-          db.prepare(
-            `INSERT INTO accepted_job
-              (job_id, container_name, image, mode, input, status, accepted_at, sidecar_name, network_name)
-              VALUES (?,?,?,?,?,?,?,?,?)`,
-          ).run(
-            input.job_id,
-            input.container_name,
-            input.image,
-            input.mode,
-            input.input ?? null,
-            "accepted",
-            now,
-            sidecarName,
-            networkName,
-          )
-          db.prepare(
-            `INSERT INTO container
-              (container_name, job_id, docker_state, working_dir, created_at)
-              VALUES (?,?,?,?,?)`,
-          ).run(input.container_name, input.job_id, "starting", workingDir, now)
-        })()
-
-        // 4. Spawn the background runner. Increment BEFORE spawning so two
-        //    parallel accepts can't both pass the capacity gate.
-        if (input.mode === "submission") {
-          incrementSubmission()
-          runSubmissionJob({
-            jobId: input.job_id,
-            containerName: input.container_name,
-            image: input.image,
-            input: input.input ?? "",
-            verifyScript: input.verify_script,
-            memoryMb: validatedLimits.memoryMb,
-            cpus: validatedLimits.cpus,
-            networkMode: validatedLimits.networkMode,
-            timeoutMs: validatedLimits.timeoutMs,
-            runtime: input.runtime,
-            ...(validatedSidecar
-              ? { sidecar: validatedSidecar, sidecarName, networkName }
-              : {}),
-          })
-        }
-        // Session-mode dispatch happens in T20 (terminalSessions router).
-
-        log.info(
-          {
-            job_id: input.job_id,
-            container_name: input.container_name,
-            mode: input.mode,
-            has_verify_script: input.verify_script !== undefined,
-          },
-          "job.accepted",
-        )
-        return { status: "accepted" }
-      },
-    ),
-
-  get: coordinatorProcedure
-    .input(GetJobInputSchema)
-    .query(({ input }): z.infer<typeof GetJobOutputSchema> => {
-      const db = getDb(env.RUNNER_DB_PATH)
-      const row = db
-        .prepare("SELECT * FROM accepted_job WHERE job_id=?")
-        .get(input.job_id) as AcceptedJobRow | undefined
-
-      if (!row) return { status: "unknown" }
-
-      switch (row.status) {
-        case "accepted":
           return { status: "accepted" }
-        case "starting":
-        case "running":
-          return { status: "running" }
-        case "succeeded": {
-          // Both timestamps SHOULD be set when status='succeeded' — the
-          // started_at fallback to "now" is a defensive no-op for a row that
-          // was somehow promoted to succeeded without a started_at.
-          const startedIso = row.started_at
-            ? new Date(row.started_at).toISOString()
-            : new Date().toISOString()
-          const finishedIso = row.finished_at
-            ? new Date(row.finished_at).toISOString()
-            : new Date().toISOString()
-          const fsMap = row.fs
-            ? (JSON.parse(row.fs) as Record<string, string>)
-            : {}
-          const verifyResult = parseStoredVerifyResult(row.verify_result)
-          const exitCode = row.exit_code ?? 0
-          const stderr = row.stderr ?? ""
-          const isOom =
-            exitCode === OOM_EXIT_CODE && stderr === OOM_STDERR_MESSAGE
-          return {
-            status: "succeeded",
-            stdout: row.stdout ?? "",
-            stderr,
-            exit_code: exitCode,
-            ...(isOom ? { oom_killed: true } : {}),
-            fs: fsMap,
-            ...(verifyResult ? { verify_result: verifyResult } : {}),
-            started_at: startedIso,
-            finished_at: finishedIso,
-          }
-        }
-        case "failed":
-          return {
-            status: "failed",
-            error: row.error_message ?? "unknown error",
-          }
-        case "cancelled":
-          return { status: "cancelled" }
-        case "lost":
-          // Treat reconciliation-flagged lost rows as failures from the
-          // coordinator's perspective. T21 may revisit this.
-          return {
-            status: "failed",
-            error: row.error_message ?? "container lost",
-          }
-        default:
-          return { status: "unknown" }
-      }
-    }),
+        },
+      ),
 
-  cancel: coordinatorProcedure
-    .input(CancelJobInputSchema)
-    .mutation(
-      async ({ input }): Promise<z.infer<typeof CancelJobOutputSchema>> => {
+    get: coordinatorProcedure
+      .input(GetJobInputSchema)
+      .query(({ input }): z.infer<typeof GetJobOutputSchema> => {
         const db = getDb(env.RUNNER_DB_PATH)
         const row = db
-          .prepare(
-            "SELECT status, container_name, sidecar_name FROM accepted_job WHERE job_id=?",
-          )
-          .get(input.job_id) as
-          | {
-              status: string
-              container_name: string
-              sidecar_name: string | null
+          .prepare("SELECT * FROM accepted_job WHERE job_id=?")
+          .get(input.job_id) as AcceptedJobRow | undefined
+
+        if (!row) return { status: "unknown" }
+
+        switch (row.status) {
+          case "accepted":
+            return { status: "accepted" }
+          case "starting":
+          case "running":
+            return { status: "running" }
+          case "succeeded": {
+            // Both timestamps SHOULD be set when status='succeeded' — the
+            // started_at fallback to "now" is a defensive no-op for a row that
+            // was somehow promoted to succeeded without a started_at.
+            const startedIso = row.started_at
+              ? new Date(row.started_at).toISOString()
+              : new Date().toISOString()
+            const finishedIso = row.finished_at
+              ? new Date(row.finished_at).toISOString()
+              : new Date().toISOString()
+            const fsMap = row.fs
+              ? (JSON.parse(row.fs) as Record<string, string>)
+              : {}
+            const verifyResult = parseStoredVerifyResult(row.verify_result)
+            const exitCode = row.exit_code ?? 0
+            const stderr = row.stderr ?? ""
+            const isOom =
+              exitCode === OOM_EXIT_CODE && stderr === OOM_STDERR_MESSAGE
+            return {
+              status: "succeeded",
+              stdout: row.stdout ?? "",
+              stderr,
+              exit_code: exitCode,
+              ...(isOom ? { oom_killed: true } : {}),
+              fs: fsMap,
+              ...(verifyResult ? { verify_result: verifyResult } : {}),
+              started_at: startedIso,
+              finished_at: finishedIso,
             }
-          | undefined
-
-        if (!row) {
-          log.info({ job_id: input.job_id }, "job.cancel.unknown")
-          return { ok: true, was_running: false }
+          }
+          case "failed":
+            return {
+              status: "failed",
+              error: row.error_message ?? "unknown error",
+            }
+          case "cancelled":
+            return { status: "cancelled" }
+          case "lost":
+            // Treat reconciliation-flagged lost rows as failures from the
+            // coordinator's perspective. T21 may revisit this.
+            return {
+              status: "failed",
+              error: row.error_message ?? "container lost",
+            }
+          default:
+            return { status: "unknown" }
         }
+      }),
 
-        const wasRunning = row.status === "running" || row.status === "starting"
-        // Mark cancelled before killing the container so an in-flight
-        // `runSubmissionJob` observing exit 137 from `dockerKill` does not
-        // misclassify the cancellation as an OOM kill.
-        db.prepare(
-          "UPDATE accepted_job SET status='cancelled' WHERE job_id=?",
-        ).run(input.job_id)
-        await dockerKill(row.container_name)
-        if (row.sidecar_name) {
-          await dockerKill(row.sidecar_name)
-        }
-        log.info(
-          { job_id: input.job_id, was_running: wasRunning },
-          "job.cancelled",
-        )
-        return { ok: true, was_running: wasRunning }
-      },
-    ),
-})
+    cancel: coordinatorProcedure
+      .input(CancelJobInputSchema)
+      .mutation(
+        async ({ input }): Promise<z.infer<typeof CancelJobOutputSchema>> => {
+          const db = getDb(env.RUNNER_DB_PATH)
+          const row = db
+            .prepare(
+              "SELECT status, container_name, sidecar_name, runtime FROM accepted_job WHERE job_id=?",
+            )
+            .get(input.job_id) as
+            | {
+                status: string
+                container_name: string
+                sidecar_name: string | null
+                runtime: string | null
+              }
+            | undefined
+
+          if (!row) {
+            log.info({ job_id: input.job_id }, "job.cancel.unknown")
+            return { ok: true, was_running: false }
+          }
+
+          const wasRunning =
+            row.status === "running" || row.status === "starting"
+          // Mark cancelled before killing the instance so an in-flight
+          // `runSubmissionJob` observing exit 137 from kill does not
+          // misclassify the cancellation as an OOM kill.
+          db.prepare(
+            "UPDATE accepted_job SET status='cancelled' WHERE job_id=?",
+          ).run(input.job_id)
+
+          const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
+          await backend.killInstance(row.container_name)
+          if (row.sidecar_name) {
+            await backend.killInstance(row.sidecar_name)
+          }
+          log.info(
+            { job_id: input.job_id, was_running: wasRunning },
+            "job.cancelled",
+          )
+          return { ok: true, was_running: wasRunning }
+        },
+      ),
+  })
+}
+
+export const jobsRouter = createJobsRouter()

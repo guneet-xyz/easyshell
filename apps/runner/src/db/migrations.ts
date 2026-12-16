@@ -4,7 +4,7 @@ import { createLogger } from "@easyshell/logger"
 
 const log = createLogger("runner:migrations")
 
-const CURRENT_VERSION = 3
+const CURRENT_VERSION = 4
 
 const V1_DDL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -148,6 +148,20 @@ export function migrate(db: Database.Database): void {
         if (!hasColumn(db, "cleanup_pending", "network_name")) {
           db.exec("ALTER TABLE cleanup_pending ADD COLUMN network_name TEXT;")
         }
+      }
+    }
+    if (currentVersion < 4) {
+      if (
+        hasTable(db, "accepted_job") &&
+        !hasColumn(db, "accepted_job", "runtime")
+      ) {
+        db.exec("ALTER TABLE accepted_job ADD COLUMN runtime TEXT;")
+      }
+      if (
+        hasTable(db, "cleanup_pending") &&
+        !hasColumn(db, "cleanup_pending", "runtime")
+      ) {
+        db.exec("ALTER TABLE cleanup_pending ADD COLUMN runtime TEXT;")
       }
     }
     db.prepare(

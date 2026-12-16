@@ -3,38 +3,27 @@
 //
 // Runs ONCE at startup, AFTER bootstrap completes. Walks every
 // non-terminal `accepted_job` row and reconciles its in-memory truth
-// against `docker inspect`:
+// against the owning `RuntimeBackend.inspectInstance`:
 //
-//   container missing       → mark accepted_job=lost,  cleanup_pending
-//   container present, up   → mark accepted_job=running (preserves any
-//                             accepted/starting rows that survived the
-//                             restart; SQLite + docker agree → resume)
-//   container present, down → mark accepted_job=lost,  cleanup_pending
+//   instance missing       → mark accepted_job=lost,  cleanup_pending
+//   instance present, up   → mark accepted_job=running (session) or lost (submission)
+//   instance present, down → mark accepted_job=lost,  cleanup_pending
 //
-// Then drains `cleanup_pending` (attempts<3) by removing the container
-// and rm -rf'ing both possible working-dir trees (submissions/sessions
-// share the cleanup path because the container name is the only key).
+// Then drains `cleanup_pending` (attempts<3) via `backend.destroyInstance`
+// and runs `runtimeRegistry.recoverOrphansAll` to prune backend-owned
+// orphaned resources (such as leaked 0-container Docker networks).
 //
 // All terminal-status transitions are picked up by push-retry.ts (T19)
 // on its next tick — this worker does NOT call the coordinator itself.
 // ==========================================
 
-import fs from "node:fs"
-import path from "node:path"
-
 import { createLogger } from "@easyshell/logger"
 
 import { getDb } from "../db/sqlite"
-import {
-  dockerInspect,
-  dockerNetworkListManaged,
-  dockerNetworkRm,
-  dockerRm,
-} from "../docker/cli"
 import { env } from "../env"
+import { createDefaultRuntimeRegistry, type RuntimeRegistry } from "../runtime"
 import { incrementSession } from "../services/capacity"
 import { isInFlight } from "../services/in-flight"
-import { sidecarSocketDir } from "../services/sidecar-verify"
 
 const log = createLogger("runner:recovery")
 
@@ -45,6 +34,7 @@ interface OrphanedJobRow {
   mode: "session" | "submission"
   sidecar_name: string | null
   network_name: string | null
+  runtime: string | null
 }
 
 interface CleanupRow {
@@ -52,17 +42,20 @@ interface CleanupRow {
   reason: string
   sidecar_name: string | null
   network_name: string | null
+  runtime: string | null
 }
 
 const MAX_CLEANUP_ATTEMPTS = 3
 
-export async function runRecovery(): Promise<void> {
+export async function runRecovery(
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
+): Promise<void> {
   const db = getDb(env.RUNNER_DB_PATH)
   log.info("runner.recovery.starting")
 
   const orphaned = db
     .prepare(
-      "SELECT job_id, container_name, status, mode, sidecar_name, network_name FROM accepted_job WHERE status IN ('accepted','starting','running')",
+      "SELECT job_id, container_name, status, mode, sidecar_name, network_name, runtime FROM accepted_job WHERE status IN ('accepted','starting','running')",
     )
     .all() as OrphanedJobRow[]
 
@@ -73,7 +66,8 @@ export async function runRecovery(): Promise<void> {
 
     for (const row of orphaned) {
       try {
-        const inspect = await dockerInspect(row.container_name)
+        const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
+        const inspect = await backend.inspectInstance(row.container_name)
 
         if (!inspect.exists) {
           db.prepare(
@@ -85,14 +79,15 @@ export async function runRecovery(): Promise<void> {
           )
           db.prepare(
             `INSERT OR IGNORE INTO cleanup_pending
-              (container_name, reason, queued_at, sidecar_name, network_name)
-              VALUES (?,?,?,?,?)`,
+              (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+              VALUES (?,?,?,?,?,?)`,
           ).run(
             row.container_name,
             "startup_recovery",
             Date.now(),
             row.sidecar_name,
             row.network_name,
+            row.runtime,
           )
           log.warn(
             { job_id: row.job_id, container_name: row.container_name },
@@ -103,9 +98,9 @@ export async function runRecovery(): Promise<void> {
 
         if (inspect.running) {
           if (row.mode === "submission") {
-            // Detached `-mode hold` submission containers do not self-terminate
-            // without the runner's in-flight `dockerExec` pipeline. Sweep them
-            // on boot and report lost so the coordinator retries the testcase.
+            // Detached `-mode hold` submission instances do not self-terminate
+            // without the runner's in-flight exec pipeline. Sweep them on boot
+            // and report lost so the coordinator retries the testcase.
             db.prepare(
               "UPDATE accepted_job SET status='lost', error_message=?, finished_at=? WHERE job_id=?",
             ).run(
@@ -115,14 +110,15 @@ export async function runRecovery(): Promise<void> {
             )
             db.prepare(
               `INSERT OR IGNORE INTO cleanup_pending
-                (container_name, reason, queued_at, sidecar_name, network_name)
-                VALUES (?,?,?,?,?)`,
+                (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+                VALUES (?,?,?,?,?,?)`,
             ).run(
               row.container_name,
               "startup_recovery",
               Date.now(),
               row.sidecar_name,
               row.network_name,
+              row.runtime,
             )
             log.warn(
               { job_id: row.job_id, container_name: row.container_name },
@@ -132,7 +128,9 @@ export async function runRecovery(): Promise<void> {
           }
 
           if (row.sidecar_name) {
-            const sidecarInspect = await dockerInspect(row.sidecar_name)
+            const sidecarInspect = await backend.inspectInstance(
+              row.sidecar_name,
+            )
             if (!sidecarInspect.exists || !sidecarInspect.running) {
               db.prepare(
                 "UPDATE accepted_job SET status='lost', error_message=?, finished_at=? WHERE job_id=?",
@@ -143,14 +141,15 @@ export async function runRecovery(): Promise<void> {
               )
               db.prepare(
                 `INSERT OR IGNORE INTO cleanup_pending
-                  (container_name, reason, queued_at, sidecar_name, network_name)
-                  VALUES (?,?,?,?,?)`,
+                  (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+                  VALUES (?,?,?,?,?,?)`,
               ).run(
                 row.container_name,
                 "startup_recovery",
                 Date.now(),
                 row.sidecar_name,
                 row.network_name,
+                row.runtime,
               )
               log.warn(
                 {
@@ -168,7 +167,7 @@ export async function runRecovery(): Promise<void> {
             { job_id: row.job_id, container_name: row.container_name },
             "runner.recovery.container-still-running",
           )
-          // Session container is still alive. Promote accepted/starting rows to
+          // Session instance is still alive. Promote accepted/starting rows to
           // running so jobs.get reflects reality, and count surviving sessions
           // so capacity is not over-reported.
           db.prepare(
@@ -187,14 +186,15 @@ export async function runRecovery(): Promise<void> {
         ).run("container exited during runner downtime", Date.now(), row.job_id)
         db.prepare(
           `INSERT OR IGNORE INTO cleanup_pending
-            (container_name, reason, queued_at, sidecar_name, network_name)
-            VALUES (?,?,?,?,?)`,
+            (container_name, reason, queued_at, sidecar_name, network_name, runtime)
+            VALUES (?,?,?,?,?,?)`,
         ).run(
           row.container_name,
           "startup_recovery",
           Date.now(),
           row.sidecar_name,
           row.network_name,
+          row.runtime,
         )
         log.warn(
           { job_id: row.job_id, container_name: row.container_name },
@@ -212,14 +212,15 @@ export async function runRecovery(): Promise<void> {
     }
   }
 
-  await drainCleanupQueue(db)
-  await sweepOrphanedManagedNetworks(db)
+  await drainCleanupQueue(db, runtimeRegistry)
+  await sweepOrphanedManagedNetworks(db, runtimeRegistry)
 
   log.info("runner.recovery.complete")
 }
 
 export async function drainCleanupQueue(
   db: ReturnType<typeof getDb>,
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
 ): Promise<void> {
   const pending = db
     .prepare(
@@ -227,7 +228,8 @@ export async function drainCleanupQueue(
          cp.container_name,
          cp.reason,
          COALESCE(cp.sidecar_name, aj.sidecar_name) AS sidecar_name,
-         COALESCE(cp.network_name, aj.network_name) AS network_name
+         COALESCE(cp.network_name, aj.network_name) AS network_name,
+         COALESCE(cp.runtime, aj.runtime) AS runtime
        FROM cleanup_pending cp
        LEFT JOIN accepted_job aj ON aj.container_name = cp.container_name
        WHERE cp.attempts < ?`,
@@ -240,42 +242,15 @@ export async function drainCleanupQueue(
 
   for (const item of pending) {
     try {
-      // Strict order: remove learner + sidecar containers BEFORE network.
-      await dockerRm(item.container_name)
-      if (item.sidecar_name) {
-        await dockerRm(item.sidecar_name)
-      }
-      if (item.network_name) {
-        const netRes = await dockerNetworkRm(item.network_name)
-        if (!netRes.ok) {
-          throw new Error(
-            `failed to remove managed network ${item.network_name}: ${netRes.error ?? "unknown error"}`,
-          )
-        }
-      }
-
-      const submissionDir = path.join(
-        env.WORKING_DIR,
-        "submissions",
-        item.container_name,
-      )
-      if (fs.existsSync(submissionDir)) {
-        fs.rmSync(submissionDir, { recursive: true, force: true })
-      }
-
-      const sessionDir = path.join(
-        env.WORKING_DIR,
-        "sessions",
-        item.container_name,
-      )
-      if (fs.existsSync(sessionDir)) {
-        fs.rmSync(sessionDir, { recursive: true, force: true })
-      }
-
-      const sidecarDir = sidecarSocketDir(env.WORKING_DIR, item.container_name)
-      if (fs.existsSync(sidecarDir)) {
-        fs.rmSync(sidecarDir, { recursive: true, force: true })
-      }
+      const backend = runtimeRegistry.resolveBackendOrSole(item.runtime)
+      // Strict order: remove learner + sidecar BEFORE network and work dirs.
+      await backend.destroyInstance({
+        instanceName: item.container_name,
+        sidecarName: item.sidecar_name,
+        networkName: item.network_name,
+        cleanupDirs: ["submission", "session", "sidecar"],
+        bestEffort: false,
+      })
 
       db.prepare("DELETE FROM cleanup_pending WHERE container_name=?").run(
         item.container_name,
@@ -305,55 +280,17 @@ export async function drainCleanupQueue(
 }
 
 /**
- * Sweeps leaked 0-container `easyshell.managed=true` Docker networks, skipping
- * any network owned by an in-flight or active (`accepted`/`starting`/`running`)
- * job so networks are never pruned mid-create.
+ * Sweeps leaked backend-owned orphaned resources (such as 0-container
+ * `easyshell.managed=true` Docker networks), skipping any resource owned by
+ * an in-flight or active (`accepted`/`starting`/`running`) job.
  */
 export async function sweepOrphanedManagedNetworks(
   db: ReturnType<typeof getDb>,
+  runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
 ): Promise<number> {
-  let networks
-  try {
-    networks = await dockerNetworkListManaged()
-  } catch (err: unknown) {
-    log.warn(
-      { error: err instanceof Error ? err.message : String(err) },
-      "runner.recovery.network-sweep-list-failed",
-    )
-    return 0
-  }
-
-  let removed = 0
-  for (const net of networks) {
-    if (net.containerCount > 0) continue
-
-    const owningJobs = db
-      .prepare(
-        `SELECT job_id, status FROM accepted_job
-          WHERE network_name = ? OR (? IS NOT NULL AND container_name = ?)`,
-      )
-      .all(net.name, net.owner ?? null, net.owner ?? null) as Array<{
-      job_id: string
-      status: string
-    }>
-
-    const isActivelyOwned = owningJobs.some(
-      (job) =>
-        isInFlight(job.job_id) ||
-        job.status === "accepted" ||
-        job.status === "starting" ||
-        job.status === "running",
-    )
-    if (isActivelyOwned) continue
-
-    const res = await dockerNetworkRm(net.name)
-    if (res.ok) {
-      removed++
-      log.info(
-        { network_name: net.name, owner: net.owner },
-        "runner.recovery.orphan-network-removed",
-      )
-    }
-  }
-  return removed
+  const result = await runtimeRegistry.recoverOrphansAll({
+    db,
+    isJobInFlight: isInFlight,
+  })
+  return result.removedNetworks
 }

@@ -529,6 +529,9 @@ describe("routers/terminal-sessions", () => {
       expect(capState.sessionUsed).toBe(1)
     })
 
+    // Behavior update (#612): unregistered runtimes (e.g. `linux-systemd` on a
+    // Docker-only runner) now fail fast via `RuntimeRegistry` with BAD_REQUEST;
+    // clamping is verified with the supported `linux-container` runtime.
     it("passes validated & clamped resource_limits to dockerRun", async () => {
       dockerState.run.mockResolvedValue({
         stdout: "id\n",
@@ -542,7 +545,7 @@ describe("routers/terminal-sessions", () => {
       await caller.create({
         container_name: "easyshell-sess-limits",
         image: "easyshell-linux",
-        runtime: "linux-systemd",
+        runtime: "linux-container",
         resource_limits: { memory_mb: 1024, cpus: 2, network_mode: "none" },
       })
 
@@ -552,10 +555,34 @@ describe("routers/terminal-sessions", () => {
           cpus: 0.5,
           networkMode: "none",
           labels: expect.objectContaining({
-            "easyshell.runtime": "linux-systemd",
+            "easyshell.runtime": "linux-container",
           }),
         }),
       )
+    })
+
+    it("fails fast with BAD_REQUEST when requesting an unregistered runtime without reserving capacity", async () => {
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-unsupported",
+          image: "easyshell-systemd",
+          runtime: "linux-systemd",
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Unsupported runtime "linux-systemd"'),
+      })
+
+      expect(capState.sessionUsed).toBe(0)
+      expect(dockerState.run).not.toHaveBeenCalled()
+      const row = dbHolder
+        .db!.prepare("SELECT 1 FROM accepted_job WHERE container_name=?")
+        .get("easyshell-sess-unsupported")
+      expect(row).toBeUndefined()
     })
 
     it("accepts runtime='linux-container' and passes the runtime label to dockerRun", async () => {

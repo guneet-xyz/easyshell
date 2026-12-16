@@ -40,7 +40,7 @@ import {
 import { type Context } from "../context"
 import { getDb } from "../db/sqlite"
 import {
-  dockerExec,
+  dockerHasReadOnlyMount,
   dockerInspect,
   dockerKill,
   dockerNetworkCreateInternal,
@@ -95,6 +95,12 @@ import {
   sidecarSocketDir,
   verifyViaAdminSocket,
 } from "../services/sidecar-verify"
+import {
+  prepareTrustedShellDir,
+  runHardenedVerifyCommand,
+  runHardenedVerifyScript,
+  TRUSTED_SHELL_MOUNT_DIR,
+} from "../services/verify-hardening"
 
 const log = createLogger("runner:terminal-sessions")
 
@@ -621,6 +627,11 @@ export const terminalSessionsRouter = router({
 
           // docker run -d --rm --name {name} -m 64m --cpus 0.1
           //            -v {sessionDir}:/tmp/easyshell {image} -mode session
+          const trustedShellMount = prepareTrustedShellDir(env.WORKING_DIR)
+          const extraVolumes = [`${sessionDir}:/tmp/easyshell`]
+          if (trustedShellMount) {
+            extraVolumes.push(trustedShellMount.volumeMount)
+          }
           learnerAttempted = true
           let result: Awaited<ReturnType<typeof dockerRun>>
           try {
@@ -633,7 +644,7 @@ export const terminalSessionsRouter = router({
               ...(networkName
                 ? { managedNetwork: networkName }
                 : { networkMode: validatedLimits.networkMode }),
-              extraVolumes: [`${sessionDir}:/tmp/easyshell`],
+              extraVolumes,
               detach: true,
               labels: {
                 [SESSION_EXPIRES_LABEL]: String(
@@ -915,57 +926,72 @@ export const terminalSessionsRouter = router({
         const startedAt = new Date()
 
         let combinedResult: LiveVerifyResult | undefined
+        let integrityRejected = false
         let stdout = ""
         let stderr = ""
         let exitCode = 0
 
         if (runContainerVerify) {
-          const execResult = useStdinScript
-            ? await dockerExec({
+          const verifyOutcome = useStdinScript
+            ? await runHardenedVerifyScript({
                 containerName: input.container_name,
-                command: ["sh", "-s"],
-                stdin: input.verifyScript,
+                verifyScript: input.verifyScript!,
+                timeoutMs,
+                useTrustedShell: await dockerHasReadOnlyMount(
+                  input.container_name,
+                  TRUSTED_SHELL_MOUNT_DIR,
+                ),
+              })
+            : await runHardenedVerifyCommand({
+                containerName: input.container_name,
+                verifyCommand,
                 timeoutMs,
               })
-            : await dockerExec({
-                containerName: input.container_name,
-                command: [verifyCommand],
-                timeoutMs,
-              })
 
-          if (execResult.timedOut) {
-            db.prepare(
-              "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
-            ).run(Date.now(), input.container_name)
-            return {
-              status: "error",
-              type: "took_too_long",
-              message: "verification timed out",
+          if (
+            verifyOutcome.status === "tampered" ||
+            verifyOutcome.status === "integrity_error"
+          ) {
+            integrityRejected = true
+            combinedResult = verifyOutcome.result
+            exitCode = 1
+          } else {
+            const execResult = verifyOutcome.execResult
+
+            if (execResult.timedOut) {
+              db.prepare(
+                "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
+              ).run(Date.now(), input.container_name)
+              return {
+                status: "error",
+                type: "took_too_long",
+                message: "verification timed out",
+              }
             }
-          }
 
-          if (execResult.outputTooLarge) {
-            db.prepare(
-              "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
-            ).run(Date.now(), input.container_name)
-            return {
-              status: "error",
-              type: "session_error",
-              message: "verification output exceeded maximum size",
+            if (execResult.outputTooLarge) {
+              db.prepare(
+                "UPDATE terminal_session SET last_exec_at=? WHERE container_name=?",
+              ).run(Date.now(), input.container_name)
+              return {
+                status: "error",
+                type: "session_error",
+                message: "verification output exceeded maximum size",
+              }
             }
-          }
 
-          combinedResult = parseLiveVerifyOutput({
-            stdout: execResult.stdout,
-            stderr: execResult.stderr,
-            exitCode: execResult.exitCode,
-          })
-          stdout = execResult.stdout
-          stderr = execResult.stderr
-          exitCode = execResult.exitCode
+            combinedResult = parseLiveVerifyOutput({
+              stdout: execResult.stdout,
+              stderr: execResult.stderr,
+              exitCode: execResult.exitCode,
+            })
+            stdout = execResult.stdout
+            stderr = execResult.stderr
+            exitCode = execResult.exitCode
+          }
         }
 
-        if (useAdminSock) {
+        if (useAdminSock && !integrityRejected) {
           const adminOutcome = await verifyViaAdminSocket(
             sidecarAdminSocketPath(env.WORKING_DIR, input.container_name),
             {

@@ -15,6 +15,7 @@ import {
   runRunnerStartupProbes,
   StartupProbeError,
 } from "./services/startup-probe"
+import { prepareTrustedShellDir } from "./services/verify-hardening"
 import { heartbeatLoop } from "./workers/heartbeat"
 import { pushRetryLoop } from "./workers/push-retry"
 import { startReconciliation } from "./workers/reconciliation"
@@ -41,6 +42,8 @@ async function main(): Promise<void> {
     const dir = path.join(env.WORKING_DIR, sub)
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
   }
+
+  prepareTrustedShellDir(env.WORKING_DIR)
 
   const dbDir = path.dirname(env.RUNNER_DB_PATH)
   if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })

@@ -26,7 +26,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     CI=true pnpm --filter @easyshell/runner --prod --legacy deploy --frozen-lockfile /deps
 
 FROM node:22-alpine AS runtime
-RUN apk add --no-cache docker-cli
+RUN apk add --no-cache docker-cli busybox-static
 WORKDIR /app
 
 COPY --from=build /deps/node_modules ./node_modules

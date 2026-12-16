@@ -525,6 +525,7 @@ export class DockerBackend implements RuntimeBackend {
       return null
     }
 
+    let closed = false
     let fdClosed = false
     const closeFd = (): void => {
       if (!fdClosed) {
@@ -538,16 +539,25 @@ export class DockerBackend implements RuntimeBackend {
     }
 
     const ptyConn = net.createConnection({ path: `/proc/self/fd/${fd}` })
+    // Prevent uncaught 'error' events if pty.sock rejects/drops before a caller
+    // attaches its own listener or after close() tears down the stream. While
+    // active, genuine runtime errors still propagate to bridgePtyStreams.
+    const onStreamErrorGuard = (): void => {
+      if (closed) {
+        closeFd()
+      }
+    }
+    ptyConn.on("error", onStreamErrorGuard)
+
     return {
       stream: ptyConn,
       onConnect: closeFd,
-      cleanup: closeFd,
       writeInput(data: string): boolean {
-        if (ptyConn.destroyed) return false
+        if (closed || ptyConn.destroyed) return false
         return ptyConn.write(`${JSON.stringify({ type: "input", data })}\n`)
       },
       resize(cols: number, rows: number): boolean {
-        if (ptyConn.destroyed) return false
+        if (closed || ptyConn.destroyed) return false
         return ptyConn.write(
           `${JSON.stringify({
             type: "resize",
@@ -557,7 +567,12 @@ export class DockerBackend implements RuntimeBackend {
         )
       },
       close(): void {
+        if (closed) return
+        closed = true
         closeFd()
+        if (ptyConn.listenerCount("error") === 0) {
+          ptyConn.on("error", onStreamErrorGuard)
+        }
         if (!ptyConn.destroyed) {
           ptyConn.destroy()
         }

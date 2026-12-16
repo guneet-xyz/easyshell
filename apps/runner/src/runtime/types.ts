@@ -156,13 +156,14 @@ export interface PtyAttachment {
   readonly stream: Duplex
   /** Optional hook invoked once the underlying transport connects. */
   onConnect?(): void
-  /** Optional hook invoked during bridge teardown to release backend resources. */
-  cleanup?(): void
   /** Writes terminal input data into the attached PTY. */
   writeInput(data: string): boolean
   /** Sends a terminal resize event to the attached PTY. */
   resize(cols: number, rows: number): boolean
-  /** Destroys the underlying PTY stream and releases any associated resources. */
+  /**
+   * Idempotently destroys the underlying PTY stream and releases any
+   * associated backend resources without emitting unhandled stream errors.
+   */
   close(): void
 }
 

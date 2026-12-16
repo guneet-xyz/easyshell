@@ -733,6 +733,11 @@ describe("runtime/DockerBackend", () => {
       )
 
       attachment!.close()
+      // Idempotent second close and post-close stream error must not throw.
+      expect(() => attachment!.close()).not.toThrow()
+      expect(() =>
+        attachment!.stream.emit("error", new Error("ECONNRESET")),
+      ).not.toThrow()
       serverConn.destroy()
       expect(attachment!.writeInput("after-close")).toBe(false)
       expect(attachment!.resize(80, 24)).toBe(false)

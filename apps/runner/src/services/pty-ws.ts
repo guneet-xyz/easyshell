@@ -246,45 +246,96 @@ export function attachPtyWebSocketServer(
       return
     }
 
+    let upgradeSocketClosed = false
+    const onUpgradeSocketError = (err: Error): void => {
+      upgradeSocketClosed = true
+      log.debug(
+        { container_name: containerName, error: err.message },
+        "pty-ws.upgrade-socket-error",
+      )
+      if (!socket.destroyed) {
+        socket.destroy()
+      }
+    }
+    const onUpgradeSocketClose = (): void => {
+      upgradeSocketClosed = true
+    }
+    socket.on("error", onUpgradeSocketError)
+    socket.once("close", onUpgradeSocketClose)
+
+    const detachUpgradeSocketListeners = (): void => {
+      socket.off("error", onUpgradeSocketError)
+      socket.off("close", onUpgradeSocketClose)
+    }
+
     void (async () => {
-      let attachment: PtyAttachment | null
+      let attachment: PtyAttachment | null = null
+      let upgraded = false
+      // Guard attachment.stream against uncaught 'error' events between
+      // attachPty() resolving and bridgePtyStreams() taking over (and during
+      // or after teardown if wss.handleUpgrade rejects or aborts).
+      const onPreBridgeStreamError = (): void => {
+        // Intentionally swallowed when not bridged.
+      }
+
       try {
-        const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
-        attachment = await backend.attachPty({
-          instanceName: containerName,
-          sessionSocketPath: row.socket_path,
+        try {
+          const backend = runtimeRegistry.resolveBackendOrSole(row.runtime)
+          attachment = await backend.attachPty({
+            instanceName: containerName,
+            sessionSocketPath: row.socket_path,
+          })
+        } catch (err: unknown) {
+          log.warn(
+            {
+              container_name: containerName,
+              error: err instanceof Error ? err.message : String(err),
+            },
+            "pty-ws.attach-failed",
+          )
+          if (!socket.destroyed && !upgradeSocketClosed) {
+            rejectUpgrade(socket, "503 Service Unavailable")
+          }
+          return
+        }
+
+        if (!attachment) {
+          log.warn(
+            { container_name: containerName },
+            "pty-ws.socket-unavailable",
+          )
+          if (!socket.destroyed && !upgradeSocketClosed) {
+            rejectUpgrade(socket, "503 Service Unavailable")
+          }
+          return
+        }
+
+        const activeAttachment = attachment
+        activeAttachment.stream.on("error", onPreBridgeStreamError)
+
+        if (socket.destroyed || upgradeSocketClosed) {
+          return
+        }
+
+        detachUpgradeSocketListeners()
+
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          upgraded = true
+          bridgePtyStreams(ws, activeAttachment.stream, containerName, {
+            onConnect: activeAttachment.onConnect,
+            onCleanup: () => activeAttachment.close(),
+            limits,
+          })
+          activeAttachment.stream.off("error", onPreBridgeStreamError)
         })
-      } catch (err: unknown) {
-        log.warn(
-          {
-            container_name: containerName,
-            error: err instanceof Error ? err.message : String(err),
-          },
-          "pty-ws.attach-failed",
-        )
-        rejectUpgrade(socket, "503 Service Unavailable")
-        return
+      } finally {
+        detachUpgradeSocketListeners()
+        if (attachment && !upgraded) {
+          attachment.close()
+        }
       }
-
-      if (!attachment) {
-        log.warn({ container_name: containerName }, "pty-ws.socket-unavailable")
-        rejectUpgrade(socket, "503 Service Unavailable")
-        return
-      }
-
-      if (socket.destroyed) {
-        attachment.close()
-        return
-      }
-
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        bridgePtyStreams(ws, attachment.stream, containerName, {
-          onConnect: attachment.onConnect,
-          onCleanup: attachment.cleanup,
-          limits,
-        })
-      })
     })().catch((err: unknown) => {
+      detachUpgradeSocketListeners()
       log.error(
         {
           container_name: containerName,

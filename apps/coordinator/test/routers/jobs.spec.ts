@@ -16,11 +16,13 @@ vi.mock("../../src/env", () => ({
   },
 }))
 
+const logWarnSpy = vi.fn()
+
 vi.mock("@easyshell/logger", () => ({
   createLogger: () => ({
     info: vi.fn(),
     debug: vi.fn(),
-    warn: vi.fn(),
+    warn: logWarnSpy,
     error: vi.fn(),
     trace: vi.fn(),
     fatal: vi.fn(),
@@ -28,9 +30,15 @@ vi.mock("@easyshell/logger", () => ({
   }),
 }))
 
-vi.mock("../../src/services/problems", () => ({
-  getProblemSlugFromId: vi.fn().mockResolvedValue("list-files"),
-  getProblemInfo: vi.fn().mockResolvedValue({
+// Note (#602): jobs.reportResult now loads the full cached problem entry via
+// findProblemEntryById + getSidecarForTestcase so it can check verify_script,
+// sidecar.verify_via_admin_sock, and grading_mode and fail closed when a
+// required verify_result is missing.
+const defaultProblemEntry = {
+  info: {
+    id: 5,
+    slug: "list-files",
+    grading_mode: "script" as const,
     testcases: [
       {
         id: 1,
@@ -42,7 +50,26 @@ vi.mock("../../src/services/problems", () => ({
         expected_fs: undefined,
       },
     ],
-  }),
+  },
+}
+
+const findProblemEntryByIdSpy = vi
+  .fn<(...args: unknown[]) => Promise<unknown>>()
+  .mockResolvedValue(defaultProblemEntry)
+
+vi.mock("../../src/services/problems", () => ({
+  findProblemEntryById: (...args: unknown[]) =>
+    findProblemEntryByIdSpy(...args),
+  getSidecarForTestcase: (
+    entry:
+      | { sidecars?: Record<string, { verify_via_admin_sock?: boolean }> }
+      | null
+      | undefined,
+    testcaseId: number | null | undefined,
+  ) => {
+    if (!entry?.sidecars || testcaseId == null) return undefined
+    return entry.sidecars[String(testcaseId)]
+  },
 }))
 
 // ── Drizzle chain mock ──────────────────────────────────────────────────────
@@ -159,6 +186,8 @@ const { jobsRouter } = await import("../../src/routers/jobs")
 const { userDailyActivity } = await import("@easyshell/db/schema")
 
 beforeEach(() => {
+  logWarnSpy.mockReset()
+  findProblemEntryByIdSpy.mockReset().mockResolvedValue(defaultProblemEntry)
   selectColumnsSpy.mockReset()
   selectFromSpy.mockReset()
   selectLeftJoinSpy.mockReset()
@@ -546,6 +575,503 @@ describe("jobs.reportResult — succeeded path", () => {
     >
     expect(insertedRow.passed).toBe(false)
     expect(insertedRow.verificationResult).toEqual(verifyPass)
+  })
+})
+
+// Note (#602): jobs.reportResult must fail closed whenever a problem/testcase
+// requires verification (verify_script, sidecar.verify_via_admin_sock, or
+// grading_mode === "live_verify") and outcome.verify_result is missing.
+describe("jobs.reportResult — fail-closed required verify_result (#602)", () => {
+  const adminSockProblemEntry = {
+    info: {
+      id: 42,
+      slug: "delete-the-evidence",
+      grading_mode: "script" as const,
+      testcases: [
+        {
+          id: 1,
+          // Migrated sidecar problems often omit all static expectations,
+          // so computePassed() alone would return true for arbitrary output.
+          expected_stdout: undefined,
+          expected_stderr: undefined,
+          expected_exit_code: undefined,
+          expected_fs: undefined,
+        },
+        {
+          id: 2,
+          expected_stdout: "hello\n",
+          expected_stderr: undefined,
+          expected_exit_code: undefined,
+          expected_fs: undefined,
+        },
+      ],
+    },
+    sidecars: {
+      "1": {
+        image: "easyshell-problems/delete-the-evidence-1-sidecar",
+        alias: "api",
+        memory_mb: 32,
+        cpus: 0.1,
+        pids_limit: 64,
+        read_only: true,
+        verify_via_admin_sock: true,
+      },
+    },
+  }
+
+  const verifyScriptProblemEntry = {
+    info: {
+      id: 43,
+      slug: "custom-verify-problem",
+      grading_mode: "script" as const,
+      testcases: [
+        {
+          id: 1,
+          expected_stdout: "hello\n",
+          expected_stderr: undefined,
+          expected_exit_code: undefined,
+          expected_fs: undefined,
+        },
+      ],
+    },
+    verify_script: "#!/bin/sh\necho '{\"passed\":true}'\n",
+  }
+
+  it("fails closed (never passes, never records daily solve) when verify_via_admin_sock is true and verify_result is missing", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce(adminSockProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-admin-sock-missing",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 100,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 42,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-admin-sock-missing",
+      outcome: {
+        ...successOutcome,
+        stdout: "arbitrary output",
+      },
+    })
+
+    expect(res).toEqual({ acked: true })
+    expect(transactionSpy).toHaveBeenCalledTimes(1)
+    // Only submission_testcases was inserted; user_daily_activity was NOT touched.
+    expect(insertTableSpy).toHaveBeenCalledTimes(1)
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.verificationResult).toBeUndefined()
+    expect(selectLeftJoinSpy).not.toHaveBeenCalled()
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(logWarnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job_id: "job-admin-sock-missing",
+        problem_id: 42,
+        problem_slug: "delete-the-evidence",
+        requires_admin_sock: true,
+        requires_verify_script: false,
+      }),
+      "reportResult.missing-required-verify-result",
+    )
+  })
+
+  it("fails closed (never passes, never records daily solve) when verify_script is defined and verify_result is missing", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce(verifyScriptProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-verify-script-missing",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 101,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 43,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-verify-script-missing",
+      // Matches expected_stdout ("hello\n"), so computePassed alone would be true.
+      outcome: successOutcome,
+    })
+
+    expect(res).toEqual({ acked: true })
+    expect(insertTableSpy).toHaveBeenCalledTimes(1)
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(selectLeftJoinSpy).not.toHaveBeenCalled()
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(logWarnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job_id: "job-verify-script-missing",
+        problem_id: 43,
+        problem_slug: "custom-verify-problem",
+        requires_verify_script: true,
+        requires_admin_sock: false,
+      }),
+      "reportResult.missing-required-verify-result",
+    )
+  })
+
+  it("fails closed when grading_mode is live_verify and verify_result is missing", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce({
+      info: {
+        id: 44,
+        slug: "live-lab",
+        grading_mode: "live_verify" as const,
+        testcases: [{ id: 1 }],
+      },
+    })
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-live-verify-missing",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 102,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 44,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-live-verify-missing",
+      outcome: successOutcome,
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(logWarnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ job_id: "job-live-verify-missing" }),
+      "reportResult.missing-required-verify-result",
+    )
+  })
+
+  it("fails closed when the problem entry is missing from the bundled catalog", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce(null)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-missing-problem",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 103,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 999,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-missing-problem",
+      outcome: successOutcome,
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(logWarnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job_id: "job-missing-problem",
+        problem_id: 999,
+      }),
+      "reportResult.problem-not-found",
+    )
+  })
+
+  it("passes when verify_via_admin_sock is true and valid verify_result.passed is true (and records daily solve)", async () => {
+    const verifyPass = {
+      passed: true,
+      score: 1,
+      max_score: 1,
+      checks: [{ name: "sidecar /_verify", passed: true }],
+    }
+    findProblemEntryByIdSpy.mockResolvedValueOnce(adminSockProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-admin-sock-pass",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 104,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 42,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-admin-sock-pass",
+      outcome: { ...successOutcome, verify_result: verifyPass },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(true)
+    expect(insertedRow.verificationResult).toEqual(verifyPass)
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(logWarnSpy).not.toHaveBeenCalled()
+  })
+
+  it("fails when verify_via_admin_sock is true and verify_result.passed is false", async () => {
+    const verifyFail = {
+      passed: false,
+      score: 0,
+      max_score: 1,
+      checks: [
+        { name: "sidecar /_verify", passed: false, message: "not deleted" },
+      ],
+    }
+    findProblemEntryByIdSpy.mockResolvedValueOnce(adminSockProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-admin-sock-fail",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 105,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 42,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-admin-sock-fail",
+      outcome: { ...successOutcome, verify_result: verifyFail },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.verificationResult).toEqual(verifyFail)
+    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("passes when verify_script is defined, computePassed is true, and verify_result.passed is true", async () => {
+    const verifyPass = {
+      passed: true,
+      score: 2,
+      max_score: 2,
+      checks: [{ name: "script check", passed: true }],
+    }
+    findProblemEntryByIdSpy.mockResolvedValueOnce(verifyScriptProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-verify-script-pass",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 106,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 43,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-verify-script-pass",
+      outcome: { ...successOutcome, verify_result: verifyPass },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(true)
+    expect(insertedRow.verificationResult).toEqual(verifyPass)
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("continues grading normally via computePassed when sidecar has verify_via_admin_sock: false and verify_result is omitted", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce({
+      info: {
+        id: 45,
+        slug: "get-it-curl",
+        grading_mode: "script" as const,
+        testcases: [
+          {
+            id: 1,
+            expected_stdout: "hello\n",
+            expected_stderr: undefined,
+            expected_exit_code: undefined,
+            expected_fs: undefined,
+          },
+        ],
+      },
+      sidecars: {
+        "1": {
+          image: "easyshell-problems/get-it-curl-1-sidecar",
+          alias: "api",
+          memory_mb: 32,
+          cpus: 0.1,
+          pids_limit: 64,
+          read_only: true,
+          verify_via_admin_sock: false,
+        },
+      },
+    })
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-sidecar-no-admin-verify",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 107,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 45,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-sidecar-no-admin-verify",
+      outcome: successOutcome,
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(true)
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(logWarnSpy).not.toHaveBeenCalled()
+  })
+
+  it("grades testcase without sidecar normally via computePassed even when another testcase on the same problem uses verify_via_admin_sock", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce(adminSockProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-tc2-no-sidecar",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 108,
+          testcaseId: 2,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 42,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-14T15:30:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-tc2-no-sidecar",
+      outcome: successOutcome,
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(true)
+    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(logWarnSpy).not.toHaveBeenCalled()
   })
 })
 

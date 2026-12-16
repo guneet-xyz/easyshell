@@ -22,7 +22,8 @@ probe_id="sre502-$(date +%s)-$$"
 # Check 2 (20 pts): Proxied /healthz returns 200 with checkout-backend and echoed probe_id
 c2_pass=false
 c2_msg="GET http://127.0.0.1:8080/healthz did not return HTTP 200 from checkout-backend."
-h_status=$(curl -sS --max-time 5 -H "X-Probe-Id: ${probe_id}-h" -o /tmp/verify-healthz.json -w '%{http_code}' 'http://127.0.0.1:8080/healthz' 2>/dev/null || echo "000")
+h_status=$(curl -sS --max-time 5 -H "X-Probe-Id: ${probe_id}-h" -o /tmp/verify-healthz.json -w '%{http_code}' 'http://127.0.0.1:8080/healthz' 2>/dev/null || true)
+h_status=${h_status:-000}
 if [ "$h_status" = "200" ]; then
   h_svc=$(jq -r '.service // ""' /tmp/verify-healthz.json 2>/dev/null || true)
   h_probe=$(jq -r '.probe_id // ""' /tmp/verify-healthz.json 2>/dev/null || true)
@@ -41,7 +42,8 @@ rm -f /tmp/verify-healthz.json
 # Check 3 (20 pts): Proxied /api/orders returns 200 with orders list and echoed probe_id
 c3_pass=false
 c3_msg="GET http://127.0.0.1:8080/api/orders did not return HTTP 200 from checkout-backend."
-o_status=$(curl -sS --max-time 5 -H "X-Probe-Id: ${probe_id}-o" -o /tmp/verify-orders.json -w '%{http_code}' 'http://127.0.0.1:8080/api/orders' 2>/dev/null || echo "000")
+o_status=$(curl -sS --max-time 5 -H "X-Probe-Id: ${probe_id}-o" -o /tmp/verify-orders.json -w '%{http_code}' 'http://127.0.0.1:8080/api/orders' 2>/dev/null || true)
+o_status=${o_status:-000}
 if [ "$o_status" = "200" ]; then
   o_svc=$(jq -r '.service // ""' /tmp/verify-orders.json 2>/dev/null || true)
   o_probe=$(jq -r '.probe_id // ""' /tmp/verify-orders.json 2>/dev/null || true)

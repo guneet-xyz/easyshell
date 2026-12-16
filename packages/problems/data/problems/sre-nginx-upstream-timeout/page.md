@@ -4,7 +4,7 @@ You have been paged for **INC-1114**: the analytics dashboard's `/api/reports/da
 
 The isolated upstream service `reports:8080` takes ~2.2 seconds to assemble the daily summary (with p99 latency up to 8s). Diagnose the `upstream timed out` entries in `/var/log/nginx/error.log`, adjust the proxy timeout directives in `/etc/nginx/sites-available/reports`, reload Nginx, and verify that `/api/reports/daily` returns `200 OK` end-to-end.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

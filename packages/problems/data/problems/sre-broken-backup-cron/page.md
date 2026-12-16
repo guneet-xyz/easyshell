@@ -4,7 +4,7 @@ You have been paged for **INC-1301**: the nightly backup job configured in `/etc
 
 Multiple failure modes have stacked up: a stale lockfile at `/var/run/sre-backup.lock`, a non-executable backup script with a Bash syntax error, and a misconfigured `/etc/cron.d/sre-backup` entry (missing `/opt/sre-tools/bin` on `PATH` and missing the `root` username column). Diagnose and fix every issue, then execute a clean backup run and verify the archive and checksum.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

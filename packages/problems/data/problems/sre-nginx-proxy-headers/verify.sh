@@ -26,7 +26,8 @@ st1=$(curl -sS --max-time 5 \
   -H "Host: portal.internal" \
   -H "X-Probe-Id: ${probe_id}-1" \
   -o /tmp/verify-p1.json -w '%{http_code}' \
-  'http://127.0.0.1:8080/api/profile' 2>/dev/null || echo "000")
+  'http://127.0.0.1:8080/api/profile' 2>/dev/null || true)
+st1=${st1:-000}
 if [ "$st1" = "200" ]; then
   svc=$(jq -r '.service // ""' /tmp/verify-p1.json 2>/dev/null || true)
   host=$(jq -r '.host // ""' /tmp/verify-p1.json 2>/dev/null || true)
@@ -53,7 +54,8 @@ st2=$(curl -sS --max-time 5 \
   -H "X-Forwarded-For: 203.0.113.10" \
   -H "X-Probe-Id: ${probe_id}-2" \
   -o /tmp/verify-p2.json -w '%{http_code}' \
-  'http://127.0.0.1:8080/api/profile' 2>/dev/null || echo "000")
+  'http://127.0.0.1:8080/api/profile' 2>/dev/null || true)
+st2=${st2:-000}
 if [ "$st2" = "200" ]; then
   xff=$(jq -r '.forwarded_for // ""' /tmp/verify-p2.json 2>/dev/null || true)
   prb2=$(jq -r '.probe_id // ""' /tmp/verify-p2.json 2>/dev/null || true)

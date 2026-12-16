@@ -4,7 +4,7 @@ You have been paged for **INC-1042**: the checkout reverse proxy running in Ngin
 
 An isolated upstream backend container is already running on the internal service network at `backend:8080`. Diagnose why Nginx is failing to reach the upstream by inspecting the error logs and site configuration, fix the upstream definition, reload Nginx, and verify that live proxied traffic reaches `backend:8080` cleanly.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

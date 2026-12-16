@@ -4,7 +4,7 @@ You have been paged for **INC-1203**: the host's scheduled inventory sync script
 
 During triage, you also notice a compliance finding: `/etc/inventory/api.env` currently has world-readable `0644` permissions. The rotated bearer token has already been delivered to `/etc/inventory/new-token.secret`. Update `/etc/inventory/api.env`, lock down its file permissions to `0600`, and run `/usr/local/bin/sync-inventory.sh` so the isolated `inventory-api` service at `api:4000` receives an authenticated `POST /v1/sync`.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

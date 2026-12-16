@@ -4,7 +4,7 @@ You have been paged for **INC-1278**: someone manually deleted `/var/log/ingest/
 
 Two daemons are currently running on this host: `ingest-daemon` and a healthy sibling service `payments-worker`. Use `lsof +L1` (or `/proc/<pid>/fd`) to locate the leaking process, trigger a clean log reopen (`SIGHUP` or controlled restart per `/srv/runbooks/fd-leak-runbook.md`), and make sure you do **not** disturb `payments-worker`.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

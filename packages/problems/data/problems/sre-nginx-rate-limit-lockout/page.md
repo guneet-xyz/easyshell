@@ -4,7 +4,7 @@ You have been paged for **INC-1156**: after a DDoS hardening change, normal fron
 
 Diagnose the `limiting requests` entries in `/var/log/nginx/error.log`, tune the Nginx rate-limiting policy so normal 5-request bursts succeed without delay **while keeping rate limiting enabled**, reload Nginx, and verify live burst traffic against the isolated `api:8080` upstream.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

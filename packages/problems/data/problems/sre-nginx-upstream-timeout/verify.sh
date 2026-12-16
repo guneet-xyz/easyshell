@@ -54,7 +54,8 @@ fi
 probe_id="sre504-$(date +%s)-$$"
 c3_pass=false
 c3_msg="GET http://127.0.0.1:8080/api/reports/daily did not return HTTP 200."
-r_status=$(curl -sS --max-time 8 -H "X-Probe-Id: ${probe_id}" -o /tmp/verify-report.json -w '%{http_code}' 'http://127.0.0.1:8080/api/reports/daily' 2>/dev/null || echo "000")
+r_status=$(curl -sS --max-time 8 -H "X-Probe-Id: ${probe_id}" -o /tmp/verify-report.json -w '%{http_code}' 'http://127.0.0.1:8080/api/reports/daily' 2>/dev/null || true)
+r_status=${r_status:-000}
 if [ "$r_status" = "200" ]; then
   r_svc=$(jq -r '.service // ""' /tmp/verify-report.json 2>/dev/null || true)
   r_rep=$(jq -r '.report // ""' /tmp/verify-report.json 2>/dev/null || true)

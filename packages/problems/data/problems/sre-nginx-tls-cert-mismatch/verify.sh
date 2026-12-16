@@ -76,7 +76,8 @@ rm -f "$live_pem"
 # Check 5 (20 pts): HTTPS GET returns HTTP 200 with /var/www/secure-app/index.html
 c5_pass=false
 c5_msg="HTTPS https://app.sre.internal:8443/ did not return HTTP 200 with secure-app index.html."
-h_code=$(curl -ksS --max-time 5 --resolve app.sre.internal:8443:127.0.0.1 -o /tmp/verify-https.html -w '%{http_code}' 'https://app.sre.internal:8443/' 2>/dev/null || echo "000")
+h_code=$(curl -ksS --max-time 5 --resolve app.sre.internal:8443:127.0.0.1 -o /tmp/verify-https.html -w '%{http_code}' 'https://app.sre.internal:8443/' 2>/dev/null || true)
+h_code=${h_code:-000}
 if [ "$h_code" = "200" ]; then
   expected_html=$(cat /var/www/secure-app/index.html 2>/dev/null || true)
   got_html=$(cat /tmp/verify-https.html 2>/dev/null || true)

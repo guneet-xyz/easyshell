@@ -4,7 +4,7 @@ You are investigating **INC-1089**: after an Nginx reverse-proxy migration, the 
 
 By default, Nginx rewrites the `Host` header to `$proxy_host` (`app:8080`) and strips/omits client forwarding headers. Inspect the error response from the proxy and `/etc/nginx/sites-available/portal`, configure all four required proxy headers cleanly, reload Nginx, and verify that live requests pass upstream validation.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

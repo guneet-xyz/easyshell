@@ -55,13 +55,17 @@ else
 fi
 
 # Check 3 (25 pts): 5-request rapid burst all return HTTP 200 with echoed probe_id
+# Wait briefly so Nginx's leaky bucket drains even at the minimum valid policy
+# (rate=5r/s, burst=5 nodelay) after prior checklist curls or repeated evaluations.
+sleep 1.2
 c3_pass=false
 c3_msg="5-request burst against /api/items failed or was throttled."
 ok_count=0
 probe_base="sre503-$(date +%s)-$$"
 for i in 1 2 3 4 5; do
   pid="${probe_base}-${i}"
-  st=$(curl -sS --max-time 3 -H "X-Probe-Id: ${pid}" -o /tmp/verify-rl.json -w '%{http_code}' 'http://127.0.0.1:8080/api/items' 2>/dev/null || echo "000")
+  st=$(curl -sS --max-time 3 -H "X-Probe-Id: ${pid}" -o /tmp/verify-rl.json -w '%{http_code}' 'http://127.0.0.1:8080/api/items' 2>/dev/null || true)
+  st=${st:-000}
   if [ "$st" = "200" ]; then
     svc=$(jq -r '.service // ""' /tmp/verify-rl.json 2>/dev/null || true)
     prb=$(jq -r '.probe_id // ""' /tmp/verify-rl.json 2>/dev/null || true)

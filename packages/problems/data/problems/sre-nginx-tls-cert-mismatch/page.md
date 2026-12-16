@@ -4,7 +4,7 @@ You have been paged for **INC-1244**: following a certificate renewal change, Ng
 
 Multiple certificate and key files exist under `/etc/ssl/sre/`. Use `openssl` to diagnose why Nginx failed, identify the valid, matching certificate/key pair whose Subject CN and Subject Alternative Name (SAN) cover `app.sre.internal`, harden the private key permissions to `0600`, update `/etc/nginx/sites-available/secure-app`, start Nginx, and verify HTTPS `200 OK` and the served certificate.
 
-Make all changes inside the live container, then click **Evaluate Environment** to grade your work.
+Make all changes inside the live container, then click **Submit & Evaluate** to grade your work.
 
 # Requirements
 

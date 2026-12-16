@@ -1676,6 +1676,44 @@ describe("routers/terminal-sessions", () => {
       }
     })
 
+    it("short-circuits sidecar admin.sock verification when container tampering or integrity error is detected", async () => {
+      seedVerifySession("easyshell-verify-tampered-sidecar")
+      dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })
+      dockerState.diff.mockResolvedValueOnce({
+        ok: true,
+        entries: [{ kind: "C", path: "/etc/ssl/openssl.cnf" }],
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+      const res = await caller.verify({
+        container_name: "easyshell-verify-tampered-sidecar",
+        verifyScript: "#!/bin/sh\necho ok\n",
+        verify_via_admin_sock: true,
+      })
+
+      expect(dockerState.exec).not.toHaveBeenCalled()
+      expect(sidecarVerifyMock).not.toHaveBeenCalled()
+      expect(res.status).toBe("success")
+      if (res.status === "success") {
+        expect(res.exit_code).toBe(1)
+        expect(res.result).toEqual({
+          passed: false,
+          score: 0,
+          max_score: 1,
+          checks: [
+            {
+              name: "Container Integrity",
+              passed: false,
+              message:
+                "Verification rejected: system binaries or libraries were modified inside the container.",
+            },
+          ],
+        })
+      }
+    })
+
     it("verifies purely via sidecar admin.sock when verify_via_admin_sock is true and no verifyScript/verify_command is passed", async () => {
       seedVerifySession("easyshell-verify-admin")
       dockerState.inspect.mockResolvedValueOnce({ exists: true, running: true })

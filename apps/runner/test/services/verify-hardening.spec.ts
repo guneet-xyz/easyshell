@@ -60,17 +60,30 @@ describe("services/verify-hardening", () => {
   })
 
   describe("findTamperedSystemPaths", () => {
-    it("flags modifications to /entrypoint, system bin/sbin/lib dirs, and ld.so files", () => {
+    it("flags modifications to /entrypoint, system bin/sbin/lib/libexec dirs, /etc/alternatives, /etc/pam.d, /etc/pam.conf, /etc/ssl/openssl.cnf, python dist-packages, and ld.so files", () => {
       const tampered = findTamperedSystemPaths([
         { kind: "C", path: "/entrypoint" },
         { kind: "C", path: "/bin/sh" },
         { kind: "C", path: "/usr/bin/curl" },
         { kind: "A", path: "/usr/sbin/nginx" },
+        { kind: "A", path: "/usr/libexec/git-core/git" },
         { kind: "C", path: "/sbin/init" },
         { kind: "C", path: "/lib/x86_64-linux-gnu/libc.so.6" },
+        { kind: "A", path: "/lib32/libevil.so" },
         { kind: "C", path: "/lib64/ld-linux-x86-64.so.2" },
+        { kind: "A", path: "/libx32/libevil.so" },
         { kind: "A", path: "/usr/lib/evil.so" },
+        { kind: "A", path: "/usr/lib32/libevil.so" },
         { kind: "C", path: "/usr/lib64/libz.so" },
+        { kind: "A", path: "/usr/libx32/libevil.so" },
+        { kind: "C", path: "/etc/alternatives/awk" },
+        { kind: "C", path: "/etc/pam.d/su" },
+        { kind: "C", path: "/etc/pam.conf" },
+        { kind: "C", path: "/etc/ssl/openssl.cnf" },
+        {
+          kind: "A",
+          path: "/usr/local/lib/python3.12/dist-packages/sitecustomize.py",
+        },
         { kind: "A", path: "/etc/ld.so.preload" },
         { kind: "C", path: "/etc/ld.so.conf" },
         { kind: "A", path: "/etc/ld.so.conf.d/evil.conf" },
@@ -80,18 +93,42 @@ describe("services/verify-hardening", () => {
       expect(tampered).toEqual([
         "/bin/sh",
         "/entrypoint",
+        "/etc/alternatives/awk",
         "/etc/ld.so.cache",
         "/etc/ld.so.conf",
         "/etc/ld.so.conf.d/evil.conf",
         "/etc/ld.so.preload",
+        "/etc/pam.conf",
+        "/etc/pam.d/su",
+        "/etc/ssl/openssl.cnf",
         "/lib/x86_64-linux-gnu/libc.so.6",
+        "/lib32/libevil.so",
         "/lib64/ld-linux-x86-64.so.2",
+        "/libx32/libevil.so",
         "/sbin/init",
         "/usr/bin/curl",
         "/usr/lib/evil.so",
+        "/usr/lib32/libevil.so",
         "/usr/lib64/libz.so",
+        "/usr/libexec/git-core/git",
+        "/usr/libx32/libevil.so",
+        "/usr/local/lib/python3.12/dist-packages/sitecustomize.py",
         "/usr/sbin/nginx",
       ])
+    })
+
+    it("clears linker, shell, Python, and OpenSSL hijack variables in VERIFY_EXEC_ENV", () => {
+      expect(VERIFY_EXEC_ENV).toContain("PATH=/usr/sbin:/usr/bin:/sbin:/bin")
+      expect(VERIFY_EXEC_ENV).toContain("ENV=")
+      expect(VERIFY_EXEC_ENV).toContain("BASH_ENV=")
+      expect(VERIFY_EXEC_ENV).toContain("LD_PRELOAD=")
+      expect(VERIFY_EXEC_ENV).toContain("LD_LIBRARY_PATH=")
+      expect(VERIFY_EXEC_ENV).toContain("CDPATH=")
+      expect(VERIFY_EXEC_ENV).toContain("PYTHONPATH=")
+      expect(VERIFY_EXEC_ENV).toContain("PYTHONNOUSERSITE=1")
+      expect(VERIFY_EXEC_ENV).toContain("PYTHONSAFEPATH=1")
+      expect(VERIFY_EXEC_ENV).toContain("OPENSSL_CONF=")
+      expect(VERIFY_EXEC_ENV).toContain("OPENSSL_MODULES=")
     })
 
     it("permits legitimate LFCS/SRE container paths and extraProtectedPaths only when specified", () => {
@@ -105,6 +142,9 @@ describe("services/verify-hardening", () => {
         { kind: "C" as const, path: "/usr/local/lib/inventory/preflight.sh" },
         { kind: "C" as const, path: "/var/lib/dpkg/status" },
         { kind: "C" as const, path: "/etc/nginx/sites-enabled/default" },
+        { kind: "A" as const, path: "/etc/security/limits.d/app-limits.conf" },
+        { kind: "A" as const, path: "/etc/ssl/certs/portal.crt" },
+        { kind: "A" as const, path: "/etc/ssl/private/portal.key" },
         { kind: "C" as const, path: "/etc/hosts" },
         { kind: "C" as const, path: "/etc/passwd" },
         { kind: "A" as const, path: "/etc/cron.d/nightly-backup" },

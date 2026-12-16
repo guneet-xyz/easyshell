@@ -926,6 +926,7 @@ export const terminalSessionsRouter = router({
         const startedAt = new Date()
 
         let combinedResult: LiveVerifyResult | undefined
+        let integrityRejected = false
         let stdout = ""
         let stderr = ""
         let exitCode = 0
@@ -951,6 +952,7 @@ export const terminalSessionsRouter = router({
             verifyOutcome.status === "tampered" ||
             verifyOutcome.status === "integrity_error"
           ) {
+            integrityRejected = true
             combinedResult = verifyOutcome.result
             exitCode = 1
           } else {
@@ -989,7 +991,7 @@ export const terminalSessionsRouter = router({
           }
         }
 
-        if (useAdminSock) {
+        if (useAdminSock && !integrityRejected) {
           const adminOutcome = await verifyViaAdminSocket(
             sidecarAdminSocketPath(env.WORKING_DIR, input.container_name),
             {

@@ -721,6 +721,54 @@ describe("routers/jobs", () => {
       })
     })
 
+    it("short-circuits sidecar admin.sock verification when container tampering or integrity error is detected", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      mockHappyExec({ stdout: "tamper attempt\n" })
+      dockerState.diff.mockResolvedValueOnce({
+        ok: true,
+        entries: [{ kind: "C", path: "/etc/pam.d/su" }],
+      })
+
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      await caller.accept(
+        buildInput({
+          job_id: "j-tamper-sidecar",
+          runtime: "linux-container",
+          verify_script: "#!/bin/sh\necho ok\n",
+          sidecar: {
+            image: "easyshell-problems/sre-nginx-502-bad-upstream-1-sidecar",
+            alias: "backend",
+            memory_mb: 32,
+            cpus: 0.1,
+            pids_limit: 64,
+            read_only: true,
+            verify_via_admin_sock: true,
+          },
+        }),
+      )
+      const row = await settle("j-tamper-sidecar")
+
+      expect(row.status).toBe("succeeded")
+      expect(sidecarVerifyMock).not.toHaveBeenCalled()
+      expect(JSON.parse(row.verify_result as string)).toEqual({
+        passed: false,
+        score: 0,
+        max_score: 1,
+        checks: [
+          {
+            name: "Container Integrity",
+            passed: false,
+            message:
+              "Verification rejected: system binaries or libraries were modified inside the container.",
+          },
+        ],
+      })
+    })
+
     it("pipes optional verify_script over stdin with clean VERIFY_EXEC_ENV and stores parsed LiveVerifyResult", async () => {
       const verifyScript =
         '#!/bin/sh\necho \'{"passed":true,"score":2,"max_score":2,"checks":[{"name":"ok","passed":true}]}\'\n'

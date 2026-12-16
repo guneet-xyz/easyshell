@@ -584,6 +584,7 @@ function runSubmissionJob(params: {
       //    `docker diff` integrity checks, clean `PATH`/linker env, and the
       //    `:ro` statically-linked host shell when mounted.
       let verifyResult: LiveVerifyResult | undefined
+      let integrityRejected = false
       if (verifyScript !== undefined) {
         const verifyOutcome = await runHardenedVerifyScript({
           containerName,
@@ -599,12 +600,14 @@ function runSubmissionJob(params: {
         }
 
         if (verifyOutcome.status === "tampered") {
+          integrityRejected = true
           verifyResult = verifyOutcome.result
         } else if (verifyOutcome.status === "integrity_error") {
           if (await dockerIsOomKilled(containerName)) {
             recordOomResult(db, jobId, Date.now())
             return
           }
+          integrityRejected = true
           verifyResult = verifyOutcome.result
         } else {
           const verifyExec = verifyOutcome.execResult
@@ -655,7 +658,9 @@ function runSubmissionJob(params: {
       }
 
       // 5b. Optional runner-only sidecar `admin.sock` verification.
-      if (sidecar?.verifyViaAdminSock) {
+      //     Short-circuited on container integrity failure so tampered
+      //     submissions stay strictly at score 0 with only the integrity check.
+      if (sidecar?.verifyViaAdminSock && !integrityRejected) {
         const adminOutcome = await verifyViaAdminSocket(
           sidecarAdminSocketPath(env.WORKING_DIR, containerName),
           {

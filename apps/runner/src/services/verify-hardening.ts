@@ -60,13 +60,23 @@ export const VERIFY_EXEC_ENV: readonly string[] = [
   "LD_PRELOAD=",
   "LD_LIBRARY_PATH=",
   "CDPATH=",
+  "PYTHONPATH=",
+  "PYTHONNOUSERSITE=1",
+  "PYTHONSAFEPATH=1",
+  "OPENSSL_CONF=",
+  "OPENSSL_MODULES=",
 ]
 
 /**
  * Exact system paths and directory prefixes that learners must never modify
  * in any EasyShell problem. Matches both Alpine and Ubuntu 24.04 (usrmerge),
- * while intentionally permitting `/usr` (parent dir mtime), `/usr/local/*`,
- * `/var/lib/*`, `/etc/nginx/*`, `/etc/hosts`, `/etc/passwd`, etc.
+ * including `/etc/alternatives` (target of `/usr/bin/awk`, `/usr/bin/vim`,
+ * `/usr/bin/nc`, etc.), `/etc/pam.d` + `/etc/pam.conf` (`pam_exec.so` hooks),
+ * and `/etc/ssl/openssl.cnf` (dynamic engine/provider loading), while
+ * intentionally permitting `/usr` (parent dir mtime), `/usr/local/bin/*`,
+ * `/usr/local/lib/inventory/*`, `/etc/security/limits.d/*`, `/etc/ssl/certs/*`,
+ * `/etc/ssl/private/*`, `/var/lib/*`, `/etc/nginx/*`, `/etc/hosts`, `/etc/passwd`,
+ * etc.
  */
 const PROTECTED_SYSTEM_PREFIXES: readonly string[] = [
   "/entrypoint",
@@ -74,15 +84,31 @@ const PROTECTED_SYSTEM_PREFIXES: readonly string[] = [
   "/sbin",
   "/usr/bin",
   "/usr/sbin",
+  "/usr/libexec",
   "/lib",
+  "/lib32",
   "/lib64",
+  "/libx32",
   "/usr/lib",
+  "/usr/lib32",
   "/usr/lib64",
+  "/usr/libx32",
+  "/etc/alternatives",
+  "/etc/pam.d",
+  "/etc/pam.conf",
+  "/etc/ssl/openssl.cnf",
   "/etc/ld.so.preload",
   "/etc/ld.so.conf",
   "/etc/ld.so.conf.d",
   "/etc/ld.so.cache",
 ]
+
+/**
+ * Protects local Python dist-packages (`sitecustomize.py`, shadowed stdlib/yaml)
+ * without interfering with non-Python `/usr/local/lib/*` lab assets (such as
+ * `/usr/local/lib/inventory/preflight-check.sh`).
+ */
+const PROTECTED_PYTHON_SITE_RE = /^\/usr\/local\/lib\/python[^/]*(?:\/|$)/
 
 export const TAMPER_REJECTED_MESSAGE =
   "Verification rejected: system binaries or libraries were modified inside the container."
@@ -182,7 +208,7 @@ export function prepareTrustedShellDir(
     }
 
     if (needsCopy) {
-      const tmpPath = `${hostBinPath}.tmp-${process.pid}-${Date.now()}`
+      const tmpPath = `${hostBinPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       fs.copyFileSync(sourcePath, tmpPath)
       fs.chmodSync(tmpPath, 0o555)
       fs.renameSync(tmpPath, hostBinPath)
@@ -242,9 +268,10 @@ export function findTamperedSystemPaths(
 
   for (const entry of entries) {
     const normalized = normalizeDiffPath(entry.path)
-    const hitSystem = PROTECTED_SYSTEM_PREFIXES.some((prefix) =>
-      matchesProtectedPrefix(normalized, prefix),
-    )
+    const hitSystem =
+      PROTECTED_SYSTEM_PREFIXES.some((prefix) =>
+        matchesProtectedPrefix(normalized, prefix),
+      ) || PROTECTED_PYTHON_SITE_RE.test(normalized)
     const hitExtra = extraNormalized.some((prefix) =>
       matchesProtectedPrefix(normalized, prefix),
     )

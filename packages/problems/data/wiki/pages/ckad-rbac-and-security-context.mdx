@@ -1,0 +1,87 @@
+## Approach
+
+Defense-in-depth in Kubernetes combines **control-plane least privilege** (a namespace-scoped `Role` + `RoleBinding` bound to a dedicated `ServiceAccount`) with **container-runtime hardening** (`runAsNonRoot`, non-zero UID, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, and dropping `ALL` Linux capabilities). Always verify RBAC impersonation using **`kubectl auth can-i --as=system:serviceaccount:<ns>:<sa>`**.
+
+## Verified Solution
+
+```bash
+kubectl create namespace audit --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: auditor-sa
+  namespace: audit
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pod-reader
+  namespace: audit
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "configmaps"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: auditor-binding
+  namespace: audit
+subjects:
+  - kind: ServiceAccount
+    name: auditor-sa
+    namespace: audit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pod-reader
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: auditor-pod
+  namespace: audit
+spec:
+  serviceAccountName: auditor-sa
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+  containers:
+    - name: auditor
+      image: busybox:1.36
+      imagePullPolicy: Never
+      command: ["sh", "-c", "sleep 3600"]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+EOF
+
+kubectl wait --for=condition=Ready pod/auditor-pod -n audit --timeout=60s
+
+# Verify positive and negative RBAC rules
+kubectl auth can-i get pods -n audit --as=system:serviceaccount:audit:auditor-sa
+kubectl auth can-i list configmaps -n audit --as=system:serviceaccount:audit:auditor-sa
+kubectl auth can-i get secrets -n audit --as=system:serviceaccount:audit:auditor-sa
+kubectl auth can-i delete pods -n audit --as=system:serviceaccount:audit:auditor-sa
+
+# Verify live UID and read-only root filesystem
+kubectl exec -n audit auditor-pod -- id -u
+```
+
+## Step-by-Step Breakdown
+
+- **`Role/pod-reader`**: Grants strictly `get`, `list`, and `watch` on core API (`apiGroups: [""]`) resources `pods` and `configmaps` — zero access to `secrets` or write verbs.
+- **`RoleBinding/auditor-binding`**: Links `ServiceAccount/auditor-sa` in namespace `audit` to `Role/pod-reader`.
+- **Hardened `securityContext`**: Enforces non-root UID `1000`, immutable root filesystem (`readOnlyRootFilesystem: true`), no setuid/capability escalation (`allowPrivilegeEscalation: false`), and drops every Linux capability (`capabilities.drop: ["ALL"]`).
+
+## Common Pitfalls
+
+- **Putting `readOnlyRootFilesystem` or `capabilities` under `spec.securityContext`**: Those fields are valid only on **container** `securityContext`, not Pod-level `securityContext`.
+- **Using wildcard `*` in Role verbs or resources**: Always scope RBAC rules narrowly and confirm negative checks (`get secrets` = `no`, `delete pods` = `no`) with `kubectl auth can-i`.

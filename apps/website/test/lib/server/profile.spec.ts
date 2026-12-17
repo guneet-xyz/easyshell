@@ -470,8 +470,9 @@ describe("getProfileData", () => {
       percentage: 100,
     })
     expect(data.lfcsTrack?.progress.solved).toBe(2)
-    expect(data.tracks).toHaveLength(1)
+    expect(data.tracks).toHaveLength(2)
     expect(data.tracks[0]).toEqual(data.lfcsTrack)
+    expect(data.tracks[1]?.slug).toBe("ckad")
     expect(data.recentSubmissions).toHaveLength(2)
     expect(data.recentSubmissions[0]).toMatchObject({
       submissionId: 102,

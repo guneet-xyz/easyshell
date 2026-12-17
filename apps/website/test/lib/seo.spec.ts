@@ -349,15 +349,17 @@ describe("buildExamsCatalogMetadata & buildDailyMetadata", () => {
   it("builds /exams metadata with summary_large_image and no hardcoded root OG image override", () => {
     const meta = buildExamsCatalogMetadata()
 
-    expect(meta.title).toBe("Timed Mock Exams")
-    expect(meta.description).toContain("LFCS mock exams")
+    expect(meta.title).toBe("LFCS & CKAD Timed Mock Exams")
+    expect(meta.description).toContain("LFCS & CKAD mock exams")
     expect(meta.alternates?.canonical).toBe("/exams")
-    expect(meta.openGraph?.title).toBe("Timed Mock Exams | easyshell")
+    expect(meta.openGraph?.title).toBe(
+      "LFCS & CKAD Timed Mock Exams | easyshell",
+    )
     expect(meta.openGraph?.url).toBe("/exams")
     expect(meta.openGraph?.images).toBeUndefined()
     expect(meta.twitter).toMatchObject({
       card: "summary_large_image",
-      title: "Timed Mock Exams | easyshell",
+      title: "LFCS & CKAD Timed Mock Exams | easyshell",
     })
     expect(meta.twitter?.images).toBeUndefined()
   })

@@ -1,0 +1,100 @@
+## Exam Overview
+
+**Application Environment, Configuration and Security** is the **highest-weighted domain (25%)** of the CKAD exam. It covers `ConfigMap`s, `Secret`s, `ServiceAccount`s, least-privilege **RBAC** (`Role` / `RoleBinding`), container **`securityContext`** hardening, resource requests/limits, `ResourceQuota`, and `CustomResourceDefinition` (CRD) inspection.
+
+Back to the [CKAD Certification Track](/tracks/ckad).
+
+## Official Exam Objectives
+
+- Discover and use resources that extend Kubernetes (CRDs, Operators)
+- Understand authentication, authorization, and admission control (`ServiceAccount`, `Role`, `ClusterRole`, `RoleBinding`)
+- Define resource requirements, limits, and quotas (`requests`, `limits`, `LimitRange`, `ResourceQuota`)
+- Understand and create `ConfigMap`s and `Secret`s (env vars via `env`/`envFrom`, read-only and projected volumes)
+- Configure Pod and container `securityContext` (`runAsNonRoot`, `runAsUser`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation`, `capabilities`)
+
+## High-Frequency Command Cheat Sheet
+
+### ConfigMaps & Secrets
+
+```bash
+# Create ConfigMaps and Secrets imperatively
+kubectl create configmap app-config -n config-lab \
+  --from-literal=APP_ENV=production \
+  --from-literal=LOG_LEVEL=info
+
+kubectl create secret generic db-creds -n config-lab \
+  --from-literal=DB_USER=appuser \
+  --from-literal=DB_PASS=s3cr3t-k8s
+
+# Decode a Secret key cleanly
+kubectl get secret db-creds -n config-lab -o jsonpath='{.data.DB_PASS}' | base64 -d; echo
+```
+
+### Read-Only `0400` Secret Volume + `envFrom`
+
+```yaml
+spec:
+  volumes:
+    - name: creds-vol
+      secret:
+        secretName: db-creds
+        defaultMode: 0400 # stored as 256 decimal in JSON
+  containers:
+    - name: app
+      image: busybox:1.36
+      envFrom:
+        - configMapRef:
+            name: app-config
+      volumeMounts:
+        - name: creds-vol
+          mountPath: /etc/db-creds
+          readOnly: true
+```
+
+### Least-Privilege RBAC & Verification
+
+```bash
+# Create ServiceAccount, Role, and RoleBinding
+kubectl create serviceaccount auditor-sa -n audit
+kubectl create role pod-reader -n audit --verb=get,list,watch --resource=pods,configmaps
+kubectl create rolebinding auditor-binding -n audit \
+  --role=pod-reader --serviceaccount=audit:auditor-sa
+
+# Always test BOTH allowed and denied actions via impersonation!
+kubectl auth can-i get pods -n audit --as=system:serviceaccount:audit:auditor-sa      # yes
+kubectl auth can-i get secrets -n audit --as=system:serviceaccount:audit:auditor-sa   # no
+kubectl auth can-i delete pods -n audit --as=system:serviceaccount:audit:auditor-sa   # no
+```
+
+### Hardened Container `securityContext`
+
+```yaml
+spec:
+  serviceAccountName: auditor-sa
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+  containers:
+    - name: auditor
+      image: busybox:1.36
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Quoting `defaultMode: "0400"`**: YAML treats quoted values as strings and API validation fails; write unquoted `0400` (octal) or `256` (decimal).
+- **Forgetting `-L` when checking Secret permissions**: Kubernetes mounts Secret files via symlinks (`..data/<key>`), so `ls -l` shows `lrwxrwxrwx`. Use `ls -lL` or `stat -L -c '%a'` to see the real `400` mode.
+- **Placing `capabilities`, `allowPrivilegeEscalation`, or `readOnlyRootFilesystem` at Pod level**: Those three fields are only valid on **container** `securityContext`.
+- **Granting overly broad RBAC wildcards (`*`)**: Always scope `apiGroups`, `resources`, and `verbs` strictly to the prompt and verify negative checks with `kubectl auth can-i`.
+
+## Practice Labs on EasyShell
+
+- [Inject ConfigMap via envFrom and Mount Read-Only 0400 Secret Volume](/problems/ckad-configmap-secret-projected-vol)
+- [Configure Least-Privilege RBAC and a Hardened Pod SecurityContext](/problems/ckad-rbac-and-security-context)

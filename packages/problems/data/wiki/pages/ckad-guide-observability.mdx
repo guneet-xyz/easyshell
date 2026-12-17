@@ -1,0 +1,81 @@
+## Exam Overview
+
+**Application Observability and Maintenance** accounts for **15%** of the CKAD exam. It measures how rapidly you diagnose failing workloads using container probes, structured events, multi-container logs, resource utilization checks, and API deprecation awareness.
+
+Back to the [CKAD Certification Track](/tracks/ckad).
+
+## Official Exam Objectives
+
+- Understand API deprecations and discover supported resource versions (`kubectl api-resources`, `kubectl explain`)
+- Implement probes and health checks (`livenessProbe`, `readinessProbe`, `startupProbe`)
+- Use built-in CLI tools to monitor Kubernetes applications (`kubectl get`, `describe`, `events`, `top`)
+- Utilize container logs (`kubectl logs`, `-c`, `--previous`, `-l`, `--tail`) to troubleshoot failures
+- Debug running or crashing applications interactively (`kubectl exec`, `kubectl debug`)
+
+## High-Frequency Command Cheat Sheet
+
+### Rapid Incident Triage Sequence
+
+```bash
+# 1. Check Pod phase, ready count, and restart count
+kubectl get pods -n <ns> -o wide
+
+# 2. Read scheduling, image, and probe events in chronological order
+kubectl describe pod <pod> -n <ns>
+kubectl get events -n <ns> --sort-by='.lastTimestamp'
+
+# 3. Inspect logs for a specific container (and the crashed previous instance)
+kubectl logs -n <ns> -l app=order-processor -c worker
+kubectl logs -n <ns> <pod> -c worker --previous --tail=50
+
+# 4. Run live diagnostics inside a running container
+kubectl exec -it -n <ns> <pod> -c <container> -- sh
+```
+
+### Startup, Readiness & Liveness Probes
+
+```yaml
+containers:
+  - name: api
+    image: nginx:1.27-alpine
+    ports:
+      - containerPort: 80
+    startupProbe:
+      httpGet:
+        path: /
+        port: 80
+      periodSeconds: 2
+      failureThreshold: 10
+    readinessProbe:
+      httpGet:
+        path: /
+        port: 80
+      initialDelaySeconds: 2
+      periodSeconds: 3
+    livenessProbe:
+      httpGet:
+        path: /
+        port: 80
+      initialDelaySeconds: 2
+      periodSeconds: 5
+```
+
+### Choosing the Right Probe
+
+| Probe            | Failure Consequence                                                                   | Primary Purpose                                         |
+| ---------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `startupProbe`   | Kills container after `failureThreshold`; disables liveness/readiness until it passes | Protect slow-booting apps from premature liveness kills |
+| `readinessProbe` | Removes Pod IP from Service `Endpoints` (does **not** restart container)              | Prevent routing traffic to unready or overloaded Pods   |
+| `livenessProbe`  | Restarts the container (`kubelet` kills & recreates it)                               | Recover deadlocked or hung application processes        |
+
+## Common Exam Traps & Pitfalls
+
+- **Omitting `-c <container>` on multi-container Pods**: Always specify `-c` with `kubectl logs` and `kubectl exec` when a Pod runs sidecars.
+- **Forgetting `kubectl rollout restart` after editing a ConfigMap used in `envFrom`**: Container environment variables are resolved once at Pod creation; restarting a crashing container inside the same Pod does **not** reload `ConfigMap` env vars.
+- **Removing probes instead of fixing them**: Deleting a failing `livenessProbe` stops restarts but fails exam checks; fix the `path` and `port` on the owning `Deployment`.
+- **Inspecting only current logs on a CrashLooping container**: When a container exits immediately, use `--previous` (`-p`) to read the last failed run's stderr.
+
+## Practice Labs on EasyShell
+
+- [Triage Failing Liveness & Readiness Probes and Add a Startup Probe](/problems/ckad-probes-and-crashloop-triage)
+- [Debug a Multi-Container Deployment via Container Logs](/problems/ckad-multi-container-logs-and-debug)

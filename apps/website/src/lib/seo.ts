@@ -253,9 +253,9 @@ export function buildTrackMetadata(track: TrackMetadataInput | null): Metadata {
 }
 
 export function buildExamsCatalogMetadata(): Metadata {
-  const title = "Timed Mock Exams"
+  const title = "LFCS & CKAD Timed Mock Exams"
   const description =
-    "Take free timed LFCS mock exams in live browser Linux containers with server-authoritative countdowns and official 5-domain weighted score reports."
+    "Take free timed LFCS & CKAD mock exams in live browser Linux containers and Kubernetes VMs with server-authoritative countdowns and weighted 5-domain score reports."
   const canonicalPath = "/exams"
   const socialTitle = `${title} | ${SITE_NAME}`
 

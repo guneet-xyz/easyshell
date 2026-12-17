@@ -1,0 +1,70 @@
+## Approach
+
+Multi-container Pods share a network namespace and ephemeral storage via **`emptyDir`** volumes. By running a short-lived **`initContainer`** first, we populate `/work/index.html` before Nginx or the sidecar container ever starts. Always set **`imagePullPolicy: Never`** so airgapped `k3s` nodes use their pre-loaded local container images.
+
+## Verified Solution
+
+```bash
+kubectl create namespace app-design --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-bundle
+  namespace: app-design
+  labels:
+    app: web-bundle
+spec:
+  volumes:
+    - name: shared-work
+      emptyDir: {}
+  initContainers:
+    - name: html-init
+      image: busybox:1.36
+      imagePullPolicy: Never
+      command:
+        - sh
+        - -c
+        - printf '<h1>Init Ready CKAD</h1>\n' > /work/index.html
+      volumeMounts:
+        - name: shared-work
+          mountPath: /work
+  containers:
+    - name: web
+      image: nginx:1.27-alpine
+      imagePullPolicy: Never
+      ports:
+        - containerPort: 80
+      volumeMounts:
+        - name: shared-work
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+    - name: sidecar
+      image: busybox:1.36
+      imagePullPolicy: Never
+      command:
+        - sh
+        - -c
+        - while true; do cat /work/index.html >/dev/null; sleep 10; done
+      volumeMounts:
+        - name: shared-work
+          mountPath: /work
+EOF
+
+kubectl wait --for=condition=Ready pod/web-bundle -n app-design --timeout=60s
+POD_IP=$(kubectl get pod web-bundle -n app-design -o jsonpath='{.status.podIP}')
+curl -fsS "http://${POD_IP}:80/"
+```
+
+## Step-by-Step Breakdown
+
+- **`spec.volumes[].emptyDir: {}`**: Creates an ephemeral directory backed by the node's filesystem and shared by all containers that mount it.
+- **`spec.initContainers`**: Runs sequentially to completion (`exitCode: 0`) before any container in `spec.containers` starts, guaranteeing `/work/index.html` exists when Nginx boots.
+- **`spec.containers`**: Runs `nginx:1.27-alpine` (mounting the volume read-only at `/usr/share/nginx/html`) alongside the `busybox:1.36` sidecar (mounting the same volume at `/work`).
+
+## Common Pitfalls
+
+- **Omitting `imagePullPolicy: Never`**: In airgapped clusters, Kubernetes defaults to pulling `:latest` or remote digests and fails with `ImagePullBackOff` / `ErrImageNeverPull` if the tag or policy mismatches.
+- **Using separate `emptyDir` volumes**: All three containers must reference the exact same volume `name` so files written by the init container are visible to Nginx and the sidecar.
+- **Letting the sidecar exit immediately**: A regular sidecar container that exits causes `CrashLoopBackOff`; keep it alive with a loop or long-running process.

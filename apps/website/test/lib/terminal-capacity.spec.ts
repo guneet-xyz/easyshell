@@ -7,6 +7,8 @@ const {
   DEFAULT_CAPACITY_REACHED_MESSAGE,
   DEFAULT_RUNTIME_UNAVAILABLE_MESSAGE,
   DEFAULT_RUNTIME_UNAVAILABLE_TITLE,
+  K8S_RUNNER_OFFLINE_MESSAGE,
+  K8S_RUNNER_OFFLINE_TITLE,
   RUNTIME_UNAVAILABLE_ERROR,
   VM_RUNNER_OFFLINE_MESSAGE,
   VM_RUNNER_OFFLINE_TITLE,
@@ -96,7 +98,7 @@ describe("isTerminalCapacityError & classifyTerminalSessionError", () => {
     })
   })
 
-  it("classifies NO_MATCHING_RUNTIME errors for non-VM runtimes with generic runner-offline copy", () => {
+  it("classifies NO_MATCHING_RUNTIME errors for k8s-cluster with friendly Kubernetes VM runner offline copy", () => {
     const k8sErr = new Error(
       'no session-capable runner available for runtime "k8s-cluster"',
     )
@@ -105,6 +107,24 @@ describe("isTerminalCapacityError & classifyTerminalSessionError", () => {
     expect(classifyTerminalSessionError(k8sErr)).toEqual({
       error: RUNTIME_UNAVAILABLE_ERROR,
       runtime: "k8s-cluster",
+      title: K8S_RUNNER_OFFLINE_TITLE,
+      message: K8S_RUNNER_OFFLINE_MESSAGE,
+    })
+    expect(K8S_RUNNER_OFFLINE_TITLE).toBe(
+      "Kubernetes VM lab runner is currently offline",
+    )
+    expect(K8S_RUNNER_OFFLINE_MESSAGE).toContain("CKAD Kubernetes lab")
+  })
+
+  it("classifies NO_MATCHING_RUNTIME errors for non-VM runtimes with generic runner-offline copy", () => {
+    const dindErr = new Error(
+      'no session-capable runner available for runtime "docker-dind"',
+    )
+    expect(isTerminalCapacityError(dindErr)).toBe(false)
+    expect(isNoMatchingRuntimeError(dindErr)).toBe(true)
+    expect(classifyTerminalSessionError(dindErr)).toEqual({
+      error: RUNTIME_UNAVAILABLE_ERROR,
+      runtime: "docker-dind",
       title: DEFAULT_RUNTIME_UNAVAILABLE_TITLE,
       message: DEFAULT_RUNTIME_UNAVAILABLE_MESSAGE,
     })

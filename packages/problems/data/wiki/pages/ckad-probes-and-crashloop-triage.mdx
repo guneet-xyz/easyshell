@@ -1,0 +1,39 @@
+## Approach
+
+`kubectl describe pod` reveals the exact probe failures in the Events stream:
+
+1. **`livenessProbe`** sends HTTP GET `/` to port `8080`, receiving `connection refused` because Nginx listens on port `80` — causing endless container restarts.
+2. **`readinessProbe`** sends HTTP GET `/nonexistent` to port `80`, receiving HTTP `404` — keeping the Pod `Ready=False`.
+3. **`startupProbe`** is absent and needs to be added on HTTP GET `/` port `80`.
+
+Fixing all three probes on the Deployment rolls out a fresh Pod that boots cleanly with `Ready=True` and `0` restarts.
+
+## Verified Solution
+
+```bash
+# Inspect probe errors
+kubectl describe pod -n observability -l app=health-api | tail -n 25
+
+# Patch Deployment health-api to fix readiness/liveness and add startupProbe
+kubectl patch deployment health-api -n observability --type='json' -p='[
+  {"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/httpGet/port","value":80},
+  {"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/httpGet/path","value":"/"},
+  {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/port","value":80},
+  {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/"},
+  {"op":"add","path":"/spec/template/spec/containers/0/startupProbe","value":{"httpGet":{"path":"/","port":80},"periodSeconds":2,"failureThreshold":10}}
+]'
+
+kubectl rollout status deployment/health-api -n observability --timeout=60s
+kubectl get pods -n observability
+```
+
+## Step-by-Step Breakdown
+
+- **`readinessProbe` (`httpGet / :80`)**: Signals kubelet when Nginx is ready to receive Service traffic.
+- **`livenessProbe` (`httpGet / :80`)**: Monitors ongoing container health without falsely killing Nginx on an unused port.
+- **`startupProbe` (`httpGet / :80`)**: Gives the container up to `periodSeconds * failureThreshold` seconds to start before liveness checks begin.
+
+## Common Pitfalls
+
+- **Deleting the broken probes instead of repairing them**: Removing probes hides restarts but fails observability requirements and leaves deadlocked apps undetected in production.
+- **Editing the Pod directly instead of the Deployment**: Standalone Pod probe fields are immutable; always edit or patch the owning `Deployment` so a clean replacement Pod launches with `0` restarts.

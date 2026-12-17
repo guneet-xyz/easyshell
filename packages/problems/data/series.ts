@@ -517,4 +517,55 @@ export const SeriesList: Array<{
       },
     ],
   },
+  {
+    slug: "ckad-labs",
+    name: "CKAD Kubernetes Labs",
+    description:
+      "Hands-on Certified Kubernetes Application Developer labs running inside real, 100% airgapped single-node k3s Firecracker microVMs across all 5 official CNCF / Linux Foundation exam domains.",
+    image: "",
+    sections: [
+      {
+        title: "Application Design & Build",
+        description:
+          "Build multi-container Pods with init containers, sidecars, shared emptyDir volumes, and scheduled CronJobs writing to PersistentVolumeClaims.",
+        problems: ["ckad-init-sidecar-pod", "ckad-cronjob-and-pvc-backup"],
+      },
+      {
+        title: "Application Deployment",
+        description:
+          "Diagnose and roll back stalled zero-downtime RollingUpdate Deployments and install or upgrade offline Helm chart releases.",
+        problems: [
+          "ckad-deployment-rollout-rollback",
+          "ckad-helm-chart-upgrade-rollback",
+        ],
+      },
+      {
+        title: "Observability & Maintenance",
+        description:
+          "Repair failing liveness and readiness probes, add startup probes, and debug crashing multi-container Pods through targeted container logs.",
+        problems: [
+          "ckad-probes-and-crashloop-triage",
+          "ckad-multi-container-logs-and-debug",
+        ],
+      },
+      {
+        title: "Environment, Config & Security",
+        description:
+          "Inject ConfigMaps via envFrom, mount read-only 0400 Secret volumes, enforce least-privilege RBAC, and harden Pod securityContexts.",
+        problems: [
+          "ckad-configmap-secret-projected-vol",
+          "ckad-rbac-and-security-context",
+        ],
+      },
+      {
+        title: "Services & Networking",
+        description:
+          "Repair broken ClusterIP and NodePort Service selectors and Endpoints, and enforce zero-trust pod-to-pod ingress with live kube-router NetworkPolicies.",
+        problems: [
+          "ckad-service-selector-endpoints-fix",
+          "ckad-networkpolicy-zero-trust",
+        ],
+      },
+    ],
+  },
 ]

@@ -1,0 +1,95 @@
+## Exam Overview
+
+**Application Design and Build** accounts for **20%** of the CKAD exam. It tests your ability to define, build, and configure containerized workloads in Kubernetes — including multi-container Pod patterns (init containers, sidecars, adapters, ambassadors), shared ephemeral and persistent volumes (`emptyDir`, `PersistentVolumeClaim`), and batch execution via `Job` and `CronJob` controllers.
+
+Back to the [CKAD Certification Track](/tracks/ckad).
+
+## Official Exam Objectives
+
+- Define, build, and modify container images (Dockerfiles/Containerfiles, tags, `imagePullPolicy`)
+- Choose and use the right workload resource (`Pod`, `Deployment`, `Job`, `CronJob`)
+- Understand multi-container Pod design patterns (init containers, sidecar, ambassador, adapter)
+- Utilize persistent and ephemeral volumes (`emptyDir`, `PersistentVolume`, `PersistentVolumeClaim`, `StorageClass`)
+- Control batch execution policies (`backoffLimit`, `completions`, `parallelism`, `concurrencyPolicy`, `successfulJobsHistoryLimit`)
+
+## High-Frequency Command Cheat Sheet
+
+### Fast Imperative Manifest Generation
+
+```bash
+# Generate a clean Pod YAML skeleton without creating it
+kubectl run web --image=nginx:1.27-alpine --port=80 --dry-run=client -o yaml > pod.yaml
+
+# Generate a Job or CronJob manifest rapidly
+kubectl create job batch-run --image=busybox:1.36 --dry-run=client -o yaml -- sh -c 'date' > job.yaml
+kubectl create cronjob nightly-backup --image=busybox:1.36 --schedule="*/15 * * * *" \
+  --dry-run=client -o yaml -- sh -c 'date > /data/backup.ok' > cronjob.yaml
+
+# Trigger a one-off Job from an existing CronJob to test immediately
+kubectl create job manual-test --from=cronjob/nightly-backup -n backups
+kubectl wait --for=condition=complete job/manual-test -n backups --timeout=45s
+```
+
+### Multi-Container Pod with Init Container & Shared `emptyDir`
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-bundle
+  namespace: app-design
+spec:
+  volumes:
+    - name: shared-work
+      emptyDir: {}
+  initContainers:
+    - name: init-html
+      image: busybox:1.36
+      imagePullPolicy: Never
+      command: ["sh", "-c", "echo '<h1>Ready</h1>' > /work/index.html"]
+      volumeMounts:
+        - name: shared-work
+          mountPath: /work
+  containers:
+    - name: web
+      image: nginx:1.27-alpine
+      imagePullPolicy: Never
+      ports:
+        - containerPort: 80
+      volumeMounts:
+        - name: shared-work
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+    - name: sidecar
+      image: busybox:1.36
+      imagePullPolicy: Never
+      command: ["sh", "-c", "while true; do sleep 10; done"]
+      volumeMounts:
+        - name: shared-work
+          mountPath: /work
+```
+
+### StorageClasses & PersistentVolumeClaims
+
+```bash
+# Inspect default StorageClass and volumeBindingMode
+kubectl get storageclass
+kubectl get pv,pvc -A
+
+# Inspect live field documentation offline during the exam
+kubectl explain cronjob.spec
+kubectl explain cronjob.spec.jobTemplate.spec
+kubectl explain pvc.spec
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Putting `backoffLimit` at `cronjob.spec` instead of `cronjob.spec.jobTemplate.spec`**: Always double-check nesting with `kubectl explain cronjob.spec.jobTemplate.spec`.
+- **Setting `restartPolicy: Always` on a Job/CronJob**: Batch workloads only permit `OnFailure` or `Never`.
+- **Assuming `Pending` PVC means a broken StorageClass**: StorageClasses with `volumeBindingMode: WaitForFirstConsumer` (like `local-path`) intentionally stay `Pending` until a Pod mounts the claim.
+- **Using mismatched `volumeMounts[].name` across containers**: Init containers, main containers, and sidecars share data only when they reference the exact same `spec.volumes[].name`.
+
+## Practice Labs on EasyShell
+
+- [Multi-Container Pod with Init Container and Sidecar](/problems/ckad-init-sidecar-pod)
+- [Scheduled CronJob Writing to a PersistentVolumeClaim](/problems/ckad-cronjob-and-pvc-backup)

@@ -111,6 +111,46 @@ export const EXAM_TEMPLATES: ReadonlyArray<ExamTemplate> = [
       storage: 1,
     },
   },
+  {
+    slug: "ckad-full-mock",
+    trackSlug: "ckad",
+    title: "CKAD Full Mock Exam",
+    shortTitle: "Full Mock Exam",
+    badge: "Full Simulation",
+    description:
+      "Full 2-hour timed CKAD simulation with 10 live airgapped k3s Firecracker VM tasks weighted across all 5 official CNCF exam domains (20/20/15/25/20).",
+    durationMinutes: 120,
+    durationSeconds: 120 * 60,
+    questionCount: 10,
+    passingScore: 66,
+    domainQuestionTargets: {
+      "application-design-and-build": 2,
+      "application-deployment": 2,
+      "application-observability": 2,
+      "application-environment-config-security": 2,
+      "services-and-networking": 2,
+    },
+  },
+  {
+    slug: "ckad-quick-mock",
+    trackSlug: "ckad",
+    title: "CKAD Quick Practice Exam",
+    shortTitle: "Quick Practice",
+    badge: "Quick Drill",
+    description:
+      "Focused 45-minute timed CKAD drill sampling 5 live k3s Kubernetes tasks (one per official domain) to test speed, accuracy, and domain readiness.",
+    durationMinutes: 45,
+    durationSeconds: 45 * 60,
+    questionCount: 5,
+    passingScore: 66,
+    domainQuestionTargets: {
+      "application-design-and-build": 1,
+      "application-deployment": 1,
+      "application-observability": 1,
+      "application-environment-config-security": 1,
+      "services-and-networking": 1,
+    },
+  },
 ] as const
 
 const EXAM_TEMPLATE_MAP: Readonly<Record<string, ExamTemplate>> =

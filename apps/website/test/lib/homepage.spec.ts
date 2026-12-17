@@ -203,10 +203,10 @@ describe("buildHomepageDailyHighlight", () => {
 })
 
 describe("buildHomepageExamHighlights", () => {
-  it("happy path: formats default LFCS Full Mock and Quick Practice templates", () => {
+  it("happy path: formats default LFCS & CKAD Full Mock and Quick Practice templates", () => {
     const exams = buildHomepageExamHighlights()
 
-    expect(exams).toHaveLength(2)
+    expect(exams).toHaveLength(4)
     expect(exams[0]).toMatchObject({
       slug: "lfcs-full-mock",
       durationMinutes: 120,
@@ -220,6 +220,20 @@ describe("buildHomepageExamHighlights", () => {
       questionCount: 6,
       passingScore: 67,
       summaryLine: "45 min · 6 tasks · 67% pass",
+    })
+    expect(exams[2]).toMatchObject({
+      slug: "ckad-full-mock",
+      durationMinutes: 120,
+      questionCount: 10,
+      passingScore: 66,
+      summaryLine: "120 min · 10 tasks · 66% pass",
+    })
+    expect(exams[3]).toMatchObject({
+      slug: "ckad-quick-mock",
+      durationMinutes: 45,
+      questionCount: 5,
+      passingScore: 66,
+      summaryLine: "45 min · 5 tasks · 66% pass",
     })
   })
 

@@ -1,6 +1,28 @@
 #!/bin/sh
 set -u
 
+if [ -x /.easyshell-ro/busybox ]; then
+  _BB="/.easyshell-ro/busybox"
+else
+  _BB=""
+fi
+
+json_escape() {
+  if [ -n "$_BB" ]; then
+    printf '%s' "$1" \
+      | "$_BB" tr '\r\n\t' '   ' \
+      | "$_BB" tr -d '\000-\037\177' \
+      | "$_BB" cut -c1-240 \
+      | "$_BB" sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+  else
+    printf '%s' "$1" \
+      | tr '\r\n\t' '   ' \
+      | tr -d '\000-\037\177' \
+      | cut -c1-240 \
+      | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+  fi
+}
+
 score=0
 max_score=100
 SVC_FILE="/etc/systemd/system/audit-snapshot.service"
@@ -99,12 +121,17 @@ if [ "$score" -eq "$max_score" ]; then
   overall=true
 fi
 
+c1_msg_esc=$(json_escape "$c1_msg")
+c2_msg_esc=$(json_escape "$c2_msg")
+c3_msg_esc=$(json_escape "$c3_msg")
+c4_msg_esc=$(json_escape "$c4_msg")
+
 printf '{"passed":%s,"score":%d,"max_score":%d,"checks":[{"name":"Unit files valid and Type=oneshot","passed":%s,"weight":25,"message":"%s"},{"name":"Timer active, enabled, and listed","passed":%s,"weight":25,"message":"%s"},{"name":"Calendar schedule and Persistent=true","passed":%s,"weight":25,"message":"%s"},{"name":"Live oneshot run, snapshot, and journald logs","passed":%s,"weight":25,"message":"%s"}]}\n' \
   "$overall" "$score" "$max_score" \
-  "$c1_pass" "$c1_msg" \
-  "$c2_pass" "$c2_msg" \
-  "$c3_pass" "$c3_msg" \
-  "$c4_pass" "$c4_msg"
+  "$c1_pass" "$c1_msg_esc" \
+  "$c2_pass" "$c2_msg_esc" \
+  "$c3_pass" "$c3_msg_esc" \
+  "$c4_pass" "$c4_msg_esc"
 
 if [ "$overall" = "true" ]; then
   exit 0

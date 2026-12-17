@@ -31,7 +31,7 @@ BUSYBOX_BIN=""
 ALPINE_IMAGE="${ALPINE_IMAGE:-alpine:3.21}"
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {

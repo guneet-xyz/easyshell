@@ -154,7 +154,18 @@ describeWithGo("firecracker/vm-agent live Go <-> TypeScript E2E", () => {
   it("checks health over direct unix socket AND over Firecracker vsock CONNECT/OK proxy", async () => {
     const directHealth = await client.health()
     expect(directHealth.ok).toBe(true)
-    expect(directHealth.ready).toBe(true)
+    expect(typeof directHealth.ready).toBe("boolean")
+    // When running on a systemd-booted CI host (e.g. ubuntu-latest), vm-agent
+    // honestly reports the host's live `systemctl is-system-running` state
+    // (which may still be "starting" right after runner boot).
+    if (directHealth.systemdState === undefined) {
+      expect(directHealth.ready).toBe(true)
+    } else {
+      expect(directHealth.ready).toBe(
+        directHealth.systemdState === "running" ||
+          directHealth.systemdState === "degraded",
+      )
+    }
     expect(directHealth.pid).toBeGreaterThan(0)
     expect(directHealth.agentVersion.length).toBeGreaterThan(0)
 
@@ -166,6 +177,7 @@ describeWithGo("firecracker/vm-agent live Go <-> TypeScript E2E", () => {
     const vsockHealth = await vsockClient.health()
     expect(vsockHealth.ok).toBe(true)
     expect(vsockHealth.pid).toBe(directHealth.pid)
+    expect(vsockHealth.agentVersion).toBe(directHealth.agentVersion)
   })
 
   it("executes commands with stdin, separate stdout/stderr, non-zero exit code, timeout, and output cap", async () => {

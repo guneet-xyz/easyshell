@@ -1,0 +1,32 @@
+## Approach
+
+With `strategy.type: RollingUpdate`, `maxSurge: 1`, and `maxUnavailable: 0`, Kubernetes refuses to terminate healthy revision 1 replicas until the surge Pod from revision 2 passes its readiness probe. When revision 2 crashes on startup, `kubectl rollout status` stalls while the application stays online at `3/3` old replicas. Inspecting `kubectl rollout history` reveals the healthy revision 1 template, and **`kubectl rollout undo`** cleanly reverts the Deployment while preserving the strategy.
+
+## Verified Solution
+
+```bash
+# 1. Inspect the stalled rollout and revision history
+kubectl rollout status deployment/storefront -n release --timeout=5s || true
+kubectl rollout history deployment/storefront -n release
+kubectl get pods -n release
+
+# 2. Roll back to the last healthy revision
+kubectl rollout undo deployment/storefront -n release
+
+# 3. Wait for rollout completion and verify live HTTP 200
+kubectl rollout status deployment/storefront -n release --timeout=60s
+kubectl get deploy,pods -n release
+SVC_IP=$(kubectl get svc storefront-svc -n release -o jsonpath='{.spec.clusterIP}')
+curl -fsS "http://${SVC_IP}/"
+```
+
+## Step-by-Step Breakdown
+
+- **`kubectl rollout history deployment/storefront -n release`**: Lists recorded ReplicaSet revisions and their `kubernetes.io/change-cause` annotations.
+- **`kubectl rollout undo deployment/storefront -n release`**: Reverts the Pod template back to revision 1 (creating revision 3), scaling down the broken revision 2 surge Pod immediately.
+- **`kubectl rollout status`**: Confirms `updatedReplicas == readyReplicas == 3` and that no failing Pods remain.
+
+## Common Pitfalls
+
+- **Scaling replicas down to silence the error**: Reducing `replicas` does not fix the broken Pod template and violates the `3/3` requirement.
+- **Only changing the image with `kubectl set image` while leaving the broken `command:`**: Revision 2 added a crashing `command: ["sh", "-c", "...; exit 1"]`. Using `kubectl rollout undo` cleanly removes both the bad image and the bad command in one step.

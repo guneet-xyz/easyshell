@@ -201,23 +201,94 @@ describe("certification tracks registry", () => {
     }
   })
 
-  it("links every LFCS domain to a registered non-empty wiki study guide", () => {
-    const lfcs = getTrackBySlug("lfcs")
-    expect(lfcs).toBeDefined()
-    if (!lfcs) return
-
+  it("links every LFCS and CKAD domain to a registered non-empty wiki study guide", () => {
     const registeredGuides = new Set(
       wiki_pages
         .filter((page) => page.type === "guide")
         .map((page) => page.slug),
     )
 
-    for (const domain of lfcs.domains) {
-      expect(domain.studyGuideSlug).toBeTruthy()
-      expect(registeredGuides.has(domain.studyGuideSlug!)).toBe(true)
-      const mdxPath = path.join(WIKI_PAGES_DIR, `${domain.studyGuideSlug}.mdx`)
-      expect(fs.existsSync(mdxPath)).toBe(true)
+    for (const trackSlug of ["lfcs", "ckad"] as const) {
+      const track = getTrackBySlug(trackSlug)
+      expect(track).toBeDefined()
+      if (!track) continue
+
+      for (const domain of track.domains) {
+        expect(domain.studyGuideSlug).toBeTruthy()
+        expect(registeredGuides.has(domain.studyGuideSlug!)).toBe(true)
+        const mdxPath = path.join(
+          WIKI_PAGES_DIR,
+          `${domain.studyGuideSlug}.mdx`,
+        )
+        expect(fs.existsSync(mdxPath)).toBe(true)
+      }
     }
+  })
+
+  it("wires all 10 airgapped k3s CKAD Firecracker VM labs (#170-#179) across the 5 official CKAD domains (20/20/15/25/20, 66% pass)", () => {
+    const ckad = getTrackBySlug("ckad")
+    expect(ckad).toBeDefined()
+    if (!ckad) return
+
+    expect(ckad.code).toBe("CKAD")
+    expect(ckad.exam.passingScore).toBe(66)
+    expect(
+      ckad.domains.map((d) => ({ slug: d.slug, weight: d.weight })),
+    ).toEqual([
+      { slug: "application-design-and-build", weight: 20 },
+      { slug: "application-deployment", weight: 20 },
+      { slug: "application-observability", weight: 15 },
+      { slug: "application-environment-config-security", weight: 25 },
+      { slug: "services-and-networking", weight: 20 },
+    ])
+
+    const diskSlugs = getDiskProblemSlugs()
+    const expectedByDomain: Record<string, ReadonlyArray<string>> = {
+      "application-design-and-build": [
+        "ckad-init-sidecar-pod",
+        "ckad-cronjob-and-pvc-backup",
+      ],
+      "application-deployment": [
+        "ckad-deployment-rollout-rollback",
+        "ckad-helm-chart-upgrade-rollback",
+      ],
+      "application-observability": [
+        "ckad-probes-and-crashloop-triage",
+        "ckad-multi-container-logs-and-debug",
+      ],
+      "application-environment-config-security": [
+        "ckad-configmap-secret-projected-vol",
+        "ckad-rbac-and-security-context",
+      ],
+      "services-and-networking": [
+        "ckad-service-selector-endpoints-fix",
+        "ckad-networkpolicy-zero-trust",
+      ],
+    }
+
+    for (const [domainSlug, slugs] of Object.entries(expectedByDomain)) {
+      const domain = ckad.domains.find((d) => d.slug === domainSlug)
+      expect(domain).toBeDefined()
+      if (!domain) continue
+      expect(domain.problemSlugs).toEqual(slugs)
+      for (const slug of slugs) {
+        expect(diskSlugs.has(slug)).toBe(true)
+        const configText = fs.readFileSync(
+          path.join(PROBLEMS_DIR, slug, "config.ts"),
+          "utf8",
+        )
+        expect(configText).toContain('runtime: "k8s-cluster"')
+        expect(configText).toContain('grading_mode: "live_verify"')
+        expect(configText).toContain('network_mode: "none"')
+      }
+    }
+
+    const progress = computeTrackProgress(ckad, diskSlugs, [
+      "ckad-init-sidecar-pod",
+    ])
+    expect(progress.total).toBe(10)
+    expect(progress.solved).toBe(1)
+    expect(progress.nextProblem).toBe("ckad-cronjob-and-pvc-backup")
   })
 })
 

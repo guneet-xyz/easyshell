@@ -1,0 +1,32 @@
+## Approach
+
+In multi-container Pods, use **`kubectl logs -c <container>`** to inspect the specific crashing container (`worker`). Its logs report that `QUEUE_MODE` must be set to `active` in ConfigMap `processor-cfg`. Because `envFrom` injects ConfigMap keys at **Pod creation time**, updating the ConfigMap alone will not fix an already-running Pod — you must follow up with **`kubectl rollout restart`** so a new Pod starts with `QUEUE_MODE=active`.
+
+## Verified Solution
+
+```bash
+# 1. Inspect worker container logs
+kubectl logs -n triage -l app=order-processor -c worker
+
+# 2. Update ConfigMap processor-cfg
+kubectl patch configmap processor-cfg -n triage --type merge -p '{"data":{"QUEUE_MODE":"active"}}'
+
+# 3. Roll the Deployment so a fresh Pod picks up the new envFrom value
+kubectl rollout restart deployment/order-processor -n triage
+kubectl rollout status deployment/order-processor -n triage --timeout=60s
+
+# 4. Confirm 2/2 Ready and healthy worker logs
+kubectl get pods -n triage
+kubectl logs -n triage -l app=order-processor -c worker
+```
+
+## Step-by-Step Breakdown
+
+- **`kubectl logs -n triage -l app=order-processor -c worker`**: Targets the `worker` container directly without needing to copy-paste the random Pod hash.
+- **`kubectl patch configmap processor-cfg`**: Updates `data.QUEUE_MODE` to `"active"` while preserving existing keys like `LOG_FORMAT`.
+- **`kubectl rollout restart deployment/order-processor -n triage`**: Annotates the Pod template with a restart timestamp, triggering a clean rolling replacement so `worker` receives `QUEUE_MODE=active`.
+
+## Common Pitfalls
+
+- **Updating the ConfigMap without restarting the Deployment**: Volume-mounted ConfigMaps sync eventually, but `env` and `envFrom` variables are frozen when a Pod is created.
+- **Omitting `-c worker`**: `kubectl logs` on a multi-container Pod refuses to guess or defaults to the first container (`proxy`), hiding the `worker` error.

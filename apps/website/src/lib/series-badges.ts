@@ -23,6 +23,7 @@ export type BadgeIconName =
   | "shield-check"
   | "flame"
   | "cpu"
+  | "layers"
   | "award"
   | "zap"
   | "crosshair"
@@ -241,6 +242,19 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     icon: "cpu",
     accent: "purple",
     href: "/series/systemd-operations",
+  },
+  "ckad-labs": {
+    id: "ckad-labs",
+    slug: "ckad-labs",
+    kind: "series",
+    tier: "series",
+    title: "CKAD Operator",
+    shortTitle: "CKAD Operator",
+    description:
+      "Built, debugged, hardened, and networked Kubernetes workloads inside live airgapped k3s Firecracker microVMs.",
+    icon: "layers",
+    accent: "cyan",
+    href: "/series/ckad-labs",
   },
 }
 

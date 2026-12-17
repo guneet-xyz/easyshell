@@ -1,0 +1,36 @@
+## Approach
+
+Helm manages Kubernetes releases offline directly from local chart directories (`/opt/charts/web-app`) without requiring any remote chart repository or internet access. Using **`helm upgrade --install`** makes the deployment idempotent whether installing for the first time or upgrading an existing release.
+
+## Verified Solution
+
+```bash
+# Inspect chart defaults
+cat /opt/charts/web-app/values.yaml
+
+# Install or upgrade release 'checkout' in namespace 'shop'
+helm upgrade --install checkout /opt/charts/web-app \
+  --namespace shop \
+  --create-namespace \
+  --set replicaCount=2 \
+  --set bannerText=v2-live
+
+# Verify rollout, Helm status, computed values, and live Service HTTP 200
+kubectl rollout status deployment/checkout-web-app -n shop --timeout=60s
+helm status checkout -n shop
+helm get values checkout -n shop --all
+
+SVC_IP=$(kubectl get svc checkout-web-app -n shop -o jsonpath='{.spec.clusterIP}')
+curl -fsS "http://${SVC_IP}/"
+```
+
+## Step-by-Step Breakdown
+
+- **`helm upgrade --install`**: Installs `checkout` if absent, or upgrades it to a new revision if already present.
+- **`--namespace shop --create-namespace`**: Creates namespace `shop` automatically and stores Helm release metadata there.
+- **`--set replicaCount=2 --set bannerText=v2-live`**: Overrides the chart's `values.yaml` defaults (`1` and `v1-default`). Because the Deployment template includes a `checksum/config` annotation, changing `bannerText` automatically triggers a clean pod rollout.
+
+## Common Pitfalls
+
+- **Deploying raw YAML with `kubectl apply` instead of `helm`**: Bypassing Helm leaves no release record, so `helm status checkout -n shop` fails.
+- **Forgetting `-n shop` when running `helm status` or `helm list`**: Helm releases are namespace-scoped; running `helm list` in `default` will not show releases installed in `shop`.

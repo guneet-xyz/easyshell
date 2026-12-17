@@ -1,0 +1,94 @@
+## Exam Overview
+
+**Services and Networking** accounts for **20%** of the CKAD exam. It tests how well you expose applications with `ClusterIP` and `NodePort` `Service`s, debug missing `Endpoints` and port mismatches, route HTTP traffic via `Ingress`, and enforce zero-trust pod-to-pod isolation using **`NetworkPolicy`**.
+
+Back to the [CKAD Certification Track](/tracks/ckad).
+
+## Official Exam Objectives
+
+- Demonstrate basic understanding of `NetworkPolicy` (default-deny, podSelector, namespaceSelector, ipBlock, ingress/egress ports)
+- Provide and troubleshoot access to applications via `Service`s (`ClusterIP`, `NodePort`, `ExternalName`, `Endpoints`/`EndpointSlices`)
+- Use `Ingress` rules to expose HTTP/HTTPS applications by host and path
+- Verify in-cluster DNS resolution (`<svc>.<ns>.svc.cluster.local`) and live data-plane connectivity
+
+## High-Frequency Command Cheat Sheet
+
+### Debugging Services & Endpoints
+
+```bash
+# Compare Pod labels against Service selectors and live Endpoints
+kubectl get pods -n net-lab --show-labels
+kubectl get svc,endpoints,endpointslices -n net-lab
+kubectl describe svc catalog-svc -n net-lab
+
+# Expose a Deployment quickly
+kubectl expose deployment catalog -n net-lab --name=catalog-svc --port=80 --target-port=80
+
+# Replace a broken selector cleanly (JSON patch removes stale keys!)
+kubectl patch service catalog-svc -n net-lab --type='json' -p='[
+  {"op":"replace","path":"/spec/selector","value":{"app":"catalog","tier":"backend"}},
+  {"op":"replace","path":"/spec/ports/0/targetPort","value":80}
+]'
+```
+
+### Zero-Trust Ingress `NetworkPolicy` Pattern
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: payments
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-to-db
+  namespace: payments
+spec:
+  podSelector:
+    matchLabels:
+      app: db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api
+      ports:
+        - protocol: TCP
+          port: 80
+```
+
+### Live Connectivity Testing
+
+```bash
+# Test ClusterIP and NodePort from the node
+CIP=$(kubectl get svc catalog-svc -n net-lab -o jsonpath='{.spec.clusterIP}')
+NP=$(kubectl get svc catalog-np -n net-lab -o jsonpath='{.spec.ports[0].nodePort}')
+curl -fsS "http://${CIP}:80/"
+curl -fsS "http://10.250.0.1:${NP}/"
+
+# Test allowed vs blocked pod-to-pod traffic with BusyBox wget
+kubectl exec -n payments api -- wget -T 3 -qO- http://db-svc/
+kubectl exec -n payments rogue -- wget -T 3 -qO- http://db-svc/
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Confusing `from:` list items (OR) with combined keys in one item (AND)**:
+  - Two separate `- ` entries under `from:` mean **OR** (either `namespaceSelector` OR `podSelector`).
+  - Both `namespaceSelector` and `podSelector` under the **same** `- ` entry mean **AND**.
+- **Breaking DNS when adding `Egress` to `policyTypes`**: If you restrict egress, always add an egress rule permitting UDP/TCP port `53` to CoreDNS (`kube-system`), or Service hostnames will fail to resolve.
+- **Using strategic merge patch to fix a misspelled Service selector**: Merge patch adds the new key while keeping the typo key! Use `--type='json'` `replace` or `kubectl edit svc`.
+- **Fixing selector while ignoring `targetPort`**: Always verify both the Pod IP list **and** the port number printed by `kubectl get endpoints`.
+
+## Practice Labs on EasyShell
+
+- [Repair Broken ClusterIP and NodePort Service Selectors & Endpoints](/problems/ckad-service-selector-endpoints-fix)
+- [Enforce Zero-Trust Pod Ingress with Kubernetes NetworkPolicies](/problems/ckad-networkpolicy-zero-trust)

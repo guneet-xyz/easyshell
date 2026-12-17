@@ -238,6 +238,9 @@ export const PROBLEM_TAGS = [
   "troubleshooting",
   "git",
   "lfcs",
+  "ckad",
+  "kubernetes",
+  "helm",
 ] as const
 
 export const ProblemTagSchema = z.enum(PROBLEM_TAGS)

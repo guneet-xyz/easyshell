@@ -426,8 +426,236 @@ export const LFCS_STAGE_B_VM_SLUGS: ReadonlySet<string> = new Set([
   "lfcs-podman-systemd-quadlet",
 ])
 
+const CKAD_TRACK: CertificationTrack = {
+  slug: "ckad",
+  code: "CKAD",
+  title: "Certified Kubernetes Application Developer",
+  shortTitle: "CKAD Certification Track",
+  provider: "CNCF / Linux Foundation",
+  description:
+    "Hands-on Kubernetes preparation mapped directly to the five official CKAD exam domains and weights. Practice real kubectl, Helm, RBAC, probes, and NetworkPolicies inside 100% airgapped single-node k3s Firecracker microVMs.",
+  exam: {
+    duration: "2 hours",
+    format: "Performance-based (~15–20 tasks)",
+    passingScore: 66,
+    passingScoreLabel: "66% passing score",
+    domainCountLabel: "5 official domains",
+  },
+  domains: [
+    {
+      slug: "application-design-and-build",
+      name: "Application Design & Build",
+      weight: 20,
+      description:
+        "Design multi-container Pods with init containers, sidecars, shared emptyDir volumes, PersistentVolumeClaims, and scheduled CronJob batch workloads.",
+      keyConcepts: [
+        {
+          command:
+            "kubectl run web --image=nginx:1.27-alpine --dry-run=client -o yaml",
+          summary: "Generate clean Pod YAML skeletons quickly before editing.",
+        },
+        {
+          command: "initContainers + shared emptyDir volume",
+          summary: "Prepare files before main and sidecar containers start.",
+        },
+        {
+          command:
+            "kubectl create job test --from=cronjob/nightly-backup -n backups",
+          summary:
+            "Trigger an immediate one-off Job from a CronJob to verify it live.",
+        },
+        {
+          command: "kubectl get pvc,pv,storageclass -A",
+          summary:
+            "Inspect PersistentVolumeClaim binding and default local-path StorageClass.",
+        },
+        {
+          command: "kubectl explain cronjob.spec.jobTemplate.spec",
+          summary:
+            "Look up exact nested API field names offline without memorization.",
+        },
+      ],
+      problemSlugs: ["ckad-init-sidecar-pod", "ckad-cronjob-and-pvc-backup"],
+      studyGuideSlug: "ckad-guide-design-and-build",
+      stageNote:
+        "Live airgapped k3s Firecracker VM labs with real kubelet scheduling, shared emptyDir mounts, local-path StorageClass PVC binding, and manual CronJob execution.",
+    },
+    {
+      slug: "application-deployment",
+      name: "Application Deployment",
+      weight: 20,
+      description:
+        "Manage zero-downtime RollingUpdate Deployments, inspect rollout history, execute instant rollbacks, and install or upgrade offline Helm chart releases.",
+      keyConcepts: [
+        {
+          command: "kubectl rollout status deploy/storefront -n release",
+          summary:
+            "Watch live Deployment rollout progress and catch stalled revisions.",
+        },
+        {
+          command:
+            "kubectl rollout history deploy/storefront -n release --revision=1",
+          summary:
+            "Inspect recorded ReplicaSet revisions before deciding to roll back.",
+        },
+        {
+          command: "kubectl rollout undo deploy/storefront -n release",
+          summary:
+            "Revert a broken Deployment immediately while preserving strategy.",
+        },
+        {
+          command:
+            "helm upgrade --install checkout /opt/charts/web-app -n shop --create-namespace",
+          summary:
+            "Deploy or upgrade an offline Helm chart idempotently with --set overrides.",
+        },
+        {
+          command:
+            "helm status checkout -n shop && helm get values checkout -n shop --all",
+          summary: "Verify Helm release state and effective computed values.",
+        },
+      ],
+      problemSlugs: [
+        "ckad-deployment-rollout-rollback",
+        "ckad-helm-chart-upgrade-rollback",
+      ],
+      studyGuideSlug: "ckad-guide-deployment",
+      stageNote:
+        "Live airgapped k3s Firecracker VM labs featuring real RollingUpdate maxSurge/maxUnavailable surge behavior and offline Helm v4 chart installs & upgrades.",
+    },
+    {
+      slug: "application-observability",
+      name: "Observability & Maintenance",
+      weight: 15,
+      description:
+        "Diagnose CrashLoopBackOff workloads using kubectl describe events and multi-container logs, repair liveness/readiness probes, and add startup probes.",
+      keyConcepts: [
+        {
+          command: "kubectl describe pod -n observability -l app=health-api",
+          summary:
+            "Read kubelet probe failure events, exit codes, and container state.",
+        },
+        {
+          command: "kubectl logs -n triage -l app=order-processor -c worker",
+          summary:
+            "Target a specific container's logs inside a multi-container Pod.",
+        },
+        {
+          command: "kubectl logs -n <ns> <pod> -c <ctr> --previous",
+          summary:
+            "Inspect logs from the previous crashed instance during CrashLoopBackOff.",
+        },
+        {
+          command: "startupProbe / readinessProbe / livenessProbe",
+          summary:
+            "Separate initial boot protection, Service traffic gating, and deadlock restarts.",
+        },
+        {
+          command: "kubectl rollout restart deploy/order-processor -n triage",
+          summary:
+            "Roll Pods cleanly after editing ConfigMaps consumed via envFrom.",
+        },
+      ],
+      problemSlugs: [
+        "ckad-probes-and-crashloop-triage",
+        "ckad-multi-container-logs-and-debug",
+      ],
+      studyGuideSlug: "ckad-guide-observability",
+      stageNote:
+        "Live airgapped k3s Firecracker VM labs with real kubelet probe execution, container restarts, and multi-container log triage.",
+    },
+    {
+      slug: "application-environment-config-security",
+      name: "Environment, Config & Security",
+      weight: 25,
+      description:
+        "Decouple configuration via ConfigMaps and Secrets, mount read-only 0400 Secret volumes, enforce least-privilege RBAC, and harden Pod securityContexts.",
+      keyConcepts: [
+        {
+          command:
+            "kubectl create cm app-config --from-literal=APP_ENV=production",
+          summary: "Create ConfigMaps imperatively and inject via envFrom.",
+        },
+        {
+          command: "secret.defaultMode: 0400 + volumeMounts[].readOnly: true",
+          summary:
+            "Mount credentials as owner-read-only files instead of environment dumps.",
+        },
+        {
+          command:
+            "kubectl create role pod-reader --verb=get,list,watch --resource=pods,configmaps",
+          summary:
+            "Author least-privilege namespace-scoped Roles and RoleBindings.",
+        },
+        {
+          command:
+            "kubectl auth can-i get secrets -n audit --as=system:serviceaccount:audit:auditor-sa",
+          summary:
+            "Verify both positive and negative RBAC permissions via impersonation.",
+        },
+        {
+          command:
+            "runAsNonRoot + runAsUser: 1000 + readOnlyRootFilesystem + drop: [ALL]",
+          summary:
+            "Harden container securityContext against privilege escalation and writes.",
+        },
+      ],
+      problemSlugs: [
+        "ckad-configmap-secret-projected-vol",
+        "ckad-rbac-and-security-context",
+      ],
+      studyGuideSlug: "ckad-guide-config-and-security",
+      stageNote:
+        "Live airgapped k3s Firecracker VM labs verifying real Kubernetes RBAC authorization, live container UID/filesystem enforcement, and 0400 Secret mounts.",
+    },
+    {
+      slug: "services-and-networking",
+      name: "Services & Networking",
+      weight: 20,
+      description:
+        "Troubleshoot ClusterIP and NodePort Service selectors, targetPorts, and Endpoints, and enforce zero-trust pod ingress with live kube-router NetworkPolicies.",
+      keyConcepts: [
+        {
+          command:
+            "kubectl get pods --show-labels && kubectl get svc,endpoints",
+          summary:
+            "Compare Pod labels against Service selectors and live Endpoint subsets.",
+        },
+        {
+          command: "kubectl patch svc catalog-svc --type='json' -p='[...]'",
+          summary:
+            "Replace misspelled Service selectors cleanly without leaving stale keys.",
+        },
+        {
+          command: "NetworkPolicy podSelector: {} + policyTypes: [Ingress]",
+          summary: "Enforce namespace-wide default-deny ingress isolation.",
+        },
+        {
+          command: "ingress[].from[].podSelector + ports[TCP/80]",
+          summary:
+            "Allow strictly authorized caller pods on explicit protocols and ports.",
+        },
+        {
+          command:
+            "kubectl exec -n payments api -- wget -T 3 -qO- http://db-svc/",
+          summary:
+            "Prove allowed and blocked data-plane traffic live across pods.",
+        },
+      ],
+      problemSlugs: [
+        "ckad-service-selector-endpoints-fix",
+        "ckad-networkpolicy-zero-trust",
+      ],
+      studyGuideSlug: "ckad-guide-services-and-networking",
+      stageNote:
+        "Live airgapped k3s Firecracker VM labs with real kube-proxy ClusterIP/NodePort forwarding and live kernel-enforced kube-router NetworkPolicy isolation.",
+    },
+  ],
+}
+
 export const TRACK_REGISTRY: TrackRegistry = {
   lfcs: LFCS_TRACK,
+  ckad: CKAD_TRACK,
 }
 
 export function getAllTracks(): Array<CertificationTrack> {

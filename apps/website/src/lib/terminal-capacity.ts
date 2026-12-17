@@ -8,6 +8,11 @@ export const VM_RUNNER_OFFLINE_TITLE = "VM lab runner is currently offline"
 export const VM_RUNNER_OFFLINE_MESSAGE =
   "This Systemd VM lab needs a KVM runner that is currently offline. All container labs remain available, or try again shortly."
 
+export const K8S_RUNNER_OFFLINE_TITLE =
+  "Kubernetes VM lab runner is currently offline"
+export const K8S_RUNNER_OFFLINE_MESSAGE =
+  "This CKAD Kubernetes lab needs a KVM runner that is currently offline. All container labs remain available, or try again shortly."
+
 export const DEFAULT_RUNTIME_UNAVAILABLE_TITLE =
   "Lab runner is currently offline"
 export const DEFAULT_RUNTIME_UNAVAILABLE_MESSAGE =
@@ -271,6 +276,14 @@ export function classifyTerminalSessionError(
         runtime: "linux-systemd",
         title: VM_RUNNER_OFFLINE_TITLE,
         message: VM_RUNNER_OFFLINE_MESSAGE,
+      }
+    }
+    if (runtimeMatch.runtime === "k8s-cluster") {
+      return {
+        error: RUNTIME_UNAVAILABLE_ERROR,
+        runtime: "k8s-cluster",
+        title: K8S_RUNNER_OFFLINE_TITLE,
+        message: K8S_RUNNER_OFFLINE_MESSAGE,
       }
     }
     return {

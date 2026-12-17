@@ -878,4 +878,80 @@ export const wiki_pages: Array<{
       "Manage an Auto-Healing Podman Container with a Systemd Quadlet Unit",
     type: "editorial",
   },
+  {
+    slug: "ckad-init-sidecar-pod",
+    title: "Multi-Container Pod with Init Container and Sidecar",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-cronjob-and-pvc-backup",
+    title: "Scheduled CronJob Writing to a PersistentVolumeClaim",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-deployment-rollout-rollback",
+    title: "Diagnose and Roll Back a Stalled Deployment Rollout",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-helm-chart-upgrade-rollback",
+    title: "Install and Upgrade an Offline Helm Chart Release",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-probes-and-crashloop-triage",
+    title: "Triage Failing Liveness & Readiness Probes and Add a Startup Probe",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-multi-container-logs-and-debug",
+    title: "Debug a Multi-Container Deployment via Container Logs",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-configmap-secret-projected-vol",
+    title:
+      "Inject ConfigMap via envFrom and Mount Read-Only 0400 Secret Volume",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-rbac-and-security-context",
+    title: "Configure Least-Privilege RBAC and a Hardened Pod SecurityContext",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-service-selector-endpoints-fix",
+    title: "Repair Broken ClusterIP and NodePort Service Selectors & Endpoints",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-networkpolicy-zero-trust",
+    title: "Enforce Zero-Trust Pod Ingress with Kubernetes NetworkPolicies",
+    type: "editorial",
+  },
+  {
+    slug: "ckad-guide-design-and-build",
+    title: "CKAD Study Guide: Application Design & Build (20%)",
+    type: "guide",
+  },
+  {
+    slug: "ckad-guide-deployment",
+    title: "CKAD Study Guide: Application Deployment (20%)",
+    type: "guide",
+  },
+  {
+    slug: "ckad-guide-observability",
+    title: "CKAD Study Guide: Observability & Maintenance (15%)",
+    type: "guide",
+  },
+  {
+    slug: "ckad-guide-config-and-security",
+    title: "CKAD Study Guide: Environment, Config & Security (25%)",
+    type: "guide",
+  },
+  {
+    slug: "ckad-guide-services-and-networking",
+    title: "CKAD Study Guide: Services & Networking (20%)",
+    type: "guide",
+  },
 ]

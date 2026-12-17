@@ -23,7 +23,7 @@
   - `script` grading — runs submitted shell scripts inside isolated containers across public and hidden testcases, verifying `stdout`, `stderr`, exit codes, and `/home` filesystem diffs.
   - `live_verify` grading — evaluates live container state via out-of-container stdin-piped `verify.sh` scripts (or in-container `verify_command`) and returns weighted check-by-check scores.
 - **Anonymous Guest Sessions ("Try Now"):** Launch live terminals, submit solutions, and start mock exams immediately without signing in via Better Auth anonymous sessions; sign in later with Email magic links (Amazon SES) or GitHub / Google / Discord OAuth to keep your progress.
-- **Structured Learning & Certification Prep:** Curated skill series, weighted 5-domain LFCS syllabus tracking with domain study guides, rotating UTC Daily Challenges with streak tracking, and Free Timed Mock Exams with domain score reports.
+- **Structured Learning & Certification Prep:** Curated skill series, weighted 5-domain **LFCS** and **CKAD** syllabus tracking with domain study guides, rotating UTC Daily Challenges with streak tracking, and Free Timed Mock Exams with domain score reports.
 - **Navigation, UX & Observability:** Global **`Cmd+K` / `Ctrl+K` Quick Jump** palette (searching problems, series, tracks, study guides, and pages), context-aware **Previous/Next** problem navigation (series, track, or catalog order), explicit spoiler confirmation before revealing hints or Wiki editorials, learner profiles with activity heatmaps and editing, in-app **Report a Bug** (pre-filling a GitHub Issue with sanitized diagnostic context and a per-tab `ES-XXXXXX` Correlation ID), admin runner and telemetry consoles, and an optional internal Prometheus `/metrics` HTTP endpoint.
 
 ### Key Routes
@@ -31,13 +31,13 @@
 | Route                                | Purpose                                                                                                                                                                                                            |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/`                                  | Landing page with interactive terminal preview and featured tracks                                                                                                                                                 |
-| `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, and URL-synced search, Status, Difficulty, 23-tag, Series, Track, Runtime, and Grading filters, sorting, and pagination |
+| `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, and URL-synced search, Status, Difficulty, 26-tag, Series, Track, Runtime, and Grading filters, sorting, and pagination |
 | `/problems/[problemSlug]`            | Problem workspace with live PTY terminal, Reset Sandbox, context-aware Previous/Next navigation, spoiler-guarded hints, submission history, and live environment evaluation                                        |
-| `/series`, `/series/[slug]`          | Directory of all 12 curated problem series with section progress and quick-jump navigation                                                                                                                         |
-| `/tracks`, `/tracks/lfcs`            | Weighted 5-domain LFCS certification syllabus tracker (`Essential Commands 20%`, `Users & Groups 10%`, `Operations & Deployment 25%`, `Networking 25%`, `Storage 20%`)                                             |
-| `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS Full Mock Exam** (120 min, 15 tasks) and **LFCS Quick Practice Exam** (45 min, 6 tasks), 67% passing threshold, with domain-weighted score reports                                   |
+| `/series`, `/series/[slug]`          | Directory of all 13 curated problem series with section progress and quick-jump navigation                                                                                                                         |
+| `/tracks`, `/tracks/[slug]`          | Weighted 5-domain **LFCS** (`20/10/25/25/20`, 67% pass) and **CKAD** (`20/20/15/25/20`, 66% pass) certification syllabus trackers                                                                                  |
+| `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS** (`120m` 15-task Full / `45m` 6-task Quick, 67% pass) and **CKAD** (`120m` 10-task Full / `45m` 5-task Quick, 66% pass), with domain-weighted score reports                         |
 | `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                                                          |
-| `/wiki`, `/wiki/[slug]`              | 169 problem editorials and 5 LFCS domain study guides                                                                                                                                                              |
+| `/wiki`, `/wiki/[slug]`              | 179 problem editorials and 10 domain study guides (5 LFCS + 5 CKAD)                                                                                                                                                |
 | `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, terminal font, and prompt settings                                   |
 | `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d activation funnel, feature, & lab-friction telemetry                                       |
 
@@ -47,14 +47,15 @@
 
 All problems, series, and wiki content live in [`packages/problems/`](packages/problems/README.md):
 
-- **169 problems** (67 Easy, 77 Medium, 25 Hard):
+- **179 problems** (71 Easy, 81 Medium, 27 Hard):
   - **89 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`script` grading)
   - **44 Stage-A LFCS `linux-container` labs** — unprivileged Ubuntu 24.04 containers (`live_verify` grading)
   - **8 Production SRE Incidents `linux-container` labs** — Ubuntu 24.04 incident triage labs (`live_verify` grading, including 5 isolated multi-service sidecar labs)
   - **28 Stage-B `linux-systemd` Firecracker KVM microVM labs** — Ubuntu 24.04 with real PID 1 `systemd` (`live_verify` grading over vsock: 8 systemd operations labs, 8 LFCS Storage/LVM/XFS/ext4 labs, 6 LFCS Networking/Firewall/NAT/Netplan/tcpdump/Chrony labs, and 6 LFCS Kernel/Journald/`at`/Podman+Quadlet labs; see `scripts/build-vm-agent-disk.sh` and [`docs/protocol/vm-agent.md`](docs/protocol/vm-agent.md))
-- **12 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, _LFCS Hands-On Labs_, _Production SRE Incidents_, and _Systemd & Linux VM Operations_.
-- **23 canonical tags** (`packages/problems/schema.ts`, 1–4 tags per problem): `shell-basics`, `scripting`, `files`, `text-processing`, `regex`, `json`, `csv`, `logs`, `archives`, `encoding`, `http`, `networking`, `storage`, `permissions`, `users`, `processes`, `services`, `scheduling`, `operations`, `security`, `troubleshooting`, `git`, `lfcs`.
-- **174 Wiki pages** (`packages/problems/data/wiki/`): 169 problem editorials plus **5 LFCS domain study guides**.
+  - **10 CKAD `k8s-cluster` Firecracker KVM microVM labs** — 100% airgapped single-node `k3s` clusters (`live_verify` grading over vsock, covering all 5 official CNCF CKAD domains: multi-container Pods, CronJobs & PVCs, Deployment rollouts/rollbacks, offline Helm v4 charts, probes & multi-container logs, ConfigMaps/Secrets, RBAC & securityContexts, Services & Endpoints, and live `kube-router` NetworkPolicies)
+- **13 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, _LFCS Hands-On Labs_, _Production SRE Incidents_, _Systemd & Linux VM Operations_, and _CKAD Kubernetes Labs_.
+- **26 canonical tags** (`packages/problems/schema.ts`, 1–4 tags per problem): `shell-basics`, `scripting`, `files`, `text-processing`, `regex`, `json`, `csv`, `logs`, `archives`, `encoding`, `http`, `networking`, `storage`, `permissions`, `users`, `processes`, `services`, `scheduling`, `operations`, `security`, `troubleshooting`, `git`, `lfcs`, `ckad`, `kubernetes`, `helm`.
+- **189 Wiki pages** (`packages/problems/data/wiki/`): 179 problem editorials plus **10 domain study guides** (5 LFCS + 5 CKAD).
 
 ### Problem Layout
 
@@ -109,7 +110,7 @@ flowchart LR
 | Package             | Role                                                                                                |
 | ------------------- | --------------------------------------------------------------------------------------------------- |
 | `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities |
-| `packages/problems` | 169 problems, 12 series, 174 wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
+| `packages/problems` | 179 problems, 13 series, 189 wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
 | `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                 |
 | `packages/utils`    | Shared build and process execution helpers (`@easyshell/utils`)                                     |
 

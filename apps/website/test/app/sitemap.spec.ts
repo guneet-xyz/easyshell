@@ -60,6 +60,7 @@ describe("sitemap()", () => {
       "https://easyshell.sh/exams",
       "https://easyshell.sh/wiki",
       "https://easyshell.sh/tracks/lfcs",
+      "https://easyshell.sh/tracks/ckad",
       "https://easyshell.sh/series/shell-basics",
       "https://easyshell.sh/series/log-detective",
       "https://easyshell.sh/problems/dear-diary",
@@ -89,6 +90,7 @@ describe("sitemap()", () => {
       "https://custom.easyshell.sh/exams",
       "https://custom.easyshell.sh/wiki",
       "https://custom.easyshell.sh/tracks/lfcs",
+      "https://custom.easyshell.sh/tracks/ckad",
       "https://custom.easyshell.sh/series/shell-basics",
       "https://custom.easyshell.sh/problems/dear-diary",
     ])

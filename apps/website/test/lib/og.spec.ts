@@ -135,13 +135,13 @@ describe("OG card descriptor builders", () => {
   it("builds the timed mock exams OG descriptor", () => {
     const card = buildExamsOgDescriptor()
 
-    expect(card.alt).toContain("Free Timed LFCS Mock Exams")
+    expect(card.alt).toContain("LFCS & CKAD Timed Mock Exams")
     expect(card.routeBadge).toBe("easyshell.sh/exams")
-    expect(card.headline).toBe("Free Timed LFCS")
-    expect(card.headlineAccent).toBe("Mock Exams")
-    expect(card.subtitle).toContain("120m Full Mock")
-    expect(card.subtitle).toContain("45m Quick Practice")
-    expect(card.highlights).toContain("Real Container Grading")
+    expect(card.headline).toBe("LFCS & CKAD")
+    expect(card.headlineAccent).toBe("Timed Mock Exams")
+    expect(card.subtitle).toContain("120m Full Mocks")
+    expect(card.subtitle).toContain("45m Quick Drills")
+    expect(card.highlights).toContain("Real Container & K8s VM Grading")
   })
 
   it("builds the daily challenge OG descriptor with optional valid UTC date and ignores invalid dates", () => {

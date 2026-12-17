@@ -1,0 +1,45 @@
+## Approach
+
+Whenever a Kubernetes Service fails to route traffic, compare `kubectl get pods --show-labels` against `kubectl describe svc` and `kubectl get endpoints`:
+
+1. **`catalog-svc`** (`ClusterIP`) had a typo in `spec.selector` (`app: catalogue` instead of `app: catalog`) **and** targeted port `8080` instead of Nginx's listening port `80`.
+2. **`catalog-np`** (`NodePort`) selected `tier: frontend` instead of `tier: backend`.
+
+Patching both Services leaves the healthy 2-replica `catalog` Deployment untouched and immediately populates 2 Endpoint addresses on port `80` for both Services.
+
+## Verified Solution
+
+```bash
+# Inspect labels and broken Services
+kubectl get pods -n net-lab --show-labels
+kubectl get svc,endpoints -n net-lab
+
+# Patch ClusterIP catalog-svc (fix selector + targetPort 80)
+kubectl patch service catalog-svc -n net-lab --type='json' -p='[
+  {"op":"replace","path":"/spec/selector","value":{"app":"catalog","tier":"backend"}},
+  {"op":"replace","path":"/spec/ports/0/targetPort","value":80}
+]'
+
+# Patch NodePort catalog-np (fix selector tier=backend)
+kubectl patch service catalog-np -n net-lab --type='json' -p='[
+  {"op":"replace","path":"/spec/selector","value":{"app":"catalog","tier":"backend"}}
+]'
+
+# Confirm populated Endpoints and live HTTP 200 on both Services
+kubectl get endpoints -n net-lab
+CIP=$(kubectl get svc catalog-svc -n net-lab -o jsonpath='{.spec.clusterIP}')
+NP=$(kubectl get svc catalog-np -n net-lab -o jsonpath='{.spec.ports[0].nodePort}')
+curl -fsS "http://${CIP}/"
+curl -fsS "http://10.250.0.1:${NP}/"
+```
+
+## Step-by-Step Breakdown
+
+- **JSON patch (`--type='json'`)**: Replaces `spec.selector` cleanly without leaving stale keys like `app: catalogue` or `tier: frontend` behind (unlike strategic merge patch, which merges selector maps!).
+- **`targetPort: 80`**: Matches Nginx's `containerPort: 80` so Endpoint subsets publish `<pod-ip>:80`.
+- **NodePort probe (`10.250.0.1:<nodePort>`)**: Verifies kube-proxy NodePort forwarding end-to-end on the `k3s` node IP.
+
+## Common Pitfalls
+
+- **Using `--type=merge` to patch `spec.selector` when removing a misspelled key**: Merge patches keep old keys unless explicitly set to `null`; use `--type='json'` `replace` or `kubectl edit svc` so the old typo key is completely removed.
+- **Fixing the selector on `catalog-svc` but missing `targetPort: 8080`**: Endpoints will populate with `<pod-ip>:8080`, yet `curl` will still fail with `Connection refused`.

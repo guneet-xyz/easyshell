@@ -148,11 +148,13 @@ beforeEach(() => {
 // ─── Pure Helper Tests ───────────────────────────────────────────────────────
 
 describe("exam templates", () => {
-  it("defines lfcs-full-mock (120m, 15 tasks) and lfcs-quick-mock (45m, 6 tasks) with 67% passing score", () => {
+  it("defines lfcs-full-mock, lfcs-quick-mock (67%) and ckad-full-mock, ckad-quick-mock (66%)", () => {
     const templates = getAllExamTemplates()
     expect(templates.map((t) => t.slug)).toEqual([
       "lfcs-full-mock",
       "lfcs-quick-mock",
+      "ckad-full-mock",
+      "ckad-quick-mock",
     ])
 
     const full = getExamTemplateBySlug("lfcs-full-mock")
@@ -169,12 +171,30 @@ describe("exam templates", () => {
     expect(quick?.questionCount).toBe(6)
     expect(quick?.passingScore).toBe(67)
 
+    const ckadFull = getExamTemplateBySlug("ckad-full-mock")
+    expect(ckadFull).toBeDefined()
+    expect(ckadFull?.durationMinutes).toBe(120)
+    expect(ckadFull?.durationSeconds).toBe(7200)
+    expect(ckadFull?.questionCount).toBe(10)
+    expect(ckadFull?.passingScore).toBe(66)
+
+    const ckadQuick = getExamTemplateBySlug("ckad-quick-mock")
+    expect(ckadQuick).toBeDefined()
+    expect(ckadQuick?.durationMinutes).toBe(45)
+    expect(ckadQuick?.durationSeconds).toBe(2700)
+    expect(ckadQuick?.questionCount).toBe(5)
+    expect(ckadQuick?.passingScore).toBe(66)
+
     expect(getExamTemplateBySlug("does-not-exist")).toBeUndefined()
     expect(getExamTemplatesByTrack("lfcs").map((t) => t.slug)).toEqual([
       "lfcs-full-mock",
       "lfcs-quick-mock",
     ])
-    expect(getExamTemplatesByTrack("ckad")).toEqual([])
+    expect(getExamTemplatesByTrack("ckad").map((t) => t.slug)).toEqual([
+      "ckad-full-mock",
+      "ckad-quick-mock",
+    ])
+    expect(getExamTemplatesByTrack("unknown-track")).toEqual([])
   })
 
   it("prioritizes k8s-cluster alongside linux-systemd and linux-container in candidatePriorityTier()", () => {

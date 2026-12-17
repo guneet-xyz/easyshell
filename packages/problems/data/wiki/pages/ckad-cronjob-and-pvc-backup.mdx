@@ -1,0 +1,75 @@
+## Approach
+
+A Kubernetes **`CronJob`** (`batch/v1`) schedules recurring **`Job`** objects on a cron expression. Pairing it with a **`PersistentVolumeClaim`** (`v1`) backed by `k3s`'s default `local-path` StorageClass ensures backup files written under `/data` survive across Job runs.
+
+Because `local-path` uses `volumeBindingMode: WaitForFirstConsumer`, the PVC stays `Pending` until a Pod mounts it. Triggering a manual one-off Job with `kubectl create job --from=cronjob/nightly-backup` immediately binds the PVC and validates the full backup workflow.
+
+## Verified Solution
+
+```bash
+kubectl create namespace backups --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-pvc
+  namespace: backups
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-backup
+  namespace: backups
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          volumes:
+            - name: backup-storage
+              persistentVolumeClaim:
+                claimName: backup-pvc
+          containers:
+            - name: backup
+              image: busybox:1.36
+              imagePullPolicy: Never
+              command:
+                - sh
+                - -c
+                - date -u > /data/backup.ok && echo "BACKUP_OK" >> /data/backup.ok
+              volumeMounts:
+                - name: backup-storage
+                  mountPath: /data
+EOF
+
+# Test immediately without waiting 15 minutes
+kubectl create job manual-backup --from=cronjob/nightly-backup -n backups
+kubectl wait --for=condition=complete job/manual-backup -n backups --timeout=45s
+kubectl get pvc backup-pvc -n backups
+kubectl delete job manual-backup -n backups
+```
+
+## Step-by-Step Breakdown
+
+- **`concurrencyPolicy: Forbid`**: Prevents overlapping backup runs if a previous Job is still executing.
+- **`successfulJobsHistoryLimit: 3`**: Keeps the 3 most recent completed Jobs for audit inspection and prunes older ones automatically.
+- **`jobTemplate.spec.backoffLimit: 2`**: Caps retries at 2 failed attempts before marking a Job as `Failed`.
+- **`kubectl create job --from=cronjob/...`**: Essential CKAD exam shortcut to verify a CronJob immediately without waiting for the next cron tick.
+
+## Common Pitfalls
+
+- **Putting `backoffLimit` at the CronJob root**: `backoffLimit` belongs under `spec.jobTemplate.spec`, not `spec`.
+- **Setting `restartPolicy: Always`**: Jobs and CronJobs only allow `OnFailure` or `Never`.
+- **Panicking when `backup-pvc` shows `Pending` before any Pod runs**: With `WaitForFirstConsumer`, binding intentionally waits until the scheduler places the first consumer Pod.

@@ -1,0 +1,81 @@
+## Exam Overview
+
+**Application Deployment** accounts for **20%** of the CKAD exam. It focuses on shipping and recovering applications with zero downtime: managing `Deployment` rolling updates and rollbacks, implementing blue/green and canary patterns, and packaging or upgrading releases using **Helm** and **Kustomize**.
+
+Back to the [CKAD Certification Track](/tracks/ckad).
+
+## Official Exam Objectives
+
+- Use Kubernetes primitives to implement common deployment strategies (RollingUpdate, Recreate, blue/green, canary)
+- Understand `Deployment`s and how to perform rolling updates and rollbacks (`kubectl rollout`)
+- Use the **Helm** package manager to deploy, upgrade, inspect, and roll back existing charts
+- Customize manifests declaratively with **Kustomize** overlays (`kubectl apply -k`)
+
+## High-Frequency Command Cheat Sheet
+
+### Deployment Rollouts, History & Rollbacks
+
+```bash
+# Create a Deployment skeleton imperatively
+kubectl create deployment storefront --image=nginx:1.27-alpine --replicas=3 \
+  --dry-run=client -o yaml > deploy.yaml
+
+# Monitor rollout progress and inspect revision history
+kubectl rollout status deployment/storefront -n release
+kubectl rollout history deployment/storefront -n release
+kubectl rollout history deployment/storefront -n release --revision=1
+
+# Roll back immediately to the previous (or a specific) revision
+kubectl rollout undo deployment/storefront -n release
+kubectl rollout undo deployment/storefront -n release --to-revision=1
+
+# Pause/resume rollouts for batched edits or restart pods cleanly
+kubectl rollout pause deployment/storefront -n release
+kubectl rollout resume deployment/storefront -n release
+kubectl rollout restart deployment/storefront -n release
+```
+
+### Zero-Downtime `RollingUpdate` Strategy
+
+```yaml
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+```
+
+### Helm Release Lifecycle (Online & Offline Local Charts)
+
+```bash
+# Install or upgrade idempotently from a local chart directory
+helm upgrade --install checkout /opt/charts/web-app \
+  --namespace shop \
+  --create-namespace \
+  --set replicaCount=2 \
+  --set bannerText=v2-live
+
+# Inspect release status, history, values, and rendered manifests
+helm list -A
+helm status checkout -n shop
+helm history checkout -n shop
+helm get values checkout -n shop --all
+helm template checkout /opt/charts/web-app --set replicaCount=2
+
+# Roll back a faulty Helm release to revision 1
+helm rollback checkout 1 -n shop
+```
+
+## Common Exam Traps & Pitfalls
+
+- **Patching only the image when a bad revision also changed `command:` or `args:`**: `kubectl set image` leaves a broken `command:` intact; `kubectl rollout undo` restores the complete working Pod template.
+- **Forgetting `-n <namespace>` with `helm`**: Helm stores release Secrets per namespace; `helm list` only queries `default` unless you pass `-n <ns>` or `-A`.
+- **Leaving `maxUnavailable: 0` with `maxSurge: 0`**: Kubernetes rejects a RollingUpdate where both `maxSurge` and `maxUnavailable` are zero.
+- **Forgetting ConfigMap checksum annotations in Helm charts**: Updating a ConfigMap value won't restart existing Pods unless the Deployment template triggers a rollout (e.g., via a `checksum/config` annotation or `kubectl rollout restart`).
+
+## Practice Labs on EasyShell
+
+- [Diagnose and Roll Back a Stalled Deployment Rollout](/problems/ckad-deployment-rollout-rollback)
+- [Install and Upgrade an Offline Helm Chart Release](/problems/ckad-helm-chart-upgrade-rollback)

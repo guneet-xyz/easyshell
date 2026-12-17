@@ -158,20 +158,20 @@ export function buildTrackOgDescriptor(
 
 export function buildExamsOgDescriptor(): OgCardDescriptor {
   return {
-    alt: `Free Timed LFCS Mock Exams | ${SITE_NAME}`,
+    alt: `LFCS & CKAD Timed Mock Exams | ${SITE_NAME}`,
     eyebrow: "TIMED SIMULATION · SERVER COUNTDOWN",
     routeBadge: "easyshell.sh/exams",
-    headline: "Free Timed LFCS",
-    headlineAccent: "Mock Exams",
+    headline: "LFCS & CKAD",
+    headlineAccent: "Timed Mock Exams",
     subtitle:
-      "120m Full Mock & 45m Quick Practice in real browser Linux containers with server-authoritative countdowns and weighted 5-domain score reports.",
+      "120m Full Mocks & 45m Quick Drills in live Linux containers and airgapped k3s VMs with server-authoritative countdowns and weighted 5-domain score reports.",
     highlights: [
-      "120m Full Mock (15 Tasks)",
-      "45m Quick Practice (6 Tasks)",
-      "Real Container Grading",
+      "LFCS (67%) & CKAD (66%)",
+      "120m Full & 45m Quick Drills",
+      "Real Container & K8s VM Grading",
     ],
-    terminalCommand: "exam-verify --track lfcs --domains 5 --pass-score 67%",
-    terminalStatus: "67% PASS · FREE",
+    terminalCommand: "exam-verify --tracks lfcs,ckad --domains 5 --live-verify",
+    terminalStatus: "LFCS · CKAD · FREE",
   }
 }
 

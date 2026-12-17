@@ -25,9 +25,9 @@ describe("canonical problem tag taxonomy & schema validation", () => {
     testcases: [{ id: 1, public: true }],
   }
 
-  it("defines a curated canonical set of 15–25 unique lowercase kebab-case tags", () => {
+  it("defines a curated canonical set of 15–30 unique lowercase kebab-case tags", () => {
     expect(PROBLEM_TAGS.length).toBeGreaterThanOrEqual(15)
-    expect(PROBLEM_TAGS.length).toBeLessThanOrEqual(25)
+    expect(PROBLEM_TAGS.length).toBeLessThanOrEqual(30)
     expect(new Set(PROBLEM_TAGS).size).toBe(PROBLEM_TAGS.length)
 
     for (const tag of PROBLEM_TAGS) {

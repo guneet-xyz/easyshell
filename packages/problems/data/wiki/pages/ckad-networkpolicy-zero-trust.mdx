@@ -1,0 +1,60 @@
+## Approach
+
+Kubernetes **`NetworkPolicy`** (`networking.k8s.io/v1`) is **additive** and enforced live in `k3s` by `kube-router`:
+
+1. **`default-deny-ingress`** uses `podSelector: {}` and `policyTypes: ["Ingress"]` with no `ingress:` rules, isolating every pod in namespace `payments` from incoming traffic by default while leaving egress (including DNS to CoreDNS) unaffected.
+2. **`allow-api-to-db`** targets `app: db` and opens TCP port `80` strictly from pods in namespace `payments` matching `app: api`.
+
+Together, `api -> db-svc:80` succeeds while `rogue -> db-svc:80` (and direct Pod IP traffic) is dropped at the kernel dataplane.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' | kubectl apply -f -
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: payments
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-to-db
+  namespace: payments
+spec:
+  podSelector:
+    matchLabels:
+      app: db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api
+      ports:
+        - protocol: TCP
+          port: 80
+EOF
+
+# Verify live enforcement: api succeeds, rogue is blocked
+kubectl exec -n payments api -- wget -T 3 -qO- http://db-svc/
+kubectl exec -n payments rogue -- wget -T 3 -qO- http://db-svc/ || echo "rogue blocked"
+```
+
+## Step-by-Step Breakdown
+
+- **`podSelector: {}` + `policyTypes: ["Ingress"]`**: Standard CNCF default-deny ingress pattern matching every pod in the `payments` namespace.
+- **`from: [{ podSelector: { matchLabels: { app: api } } }]`**: Permits ingress solely from same-namespace pods carrying label `app=api`.
+- **`ports: [{ protocol: TCP, port: 80 }]`**: Restricts allowed traffic to TCP port `80` (the target container port on `db`).
+
+## Common Pitfalls
+
+- **Accidentally writing `from: [{}]` or omitting `from:`**: An empty peer object or omitted `from` block permits traffic from **every** source IP/pod, allowing `rogue` through.
+- **Adding `Egress` to `policyTypes` without allowing UDP/TCP 53**: Blocking egress without an explicit CoreDNS allow rule breaks Service name resolution (`http://db-svc/`).
+- **Forgetting `default-deny-ingress`**: Creating only `allow-api-to-db` isolates `db`, but leaves other pods in `payments` unprotected by default.

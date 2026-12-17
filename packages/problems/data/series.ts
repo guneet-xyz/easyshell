@@ -449,17 +449,29 @@ export const SeriesList: Array<{
     slug: "systemd-operations",
     name: "Systemd & Linux VM Operations",
     description:
-      "Master real PID 1 systemd inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule persistent calendar timers, and repair vendor units with drop-in overrides.",
+      "Master real PID 1 systemd inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule persistent calendar timers, enforce cgroup v2 resource limits, repair vendor units with drop-in overrides, configure socket activation, readiness ordering, template instances, and path watchers.",
     image: "",
     sections: [
       {
-        title: "Services, Timers & Drop-In Overrides",
+        title: "Services, Timers & Resource Confinement",
         description:
-          "Operate real systemd services, calendar timers, cgroup v2 resource limits, and drop-in overrides in live Ubuntu 24.04 microVMs.",
+          "Operate real systemd services, calendar timers, cgroup v2 resource limits, sandboxing, and drop-in overrides in live Ubuntu 24.04 microVMs.",
         problems: [
           "systemd-broken-service",
           "systemd-timer-log-rotator",
+          "systemd-resource-cgroup-limits",
           "systemd-dropin-override-triage",
+        ],
+      },
+      {
+        title: "Activation, Ordering & Fleet Patterns",
+        description:
+          "Configure on-demand socket activation, multi-service Type=notify readiness ordering, parameterized @.service templates, and automatic path-unit reload watchers.",
+        problems: [
+          "systemd-socket-activation",
+          "systemd-dependency-ordering-boot",
+          "systemd-template-multi-instance",
+          "systemd-path-unit-watcher",
         ],
       },
     ],

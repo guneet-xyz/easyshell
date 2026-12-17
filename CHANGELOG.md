@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.0](https://github.com/guneet-xyz/easyshell/compare/v0.16.1...v0.17.0) (2026-12-17)
+
+
+### Features
+
+* **entrypoint:** add -mode vm-agent over AF_VSOCK for Firecracker microVMs ([#614](https://github.com/guneet-xyz/easyshell/issues/614)) ([67a5261](https://github.com/guneet-xyz/easyshell/commit/67a5261d3ae58ec707e4e06cd581c4638cad1ad8))
+* **problems:** add easyshell-base-systemd image and first 3 Firecracker linux-systemd labs ([#624](https://github.com/guneet-xyz/easyshell/issues/624)) ([963e546](https://github.com/guneet-xyz/easyshell/commit/963e54618a20a1d18ffcd3d986d56adc87f208ab))
+* **runner:** implement FirecrackerBackend with jailer, vsock vm-agent client, and OCI-to-ext4 CoW cache ([#622](https://github.com/guneet-xyz/easyshell/issues/622)) ([925791c](https://github.com/guneet-xyz/easyshell/commit/925791c0ad3db3c219f219d39990b26b9e9b01a7))
+* **website:** add Ctrl+C cancel-line shortcut hint to PTY terminal toolbar ([#631](https://github.com/guneet-xyz/easyshell/issues/631)) ([a7beb4e](https://github.com/guneet-xyz/easyshell/commit/a7beb4e9564a0264d58334392d4034a54a593176))
+* **website:** add First Try badges & profile achievements, unlock hints when solved, and fix series tracker spacing ([#629](https://github.com/guneet-xyz/easyshell/issues/629)) ([6e55a25](https://github.com/guneet-xyz/easyshell/commit/6e55a2502c66fbaaab2405686077c6c6640b10e0))
+* **website:** add in-workspace Editorial tab and upgrade /wiki pages to SSR SEO landing pages ([#628](https://github.com/guneet-xyz/easyshell/issues/628)) ([6a7f33b](https://github.com/guneet-xyz/easyshell/commit/6a7f33b1fea9390e31e0f406896860d00c2cd6f8))
+
 ## [0.16.1](https://github.com/guneet-xyz/easyshell/compare/v0.16.0...v0.16.1) (2026-12-16)
 
 

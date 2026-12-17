@@ -3,9 +3,41 @@
 import crypto from "node:crypto"
 
 import { createCoordinatorClient } from "@easyshell/coordinator/client"
+import { runnerHeartbeats } from "@easyshell/db/schema"
 
+import { isSensitiveLabelKey } from "@/app/admin/runners/_lib/runner-stats"
+import { db } from "@/db"
 import { env } from "@/env"
 import { requireAdmin } from "@/lib/server/admin"
+
+export interface AdminRunnerHeartbeatUsage {
+  reportedAt: Date | string
+  sessionUsed: number
+  sessionMax: number
+  submissionUsed: number
+  submissionMax: number
+}
+
+export interface AdminRunnerItem {
+  id: string
+  name: string
+  region: string | null
+  labels: Record<string, string>
+  version: string | null
+  status: "active" | "draining" | "stale" | "deregistered" | "revoked"
+  last_seen_at: Date | string
+  revoked_at: Date | string | null
+  registered_at: Date | string
+  capabilities: Array<{
+    mode: "session" | "submission"
+    concurrency: number
+  }>
+  heartbeat: AdminRunnerHeartbeatUsage | null
+}
+
+export interface AdminRunnersListResult {
+  runners: AdminRunnerItem[]
+}
 
 function client() {
   return createCoordinatorClient({
@@ -15,37 +47,55 @@ function client() {
   })
 }
 
-export async function listRunners() {
+export async function listRunners(): Promise<AdminRunnersListResult> {
   await requireAdmin("/admin/runners")
-  return client().admin.runners.list.query()
-}
 
-export async function createRunner(input: {
-  name: string
-  public_url: string
-  region?: string
-  labels?: Record<string, string>
-  version?: string
-  capabilities: Array<{ mode: "session" | "submission"; concurrency: number }>
-}) {
-  await requireAdmin("/admin/runners")
-  return client().admin.runners.create.mutate(input)
-}
+  const [coordinatorResult, heartbeatRows] = await Promise.all([
+    client().admin.runners.list.query(),
+    db
+      .select({
+        runnerId: runnerHeartbeats.runnerId,
+        reportedAt: runnerHeartbeats.reportedAt,
+        sessionConcurrencyUsed: runnerHeartbeats.sessionConcurrencyUsed,
+        sessionConcurrencyMax: runnerHeartbeats.sessionConcurrencyMax,
+        submissionConcurrencyUsed: runnerHeartbeats.submissionConcurrencyUsed,
+        submissionConcurrencyMax: runnerHeartbeats.submissionConcurrencyMax,
+      })
+      .from(runnerHeartbeats),
+  ])
 
-export async function revokeRunner(runner_id: string) {
-  await requireAdmin("/admin/runners")
-  return client().admin.runners.revoke.mutate({ runner_id })
-}
+  const heartbeatByRunnerId = new Map<string, AdminRunnerHeartbeatUsage>()
+  for (const row of heartbeatRows) {
+    heartbeatByRunnerId.set(row.runnerId, {
+      reportedAt: row.reportedAt,
+      sessionUsed: row.sessionConcurrencyUsed,
+      sessionMax: row.sessionConcurrencyMax,
+      submissionUsed: row.submissionConcurrencyUsed,
+      submissionMax: row.submissionConcurrencyMax,
+    })
+  }
 
-export async function rotateRunnerToken(runner_id: string) {
-  await requireAdmin("/admin/runners")
-  return client().admin.runners.rotateToken.mutate({ runner_id })
-}
-
-export async function updateRunnerLabels(
-  runner_id: string,
-  labels: Record<string, string>,
-) {
-  await requireAdmin("/admin/runners")
-  return client().admin.runners.updateLabels.mutate({ runner_id, labels })
+  // Return an explicit allowlist of non-secret operational fields only.
+  return {
+    runners: coordinatorResult.runners.map((runner) => ({
+      id: runner.id,
+      name: runner.name,
+      region: runner.region,
+      labels: Object.fromEntries(
+        Object.entries(runner.labels).filter(
+          ([key]) => !isSensitiveLabelKey(key),
+        ),
+      ),
+      version: runner.version,
+      status: runner.status,
+      last_seen_at: runner.last_seen_at,
+      revoked_at: runner.revoked_at,
+      registered_at: runner.registered_at,
+      capabilities: runner.capabilities.map((cap) => ({
+        mode: cap.mode,
+        concurrency: cap.concurrency,
+      })),
+      heartbeat: heartbeatByRunnerId.get(runner.id) ?? null,
+    })),
+  }
 }

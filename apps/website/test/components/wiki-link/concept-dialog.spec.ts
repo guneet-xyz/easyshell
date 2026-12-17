@@ -227,7 +227,7 @@ describe("ProblemRelatedWiki & WikiPageCard (#514 spoiler preservation)", () => 
     )
   })
 
-  it("renders related study guide, spoiler-gated editorial, and the 3 quick concept chips in ProblemRelatedWiki", async () => {
+  it("renders related study guide and the 3 quick concept chips in ProblemRelatedWiki without duplicating the editorial card", async () => {
     getWikiPagesMock.mockResolvedValueOnce([
       {
         slug: "say-hello",
@@ -249,8 +249,8 @@ describe("ProblemRelatedWiki & WikiPageCard (#514 spoiler preservation)", () => 
     })
     const html = renderToStaticMarkup(element)
 
-    expect(html).toContain("Say Hello to the Shell")
-    expect(html).toContain("SPOILERS")
+    // Duplicate editorial card is removed from Description (now lives in the dedicated Editorial tab)
+    expect(html).not.toContain("Say Hello to the Shell")
     expect(html).not.toContain('href="/wiki/say-hello"')
     expect(html).toContain("LFCS Study Guide: Essential Commands (20%)")
     expect(html).not.toContain('href="/wiki/lfcs-guide-essential-commands"')

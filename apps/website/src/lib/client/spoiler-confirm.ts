@@ -287,15 +287,19 @@ export function confirmEditorialOpen(
   }
 }
 
-function getDefaultSessionStorage(): Pick<
+function getDefaultEditorialStorage(): Pick<
   Storage,
   "getItem" | "setItem"
 > | null {
   if (typeof window === "undefined") return null
   try {
-    return window.sessionStorage
+    return window.localStorage
   } catch {
-    return null
+    try {
+      return window.sessionStorage
+    } catch {
+      return null
+    }
   }
 }
 
@@ -305,7 +309,7 @@ export function readEditorialConfirmed(
 ): boolean {
   const trimmed = slug.trim()
   if (!trimmed) return false
-  const target = storage === undefined ? getDefaultSessionStorage() : storage
+  const target = storage === undefined ? getDefaultEditorialStorage() : storage
   if (!target) return false
   try {
     return target.getItem(getEditorialStorageKey(trimmed)) === "1"
@@ -321,7 +325,7 @@ export function writeEditorialConfirmed(
 ): boolean {
   const trimmed = slug.trim()
   if (!trimmed) return false
-  const target = storage === undefined ? getDefaultSessionStorage() : storage
+  const target = storage === undefined ? getDefaultEditorialStorage() : storage
   let persisted = false
   if (target) {
     try {

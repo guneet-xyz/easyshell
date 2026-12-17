@@ -51,8 +51,6 @@ vi.mock("@/lib/server/actions/record-hint-reveal", () => ({
 
 const { EditorialConfirmTrigger } =
   await import("@/components/editorial-confirm-dialog")
-const { EditorialBanner } =
-  await import("@/app/problems/[problemSlug]/_components/problem/editorial-banner")
 const { HintsAccordion } =
   await import("@/app/problems/[problemSlug]/_components/problem/hints-accordion")
 
@@ -95,38 +93,6 @@ describe("EditorialConfirmTrigger", () => {
     )
 
     expect(html).toContain('<a href="/wiki/grep-logs"')
-    expect(html).not.toContain('aria-haspopup="dialog"')
-  })
-})
-
-describe("EditorialBanner", () => {
-  it("renders a confirmation-gated trigger with spoiler notice when unsolved", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(EditorialBanner, {
-        slug: "grep-logs",
-        title: "Grep Logs",
-        isSolved: false,
-      }),
-    )
-
-    expect(html).toContain("Full Solution · Spoilers")
-    expect(html).toContain("View Editorial")
-    expect(html).toContain('aria-haspopup="dialog"')
-    expect(html).not.toContain('href="/wiki/grep-logs"')
-  })
-
-  it("renders a direct editorial link and Solved badge when already solved", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(EditorialBanner, {
-        slug: "grep-logs",
-        title: "Grep Logs",
-        isSolved: true,
-      }),
-    )
-
-    expect(html).toContain("Solved")
-    expect(html).toContain("Read Grep Logs Editorial")
-    expect(html).toContain('href="/wiki/grep-logs"')
     expect(html).not.toContain('aria-haspopup="dialog"')
   })
 })

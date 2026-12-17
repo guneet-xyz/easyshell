@@ -441,6 +441,42 @@ describe("TestcaseTabs, TestcaseTerminal & PtyTerminal flex chain", () => {
     expect(canvasTag).toContain("overflow-hidden")
   })
 
+  it("renders subtle Ctrl+C cancel shortcut hint alongside Copy / Paste in PtyTerminal toolbar", () => {
+    const html = renderWithTooltip(
+      React.createElement(PtyTerminal, {
+        problemId: 1,
+        problemSlug: "grep-basics",
+        testcase: 1,
+        session: {
+          id: 42,
+          createdAt: new Date("2026-12-14T10:00:00Z"),
+          expiresAt: new Date("2026-12-14T11:00:00Z"),
+        },
+        gradingMode: "script",
+        restarting: false,
+        closing: false,
+        handleCloseTerminal: vi.fn(),
+      }),
+    )
+
+    expect(html).toContain("Copy / Paste")
+    expect(html).toContain("Ctrl+Shift+C / V")
+
+    const cancelHintTag = getTagWithAttribute(
+      html,
+      'data-testid="pty-cancel-shortcut-hint"',
+    )
+    expect(cancelHintTag).toContain("hidden")
+    expect(cancelHintTag).toContain("lg:inline-flex")
+    expect(cancelHintTag).toContain(
+      'title="Press Ctrl+C to cancel an open multi-line (&gt; ) prompt or stop a running command"',
+    )
+
+    expect(html).toMatch(
+      /data-testid="pty-cancel-shortcut-hint"[^>]*><span>Cancel<\/span><kbd[^>]*>Ctrl\+C<\/kbd><\/span>/,
+    )
+  })
+
   it("renders TestcaseTabs with locked flex-1 min-h-0 overflow-hidden wrappers and falls back safely on invalid testcase param", () => {
     searchParamsState.current = new URLSearchParams("testcase=999")
     const html = renderWithTooltip(

@@ -909,12 +909,30 @@ export function PtyTerminal({
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] shadow-xs dark:border-neutral-800 dark:bg-black">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-neutral-200 bg-neutral-100/90 px-2.5 py-1.5 text-xs text-neutral-600 dark:border-neutral-800/90 dark:bg-neutral-950 dark:text-neutral-400">
-          <span className="hidden items-center gap-1.5 truncate select-none sm:inline-flex">
-            <span className="hidden xl:inline">Copy / Paste</span>
-            <kbd className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-700/80 dark:bg-neutral-900 dark:text-neutral-300">
-              {isMac ? "⌘C / ⌘V" : "Ctrl+Shift+C / V"}
-            </kbd>
-          </span>
+          <div className="hidden min-w-0 items-center gap-2 select-none sm:inline-flex">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="hidden xl:inline">Copy / Paste</span>
+              <kbd className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-700/80 dark:bg-neutral-900 dark:text-neutral-300">
+                {isMac ? "⌘C / ⌘V" : "Ctrl+Shift+C / V"}
+              </kbd>
+            </span>
+
+            <span
+              aria-hidden="true"
+              className="hidden h-3 w-px shrink-0 bg-neutral-300 lg:inline-block dark:bg-neutral-700/80"
+            />
+
+            <span
+              data-testid="pty-cancel-shortcut-hint"
+              title="Press Ctrl+C to cancel an open multi-line (> ) prompt or stop a running command"
+              className="hidden items-center gap-1.5 whitespace-nowrap lg:inline-flex"
+            >
+              <span>Cancel</span>
+              <kbd className="rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-700/80 dark:bg-neutral-900 dark:text-neutral-300">
+                Ctrl+C
+              </kbd>
+            </span>
+          </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <PtyFontSelector

@@ -49,6 +49,7 @@ export interface BrowseProblemItem {
   runtime: ProblemRuntime
   grading_mode: GradingMode
   status?: "attempted" | "solved"
+  firstTry?: boolean
   bookmarked?: boolean
   seriesSlugs?: ReadonlyArray<string>
   seriesNames?: ReadonlyArray<string>

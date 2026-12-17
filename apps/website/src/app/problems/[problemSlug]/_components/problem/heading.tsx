@@ -6,6 +6,7 @@ import { auth } from "@/lib/server/auth"
 import { getDailyChallengeForDate } from "@/lib/server/daily-activity"
 import { getProblemDifficulty, getProblemInfo } from "@/lib/server/problems"
 import {
+  getUserFirstTryProblemIds,
   getUserProblemStatuses,
   isProblemBookmarked,
 } from "@/lib/server/queries"
@@ -31,17 +32,26 @@ export async function ProblemHeading({
     getDailyChallengeForDate(),
   ])
   const isDailyChallenge = daily.problem.slug === slug
-  const [isBookmarked, difficulty, fallbackStatus] = await Promise.all([
-    user
-      ? isProblemBookmarked({ userId: user.id, problemId: id })
-      : Promise.resolve(false),
-    getProblemDifficulty(slug),
-    problemStatus === undefined && user
-      ? getUserProblemStatuses(user.id, [id]).then((map) => map[id])
-      : Promise.resolve(undefined),
-  ])
+  const shouldCheckFirstTry =
+    Boolean(effectiveUserId) &&
+    (problemStatus === "solved" || problemStatus === undefined)
+
+  const [isBookmarked, difficulty, fallbackStatus, firstTryIds] =
+    await Promise.all([
+      user
+        ? isProblemBookmarked({ userId: user.id, problemId: id })
+        : Promise.resolve(false),
+      getProblemDifficulty(slug),
+      problemStatus === undefined && user
+        ? getUserProblemStatuses(user.id, [id]).then((map) => map[id])
+        : Promise.resolve(undefined),
+      shouldCheckFirstTry && effectiveUserId
+        ? getUserFirstTryProblemIds(effectiveUserId, [id])
+        : Promise.resolve(new Set<number>()),
+    ])
   const status =
     problemStatus !== undefined ? (problemStatus ?? undefined) : fallbackStatus
+  const isFirstTry = status === "solved" && firstTryIds.has(id)
   return (
     <div
       className={cn(
@@ -78,6 +88,7 @@ export async function ProblemHeading({
           <ProblemHeadingStatus
             slug={slug}
             initialStatus={status ?? null}
+            initialFirstTry={isFirstTry}
             userId={effectiveUserId}
           />
           <ProblemBookmark isBookmarked={isBookmarked} problemId={id} />

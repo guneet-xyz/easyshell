@@ -18,6 +18,8 @@ vi.mock("@/env", () => ({ env: envState }))
 
 // ── Import SUT after mocks are registered ─────────────────────────────────
 const {
+  FIRST_TRY_ACHIEVEMENT_DEFINITIONS,
+  computeFirstTryAchievements,
   computeLfcsMasterBadge,
   computeSeriesBadge,
   computeSeriesBadges,
@@ -374,5 +376,110 @@ describe("computeSeriesBadges & partitionBadges", () => {
     )
     const { inProgress } = partitionBadges(summary.badges)
     expect(inProgress.map((b) => b.id)).toEqual(["parsing", "shell-basics"])
+  })
+})
+
+describe("computeFirstTryAchievements", () => {
+  it("defines all 4 tiered First Try achievements in ascending threshold order", () => {
+    expect(
+      FIRST_TRY_ACHIEVEMENT_DEFINITIONS.map((d) => ({
+        title: d.title,
+        target: d.target,
+        accent: d.accent,
+      })),
+    ).toEqual([
+      { title: "First Shot", target: 1, accent: "amber" },
+      { title: "Sharp Shooter", target: 10, accent: "orange" },
+      { title: "One-Shot Specialist", target: 25, accent: "violet" },
+      { title: "Flawless Operator", target: 50, accent: "emerald" },
+    ])
+  })
+
+  it("marks all 4 tiers locked at 0 solves (and clamps negative / NaN safely)", () => {
+    for (const input of [0, -5, Number.NaN, Number.NEGATIVE_INFINITY]) {
+      const summary = computeFirstTryAchievements(input)
+      expect(summary.firstTryCount).toBe(0)
+      expect(summary.earnedCount).toBe(0)
+      expect(summary.inProgressCount).toBe(0)
+      expect(summary.lockedCount).toBe(4)
+      expect(summary.totalCount).toBe(4)
+      expect(summary.achievements.every((a) => a.status === "locked")).toBe(
+        true,
+      )
+      expect(summary.achievements.every((a) => a.percentage === 0)).toBe(true)
+    }
+  })
+
+  it("transitions cleanly across 1, 7, 10, 25, and 50 first-try solves", () => {
+    const at1 = computeFirstTryAchievements(1)
+    expect(at1.earnedCount).toBe(1)
+    expect(at1.inProgressCount).toBe(1)
+    expect(at1.lockedCount).toBe(2)
+    expect(at1.achievements.map((a) => a.status)).toEqual([
+      "earned",
+      "in_progress",
+      "locked",
+      "locked",
+    ])
+    expect(at1.achievements[1]).toMatchObject({
+      title: "Sharp Shooter",
+      current: 1,
+      target: 10,
+      percentage: 10,
+    })
+
+    const at7 = computeFirstTryAchievements(7)
+    expect(at7.achievements[1]).toMatchObject({
+      status: "in_progress",
+      current: 7,
+      target: 10,
+      percentage: 70,
+    })
+
+    const at10 = computeFirstTryAchievements(10)
+    expect(at10.earnedCount).toBe(2)
+    expect(at10.inProgressCount).toBe(1)
+    expect(at10.lockedCount).toBe(1)
+    expect(at10.achievements.map((a) => a.status)).toEqual([
+      "earned",
+      "earned",
+      "in_progress",
+      "locked",
+    ])
+    expect(at10.achievements[2]).toMatchObject({
+      title: "One-Shot Specialist",
+      current: 10,
+      target: 25,
+      percentage: 40,
+    })
+
+    const at25 = computeFirstTryAchievements(25)
+    expect(at25.earnedCount).toBe(3)
+    expect(at25.inProgressCount).toBe(1)
+    expect(at25.lockedCount).toBe(0)
+    expect(at25.achievements.map((a) => a.status)).toEqual([
+      "earned",
+      "earned",
+      "earned",
+      "in_progress",
+    ])
+    expect(at25.achievements[3]).toMatchObject({
+      title: "Flawless Operator",
+      current: 25,
+      target: 50,
+      percentage: 50,
+    })
+
+    const at50 = computeFirstTryAchievements(50)
+    expect(at50.earnedCount).toBe(4)
+    expect(at50.inProgressCount).toBe(0)
+    expect(at50.lockedCount).toBe(0)
+    expect(at50.achievements.every((a) => a.status === "earned")).toBe(true)
+    expect(at50.achievements.every((a) => a.percentage === 100)).toBe(true)
+
+    const at75 = computeFirstTryAchievements(75)
+    expect(at75.firstTryCount).toBe(75)
+    expect(at75.achievements[3]?.current).toBe(50)
+    expect(at75.achievements[3]?.percentage).toBe(100)
   })
 })

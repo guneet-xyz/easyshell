@@ -11,6 +11,7 @@ const { queryState } = vi.hoisted(() => ({
     }>,
     shouldThrow: false,
     bookmarks: [] as Array<number>,
+    firstTryIds: new Set<number>(),
     streak: {
       currentStreak: 0,
       longestStreak: 0,
@@ -77,6 +78,11 @@ vi.mock("@/lib/server/bookmarks", () => ({
   getUserBookmarks: getUserBookmarksMock,
 }))
 
+const getUserFirstTryProblemIdsMock = vi.fn(async () => queryState.firstTryIds)
+vi.mock("@/lib/server/queries", () => ({
+  getUserFirstTryProblemIds: getUserFirstTryProblemIdsMock,
+}))
+
 const getUserStreakMock = vi.fn(async () => queryState.streak)
 const backfillUserDailyActivityMock = vi.fn(
   async () => queryState.backfilledStreak,
@@ -95,6 +101,7 @@ beforeEach(() => {
   queryState.summaryRows = []
   queryState.shouldThrow = false
   queryState.bookmarks = []
+  queryState.firstTryIds = new Set<number>()
   queryState.streak = {
     currentStreak: 0,
     longestStreak: 0,
@@ -126,6 +133,7 @@ describe("getUserBrowseProgress", () => {
       { problemId: 9, passed: false, lastSubmittedAt: "not-a-valid-date" },
     ]
     queryState.bookmarks = [4, 12]
+    queryState.firstTryIds = new Set([1, 4])
     queryState.streak = {
       currentStreak: 4,
       longestStreak: 7,
@@ -141,6 +149,7 @@ describe("getUserBrowseProgress", () => {
       4: "attempted",
       9: "attempted",
     })
+    expect(result.firstTryProblemIds).toEqual([1])
     expect(result.lastActivityByProblemId).toEqual({
       1: solvedAt.getTime(),
       4: new Date(attemptedAtIso).getTime(),

@@ -31,6 +31,9 @@ const dollarWithSpy = vi.fn()
 const statusWhereSpy = vi.fn()
 const statusGroupBySpy = vi.fn()
 const allStatusesGroupBySpy = vi.fn()
+const firstTryGroupBySpy = vi.fn()
+const distinctOnWhereSpy = vi.fn()
+const submissionLookupLimitSpy = vi.fn()
 
 vi.mock("@/db", () => ({
   db: {
@@ -44,15 +47,27 @@ vi.mock("@/db", () => ({
           input: { name: "input_preview" },
           submittedAt: { name: "submitted_at" },
           problemId: { name: "problem_id" },
+          submissionId: { name: "submission_id" },
           solved: { name: "solved" },
         })),
       }
     }),
+    selectDistinctOn: vi.fn(() => ({
+      from: vi.fn(() => ({
+        where: vi.fn((expr: unknown) => {
+          distinctOnWhereSpy(expr)
+          return {
+            orderBy: vi.fn(() => ({})),
+          }
+        }),
+      })),
+    })),
     select: vi.fn((cols: Record<string, unknown>) => {
       cteSelectSpy(cols)
       return {
         from: vi.fn(() => ({
           where: vi.fn(() => ({
+            limit: submissionLookupLimitSpy,
             orderBy: vi.fn(() => ({
               limit: vi.fn((n: number) => {
                 cteLimitSpy(n)
@@ -76,8 +91,9 @@ vi.mock("@/db", () => ({
         })),
       }
     }),
-    with: vi.fn((...ctes: unknown[]) => {
+    with: vi.fn((...ctes: Array<{ _alias?: string }>) => {
       withSpy(ctes)
+      const firstAlias = ctes[0]?._alias
       return {
         select: vi.fn((cols: Record<string, unknown>) => {
           outerSelectSpy(cols)
@@ -86,9 +102,12 @@ vi.mock("@/db", () => ({
               groupBy: allStatusesGroupBySpy,
               leftJoin: vi.fn(() => ({
                 leftJoin: vi.fn(() => ({
-                  groupBy: vi.fn(() => ({
-                    orderBy: outerOrderBySpy,
-                  })),
+                  groupBy:
+                    firstAlias === "user_earliest_graded_submissions"
+                      ? firstTryGroupBySpy
+                      : vi.fn(() => ({
+                          orderBy: outerOrderBySpy,
+                        })),
                 })),
               })),
             })),
@@ -105,10 +124,14 @@ const {
   MAX_USER_SUBMISSIONS_LIMIT,
   SUBMISSION_INPUT_PREVIEW_LENGTH,
   buildAllUserProblemStatusesQuery,
+  buildUserFirstTryProblemsQuery,
   buildUserProblemStatusesQuery,
+  evaluateFirstTryProblemIds,
   getAllUserProblemStatuses,
+  getUserFirstTryProblemIds,
   getUserProblemStatuses,
   getUserSubmissions,
+  isFirstTrySubmission,
 } = await import("@/lib/server/queries")
 
 const pgDialect = new PgDialect()
@@ -128,6 +151,8 @@ beforeEach(() => {
   outerOrderBySpy.mockResolvedValue([])
   statusGroupBySpy.mockResolvedValue([])
   allStatusesGroupBySpy.mockResolvedValue([])
+  firstTryGroupBySpy.mockResolvedValue([])
+  submissionLookupLimitSpy.mockResolvedValue([])
 })
 
 describe("getUserSubmissions", () => {
@@ -491,5 +516,198 @@ describe("getAllUserProblemStatuses", () => {
     await expect(getAllUserProblemStatuses("user-99")).rejects.toThrow(
       "connection lost",
     )
+  })
+})
+
+describe("getUserFirstTryProblemIds & buildUserFirstTryProblemsQuery", () => {
+  it("compiles an indexed DISTINCT ON query filtering to earliest graded submission with all queued testcases finished & passed (.toSQL())", () => {
+    const unbounded = buildUserFirstTryProblemsQuery(
+      "user-77",
+      undefined,
+      mockPgDb as never,
+    ).toSQL()
+
+    const sqlLower = unbounded.sql.toLowerCase()
+    expect(sqlLower).toContain('with "user_earliest_graded_submissions" as (')
+    expect(sqlLower).toContain(
+      'select distinct on ("easyshell_submissions"."problem_id")',
+    )
+    expect(sqlLower).toContain(
+      'exists (select 1 from "easyshell_submission_testcase" where "easyshell_submission_testcase"."submission_id" = "easyshell_submissions"."id")',
+    )
+    expect(sqlLower).toContain(
+      'order by "easyshell_submissions"."problem_id", "easyshell_submissions"."submitted_at" asc, "easyshell_submissions"."id" asc',
+    )
+    expect(sqlLower).toContain(
+      'left join "easyshell_submission_testcase_queue"',
+    )
+    expect(sqlLower).toContain('left join "easyshell_submission_testcase"')
+    expect(sqlLower).toContain(
+      'count("easyshell_submission_testcase_queue"."testcase_id") > 0',
+    )
+    expect(sqlLower).toContain(
+      '"easyshell_submission_testcase_queue"."status" = \'finished\'',
+    )
+    expect(sqlLower).toContain(
+      'coalesce("easyshell_submission_testcase"."success", false) = true',
+    )
+    expect(unbounded.params).toEqual(["user-77"])
+
+    const bounded = buildUserFirstTryProblemsQuery(
+      "user-77",
+      [5, 12],
+      mockPgDb as never,
+    ).toSQL()
+    expect(bounded.sql.toLowerCase()).toContain(
+      '"easyshell_submissions"."problem_id" in ($2, $3)',
+    )
+    expect(bounded.params).toEqual(["user-77", 5, 12])
+  })
+
+  it("short-circuits without querying when userId is empty or problemIds contains no valid integers", async () => {
+    expect(await getUserFirstTryProblemIds("")).toEqual(new Set())
+    expect(await getUserFirstTryProblemIds("user-1", [])).toEqual(new Set())
+    expect(
+      await getUserFirstTryProblemIds("user-1", [Number.NaN, 2.5]),
+    ).toEqual(new Set())
+
+    expect(dollarWithSpy).not.toHaveBeenCalled()
+    expect(firstTryGroupBySpy).not.toHaveBeenCalled()
+  })
+
+  it("maps SQL rows to a Set of first-try problem IDs and deduplicates bounded problemIds", async () => {
+    firstTryGroupBySpy.mockResolvedValueOnce([
+      { problemId: 1, firstTry: true },
+      { problemId: 2, firstTry: false },
+      { problemId: 9, firstTry: true },
+    ])
+
+    const ids = await getUserFirstTryProblemIds("user-77", [1, 2, 1, 9])
+
+    expect(ids).toEqual(new Set([1, 9]))
+    const whereSql = renderSql(distinctOnWhereSpy.mock.calls[0]?.[0])
+    expect(whereSql.params).toEqual(["user-77", 1, 2, 9])
+  })
+
+  it("isFirstTrySubmission validates inputs and resolves true/false via bounded first-try lookup", async () => {
+    expect(await isFirstTrySubmission("", 10)).toBe(false)
+    expect(await isFirstTrySubmission("user-1", 0)).toBe(false)
+    expect(await isFirstTrySubmission("user-1", -4)).toBe(false)
+
+    submissionLookupLimitSpy.mockResolvedValueOnce([])
+    expect(await isFirstTrySubmission("user-1", 55)).toBe(false)
+
+    submissionLookupLimitSpy.mockResolvedValueOnce([{ problemId: 7 }])
+    firstTryGroupBySpy.mockResolvedValueOnce([{ problemId: 7, firstTry: true }])
+    expect(await isFirstTrySubmission("user-1", 101)).toBe(true)
+
+    submissionLookupLimitSpy.mockResolvedValueOnce([{ problemId: 8 }])
+    firstTryGroupBySpy.mockResolvedValueOnce([
+      { problemId: 8, firstTry: false },
+    ])
+    expect(await isFirstTrySubmission("user-1", 102)).toBe(false)
+  })
+
+  it("evaluateFirstTryProblemIds handles all First Try edge cases accurately", () => {
+    const t1 = new Date("2026-12-10T10:00:00Z")
+    const t2 = new Date("2026-12-10T10:05:00Z")
+
+    const result = evaluateFirstTryProblemIds([
+      // Problem 1: Attempt #1 passes all queued testcases -> TRUE
+      {
+        problemId: 1,
+        submissionId: 101,
+        submittedAt: t1,
+        queuedTestcases: [
+          { testcaseId: 1, status: "finished" },
+          { testcaseId: 2, status: "finished" },
+        ],
+        gradedTestcases: [
+          { testcaseId: 1, passed: true },
+          { testcaseId: 2, passed: true },
+        ],
+      },
+      // Problem 2: Attempt #1 fails, Attempt #2 passes -> FALSE
+      {
+        problemId: 2,
+        submissionId: 201,
+        submittedAt: t1,
+        queuedTestcases: [
+          { testcaseId: 1, status: "finished" },
+          { testcaseId: 2, status: "finished" },
+        ],
+        gradedTestcases: [
+          { testcaseId: 1, passed: true },
+          { testcaseId: 2, passed: false },
+        ],
+      },
+      {
+        problemId: 2,
+        submissionId: 202,
+        submittedAt: t2,
+        queuedTestcases: [
+          { testcaseId: 1, status: "finished" },
+          { testcaseId: 2, status: "finished" },
+        ],
+        gradedTestcases: [
+          { testcaseId: 1, passed: true },
+          { testcaseId: 2, passed: true },
+        ],
+      },
+      // Problem 3: Infra-error Attempt #1 with 0 graded testcases + Attempt #2 passes -> TRUE
+      {
+        problemId: 3,
+        submissionId: 301,
+        submittedAt: t1,
+        queuedTestcases: [{ testcaseId: 1, status: "failed" }],
+        gradedTestcases: [],
+      },
+      {
+        problemId: 3,
+        submissionId: 302,
+        submittedAt: t2,
+        queuedTestcases: [{ testcaseId: 1, status: "finished" }],
+        gradedTestcases: [{ testcaseId: 1, passed: true }],
+      },
+      // Problem 4: Partially finished Attempt #1 (TC1 passed, TC2 still running) -> FALSE
+      {
+        problemId: 4,
+        submissionId: 401,
+        submittedAt: t1,
+        queuedTestcases: [
+          { testcaseId: 1, status: "finished" },
+          { testcaseId: 2, status: "running" },
+        ],
+        gradedTestcases: [{ testcaseId: 1, passed: true }],
+      },
+      // Problem 5: Partially failed runner queue on Attempt #1 (TC1 passed, TC2 status='failed') -> FALSE
+      {
+        problemId: 5,
+        submissionId: 501,
+        submittedAt: t1,
+        queuedTestcases: [
+          { testcaseId: 1, status: "finished" },
+          { testcaseId: 2, status: "failed" },
+        ],
+        gradedTestcases: [{ testcaseId: 1, passed: true }],
+      },
+      // Problem 6: Tie-break by submissionId ASC when submittedAt is identical (earlier ID failed) -> FALSE
+      {
+        problemId: 6,
+        submissionId: 602,
+        submittedAt: t1,
+        queuedTestcases: [{ testcaseId: 1, status: "finished" }],
+        gradedTestcases: [{ testcaseId: 1, passed: true }],
+      },
+      {
+        problemId: 6,
+        submissionId: 601,
+        submittedAt: t1,
+        queuedTestcases: [{ testcaseId: 1, status: "finished" }],
+        gradedTestcases: [{ testcaseId: 1, passed: false }],
+      },
+    ])
+
+    expect(result).toEqual(new Set([1, 3]))
   })
 })

@@ -49,6 +49,7 @@ const mockTx = {
 const authMock = vi.fn()
 const coordinatorEvaluateSessionMock = vi.fn()
 const recordUserDailySolveMock = vi.fn()
+const isFirstTrySubmissionMock = vi.fn()
 const checkSubmissionRateLimitMock = vi.fn()
 const withUserLockMock = vi.fn()
 
@@ -97,6 +98,10 @@ vi.mock("@/lib/server/daily-challenge", () => ({
   getUtcDateString: () => "2026-12-10",
 }))
 
+vi.mock("@/lib/server/queries", () => ({
+  isFirstTrySubmission: isFirstTrySubmissionMock,
+}))
+
 vi.mock("@/lib/server/rate-limit", () => ({
   checkSubmissionRateLimit: checkSubmissionRateLimitMock,
 }))
@@ -114,6 +119,7 @@ beforeEach(() => {
   events.length = 0
   authMock.mockResolvedValue({ user: { id: "u-1", isAnonymous: false } })
   recordUserDailySolveMock.mockResolvedValue(undefined)
+  isFirstTrySubmissionMock.mockResolvedValue(false)
   txDeleteWhereSpy.mockResolvedValue([])
   txSelectLimitSpy.mockResolvedValue([])
   txInsertValuesSpy.mockResolvedValue([])
@@ -394,5 +400,32 @@ describe("evaluateLiveSession", () => {
     })
     expect(dbDeleteWhereSpy).toHaveBeenCalledTimes(1)
     expect(recordUserDailySolveMock).not.toHaveBeenCalled()
+  })
+
+  it("includes firstTry: true when a passing live verification is the user's first graded attempt", async () => {
+    const result = {
+      passed: true,
+      score: 100,
+      max_score: 100,
+      checks: [{ name: "Service active", passed: true }],
+    }
+    coordinatorEvaluateSessionMock.mockResolvedValueOnce({
+      status: "success",
+      submission_id: 910,
+      testcase_id: 1,
+      result,
+    })
+    isFirstTrySubmissionMock.mockResolvedValueOnce(true)
+
+    const resp = await evaluateLiveSession({ sessionId: 42 })
+
+    expect(resp).toEqual({
+      status: "success",
+      submissionId: 910,
+      testcaseId: 1,
+      result,
+      firstTry: true,
+    })
+    expect(isFirstTrySubmissionMock).toHaveBeenCalledWith("u-1", 910)
   })
 })

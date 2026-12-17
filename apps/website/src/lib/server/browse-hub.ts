@@ -13,9 +13,11 @@ import {
   getUtcDateString,
   type StreakSummary,
 } from "@/lib/server/daily-challenge"
+import { getUserFirstTryProblemIds } from "@/lib/server/queries"
 
 export interface UserBrowseProgress {
   statusesByProblemId: Record<number, ProblemSolveStatus>
+  firstTryProblemIds: Array<number>
   lastActivityByProblemId: Record<number, number>
   bookmarkedProblemIds: Array<number>
   streak: StreakSummary
@@ -97,11 +99,13 @@ export async function getUserBrowseProgress(
     .from(gradedSubmissions)
     .groupBy(gradedSubmissions.problemId)
 
-  const [summaryRows, bookmarkedProblemIds, initialStreak] = await Promise.all([
-    problemSummaryQuery,
-    getUserBookmarks(userId),
-    getUserStreak(userId, todayStr, { backfillIfEmpty: false }),
-  ])
+  const [summaryRows, firstTryIdSet, bookmarkedProblemIds, initialStreak] =
+    await Promise.all([
+      problemSummaryQuery,
+      getUserFirstTryProblemIds(userId),
+      getUserBookmarks(userId),
+      getUserStreak(userId, todayStr, { backfillIfEmpty: false }),
+    ])
 
   const hasSolvedProblem = summaryRows.some((row) => row.passed)
   const streak =
@@ -111,9 +115,13 @@ export async function getUserBrowseProgress(
 
   const statusesByProblemId: Record<number, ProblemSolveStatus> = {}
   const lastActivityByProblemId: Record<number, number> = {}
+  const firstTryProblemIds: Array<number> = []
 
   for (const row of summaryRows) {
     statusesByProblemId[row.problemId] = row.passed ? "solved" : "attempted"
+    if (row.passed && firstTryIdSet.has(row.problemId)) {
+      firstTryProblemIds.push(row.problemId)
+    }
     const ms = normalizeTimestampMs(row.lastSubmittedAt)
     if (ms > 0) {
       lastActivityByProblemId[row.problemId] = ms
@@ -122,6 +130,7 @@ export async function getUserBrowseProgress(
 
   return {
     statusesByProblemId,
+    firstTryProblemIds,
     lastActivityByProblemId,
     bookmarkedProblemIds,
     streak,

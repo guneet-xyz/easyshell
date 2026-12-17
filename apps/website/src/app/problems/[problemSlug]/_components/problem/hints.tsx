@@ -65,6 +65,7 @@ export async function ProblemHints({
         hints={hints}
         initialRevealedHints={initialRevealedHints}
         isAuthenticated={Boolean(session?.user)}
+        userId={session?.user?.id ?? null}
         isSolved={isSolved}
         isDailyChallenge={isDailyChallenge}
       />

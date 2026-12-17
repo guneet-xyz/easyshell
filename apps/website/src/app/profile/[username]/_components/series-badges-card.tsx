@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Lock,
   Sparkles,
+  Zap,
 } from "lucide-react"
 import Link from "next/link"
 import { useMemo, useState } from "react"
@@ -25,15 +26,19 @@ import {
 import {
   partitionBadges,
   type ComputedBadge,
+  type ComputedFirstTryAchievement,
+  type FirstTryAchievementsSummary,
   type SeriesBadgesSummary,
 } from "@/lib/series-badges"
 import { cn } from "@/lib/utils"
 
 export function SeriesBadgesCard({
   badgesSummary,
+  firstTryAchievements,
   isOwnProfile,
 }: {
   badgesSummary: SeriesBadgesSummary
+  firstTryAchievements?: FirstTryAchievementsSummary
   isOwnProfile: boolean
 }) {
   const [showLocked, setShowLocked] = useState(false)
@@ -175,8 +180,164 @@ export function SeriesBadgesCard({
             ) : null}
           </div>
         ) : null}
+
+        {/* First Try Achievements Subsection */}
+        {firstTryAchievements ? (
+          <div
+            id="first-try-achievements"
+            aria-labelledby="first-try-achievements-heading"
+            className="mt-6 scroll-mt-6 border-t border-neutral-200/80 pt-5 dark:border-neutral-800/80"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3
+                  id="first-try-achievements-heading"
+                  className="inline-flex items-center gap-1.5 font-clash-display text-base font-semibold text-neutral-950 dark:text-white"
+                >
+                  <Zap
+                    className="size-4 text-amber-600 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <span>First Try Achievements</span>
+                </h3>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-geist-mono text-xs font-medium",
+                    firstTryAchievements.earnedCount > 0
+                      ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300"
+                      : "border-neutral-200 bg-neutral-50 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300",
+                  )}
+                >
+                  {firstTryAchievements.earnedCount} /{" "}
+                  {firstTryAchievements.totalCount} earned
+                </span>
+              </div>
+
+              <span className="font-geist-mono text-xs text-neutral-600 dark:text-neutral-400">
+                {firstTryAchievements.firstTryCount} first-try{" "}
+                {firstTryAchievements.firstTryCount === 1 ? "solve" : "solves"}
+              </span>
+            </div>
+
+            <div className="mt-3.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {firstTryAchievements.achievements.map((achievement) => (
+                <FirstTryAchievementCard
+                  key={achievement.id}
+                  achievement={achievement}
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
       </TooltipProvider>
     </section>
+  )
+}
+
+function FirstTryAchievementCard({
+  achievement,
+}: {
+  achievement: ComputedFirstTryAchievement
+}) {
+  const styles = getBadgeAccentStyles(achievement.accent)
+  const isEarned = achievement.status === "earned"
+  const isInProgress = achievement.status === "in_progress"
+  const remaining = Math.max(0, achievement.target - achievement.current)
+
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipTrigger asChild>
+        <div
+          tabIndex={0}
+          data-testid={`first-try-achievement-${achievement.id}`}
+          data-status={achievement.status}
+          className={cn(
+            "group flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition-all focus-visible:ring-2 focus-visible:ring-amber-500/50 focus-visible:outline-none",
+            isEarned
+              ? styles.card
+              : isInProgress
+                ? "border-neutral-200/90 bg-neutral-50/70 hover:border-amber-500/45 dark:border-neutral-800 dark:bg-neutral-900/50 dark:hover:border-amber-400/40"
+                : "border-neutral-200/70 bg-neutral-50/40 dark:border-neutral-800/80 dark:bg-neutral-900/25",
+          )}
+        >
+          <div className="flex items-center gap-3">
+            <SeriesBadgeEmblem
+              icon={achievement.icon}
+              accent={achievement.accent}
+              status={achievement.status}
+              tier={achievement.tier}
+              size="md"
+              showCheck={isEarned}
+              className={cn(
+                isEarned && "transition-transform group-hover:scale-105",
+              )}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={cn(
+                    "truncate font-clash-display text-sm font-semibold",
+                    isEarned
+                      ? "text-neutral-950 dark:text-white"
+                      : isInProgress
+                        ? "text-neutral-900 dark:text-neutral-100"
+                        : "text-neutral-700 dark:text-neutral-300",
+                  )}
+                >
+                  {achievement.title}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-neutral-600 dark:text-neutral-400">
+                {achievement.criteria}
+              </p>
+            </div>
+          </div>
+
+          {isEarned ? (
+            <div className="flex items-center justify-between gap-2 font-geist-mono text-[11px]">
+              <span className={cn("font-semibold", styles.text)}>Earned</span>
+              <span className="text-neutral-600 dark:text-neutral-400">
+                {achievement.target}/{achievement.target}
+              </span>
+            </div>
+          ) : isInProgress ? (
+            <div>
+              <Progress
+                value={achievement.percentage}
+                className={cn("h-1.5", styles.progressBar)}
+              />
+              <div className="mt-1.5 flex items-center justify-between gap-2 font-geist-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+                <span>
+                  {achievement.current}/{achievement.target} first-try solves
+                </span>
+                <span>{remaining} left</span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 font-geist-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+              <span className="inline-flex items-center gap-1">
+                <Lock className="size-3" aria-hidden="true" />
+                Locked
+              </span>
+              <span>
+                {achievement.current}/{achievement.target}
+              </span>
+            </div>
+          )}
+        </div>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={6} className="max-w-xs space-y-1 p-2.5">
+        <p className="font-semibold">
+          {achievement.title}
+          {isEarned ? "" : isInProgress ? " — In Progress" : " — Locked"}
+        </p>
+        <p className="opacity-90">{achievement.description}</p>
+        <p className="font-geist-mono text-[11px] opacity-80">
+          {achievement.current}/{achievement.target} first-try solves (
+          {achievement.percentage}%)
+        </p>
+      </TooltipContent>
+    </TooltipPrimitive.Root>
   )
 }
 

@@ -17,6 +17,7 @@ import {
 } from "@/lib/server/problems"
 import {
   getAllUserProblemStatuses,
+  getUserFirstTryProblemIds,
   getUserProblemStatuses,
   getUserSubmissions,
 } from "@/lib/server/queries"
@@ -128,23 +129,27 @@ export default async function Page({
 
   const user = session?.user
   const testcaseIds = testcases.map((testcase) => testcase.id)
-  const [submissions, statusByProblemId] = user
+  const [submissions, statusByProblemId, firstTryProblemIds] = user
     ? await Promise.all([
         getUserSubmissions({ problemId, userId: user.id }),
         navigation?.kind === "catalog"
           ? getAllUserProblemStatuses(user.id)
           : getUserProblemStatuses(user.id, targetProblemIds),
+        navigation?.kind === "catalog"
+          ? getUserFirstTryProblemIds(user.id)
+          : getUserFirstTryProblemIds(user.id, targetProblemIds),
       ])
     : [
         { submissions: [], totalCount: 0, hasMore: false },
         {} as Record<number, "solved" | "attempted">,
+        new Set<number>(),
       ]
 
   const currentProblemStatus = statusByProblemId[problemId] ?? null
   const isCurrentSolved = currentProblemStatus === "solved"
 
   const drawer = baseDrawer
-    ? applyDrawerStatusesById(baseDrawer, statusByProblemId)
+    ? applyDrawerStatusesById(baseDrawer, statusByProblemId, firstTryProblemIds)
     : null
 
   const relations = user

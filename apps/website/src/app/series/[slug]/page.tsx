@@ -12,6 +12,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 
+import { FirstTryBadge } from "@/components/first-try-badge"
 import {
   getBadgeAccentStyles,
   SeriesBadgeEmblem,
@@ -545,6 +546,9 @@ export default async function Page({
                         problem={problem}
                         seriesSlug={series.slug}
                         status={submissionStats?.problems[problem.slug]}
+                        firstTry={Boolean(
+                          submissionStats?.firstTryProblems[problem.slug],
+                        )}
                       />
                     ))}
                   </div>
@@ -602,10 +606,12 @@ function ProblemRow({
   problem,
   seriesSlug,
   status,
+  firstTry = false,
 }: {
   problem: SeriesProblemMeta
   seriesSlug: string
   status?: ProblemSolveStatus
+  firstTry?: boolean
 }) {
   const isSolved = status === "solved"
   const isAttempted = status === "attempted"
@@ -631,13 +637,14 @@ function ProblemRow({
         </div>
 
         <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-geist-mono text-xs text-neutral-400 dark:text-neutral-500">
               #{problem.id}
             </span>
             <span className="font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
               {problem.title}
             </span>
+            {isSolved && firstTry ? <FirstTryBadge size="xs" /> : null}
           </div>
           <p className="mt-0.5 line-clamp-1 text-xs text-neutral-500 dark:text-neutral-400">
             {stripInlineMarkdown(problem.description)}

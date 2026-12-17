@@ -4,6 +4,8 @@ import {
   Braces,
   Check,
   Cpu,
+  Crosshair,
+  Crown,
   Database,
   Flame,
   FolderTree,
@@ -12,7 +14,9 @@ import {
   ScanSearch,
   Scissors,
   ShieldCheck,
+  Target,
   Terminal,
+  Zap,
   type LucideIcon,
 } from "lucide-react"
 
@@ -186,6 +190,10 @@ const BADGE_ICON_MAP: Readonly<Record<BadgeIconName, LucideIcon>> = {
   flame: Flame,
   cpu: Cpu,
   award: Award,
+  zap: Zap,
+  crosshair: Crosshair,
+  target: Target,
+  crown: Crown,
 }
 
 export function getBadgeAccentStyles(accent: BadgeAccent): BadgeAccentStyles {

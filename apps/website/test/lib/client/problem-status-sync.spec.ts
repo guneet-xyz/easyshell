@@ -12,12 +12,14 @@ const {
   PROBLEM_STATUS_EVENT,
   clearProblemStatusOverrides,
   clearSubmissionRefreshed,
+  getProblemFirstTryOverridesSnapshot,
   getProblemStatusOverridesSnapshot,
   getProblemStatusOwner,
   hasSubmissionRefreshed,
   isNewlyCreatedSubmission,
   markNewlyCreatedSubmission,
   markSubmissionRefreshed,
+  mergeProblemFirstTry,
   mergeProblemStatus,
   notifyProblemStatusChange,
   resetProblemStatusSyncForTest,
@@ -237,6 +239,43 @@ describe("problem-status-sync", () => {
     expect(getProblemStatusOwner()).toBeNull()
     expect(getProblemStatusOverridesSnapshot()).toEqual({})
     expect(isNewlyCreatedSubmission(202)).toBe(false)
+
+    unsubscribe()
+  })
+
+  it("tracks and broadcasts optional firstTry flag monotonically and clears it on logout/switch", () => {
+    expect(mergeProblemFirstTry(false, false)).toBe(false)
+    expect(mergeProblemFirstTry(true, false)).toBe(true)
+    expect(mergeProblemFirstTry(false, true)).toBe(true)
+
+    const onUpdate = vi.fn()
+    const unsubscribe = subscribeProblemStatusOverrides(onUpdate)
+
+    // Attempted never records firstTry even if passed
+    notifyProblemStatusChange("prob-x", "attempted", { firstTry: true })
+    expect(getProblemFirstTryOverridesSnapshot()).toEqual({})
+
+    // Solved on first try records both solved and firstTry
+    expect(
+      notifyProblemStatusChange("prob-first", "solved", { firstTry: true }),
+    ).toBe(true)
+    expect(getProblemStatusOverridesSnapshot()).toEqual({
+      "prob-x": "attempted",
+      "prob-first": "solved",
+    })
+    expect(getProblemFirstTryOverridesSnapshot()).toEqual({
+      "prob-first": true,
+    })
+
+    // Subsequent non-first-try solve event does NOT downgrade firstTry
+    expect(notifyProblemStatusChange("prob-first", "solved")).toBe(false)
+    expect(getProblemFirstTryOverridesSnapshot()).toEqual({
+      "prob-first": true,
+    })
+
+    // Logout clears firstTry overrides too
+    clearProblemStatusOverrides()
+    expect(getProblemFirstTryOverridesSnapshot()).toEqual({})
 
     unsubscribe()
   })

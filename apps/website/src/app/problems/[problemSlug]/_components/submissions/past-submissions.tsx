@@ -16,6 +16,7 @@ import { toast } from "sonner"
 
 import type { GradingMode } from "@easyshell/problems/schema"
 
+import { FirstTryBadge } from "@/components/first-try-badge"
 import { Button } from "@/components/ui/button"
 import {
   applyLoadMoreFailure,
@@ -244,6 +245,10 @@ export function PastSubmissions({
                     {statusMeta.icon}
                     <span>{statusMeta.label}</span>
                   </span>
+                  {submission.attemptNumber === 1 &&
+                  submission.status === "passed" ? (
+                    <FirstTryBadge size="xs" label="First Try!" />
+                  ) : null}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">

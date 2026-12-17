@@ -1,5 +1,6 @@
 "use client"
 
+import { LockOpen } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import {
   PiEyeDuotone,
@@ -23,6 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { useProblemStatus } from "@/lib/client/problem-status-sync"
 import {
   cancelHintReveal,
   confirmHintReveal,
@@ -42,6 +44,7 @@ export function HintsAccordion({
   hints,
   initialRevealedHints,
   isAuthenticated,
+  userId,
   isSolved = false,
   isDailyChallenge = false,
 }: {
@@ -53,6 +56,7 @@ export function HintsAccordion({
   }>
   initialRevealedHints: Array<number>
   isAuthenticated: boolean
+  userId?: string | null
   isSolved?: boolean
   isDailyChallenge?: boolean
 }) {
@@ -63,13 +67,22 @@ export function HintsAccordion({
   const lastPendingHintRef = useRef<number | null>(null)
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null)
 
+  const liveStatus = useProblemStatus(
+    problemSlug,
+    isSolved ? "solved" : null,
+    userId,
+  )
+  const effectiveIsSolved = isSolved || liveStatus === "solved"
+
   const effectiveState = useMemo(
     () => mergeServerRevealedHints(state, initialRevealedHints),
     [state, initialRevealedHints],
   )
 
   function handleValueChange(value: string) {
-    const result = requestHintToggle(effectiveState, value)
+    const result = requestHintToggle(effectiveState, value, {
+      isSolved: effectiveIsSolved,
+    })
     if (result.action === "noop") return
     if (result.action === "prompt-confirm") {
       lastPendingHintRef.current = result.hintIndex
@@ -86,7 +99,7 @@ export function HintsAccordion({
       confirmHintReveal(effectiveState)
     setState(nextState)
 
-    if (revealedHintIndex !== null) {
+    if (revealedHintIndex !== null && !effectiveIsSolved) {
       void executeHintRevealSideEffects({
         problemId,
         problemSlug,
@@ -99,29 +112,41 @@ export function HintsAccordion({
   }
 
   const viewedCount = effectiveState.revealedHints.size
-  const pendingHint = effectiveState.pendingHint
+  const pendingHint = effectiveIsSolved ? null : effectiveState.pendingHint
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-        <span className="inline-flex items-center gap-1.5 font-medium">
-          {viewedCount > 0 ? (
-            <PiLightbulbDuotone
-              className="size-4 shrink-0 text-amber-500"
-              aria-hidden="true"
-            />
-          ) : (
-            <PiLockSimpleDuotone
-              className="size-4 shrink-0 text-neutral-400 dark:text-neutral-500"
-              aria-hidden="true"
-            />
-          )}
-          <span>{formatHintsViewedSummary(viewedCount, hints.length)}</span>
-        </span>
+        {effectiveIsSolved ? (
+          <span
+            data-testid="hints-unlocked-pill"
+            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+          >
+            <LockOpen className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>All hints unlocked</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            {viewedCount > 0 ? (
+              <PiLightbulbDuotone
+                className="size-4 shrink-0 text-amber-500"
+                aria-hidden="true"
+              />
+            ) : (
+              <PiLockSimpleDuotone
+                className="size-4 shrink-0 text-neutral-400 dark:text-neutral-500"
+                aria-hidden="true"
+              />
+            )}
+            <span>{formatHintsViewedSummary(viewedCount, hints.length)}</span>
+          </span>
+        )}
         <span className="text-neutral-500 dark:text-neutral-400">
-          {viewedCount > 0
-            ? "Viewed hints toggle with one click"
-            : "Confirmation required before revealing"}
+          {effectiveIsSolved
+            ? "Solved — click any hint to view"
+            : viewedCount > 0
+              ? "Viewed hints toggle with one click"
+              : "Confirmation required before revealing"}
         </span>
       </div>
 
@@ -134,6 +159,7 @@ export function HintsAccordion({
       >
         {hints.map(({ hint, node }) => {
           const isRevealed = effectiveState.revealedHints.has(hint)
+          const isUnlocked = effectiveIsSolved || isRevealed
           return (
             <AccordionItem
               value={`${hint}`}
@@ -144,13 +170,18 @@ export function HintsAccordion({
                 ref={(el) => {
                   triggerRefs.current.set(hint, el)
                 }}
-                aria-haspopup={isRevealed ? undefined : "dialog"}
+                aria-haspopup={isUnlocked ? undefined : "dialog"}
                 className="text-md rounded-lg border border-neutral-200/80 bg-white px-4 py-2.5 font-semibold shadow-sm transition-colors hover:bg-neutral-50 hover:no-underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
               >
                 <span className="flex items-center gap-2">
                   {isRevealed ? (
                     <PiLightbulbDuotone
                       className="size-4 shrink-0 text-amber-500"
+                      aria-hidden="true"
+                    />
+                  ) : effectiveIsSolved ? (
+                    <LockOpen
+                      className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                       aria-hidden="true"
                     />
                   ) : (
@@ -164,6 +195,10 @@ export function HintsAccordion({
                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
                       Viewed
                     </span>
+                  ) : effectiveIsSolved ? (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                      Unlocked
+                    </span>
                   ) : (
                     <span className="rounded-full bg-neutral-200/80 px-2 py-0.5 text-xs font-normal text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
                       Locked
@@ -172,7 +207,7 @@ export function HintsAccordion({
                 </span>
               </AccordionTrigger>
               <AccordionContent className="px-4 py-3">
-                {isRevealed ? node : null}
+                {isUnlocked ? node : null}
               </AccordionContent>
             </AccordionItem>
           )
@@ -215,9 +250,7 @@ export function HintsAccordion({
               </span>
             </DialogTitle>
             <DialogDescription className="pt-1 text-left">
-              {isSolved
-                ? `You've already solved this problem, so Hint #${pendingHint ?? ""} won't spoil your first solve.`
-                : `Hint #${pendingHint ?? ""} contains spoilers designed to nudge you toward the solution.`}
+              {`Hint #${pendingHint ?? ""} contains spoilers designed to nudge you toward the solution.`}
             </DialogDescription>
           </DialogHeader>
 

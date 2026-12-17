@@ -38,6 +38,7 @@ const { queryState } = vi.hoisted(() => ({
       startedAt: Date
     }>,
     failNextQueryWith: null as Error | null,
+    firstTryIds: new Set<number>(),
     lastCteLimit: null as number | null,
     lastCteOffset: null as number | null,
     lastDirectLimit: null as number | null,
@@ -174,6 +175,10 @@ vi.mock("@/lib/server/problems", () => ({
 
 vi.mock("@/lib/server/series", () => ({
   getAllSeries: getAllSeriesMock,
+}))
+
+vi.mock("@/lib/server/queries", () => ({
+  getUserFirstTryProblemIds: vi.fn(async () => queryState.firstTryIds),
 }))
 
 const {
@@ -343,6 +348,7 @@ describe("getProfileData", () => {
     queryState.dailyActivityRows = []
     queryState.examRows = []
     queryState.failNextQueryWith = null
+    queryState.firstTryIds = new Set<number>()
     queryState.lastCteLimit = null
     queryState.lastCteOffset = null
     queryState.lastDirectLimit = null
@@ -425,11 +431,22 @@ describe("getProfileData", () => {
         startedAt: new Date("2026-12-11T15:00:00Z"),
       },
     ]
+    queryState.firstTryIds = new Set([1, 999])
 
     const data = await getProfileData("user-1", {
       isOwnProfile: true,
       todayStr: "2026-12-12",
     })
+
+    expect(data.firstTryCount).toBe(1)
+    expect(data.firstTryRate).toBe(50)
+    expect(data.firstTryProblemIds).toEqual([1])
+    expect(data.firstTryAchievements.earnedCount).toBe(1)
+    expect(data.firstTryAchievements.inProgressCount).toBe(1)
+    expect(data.firstTryAchievements.achievements[0]?.status).toBe("earned")
+    expect(data.firstTryAchievements.achievements[1]?.status).toBe(
+      "in_progress",
+    )
 
     expect(data.difficulty).toEqual({
       easy: 1,
@@ -479,6 +496,11 @@ describe("getProfileData", () => {
     })
 
     expect(data.difficulty.totalSolved).toBe(0)
+    expect(data.firstTryCount).toBe(0)
+    expect(data.firstTryRate).toBe(0)
+    expect(data.firstTryProblemIds).toEqual([])
+    expect(data.firstTryAchievements.earnedCount).toBe(0)
+    expect(data.firstTryAchievements.lockedCount).toBe(4)
     expect(data.streak.currentStreak).toBe(0)
     expect(data.heatmap.totalActivity).toBe(0)
     expect(data.totalSubmissions).toBe(0)
@@ -537,6 +559,7 @@ describe("getProfileSubmissionsPage", () => {
     vi.clearAllMocks()
     queryState.pageRows = []
     queryState.failNextQueryWith = null
+    queryState.firstTryIds = new Set<number>()
     queryState.lastCteLimit = null
     queryState.lastCteOffset = null
     queryState.lastDirectLimit = null

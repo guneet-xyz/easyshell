@@ -238,6 +238,14 @@ const LFCS_TRACK: CertificationTrack = {
         "lfcs-fix-broken-cron-job",
         "lfcs-syslog-incident-triage",
         "lfcs-service-daemon-recovery",
+        "systemd-broken-service",
+        "systemd-timer-log-rotator",
+        "systemd-dropin-override-triage",
+        "systemd-socket-activation",
+        "systemd-resource-cgroup-limits",
+        "systemd-dependency-ordering-boot",
+        "systemd-template-multi-instance",
+        "systemd-path-unit-watcher",
         "filter-logs",
         "five-hundred-reasons",
         "rush-hour",
@@ -245,7 +253,7 @@ const LFCS_TRACK: CertificationTrack = {
       ],
       studyGuideSlug: "lfcs-guide-operations-and-deployment",
       stageNote:
-        "Stage A labs run in full Ubuntu containers (processes, cron, systemd unit/timer authoring & verify, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage). Labs requiring live PID 1 systemd, journalctl, persistent sysctl, and libvirt/VMs arrive in Stage B on dedicated VM runners.",
+        "Includes Ubuntu container labs (processes, cron, unit authoring, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage) plus 8 live PID 1 systemd Firecracker VM labs (services, calendar timers, drop-in overrides, socket activation, cgroup limits, boot dependency ordering, template instances, and path units). Persistent sysctl and libvirt/VM labs arrive next.",
     },
     {
       slug: "networking",

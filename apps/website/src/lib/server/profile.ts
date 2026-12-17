@@ -37,7 +37,7 @@ import { getUserFirstTryProblemIds } from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
 import {
   computeTrackProgress,
-  getTrackBySlug,
+  getAllTracks,
   type CertificationTrack,
   type TrackProgress,
 } from "@/lib/tracks"
@@ -69,6 +69,7 @@ export interface ProfileData {
   firstTryRate: number
   firstTryProblemIds: Array<number>
   firstTryAchievements: FirstTryAchievementsSummary
+  tracks: Array<ProfileTrackSummary>
   lfcsTrack: ProfileTrackSummary | null
   totalSubmissions: number
   acceptedSubmissions: number
@@ -443,11 +444,10 @@ export async function getProfileData(
   const badges = computeSeriesBadges(allSeries, solvedSlugs, {
     availableSlugs: catalog.slugs,
   })
-  const lfcsTrack = buildTrackSummary(
-    getTrackBySlug("lfcs"),
-    catalog.slugs,
-    solvedSlugs,
-  )
+  const tracks = getAllTracks()
+    .map((track) => buildTrackSummary(track, catalog.slugs, solvedSlugs))
+    .filter((summary): summary is ProfileTrackSummary => summary !== null)
+  const lfcsTrack = tracks.find((t) => t.slug === "lfcs") ?? null
 
   const examSummary = options.isOwnProfile
     ? summarizeExamAttempts(examRows)
@@ -463,6 +463,7 @@ export async function getProfileData(
     firstTryRate,
     firstTryProblemIds,
     firstTryAchievements,
+    tracks,
     lfcsTrack,
     totalSubmissions,
     acceptedSubmissions,

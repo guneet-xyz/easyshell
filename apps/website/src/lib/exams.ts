@@ -4,7 +4,12 @@ import type {
   ProblemRuntime,
 } from "@easyshell/problems/schema"
 
-import type { CertificationTrack, TrackDomain } from "@/lib/tracks"
+import {
+  computeTrackProgress,
+  getTrackBySlug,
+  type CertificationTrack,
+  type TrackDomain,
+} from "@/lib/tracks"
 
 export interface ExamTemplate {
   slug: string
@@ -121,6 +126,81 @@ export function getExamTemplateBySlug(slug: string): ExamTemplate | undefined {
   return EXAM_TEMPLATE_MAP[slug]
 }
 
+export function getExamTemplatesByTrack(
+  trackSlug: string,
+): Array<ExamTemplate> {
+  return EXAM_TEMPLATES.filter((template) => template.trackSlug === trackSlug)
+}
+
+export interface ExamTemplateCatalogEntry {
+  template: ExamTemplate
+  track: CertificationTrack | null
+  trackCode: string
+  syllabusHref: string
+  syllabusLabel: string
+  availableLabCount: number
+}
+
+export interface ExamTemplateCatalog {
+  entries: Array<ExamTemplateCatalogEntry>
+  resolvedTracks: Array<CertificationTrack>
+  totalAvailableLabs: number
+}
+
+export function resolveExamTemplateCatalog(
+  templates: ReadonlyArray<ExamTemplate>,
+  availableProblems: Iterable<string>,
+  resolveTrack: (
+    slug: string,
+  ) => CertificationTrack | undefined = getTrackBySlug,
+): ExamTemplateCatalog {
+  const availableSet = new Set(availableProblems)
+  const trackCache = new Map<string, CertificationTrack | null>()
+  const labCountCache = new Map<string, number>()
+  const resolvedTracks: Array<CertificationTrack> = []
+  const uniquePoolSlugs = new Set<string>()
+
+  const getCachedTrack = (slug: string): CertificationTrack | null => {
+    if (trackCache.has(slug)) {
+      return trackCache.get(slug) ?? null
+    }
+    const found = resolveTrack(slug) ?? null
+    trackCache.set(slug, found)
+    if (found) {
+      resolvedTracks.push(found)
+      const progress = computeTrackProgress(found, availableSet, [])
+      labCountCache.set(slug, progress.total)
+      for (const domain of progress.domains) {
+        for (const problemSlug of domain.availableSlugs) {
+          uniquePoolSlugs.add(problemSlug)
+        }
+      }
+    }
+    return found
+  }
+
+  const entries: Array<ExamTemplateCatalogEntry> = templates.map((template) => {
+    const track = getCachedTrack(template.trackSlug)
+    const trackCode = track?.code ?? template.trackSlug.toUpperCase()
+    return {
+      template,
+      track,
+      trackCode,
+      syllabusHref: track ? `/tracks/${track.slug}` : "/tracks",
+      syllabusLabel: track ? `Study ${track.code} Syllabus` : "Study Syllabus",
+      availableLabCount: track
+        ? (labCountCache.get(template.trackSlug) ?? 0)
+        : 0,
+    }
+  })
+
+  return {
+    entries,
+    resolvedTracks,
+    totalAvailableLabs: uniquePoolSlugs.size,
+  }
+}
+
 function hashSeed(seed: string | number): number {
   const input = String(seed)
   let h = 2166136261 >>> 0
@@ -154,14 +234,15 @@ function shuffleInPlace<T>(items: Array<T>, rand: () => number): Array<T> {
   return items
 }
 
-function candidatePriorityTier(candidate: ExamProblemCandidate): number {
+export function candidatePriorityTier(candidate: ExamProblemCandidate): number {
   const isLiveVerify = candidate.grading_mode === "live_verify"
-  const isContainerRuntime =
+  const isContainerOrVmRuntime =
     candidate.runtime === "linux-container" ||
-    candidate.runtime === "linux-systemd"
+    candidate.runtime === "linux-systemd" ||
+    candidate.runtime === "k8s-cluster"
 
-  if (isLiveVerify && isContainerRuntime) return 0
-  if (isLiveVerify || isContainerRuntime) return 1
+  if (isLiveVerify && isContainerOrVmRuntime) return 0
+  if (isLiveVerify || isContainerOrVmRuntime) return 1
   return 2
 }
 
@@ -257,7 +338,8 @@ function splitPointsEvenly(budget: number, count: number): Array<number> {
 /**
  * Dynamically assembles exam questions from a certification track and the
  * currently available problem pool:
- * - Prefers `linux-container` / `live_verify` labs first within each domain
+ * - Prefers `linux-container`, `linux-systemd`, and `k8s-cluster` / `live_verify`
+ *   labs first within each domain
  * - Guarantees zero duplicate problems across domains
  * - Honors domain targets and gracefully backfills when a domain has fewer
  *   available labs than its target

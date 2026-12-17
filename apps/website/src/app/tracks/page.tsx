@@ -61,6 +61,10 @@ export default async function TracksPage() {
     : []
 
   const tracks = getAllTracks()
+  const activeTrackCodes = new Set(tracks.map((t) => t.code.toUpperCase()))
+  const plannedTracks = PLANNED_TRACKS.filter(
+    (planned) => !activeTrackCodes.has(planned.code.toUpperCase()),
+  )
 
   return (
     <div className="flex min-h-full w-full flex-col">
@@ -76,12 +80,12 @@ export default async function TracksPage() {
             Certification Tracks
           </div>
           <h1 className="mt-4 max-w-3xl font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl dark:text-white">
-            Exam-weighted Linux training in live browser sandboxes.
+            Exam-weighted Linux &amp; DevOps training in live browser sandboxes.
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
             Follow official certification blueprints domain by domain. Every
             track pairs concise command references with hands-on labs verified
-            against real Linux containers.
+            against real Linux containers and VMs.
           </p>
         </div>
       </section>
@@ -271,61 +275,63 @@ export default async function TracksPage() {
           })}
 
           {/* Quiet upcoming tracks preview card */}
-          <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50/60 p-6 sm:p-7 dark:border-neutral-800 dark:bg-neutral-950/40">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div>
-                <div className="inline-flex items-center gap-1.5 font-geist-mono text-xs font-medium tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-                  <Sparkles className="size-3.5" />
-                  More Tracks Planned
+          {plannedTracks.length > 0 ? (
+            <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50/60 p-6 sm:p-7 dark:border-neutral-800 dark:bg-neutral-950/40">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 font-geist-mono text-xs font-medium tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+                    <Sparkles className="size-3.5" />
+                    More Tracks Planned
+                  </div>
+                  <h2 className="mt-1.5 font-clash-display text-xl font-semibold text-neutral-900 dark:text-neutral-100">
+                    More certifications on the roadmap
+                  </h2>
                 </div>
-                <h2 className="mt-1.5 font-clash-display text-xl font-semibold text-neutral-900 dark:text-neutral-100">
-                  Expanding beyond LFCS
-                </h2>
+                <div className="flex flex-wrap items-center gap-4">
+                  <Link
+                    href="/series"
+                    prefetch={true}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+                  >
+                    Explore practice series
+                    <ArrowRight className="size-4" />
+                  </Link>
+                  <Link
+                    href="/browse"
+                    prefetch={true}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+                  >
+                    Browse all challenges
+                    <ArrowRight className="size-4" />
+                  </Link>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-4">
-                <Link
-                  href="/series"
-                  prefetch={true}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
-                >
-                  Explore practice series
-                  <ArrowRight className="size-4" />
-                </Link>
-                <Link
-                  href="/browse"
-                  prefetch={true}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
-                >
-                  Browse all challenges
-                  <ArrowRight className="size-4" />
-                </Link>
-              </div>
-            </div>
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              {PLANNED_TRACKS.map((planned) => (
-                <div
-                  key={planned.code}
-                  className="rounded-xl border border-neutral-200/80 bg-white/70 p-4 dark:border-neutral-800/80 dark:bg-neutral-900/40"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-geist-mono text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                      {planned.code}
-                    </span>
-                    <span className="rounded-full border border-neutral-200 bg-neutral-100 px-2 py-0.5 font-geist-mono text-[11px] text-neutral-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                      Planned
-                    </span>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                {plannedTracks.map((planned) => (
+                  <div
+                    key={planned.code}
+                    className="rounded-xl border border-neutral-200/80 bg-white/70 p-4 dark:border-neutral-800/80 dark:bg-neutral-900/40"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-geist-mono text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                        {planned.code}
+                      </span>
+                      <span className="rounded-full border border-neutral-200 bg-neutral-100 px-2 py-0.5 font-geist-mono text-[11px] text-neutral-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
+                        Planned
+                      </span>
+                    </div>
+                    <div className="mt-1.5 font-clash-display text-base font-medium text-neutral-900 dark:text-neutral-100">
+                      {planned.title}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
+                      {planned.summary}
+                    </p>
                   </div>
-                  <div className="mt-1.5 font-clash-display text-base font-medium text-neutral-900 dark:text-neutral-100">
-                    {planned.title}
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
-                    {planned.summary}
-                  </p>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       </section>
 

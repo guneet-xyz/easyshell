@@ -23,6 +23,7 @@ const {
   computeLfcsMasterBadge,
   computeSeriesBadge,
   computeSeriesBadges,
+  computeTrackMasterBadge,
   getFallbackSeriesBadgeDefinition,
   getLfcsStageALabSlugs,
   getSeriesBadgeDefinition,
@@ -376,6 +377,63 @@ describe("computeSeriesBadges & partitionBadges", () => {
     )
     const { inProgress } = partitionBadges(summary.badges)
     expect(inProgress.map((b) => b.id)).toEqual(["parsing", "shell-basics"])
+  })
+
+  it("computes multi-track mastery badges automatically when additional tracks (e.g. CKAD) are provided", () => {
+    const ckadTrack = {
+      slug: "ckad",
+      code: "CKAD",
+      shortTitle: "CKAD Certification Track",
+      domains: [
+        {
+          slug: "app-design",
+          name: "App Design",
+          weight: 50,
+          description: "Pods",
+          keyConcepts: [],
+          problemSlugs: ["ckad-pod-1", "ckad-pod-2"],
+        },
+        {
+          slug: "networking",
+          name: "Networking",
+          weight: 50,
+          description: "Services",
+          keyConcepts: [],
+          problemSlugs: ["ckad-svc-1"],
+        },
+      ],
+    }
+
+    const masterBadge = computeTrackMasterBadge(ckadTrack, ["ckad-pod-1"])
+    expect(masterBadge).toMatchObject({
+      id: "ckad-track-master",
+      slug: "ckad",
+      kind: "track",
+      tier: "mastery",
+      title: "CKAD Track Master",
+      href: "/tracks/ckad",
+      status: "in_progress",
+      solved: 1,
+      total: 3,
+      percentage: 33,
+    })
+
+    const summary = computeSeriesBadges(
+      SAMPLE_SERIES,
+      ["ckad-pod-1", "ckad-pod-2", "ckad-svc-1"],
+      {
+        includeLfcsMaster: true,
+        tracks: [ckadTrack],
+      },
+    )
+    expect(summary.totalCount).toBe(3)
+    const ckadBadge = summary.badges.find((b) => b.id === "ckad-track-master")
+    expect(ckadBadge).toMatchObject({
+      status: "earned",
+      solved: 3,
+      total: 3,
+      percentage: 100,
+    })
   })
 })
 

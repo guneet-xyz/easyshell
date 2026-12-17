@@ -65,16 +65,19 @@ export const QUICK_JUMP_PAGES: ReadonlyArray<QuickJumpItem> = [
     keywords: ["series", "collections", "paths", "courses"],
   },
   {
-    id: "page:/tracks/lfcs",
+    id: "page:/tracks",
     category: "page",
-    title: "LFCS Certification Track",
-    subtitle: "5 weighted exam domains with hands-on Ubuntu labs",
-    href: "/tracks/lfcs",
-    badge: "/tracks/lfcs",
+    title: "Certification Tracks",
+    subtitle: "Official exam-weighted tracks and hands-on syllabi",
+    href: "/tracks",
+    badge: "/tracks",
     keywords: [
-      "lfcs",
+      "tracks",
       "track",
       "certification",
+      "lfcs",
+      "ckad",
+      "kubernetes",
       "linux foundation",
       "sysadmin",
       "syllabus",
@@ -84,10 +87,10 @@ export const QUICK_JUMP_PAGES: ReadonlyArray<QuickJumpItem> = [
     id: "page:/exams",
     category: "page",
     title: "Mock Exams",
-    subtitle: "Timed performance-based LFCS exam simulations",
+    subtitle: "Timed performance-based certification exam simulations",
     href: "/exams",
     badge: "/exams",
-    keywords: ["exams", "mock", "timed", "simulation", "test", "lfcs"],
+    keywords: ["exams", "mock", "timed", "simulation", "test", "lfcs", "ckad"],
   },
   {
     id: "page:/wiki",
@@ -296,7 +299,7 @@ function scoreQuickJumpItem(
 
 const DEFAULT_EMPTY_LIMITS: Record<QuickJumpCategory, number> = {
   page: 6,
-  track: 2,
+  track: 4,
   series: 4,
   guide: 3,
   problem: 5,
@@ -305,7 +308,7 @@ const DEFAULT_EMPTY_LIMITS: Record<QuickJumpCategory, number> = {
 const DEFAULT_SEARCH_LIMITS: Record<QuickJumpCategory, number> = {
   problem: 8,
   series: 4,
-  track: 3,
+  track: 5,
   guide: 4,
   page: 4,
 }

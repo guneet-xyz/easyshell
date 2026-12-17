@@ -40,6 +40,10 @@ const UTC_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 const PRESERVED_ACRONYMS = new Set([
   "LFCS",
+  "CKAD",
+  "CKA",
+  "K8s",
+  "VM",
   "PTY",
   "SRE",
   "HTTP",
@@ -113,6 +117,8 @@ export function buildTrackOgDescriptor(
 
   const isLfcs =
     track.slug.toLowerCase() === "lfcs" || track.code.toUpperCase() === "LFCS"
+  const isCkad =
+    track.slug.toLowerCase() === "ckad" || track.code.toUpperCase() === "CKAD"
 
   const code = track.code.trim() || track.slug.toUpperCase()
   const provider = track.provider.trim() || "Linux Certification"
@@ -123,6 +129,12 @@ export function buildTrackOgDescriptor(
     ? "Master all 5 official LFCS exam domains with interactive Ubuntu 24.04 PTY labs, weighted readiness tracking, and live container verification."
     : truncateText(track.description, 165)
 
+  const runtimeHighlight = isLfcs
+    ? "Ubuntu 24.04 PTY Labs"
+    : isCkad
+      ? "Live K8s VM Labs"
+      : "Interactive PTY Labs"
+
   return {
     alt: `${code} Certification Prep Track | ${SITE_NAME}`,
     eyebrow: `${provider.toUpperCase()} · ${code.toUpperCase()}`,
@@ -132,12 +144,14 @@ export function buildTrackOgDescriptor(
     subtitle,
     highlights: [
       domainLabel || "Official Exam Domains",
-      "Ubuntu 24.04 PTY Labs",
+      runtimeHighlight,
       passingLabel || track.exam.duration,
     ].filter((item) => item.length > 0),
     terminalCommand: isLfcs
       ? "nginx -t && ss -tulpn && setfacl -m u:ops:rx /srv/shared"
-      : "find /etc -name '*.conf' -mtime -1 && ss -tulpn",
+      : isCkad
+        ? "kubectl get pods -A && kubectl rollout status deploy/web"
+        : "find /etc -name '*.conf' -mtime -1 && ss -tulpn",
     terminalStatus: isLfcs ? "5 DOMAINS · LIVE" : `${code} · LIVE`,
   }
 }

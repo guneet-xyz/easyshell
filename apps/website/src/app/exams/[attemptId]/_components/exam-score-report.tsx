@@ -21,6 +21,7 @@ import type {
   EnrichedExamQuestion,
   ExamAttemptRecord,
 } from "@/lib/server/actions/exams"
+import { getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { StartExamButton } from "../../_components/start-exam-button"
@@ -47,6 +48,8 @@ export function ExamScoreReport({
 
   const passedTasks = questions.filter((q) => q.passed).length
   const totalTasks = questions.length
+  const track = getTrackBySlug(attempt.trackSlug)
+  const trackCode = track?.code ?? attempt.trackSlug.toUpperCase()
   const domainScores =
     attempt.domainScores && attempt.domainScores.length > 0
       ? attempt.domainScores
@@ -111,7 +114,7 @@ export function ExamScoreReport({
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-neutral-600 sm:text-base dark:text-neutral-300">
                 {score.passed
-                  ? `Great work! You scored ${score.percentage}%, clearing the ${attempt.passingScore}% LFCS passing threshold.`
+                  ? `Great work! You scored ${score.percentage}%, clearing the ${attempt.passingScore}% ${trackCode} passing threshold.`
                   : `You scored ${score.percentage}% (${attempt.passingScore}% required to pass). Review the domain breakdown and missed tasks below to target your study.`}
               </p>
             </div>

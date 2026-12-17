@@ -72,6 +72,26 @@ export default async function ProfilePage({
   const initials = getAvatarInitials(user.name, user.username)
   const joinedLabel = moment(user.joinedAt).format("MMMM YYYY")
   const joinedRelative = moment(user.joinedAt).fromNow()
+  const featuredTrack =
+    profileData.tracks.reduce<(typeof profileData.tracks)[number] | null>(
+      (best, candidate) => {
+        if (!best) return candidate
+        if (
+          candidate.progress.weightedReadiness > best.progress.weightedReadiness
+        ) {
+          return candidate
+        }
+        if (
+          candidate.progress.weightedReadiness ===
+            best.progress.weightedReadiness &&
+          candidate.progress.solved > best.progress.solved
+        ) {
+          return candidate
+        }
+        return best
+      },
+      null,
+    ) ?? profileData.lfcsTrack
 
   return (
     <div className="flex min-h-full w-full flex-col">
@@ -262,7 +282,11 @@ export default async function ProfilePage({
 
             <div className="rounded-xl border border-neutral-200/80 bg-white/85 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950/60">
               <div className="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
-                <span>LFCS Readiness</span>
+                <span>
+                  {featuredTrack
+                    ? `${featuredTrack.code} Readiness`
+                    : "Track Readiness"}
+                </span>
                 <Award
                   className="size-3.5 text-emerald-500"
                   aria-hidden="true"
@@ -270,11 +294,11 @@ export default async function ProfilePage({
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <span className="font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white">
-                  {profileData.lfcsTrack?.progress.weightedReadiness ?? 0}%
+                  {featuredTrack?.progress.weightedReadiness ?? 0}%
                 </span>
                 <span className="font-geist-mono text-xs text-neutral-500 dark:text-neutral-400">
-                  {profileData.lfcsTrack
-                    ? `${profileData.lfcsTrack.progress.solved}/${profileData.lfcsTrack.progress.total} labs`
+                  {featuredTrack
+                    ? `${featuredTrack.progress.solved}/${featuredTrack.progress.total} labs`
                     : "—"}
                 </span>
               </div>
@@ -297,7 +321,7 @@ export default async function ProfilePage({
           </div>
           <div className="lg:col-span-7">
             <TracksSeriesProgressCard
-              lfcsTrack={profileData.lfcsTrack}
+              tracks={profileData.tracks}
               series={profileData.series}
               isOwnProfile={isOwnProfile}
             />

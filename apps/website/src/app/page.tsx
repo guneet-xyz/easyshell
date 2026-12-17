@@ -27,7 +27,11 @@ import { GITHUB_REPO_URL, stripInlineMarkdown } from "@/lib/seo"
 import { getUtcDateString } from "@/lib/server/daily-challenge"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getAllSeries } from "@/lib/server/series"
-import { computeTrackProgress, getTrackBySlug } from "@/lib/tracks"
+import {
+  computeTrackProgress,
+  getAllTracks,
+  getTrackBySlug,
+} from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { TerminalPreview } from "./_components/landing/terminal-preview"
@@ -74,10 +78,16 @@ export default async function HomePage() {
 
   const problemCount = problemSummaries.length
   const seriesCount = series.length
+  const allTracks = getAllTracks()
+  const trackShowcaseItems = allTracks.map((track) => ({
+    track,
+    progress: computeTrackProgress(track, problemSlugs, []),
+  }))
   const lfcsTrack = getTrackBySlug("lfcs")
   const lfcsProgress = lfcsTrack
     ? computeTrackProgress(lfcsTrack, problemSlugs, [])
     : null
+  const singleTrack = allTracks.length === 1 ? allTracks[0]! : null
 
   const heroCta = resolveHeroCtaConfig(problemSummaries, lfcsProgress?.total)
   const dailyHighlight = buildHomepageDailyHighlight(problemSummaries, today)
@@ -303,7 +313,9 @@ export default async function HomePage() {
               </div>
 
               <h2 className="mt-4 font-clash-display text-xl font-semibold tracking-tight text-neutral-950 sm:text-2xl dark:text-white">
-                Simulate the LFCS exam under time pressure
+                {singleTrack
+                  ? `Simulate the ${singleTrack.code} exam under time pressure`
+                  : "Simulate real certification exams under time pressure"}
               </h2>
 
               <ul className="mt-3 space-y-2">
@@ -323,8 +335,8 @@ export default async function HomePage() {
               </ul>
 
               <p className="mt-3 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-                Server-authoritative countdown across live Ubuntu containers
-                with a weighted 5-domain score report.
+                Server-authoritative countdown across live containers and VMs
+                with a weighted domain score report.
               </p>
             </div>
 
@@ -340,11 +352,11 @@ export default async function HomePage() {
               </TrackedCtaLink>
               <TrackedCtaLink
                 cta="lfcs_track_start"
-                href="/tracks/lfcs"
+                href={singleTrack ? `/tracks/${singleTrack.slug}` : "/tracks"}
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
-                LFCS Syllabus
+                {singleTrack ? `${singleTrack.code} Syllabus` : "All Syllabi"}
               </TrackedCtaLink>
             </div>
           </article>
@@ -396,53 +408,58 @@ export default async function HomePage() {
         className="w-full border-y border-neutral-200/80 bg-neutral-50/60 py-16 lg:py-20 dark:border-neutral-800/80 dark:bg-neutral-950/40"
       >
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          {lfcsTrack ? (
-            <div className="mb-12 overflow-hidden rounded-2xl border border-emerald-600/30 bg-white p-6 shadow-sm sm:p-8 dark:border-emerald-500/25 dark:bg-neutral-900/70">
-              <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-                <div className="max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-semibold text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-200">
-                    <Award aria-hidden="true" className="size-3.5" />
-                    {lfcsTrack.shortTitle}
-                  </div>
-                  <h2 className="mt-3 font-clash-display text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl dark:text-white">
-                    {lfcsTrack.title}
-                  </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-                    Prepare across all 5 official LFCS exam domains with
-                    weighted readiness tracking, quick command references, and
-                    live container verification.
-                  </p>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {lfcsTrack.domains.map((domain) => (
-                      <span
-                        key={domain.slug}
-                        className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200"
-                      >
-                        <span>{domain.name}</span>
-                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                          {domain.weight}%
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
+          {trackShowcaseItems.length > 0 ? (
+            <div className="mb-12 flex flex-col gap-5">
+              {trackShowcaseItems.map(({ track, progress }) => (
+                <div
+                  key={track.slug}
+                  className="overflow-hidden rounded-2xl border border-emerald-600/30 bg-white p-6 shadow-sm sm:p-8 dark:border-emerald-500/25 dark:bg-neutral-900/70"
+                >
+                  <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+                    <div className="max-w-2xl">
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-semibold text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-200">
+                        <Award aria-hidden="true" className="size-3.5" />
+                        {track.shortTitle}
+                      </div>
+                      <h2 className="mt-3 font-clash-display text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl dark:text-white">
+                        {track.title}
+                      </h2>
+                      <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+                        {track.description}
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        {track.domains.map((domain) => (
+                          <span
+                            key={domain.slug}
+                            className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-geist-mono text-[11px] text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200"
+                          >
+                            <span>{domain.name}</span>
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                              {domain.weight}%
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
 
-                <div className="flex shrink-0 flex-col gap-2.5 sm:flex-row lg:flex-col lg:items-end">
-                  <div className="font-geist-mono text-xs text-neutral-600 dark:text-neutral-300">
-                    {lfcsTrack.exam.duration} · {lfcsTrack.exam.passingScore}%
-                    to pass · {lfcsProgress?.total ?? 0} live labs
+                    <div className="flex shrink-0 flex-col gap-2.5 sm:flex-row lg:flex-col lg:items-end">
+                      <div className="font-geist-mono text-xs text-neutral-600 dark:text-neutral-300">
+                        {track.exam.duration} · {track.exam.passingScore}% to
+                        pass · {progress.total} live labs
+                      </div>
+                      <TrackedCtaLink
+                        cta="lfcs_track_start"
+                        href={`/tracks/${track.slug}`}
+                        prefetch={true}
+                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+                      >
+                        Start {track.code} Track
+                        <ArrowRight aria-hidden="true" className="size-4" />
+                      </TrackedCtaLink>
+                    </div>
                   </div>
-                  <TrackedCtaLink
-                    cta="lfcs_track_start"
-                    href="/tracks/lfcs"
-                    prefetch={true}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
-                  >
-                    Start LFCS Track
-                    <ArrowRight aria-hidden="true" className="size-4" />
-                  </TrackedCtaLink>
                 </div>
-              </div>
+              ))}
             </div>
           ) : null}
 

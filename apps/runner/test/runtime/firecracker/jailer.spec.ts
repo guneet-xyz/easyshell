@@ -33,6 +33,7 @@ const { FirecrackerImageCache } =
 const {
   allocateGuestCid,
   buildJailerArgs,
+  clampExtraDisks,
   FirecrackerJailer,
   isOwnedFirecrackerProcess,
   isSafeJailerId,
@@ -197,6 +198,30 @@ describe("firecracker/jailer ID validation, args, CID, and /proc safety", () => 
     expect(cid1).toBeGreaterThanOrEqual(3)
     const cid2 = allocateGuestCid("vm-a", new Set([cid1]))
     expect(cid2).toBe(cid1 + 1)
+  })
+
+  it("clamps extra_disks count and size_mb against runner ceilings and rejects invalid sizes", () => {
+    expect(clampExtraDisks(undefined, 4, 1024)).toEqual([])
+    expect(clampExtraDisks([], 4, 1024)).toEqual([])
+    expect(
+      clampExtraDisks(
+        [
+          { size_mb: 8 },
+          { size_mb: 256 },
+          { size_mb: 4096 },
+          { size_mb: 512 },
+          { size_mb: 128 },
+        ],
+        3,
+        1024,
+      ),
+    ).toEqual([{ size_mb: 16 }, { size_mb: 256 }, { size_mb: 1024 }])
+    expect(() => clampExtraDisks([{ size_mb: 0 }], 4, 1024)).toThrow(
+      /Invalid Firecracker extra disk/,
+    )
+    expect(() => clampExtraDisks([{ size_mb: -32 }], 4, 1024)).toThrow(
+      /Invalid Firecracker extra disk/,
+    )
   })
 })
 
@@ -866,5 +891,134 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     } finally {
       rmdirSpy.mockRestore()
     }
+  })
+
+  it("stages sparse extra_disks (disk-0.raw, disk-1.raw) owned by jailerUid:jailerGid, attaches via PUT /drives/disk-*, and removes them with chroot", async () => {
+    const { config, imageCache, procDir, baseExt4Path } = setupHarness()
+    const cappedConfig = {
+      ...config,
+      maxExtraDisks: 2,
+      maxExtraDiskMb: 256,
+    }
+
+    const drivesPut: Array<{
+      drive_id: string
+      path_on_host: string
+      is_root_device: boolean
+      is_read_only: boolean
+    }> = []
+    const chownedPaths: string[] = []
+
+    const jailer = new FirecrackerJailer(cappedConfig, imageCache, {
+      chownFn: (filePath) => {
+        chownedPaths.push(filePath)
+      },
+      spawnProcess: (_cmd, args) => {
+        const vmId = args[args.indexOf("--id") + 1]!
+        const child = makeFakeChild(9200)
+        const chrootRoot = path.join(
+          cappedConfig.chrootBaseDir,
+          "firecracker",
+          vmId,
+          "root",
+        )
+        writeFakeProcCmdline(procDir, 9201, [
+          "/usr/local/bin/firecracker",
+          "--id",
+          vmId,
+        ])
+        fs.writeFileSync(path.join(chrootRoot, "firecracker.pid"), "9201\n")
+        fs.writeFileSync(path.join(chrootRoot, "fc.sock"), "")
+        setImmediate(() => child.emit("exit", 0, null))
+        return child
+      },
+      killProcess: (pid) => {
+        fs.rmSync(path.join(procDir, String(pid)), {
+          recursive: true,
+          force: true,
+        })
+      },
+      createApiClient: () => ({
+        putMachineConfig: vi.fn().mockResolvedValue(undefined),
+        putBootSource: vi.fn().mockResolvedValue(undefined),
+        putDrive: vi.fn(async (drive) => {
+          drivesPut.push(drive)
+        }),
+        putVsock: vi.fn().mockResolvedValue(undefined),
+        startInstance: vi.fn().mockResolvedValue(undefined),
+      }),
+      createHealthClient: () => ({
+        health: vi.fn().mockResolvedValue({
+          ok: true,
+          agentVersion: "0.1.0",
+          pid: 12,
+          uptimeMs: 50,
+          systemdState: "running",
+          ready: true,
+        }),
+      }),
+      procDir,
+      apiSocketPollMs: 5,
+      healthPollMs: 5,
+    })
+
+    const meta = await jailer.launchVm({
+      id: "vm-lvm-1",
+      mode: "session",
+      runtime: "linux-systemd",
+      image: "easyshell-problems/lvm-lab-1",
+      baseExt4Path,
+      vcpus: 1,
+      cpusQuota: 1,
+      memMib: 384,
+      // 3rd disk exceeds maxExtraDisks=2, 2nd disk exceeds maxExtraDiskMb=256
+      extraDisks: [{ size_mb: 128 }, { size_mb: 512 }, { size_mb: 64 }],
+    })
+
+    const disk0 = path.join(meta.chrootRoot, "disk-0.raw")
+    const disk1 = path.join(meta.chrootRoot, "disk-1.raw")
+    const disk2 = path.join(meta.chrootRoot, "disk-2.raw")
+
+    expect(fs.statSync(disk0).size).toBe(128 * 1024 * 1024)
+    expect(fs.statSync(disk1).size).toBe(256 * 1024 * 1024)
+    expect(fs.existsSync(disk2)).toBe(false)
+
+    // Extra disks are chowned to jailerUid:jailerGid; shared kernel/agent remain untouched
+    expect(chownedPaths).toContain(disk0)
+    expect(chownedPaths).toContain(disk1)
+    expect(chownedPaths).not.toContain(path.join(meta.chrootRoot, "vmlinux"))
+    expect(chownedPaths).not.toContain(path.join(meta.chrootRoot, "agent.ext4"))
+
+    expect(drivesPut).toEqual([
+      {
+        drive_id: "rootfs",
+        path_on_host: "/rootfs.ext4",
+        is_root_device: true,
+        is_read_only: false,
+      },
+      {
+        drive_id: "agent",
+        path_on_host: "/agent.ext4",
+        is_root_device: false,
+        is_read_only: true,
+      },
+      {
+        drive_id: "disk_0",
+        path_on_host: "/disk-0.raw",
+        is_root_device: false,
+        is_read_only: false,
+      },
+      {
+        drive_id: "disk_1",
+        path_on_host: "/disk-1.raw",
+        is_root_device: false,
+        is_read_only: false,
+      },
+    ])
+
+    await jailer.destroyVm("vm-lvm-1")
+    expect(fs.existsSync(disk0)).toBe(false)
+    expect(fs.existsSync(disk1)).toBe(false)
+    expect(fs.existsSync(meta.chrootDir)).toBe(false)
   })
 })

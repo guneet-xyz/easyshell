@@ -249,6 +249,8 @@ describe("dispatch — happy path (runner accepts)", () => {
             cpus: 0.5,
             network_mode: "bridge",
             timeout_ms: 60_000,
+            extra_disks: [{ size_mb: 256 }, { size_mb: 256 }],
+            rootfs_size_mb: 4096,
           },
         },
       },
@@ -268,6 +270,8 @@ describe("dispatch — happy path (runner accepts)", () => {
           cpus: "0.5",
           network_mode: "bridge",
           timeout_ms: 60_000,
+          extra_disks: [{ size_mb: 256 }, { size_mb: 256 }],
+          rootfs_size_mb: 4096,
         },
       }),
     )

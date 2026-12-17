@@ -36,6 +36,7 @@ import type { z } from "zod"
 
 import { createLogger } from "@easyshell/logger"
 import type {
+  ExtraDiskSpec,
   LiveVerifyResult,
   ProblemRuntime,
 } from "@easyshell/problems/schema"
@@ -256,6 +257,8 @@ function runSubmissionJob(params: {
   cpus: number
   networkMode: NetworkMode
   timeoutMs: number
+  extraDisks?: ExtraDiskSpec[]
+  rootfsSizeMb?: number
   runtime?: ProblemRuntime
   sidecar?: ValidatedSidecarSpec
   sidecarName?: string | null
@@ -272,6 +275,8 @@ function runSubmissionJob(params: {
     cpus,
     networkMode,
     timeoutMs,
+    extraDisks,
+    rootfsSizeMb,
     runtime,
     sidecar,
     sidecarName,
@@ -312,6 +317,8 @@ function runSubmissionJob(params: {
       try {
         await backend.prepareImage(image, {
           coldPullTimeoutMs: IMAGE_PULL_TIMEOUT_MS,
+          ...(runtime !== undefined ? { runtime } : {}),
+          ...(rootfsSizeMb !== undefined ? { rootfsSizeMb } : {}),
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -377,15 +384,25 @@ function runSubmissionJob(params: {
       // 1. Start the throwaway submission instance detached (`-mode hold`),
       //    preserving OOM inspectability until `finally` tears it down.
       containerAttempted = true
+      const startTimeoutMs =
+        runtime === "k8s-cluster"
+          ? Math.max(CONTAINER_START_TIMEOUT_MS, 60_000)
+          : CONTAINER_START_TIMEOUT_MS
       const startResult = await backend.startInstance({
         mode: "submission",
         instanceName: containerName,
         image,
         runtime,
-        limits: { memoryMb, cpus, networkMode },
+        limits: {
+          memoryMb,
+          cpus,
+          networkMode,
+          ...(extraDisks !== undefined ? { extraDisks } : {}),
+          ...(rootfsSizeMb !== undefined ? { rootfsSizeMb } : {}),
+        },
         inputPath,
         managedNetwork: networkName,
-        timeoutMs: CONTAINER_START_TIMEOUT_MS,
+        timeoutMs: startTimeoutMs,
       })
 
       if (isJobCancelled(db, jobId)) {
@@ -885,6 +902,12 @@ export function createJobsRouter(
               cpus: validatedLimits.cpus,
               networkMode: validatedLimits.networkMode,
               timeoutMs: validatedLimits.timeoutMs,
+              ...(validatedLimits.extraDisks !== undefined
+                ? { extraDisks: validatedLimits.extraDisks }
+                : {}),
+              ...(validatedLimits.rootfsSizeMb !== undefined
+                ? { rootfsSizeMb: validatedLimits.rootfsSizeMb }
+                : {}),
               runtime: input.runtime,
               ...(validatedSidecar
                 ? { sidecar: validatedSidecar, sidecarName, networkName }

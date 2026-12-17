@@ -314,7 +314,21 @@ export function createTerminalSessionsRouter(
             })()
 
             try {
-              await backend.prepareImage(input.image)
+              const prepareOpts =
+                input.runtime !== undefined ||
+                validatedLimits.rootfsSizeMb !== undefined
+                  ? {
+                      ...(input.runtime !== undefined
+                        ? { runtime: input.runtime }
+                        : {}),
+                      ...(validatedLimits.rootfsSizeMb !== undefined
+                        ? { rootfsSizeMb: validatedLimits.rootfsSizeMb }
+                        : {}),
+                    }
+                  : undefined
+              await (prepareOpts
+                ? backend.prepareImage(input.image, prepareOpts)
+                : backend.prepareImage(input.image))
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : String(err)
               await rollbackFailedCreate(`image pull failed: ${msg}`)
@@ -431,6 +445,12 @@ export function createTerminalSessionsRouter(
                   memoryMb: validatedLimits.memoryMb,
                   cpus: validatedLimits.cpus,
                   networkMode: validatedLimits.networkMode,
+                  ...(validatedLimits.extraDisks !== undefined
+                    ? { extraDisks: validatedLimits.extraDisks }
+                    : {}),
+                  ...(validatedLimits.rootfsSizeMb !== undefined
+                    ? { rootfsSizeMb: validatedLimits.rootfsSizeMb }
+                    : {}),
                 },
                 sessionDir,
                 expiresAtMs: now + SESSION_LIFETIME_MS,

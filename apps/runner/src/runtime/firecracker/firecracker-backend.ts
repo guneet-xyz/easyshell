@@ -47,7 +47,12 @@ import type {
   VerifyLiveParams,
   WorkingDirKind,
 } from "../types"
-import { resolveFirecrackerConfig, type FirecrackerConfig } from "./config"
+import {
+  resolveBootTimeoutMsForRuntime,
+  resolveFirecrackerConfig,
+  resolveRootfsSizeMbForRuntime,
+  type FirecrackerConfig,
+} from "./config"
 import { FirecrackerImageCache } from "./image-cache"
 import {
   FirecrackerJailer,
@@ -70,6 +75,7 @@ const log = createLogger("runner:firecracker-backend")
 
 export const FIRECRACKER_SUPPORTED_RUNTIMES: readonly ProblemRuntime[] = [
   "linux-systemd",
+  "k8s-cluster",
 ] as const
 
 const MIN_VM_MEMORY_MIB = 128
@@ -345,16 +351,35 @@ export class FirecrackerBackend implements RuntimeBackend {
   }
 
   async prepareImage(image: string, opts?: PrepareImageOptions): Promise<void> {
-    await this.imageCache.prepareImage(image, opts)
+    const rootfsSizeMb = resolveRootfsSizeMbForRuntime(
+      this.config,
+      opts?.runtime,
+      opts?.rootfsSizeMb,
+    )
+    const needsSizeArg =
+      opts?.runtime !== undefined || opts?.rootfsSizeMb !== undefined
+    await this.imageCache.prepareImage(
+      image,
+      needsSizeArg ? { ...opts, rootfsSizeMb } : opts,
+    )
   }
 
   async startInstance(
     params: StartInstanceParams,
   ): Promise<StartInstanceResult> {
     try {
+      const runtime = params.runtime ?? "linux-systemd"
+      const rootfsSizeMb = resolveRootfsSizeMbForRuntime(
+        this.config,
+        runtime,
+        params.limits.rootfsSizeMb,
+      )
       const prepared =
-        this.imageCache.getPreparedImageForRef(params.image) ??
-        (await this.imageCache.prepareImage(params.image))
+        this.imageCache.getPreparedImageForRef(params.image, rootfsSizeMb) ??
+        (await this.imageCache.prepareImage(params.image, {
+          runtime,
+          rootfsSizeMb,
+        }))
 
       const vcpus = Math.max(
         1,
@@ -376,7 +401,7 @@ export class FirecrackerBackend implements RuntimeBackend {
       const meta = await this.jailer.launchVm({
         id: params.instanceName,
         mode: params.mode,
-        runtime: params.runtime ?? "linux-systemd",
+        runtime,
         image: params.image,
         baseExt4Path: prepared.ext4Path,
         vcpus,
@@ -385,13 +410,17 @@ export class FirecrackerBackend implements RuntimeBackend {
             ? params.limits.cpus
             : this.config.defaultVcpus,
         memMib,
+        ...(params.limits.extraDisks !== undefined
+          ? { extraDisks: params.limits.extraDisks }
+          : {}),
         ...(params.mode === "session"
           ? { expiresAtMs: params.expiresAtMs }
           : {}),
-        bootTimeoutMs:
-          params.timeoutMs !== undefined
-            ? Math.min(params.timeoutMs, this.config.bootTimeoutMs)
-            : this.config.bootTimeoutMs,
+        bootTimeoutMs: resolveBootTimeoutMsForRuntime(
+          this.config,
+          runtime,
+          params.timeoutMs,
+        ),
       })
 
       if (params.mode === "submission") {

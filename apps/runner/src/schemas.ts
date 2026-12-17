@@ -25,6 +25,14 @@ export const RunnerResourceLimitsInputSchema = z.object({
   cpus: z.union([z.number().positive(), z.string()]).optional(),
   network_mode: NetworkModeSchema.optional(),
   timeout_ms: z.number().int().positive().optional(),
+  extra_disks: z
+    .array(
+      z.object({
+        size_mb: z.number().int().positive(),
+      }),
+    )
+    .optional(),
+  rootfs_size_mb: z.number().int().positive().optional(),
 })
 
 /** Exit code for SIGKILL / Linux OOM killer (128 + 9). */

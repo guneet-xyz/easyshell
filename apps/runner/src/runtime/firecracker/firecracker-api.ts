@@ -122,7 +122,8 @@ export class FirecrackerApiClient {
   }
 
   async putDrive(drive: FirecrackerDrive, timeoutMs?: number): Promise<void> {
-    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(drive.drive_id)) {
+    // Firecracker's REST API restricts resource IDs strictly to `[a-zA-Z0-9_]`.
+    if (!/^[a-zA-Z0-9_]{1,64}$/.test(drive.drive_id)) {
       throw new Error(`Invalid Firecracker drive_id "${drive.drive_id}"`)
     }
     await this.request(

@@ -199,6 +199,12 @@ async function dispatchInner(jobId: string): Promise<boolean> {
       cpus: String(resolvedLimits.cpus),
       network_mode: resolvedLimits.network_mode,
       timeout_ms: resolvedLimits.timeout_ms,
+      ...(resolvedLimits.extra_disks !== undefined
+        ? { extra_disks: resolvedLimits.extra_disks }
+        : {}),
+      ...(resolvedLimits.rootfs_size_mb !== undefined
+        ? { rootfs_size_mb: resolvedLimits.rootfs_size_mb }
+        : {}),
     },
   }
 

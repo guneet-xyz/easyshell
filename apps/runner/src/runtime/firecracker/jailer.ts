@@ -26,7 +26,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { createLogger } from "@easyshell/logger"
-import type { ProblemRuntime } from "@easyshell/problems/schema"
+import type { ExtraDiskSpec, ProblemRuntime } from "@easyshell/problems/schema"
 
 import type { FirecrackerConfig } from "./config"
 import { FirecrackerApiClient } from "./firecracker-api"
@@ -49,7 +49,41 @@ const KILL_POLL_MS = 25
 const VMM_MEMORY_OVERHEAD_MIB = 64
 const CPU_PERIOD_US = 100_000
 const MIN_CPU_QUOTA_US = 10_000
+const MIN_EXTRA_DISK_MB = 16
 const MAX_JAILER_STDERR_BYTES = 8 * 1024
+
+/**
+ * Validates and clamps requested extra virtio-blk disks against runner-side
+ * Firecracker ceilings (`FIRECRACKER_MAX_EXTRA_DISKS`,
+ * `FIRECRACKER_MAX_EXTRA_DISK_MB`).
+ */
+export function clampExtraDisks(
+  disks: readonly ExtraDiskSpec[] | undefined,
+  maxDisks: number,
+  maxDiskMb: number,
+): ExtraDiskSpec[] {
+  if (!disks || disks.length === 0) return []
+  const effectiveMaxDisks = Math.max(0, Math.floor(maxDisks))
+  const effectiveMaxDiskMb = Math.max(MIN_EXTRA_DISK_MB, Math.round(maxDiskMb))
+  const sliced = disks.slice(0, effectiveMaxDisks)
+  return sliced.map((disk, idx) => {
+    if (
+      !disk ||
+      typeof disk.size_mb !== "number" ||
+      !Number.isFinite(disk.size_mb) ||
+      disk.size_mb <= 0
+    ) {
+      throw new Error(
+        `Invalid Firecracker extra disk [${idx}] size_mb: ${String(disk?.size_mb)}`,
+      )
+    }
+    const clampedSizeMb = Math.min(
+      Math.max(Math.round(disk.size_mb), MIN_EXTRA_DISK_MB),
+      effectiveMaxDiskMb,
+    )
+    return { size_mb: clampedSizeMb }
+  })
+}
 
 export function isSafeJailerId(id: string): boolean {
   return SAFE_JAILER_ID_RE.test(id)
@@ -107,6 +141,7 @@ export interface LaunchVmParams {
   vcpus: number
   cpusQuota: number
   memMib: number
+  extraDisks?: readonly ExtraDiskSpec[]
   expiresAtMs?: number
   bootTimeoutMs?: number
 }
@@ -549,6 +584,34 @@ export class FirecrackerJailer {
       const stagedAgent = path.join(chrootRoot, "agent.ext4")
       hardlinkOrCopyReadOnly(agentDiskPath, stagedAgent)
 
+      // 3b. Stage optional per-VM sparse raw extra disks (`disk-0.raw`,
+      //     `disk-1.raw`, ... -> guest `/dev/vdc`, `/dev/vdd`, ...), clamped
+      //     against runner ceilings and owned by jailerUid:jailerGid.
+      const extraDisks = clampExtraDisks(
+        params.extraDisks,
+        this.config.maxExtraDisks,
+        this.config.maxExtraDiskMb,
+      )
+      const stagedExtraDisks: Array<{
+        driveId: string
+        inChrootPath: string
+      }> = []
+      for (let i = 0; i < extraDisks.length; i++) {
+        const disk = extraDisks[i]!
+        // Firecracker API drive_id allows only `[a-zA-Z0-9_]` (no hyphens).
+        const driveId = `disk_${i}`
+        const fileName = `disk-${i}.raw`
+        const hostPath = path.join(chrootRoot, fileName)
+        fs.writeFileSync(hostPath, Buffer.alloc(0))
+        fs.truncateSync(hostPath, disk.size_mb * 1024 * 1024)
+        fs.chmodSync(hostPath, 0o640)
+        this.tryChown(hostPath, this.config.jailerUid, this.config.jailerGid)
+        stagedExtraDisks.push({
+          driveId,
+          inChrootPath: `/${fileName}`,
+        })
+      }
+
       // 4. Spawn jailer
       const jailerArgs = buildJailerArgs({
         id: safeId,
@@ -708,6 +771,14 @@ export class FirecrackerJailer {
         is_root_device: false,
         is_read_only: true,
       })
+      for (const extra of stagedExtraDisks) {
+        await api.putDrive({
+          drive_id: extra.driveId,
+          path_on_host: extra.inChrootPath,
+          is_root_device: false,
+          is_read_only: false,
+        })
+      }
       await api.putVsock({
         guest_cid: cid,
         uds_path: "/v.sock",

@@ -406,4 +406,80 @@ describe("firecracker/image-cache", () => {
       badDigestCache.resolveImageDigest("easyshell-problems/weird"),
     ).rejects.toThrow(/Unexpected OCI image digest/)
   })
+
+  it("keys cached ext4 artifacts cleanly by rootfsSizeMb so different sizes for the same digest never collide", async () => {
+    const dir = makeTempDir("fc-size-key")
+    const poolDir = path.join(dir, "pool")
+    const agentDisk = path.join(dir, "agent.ext4")
+    fs.writeFileSync(agentDisk, "agent")
+
+    const mkfsTargets: string[] = []
+    const runCmd = vi.fn(async (file: string, args: readonly string[]) => {
+      if (file === "docker" && args[0] === "image") {
+        return { stdout: `sha256:${DIGEST_A}\n`, stderr: "", exitCode: 0 }
+      }
+      if (file === "docker" && args[0] === "create") {
+        return { stdout: "cid-size\n", stderr: "", exitCode: 0 }
+      }
+      if (file === "docker" && args[0] === "export") {
+        fs.writeFileSync(args[args.indexOf("-o") + 1]!, "tar")
+        return { stdout: "", stderr: "", exitCode: 0 }
+      }
+      if (file === "docker" && args[0] === "rm") {
+        return { stdout: "", stderr: "", exitCode: 0 }
+      }
+      if (file === "tar") {
+        return { stdout: "", stderr: "", exitCode: 0 }
+      }
+      if (file === "mkfs.ext4") {
+        const target = args[args.length - 1]!
+        mkfsTargets.push(target)
+        fs.writeFileSync(target, "ext4-bytes")
+        return { stdout: "", stderr: "", exitCode: 0 }
+      }
+      return { stdout: "", stderr: `unexpected ${file}`, exitCode: 1 }
+    })
+
+    const cache = new FirecrackerImageCache({
+      poolDir,
+      agentDiskPath: agentDisk,
+      rootfsSizeMb: 2,
+      commandRunner: runCmd,
+    })
+
+    const defaultPrepared = await cache.prepareImage(
+      "easyshell-problems/shared-digest:v1",
+    )
+    const largePrepared = await cache.prepareImage(
+      "easyshell-problems/shared-digest:v1",
+      { rootfsSizeMb: 4 },
+    )
+
+    expect(defaultPrepared.ext4Path).toBe(
+      path.join(poolDir, "images", `${DIGEST_A}.ext4`),
+    )
+    expect(largePrepared.ext4Path).toBe(
+      path.join(poolDir, "images", `${DIGEST_A}-4m.ext4`),
+    )
+    expect(defaultPrepared.ext4Path).not.toBe(largePrepared.ext4Path)
+    expect(mkfsTargets).toHaveLength(2)
+
+    expect(
+      cache.getPreparedImageForRef("easyshell-problems/shared-digest:v1", 2)
+        ?.ext4Path,
+    ).toBe(defaultPrepared.ext4Path)
+    expect(
+      cache.getPreparedImageForRef("easyshell-problems/shared-digest:v1", 4)
+        ?.ext4Path,
+    ).toBe(largePrepared.ext4Path)
+    expect(
+      cache.getPreparedImageForRef("easyshell-problems/shared-digest:v1", 8),
+    ).toBeUndefined()
+
+    await expect(
+      cache.prepareImage("easyshell-problems/shared-digest:v1", {
+        rootfsSizeMb: 0,
+      }),
+    ).rejects.toThrow(/Invalid Firecracker rootfsSizeMb/)
+  })
 })

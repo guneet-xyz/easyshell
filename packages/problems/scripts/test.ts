@@ -296,11 +296,12 @@ async function base_tests(): Promise<Array<Test>> {
 
 /**
  * Returns true when a problem's runtime requires a real KVM microVM (e.g.
- * Firecracker PID 1 `systemd`) and therefore cannot execute submission /
- * `live_verify` tests inside a plain Docker container on CI runners.
+ * Firecracker PID 1 `systemd` or airgapped `k3s` cluster) and therefore cannot
+ * execute submission / `live_verify` tests inside a plain Docker container on
+ * CI runners.
  */
 export function isKvmOnlyRuntime(runtime: ProblemRuntime): boolean {
-  return runtime === "linux-systemd"
+  return runtime === "linux-systemd" || runtime === "k8s-cluster"
 }
 
 const SYSTEMD_IMAGE_CONTRACT_SCRIPT = [
@@ -309,6 +310,17 @@ const SYSTEMD_IMAGE_CONTRACT_SCRIPT = [
   'test -f /etc/systemd/system/easyshell-vm-agent.service || { echo "missing easyshell-vm-agent.service" >&2; exit 1; }',
   'test -L /etc/systemd/system/multi-user.target.wants/easyshell-vm-agent.service || { echo "easyshell-vm-agent.service not enabled under multi-user.target.wants" >&2; exit 1; }',
   'test ! -e /verify.sh || { echo "verify.sh must never be copied into the problem image" >&2; exit 1; }',
+].join(" && ")
+
+const K8S_IMAGE_CONTRACT_SCRIPT = [
+  SYSTEMD_IMAGE_CONTRACT_SCRIPT,
+  'test -x /usr/local/bin/k3s || { echo "missing /usr/local/bin/k3s" >&2; exit 1; }',
+  'test -x /usr/local/bin/kubectl || { echo "missing /usr/local/bin/kubectl" >&2; exit 1; }',
+  'test -x /usr/local/bin/helm || { echo "missing /usr/local/bin/helm" >&2; exit 1; }',
+  'test -x /usr/local/bin/kustomize || { echo "missing /usr/local/bin/kustomize" >&2; exit 1; }',
+  'test -L /etc/systemd/system/multi-user.target.wants/easyshell-dummy-net.service || { echo "easyshell-dummy-net.service not enabled" >&2; exit 1; }',
+  'test -L /etc/systemd/system/multi-user.target.wants/k3s.service || { echo "k3s.service not enabled" >&2; exit 1; }',
+  'test -d /var/lib/rancher/k3s/agent/images || { echo "missing airgapped k3s images directory" >&2; exit 1; }',
 ].join(" && ")
 
 async function _lintVerifyScriptSyntax(
@@ -323,6 +335,7 @@ async function _lintVerifyScriptSyntax(
 async function _checkSystemdImageContract(
   slug: string,
   testcaseId: number,
+  runtime: ProblemRuntime = "linux-systemd",
 ): Promise<string | undefined> {
   const image = problemImageName(slug, testcaseId)
   const inspect = await $({
@@ -333,12 +346,16 @@ async function _checkSystemdImageContract(
     return `expected built image ${image} not found locally: ${(inspect.stderr || inspect.stdout).trim() || `exit ${inspect.exitCode}`}`
   }
 
+  const contractScript =
+    runtime === "k8s-cluster"
+      ? K8S_IMAGE_CONTRACT_SCRIPT
+      : SYSTEMD_IMAGE_CONTRACT_SCRIPT
   const probe = await $({
     reject: false,
     timeout: 30_000,
-  })`docker run --rm --pull=never --network none --entrypoint /bin/sh ${image} -c ${SYSTEMD_IMAGE_CONTRACT_SCRIPT}`
+  })`docker run --rm --pull=never --network none --entrypoint /bin/sh ${image} -c ${contractScript}`
   if (probe.exitCode !== 0) {
-    return `systemd guest contract check failed for ${image}: ${(probe.stderr || probe.stdout).trim() || `exit ${probe.exitCode}`}`
+    return `${runtime} guest contract check failed for ${image}: ${(probe.stderr || probe.stdout).trim() || `exit ${probe.exitCode}`}`
   }
 }
 
@@ -422,8 +439,13 @@ async function construct_tests(slug: string): Promise<Array<Test>> {
               )
               for (const tc of problemInfo.testcases) {
                 tests.push({
-                  name: `(${slug}) systemd-image-contract-testcase-${tc.id}`,
-                  callable: () => _checkSystemdImageContract(slug, tc.id),
+                  name: `(${slug}) ${problemInfo.runtime === "k8s-cluster" ? "k8s" : "systemd"}-image-contract-testcase-${tc.id}`,
+                  callable: () =>
+                    _checkSystemdImageContract(
+                      slug,
+                      tc.id,
+                      problemInfo.runtime,
+                    ),
                 })
               }
             } else {

@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm"
 
 import { runners } from "@easyshell/db/schema"
 import type {
+  ExtraDiskSpec,
   LiveVerifyResult,
   NetworkMode,
   ProblemRuntime,
@@ -36,6 +37,8 @@ export type RunnerResourceLimitsPayload = {
   cpus?: string | number
   network_mode?: NetworkMode
   timeout_ms?: number
+  extra_disks?: ExtraDiskSpec[]
+  rootfs_size_mb?: number
 }
 
 export type AcceptJobInput = {

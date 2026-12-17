@@ -82,6 +82,18 @@ describe("firecracker/firecracker-api", () => {
       is_root_device: false,
       is_read_only: true,
     })
+    await api.putDrive({
+      drive_id: "disk_0",
+      path_on_host: "/disk-0.raw",
+      is_root_device: false,
+      is_read_only: false,
+    })
+    await api.putDrive({
+      drive_id: "disk_1",
+      path_on_host: "/disk-1.raw",
+      is_root_device: false,
+      is_read_only: false,
+    })
     await api.putVsock({
       guest_cid: 42,
       uds_path: "/run/v.sock",
@@ -128,6 +140,26 @@ describe("firecracker/firecracker-api", () => {
           path_on_host: "/agent.ext4",
           is_root_device: false,
           is_read_only: true,
+        },
+      },
+      {
+        method: "PUT",
+        path: "/drives/disk_0",
+        body: {
+          drive_id: "disk_0",
+          path_on_host: "/disk-0.raw",
+          is_root_device: false,
+          is_read_only: false,
+        },
+      },
+      {
+        method: "PUT",
+        path: "/drives/disk_1",
+        body: {
+          drive_id: "disk_1",
+          path_on_host: "/disk-1.raw",
+          is_root_device: false,
+          is_read_only: false,
         },
       },
       {
@@ -197,6 +229,15 @@ describe("firecracker/firecracker-api", () => {
         path_on_host: "/x",
         is_root_device: false,
         is_read_only: true,
+      }),
+    ).rejects.toThrow(/Invalid Firecracker drive_id/)
+
+    await expect(
+      api.putDrive({
+        drive_id: "disk-0",
+        path_on_host: "/disk-0.raw",
+        is_root_device: false,
+        is_read_only: false,
       }),
     ).rejects.toThrow(/Invalid Firecracker drive_id/)
 

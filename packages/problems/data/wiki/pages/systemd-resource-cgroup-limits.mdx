@@ -1,0 +1,39 @@
+## Approach
+
+Use `systemd` cgroup v2 resource control and security sandboxing directives to confine `batch-indexer.service` without breaking its HTTP endpoint. Adding a drop-in override under `/etc/systemd/system/batch-indexer.service.d/limits.conf` (or editing `/etc/systemd/system/batch-indexer.service` directly), reloading systemd, and restarting the service ensures both the cgroup v2 controllers (`memory.max`, `cpu.max`, `pids.max`) and per-process sandboxing (`PrivateTmp`, `NoNewPrivileges`) take effect on the live daemon.
+
+## Verified Solution
+
+```bash
+mkdir -p /etc/systemd/system/batch-indexer.service.d
+
+cat <<'EOF' > /etc/systemd/system/batch-indexer.service.d/limits.conf
+[Service]
+MemoryMax=96M
+CPUQuota=50%
+TasksMax=32
+PrivateTmp=yes
+NoNewPrivileges=yes
+EOF
+
+systemctl daemon-reload
+systemctl restart batch-indexer.service
+
+systemctl show -p MemoryMax,CPUQuotaPerSecUSec,TasksMax,PrivateTmp,NoNewPrivileges,ControlGroup batch-indexer.service
+CG=$(systemctl show -p ControlGroup --value batch-indexer.service)
+cat "/sys/fs/cgroup${CG}/memory.max" "/sys/fs/cgroup${CG}/pids.max"
+curl -fsS http://127.0.0.1:9310/health | jq .
+```
+
+## Step-by-Step Breakdown
+
+- **`MemoryMax=96M`**: Sets the cgroup v2 `memory.max` hard limit to `100663296` bytes (`96 * 1024 * 1024`).
+- **`CPUQuota=50%`**: Caps the service cgroup to `500ms` of CPU time per second (`CPUQuotaPerSecUSec=500ms`).
+- **`TasksMax=32`**: Enforces `pids.max=32` in the service's cgroup v2 hierarchy to prevent fork bombs or runaway thread pools.
+- **`PrivateTmp=yes`**: Mounts an isolated private `/tmp` and `/var/tmp` filesystem namespace for the service.
+- **`NoNewPrivileges=yes`**: Sets the kernel `PR_SET_NO_NEW_PRIVS` bit (`NoNewPrivs: 1` in `/proc/<pid>/status`) so the process and its children can never gain elevated privileges via setuid/setgid binaries or file capabilities.
+
+## Common Pitfalls
+
+- **Reloading without restarting**: `systemctl daemon-reload` updates systemd's in-memory unit definition, but `PrivateTmp=yes` and `NoNewPrivileges=yes` only apply when the process is spawned via `systemctl restart batch-indexer.service`.
+- **Confusing `MemoryHigh` with `MemoryMax`**: `MemoryHigh` is a soft throttling threshold; `MemoryMax=96M` enforces the hard cgroup v2 `memory.max` ceiling.

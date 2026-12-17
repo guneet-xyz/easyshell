@@ -1,0 +1,48 @@
+## Approach
+
+`systemd.path` units monitor filesystem paths via kernel `inotify` events and automatically trigger a matching `.service` unit whenever a watched file changes. Create two matching units in `/etc/systemd/system/`:
+
+1. `app-router-reload.service` (`Type=oneshot`) executing `/usr/local/bin/reload-router`, which sends `SIGHUP` to `app-router.service` via `systemctl reload app-router.service`.
+2. `app-router-reload.path` with `PathModified=/etc/app-router/routes.conf` and `WantedBy=multi-user.target`.
+
+Validate both units, reload systemd, and enable and activate `app-router-reload.path`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/app-router-reload.service
+[Unit]
+Description=Reload App Router Configuration
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/reload-router
+EOF
+
+cat <<'EOF' > /etc/systemd/system/app-router-reload.path
+[Unit]
+Description=Watch App Router Routes Configuration
+
+[Path]
+PathModified=/etc/app-router/routes.conf
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemd-analyze verify /etc/systemd/system/app-router-reload.path /etc/systemd/system/app-router-reload.service
+systemctl daemon-reload
+systemctl enable --now app-router-reload.path
+systemctl show -p Paths app-router-reload.path
+```
+
+## Step-by-Step Breakdown
+
+- **`PathModified=/etc/app-router/routes.conf`**: Fires on kernel `IN_CLOSE_WRITE` and creation events, triggering `app-router-reload.service` every time the file is edited and saved.
+- **Matching unit names (`app-router-reload.path` → `app-router-reload.service`)**: By default a `.path` unit activates the `.service` unit with the same base name (explicitly overrideable with `Unit=`).
+- **`Type=oneshot` + `/usr/local/bin/reload-router`**: Executes `systemctl reload app-router.service` (which invokes `ExecReload=/bin/kill -HUP $MAINPID`), updating live routes in place without changing `app-router`'s PID or dropping connections.
+
+## Common Pitfalls
+
+- **Using `PathExists=` instead of `PathModified=`**: `PathExists=` only triggers when a path exists (and does not re-fire on subsequent edits to an already-existing config file).
+- **Using `PathChanged=` vs `PathModified=`**: `PathChanged=` fires on metadata changes (`IN_ATTRIB`), whereas `PathModified=` specifically watches for writes closed (`IN_CLOSE_WRITE`), avoiding premature reloads on partial writes or `chmod`/`chown`.

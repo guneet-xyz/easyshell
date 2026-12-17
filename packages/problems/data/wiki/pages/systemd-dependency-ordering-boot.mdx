@@ -1,0 +1,59 @@
+## Approach
+
+Two separate `systemd` concepts work together to guarantee race-free startup across dependent services:
+
+1. **Readiness signaling (`Type=notify`)**: Because `kv-store` takes ~1.2s to warm up before binding `127.0.0.1:9401`, `Type=simple` tells `systemd` it is ready too early. Changing `kv-store.service` to `Type=notify` makes `systemd` wait for `kv-store` to send `READY=1` over `NOTIFY_SOCKET`.
+2. **Dependency & ordering (`After=`, `Requires=`, `PartOf=`)**: On `order-api.service`, `Requires=kv-store.service` pulls in `kv-store` automatically when starting `order-api`, `After=kv-store.service` delays `order-api` until `kv-store` reaches `active` (post-`READY=1`), and `PartOf=kv-store.service` propagates stops and restarts of `kv-store` to `order-api`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/kv-store.service
+[Unit]
+Description=Local Key-Value Store
+After=local-fs.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/kv-store --port 9401
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat <<'EOF' > /etc/systemd/system/order-api.service
+[Unit]
+Description=Order API Service
+After=kv-store.service
+Requires=kv-store.service
+PartOf=kv-store.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/order-api --port 9402
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable kv-store.service order-api.service
+systemctl stop order-api.service kv-store.service
+systemctl start order-api.service
+curl -fsS http://127.0.0.1:9402/health | jq .
+```
+
+## Step-by-Step Breakdown
+
+- **`Type=notify`**: `systemd` opens an `AF_UNIX` datagram socket and passes its path in `NOTIFY_SOCKET`. Until the daemon writes `READY=1`, `kv-store.service` stays in `activating (start)` and holds back dependent units ordered `After=kv-store.service`.
+- **`Requires=` vs `After=`**: `Requires=` only declares a dependency (without ordering, both start concurrently); `After=` only declares ordering (without pulling in the dependency). Production stacks pair both.
+- **`PartOf=kv-store.service`**: Ensures stopping or restarting `kv-store.service` cleanly stops or restarts `order-api.service` as well.
+
+## Common Pitfalls
+
+- **Adding `After=kv-store.service` without `Type=notify`**: `order-api` still starts milliseconds after `kv-store` forks and crashes with connection refused during the 1.2s warmup.
+- **Masking the race with `Restart=always`**: Crash-looping until the dependency appears is fragile; genuine readiness notification starts cleanly with zero restarts.

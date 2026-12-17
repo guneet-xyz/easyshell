@@ -1,0 +1,42 @@
+## Approach
+
+Create a single parameterized `systemd` template unit at `/etc/systemd/system/shard-worker@.service` using the `%i` instance specifier for both the TCP port and per-instance state directory (`/var/lib/shard-worker/%i`). Using `StateDirectory=shard-worker/%i` (or `ExecStartPre=/bin/mkdir -p /var/lib/shard-worker/%i`) guarantees each shard gets an isolated data directory before `shard-worker` launches.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/shard-worker@.service
+[Unit]
+Description=Shard Worker Instance %i
+After=local-fs.target
+
+[Service]
+Type=simple
+StateDirectory=shard-worker/%i
+ExecStart=/usr/local/bin/shard-worker --port %i --data-dir /var/lib/shard-worker/%i
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemd-analyze verify /etc/systemd/system/shard-worker@.service
+systemctl daemon-reload
+systemctl enable --now shard-worker@8101.service shard-worker@8102.service shard-worker@8103.service
+
+for p in 8101 8102 8103; do
+  curl -fsS "http://127.0.0.1:${p}/status" | jq .
+done
+```
+
+## Step-by-Step Breakdown
+
+- **`shard-worker@.service` + `%i`**: The trailing `@` marks the file as a template unit. Whenever you enable or start `shard-worker@8101.service`, `systemd` instantiates the template with `%i` replaced by `8101`.
+- **`StateDirectory=shard-worker/%i`**: Instructs `systemd` to create and manage `/var/lib/shard-worker/<port>` automatically before `ExecStart=` runs.
+- **`systemctl enable --now shard-worker@8101.service ...`**: Creates instance symlinks under `/etc/systemd/system/multi-user.target.wants/` pointing to the single template file (`FragmentPath=/etc/systemd/system/shard-worker@.service`) and starts all three workers immediately.
+
+## Common Pitfalls
+
+- **Writing separate unit files (`shard-worker@8101.service`, etc.)**: Hardcoding per-instance unit files duplicates configuration and defeats template instantiation (`FragmentPath` will no longer point to `shard-worker@.service`).
+- **Forgetting directory creation**: `shard-worker` refuses to start if `/var/lib/shard-worker/<port>` does not exist. Always pair `--data-dir /var/lib/shard-worker/%i` with `StateDirectory=shard-worker/%i` or `ExecStartPre=/bin/mkdir -p /var/lib/shard-worker/%i`.

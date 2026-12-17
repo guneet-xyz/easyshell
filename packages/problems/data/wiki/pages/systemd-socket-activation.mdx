@@ -1,0 +1,54 @@
+## Approach
+
+With `systemd` socket activation, PID 1 binds the listening TCP socket on behalf of the daemon and only spawns the `.service` unit when the first connection arrives. Create two matching unit files under `/etc/systemd/system/`:
+
+1. `echo-healthd.socket` binding `ListenStream=127.0.0.1:9300` with `Accept=no` and `WantedBy=sockets.target`.
+2. `echo-healthd.service` depending on `echo-healthd.socket` (`Requires=` and `After=`) and invoking `/usr/local/bin/echo-healthd`.
+
+Validate both units, reload systemd, and enable/start **only** the `.socket` unit.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/echo-healthd.socket
+[Unit]
+Description=Echo Health Daemon Socket
+
+[Socket]
+ListenStream=127.0.0.1:9300
+Accept=no
+
+[Install]
+WantedBy=sockets.target
+EOF
+
+cat <<'EOF' > /etc/systemd/system/echo-healthd.service
+[Unit]
+Description=Socket-Activated Echo Health Daemon
+Requires=echo-healthd.socket
+After=echo-healthd.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/echo-healthd
+NonBlocking=true
+EOF
+
+systemd-analyze verify /etc/systemd/system/echo-healthd.socket /etc/systemd/system/echo-healthd.service
+systemctl daemon-reload
+systemctl enable --now echo-healthd.socket
+curl -fsS http://127.0.0.1:9300/health | jq .
+systemctl status echo-healthd.socket echo-healthd.service --no-pager
+```
+
+## Step-by-Step Breakdown
+
+- **`ListenStream=127.0.0.1:9300` + `Accept=no`**: Tells `systemd` to bind TCP port `9300` on loopback and hand the single listening socket (file descriptor `3`, with `LISTEN_FDS=1` and `LISTEN_PID`) to a single persistent daemon process.
+- **`WantedBy=sockets.target`**: Ensures the listening socket is opened early during boot so clients can connect even before the daemon starts.
+- **`Requires=echo-healthd.socket` + `After=echo-healthd.socket`**: Guarantees the `.service` unit always receives the inherited socket from `echo-healthd.socket`.
+- **Enabling only `.socket`**: Keeps `echo-healthd.service` idle (`inactive`) until the first TCP connection wakes it on demand.
+
+## Common Pitfalls
+
+- **Enabling `echo-healthd.service` directly**: Eagerly enabling the `.service` unit defeats lazy on-demand activation. Only `echo-healthd.socket` should be enabled.
+- **Setting `Accept=yes`**: `Accept=yes` spawns a per-connection `@.service` template instance (inetd-style), whereas `echo-healthd` is a single multi-request daemon expecting the listening socket itself (`Accept=no`).

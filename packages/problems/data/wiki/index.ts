@@ -748,4 +748,29 @@ export const wiki_pages: Array<{
     title: "Triage a Crash-Looping Service with Systemd Drop-In Overrides",
     type: "editorial",
   },
+  {
+    slug: "systemd-socket-activation",
+    title: "Configure On-Demand Systemd Socket Activation",
+    type: "editorial",
+  },
+  {
+    slug: "systemd-resource-cgroup-limits",
+    title: "Confine a Service with Systemd Cgroup v2 Limits & Sandboxing",
+    type: "editorial",
+  },
+  {
+    slug: "systemd-dependency-ordering-boot",
+    title: "Fix Multi-Service Dependency Ordering & Readiness Notification",
+    type: "editorial",
+  },
+  {
+    slug: "systemd-template-multi-instance",
+    title: "Deploy Multi-Instance Shards with a Systemd Template Unit",
+    type: "editorial",
+  },
+  {
+    slug: "systemd-path-unit-watcher",
+    title: "Auto-Reload a Daemon on Config Changes with a Systemd Path Unit",
+    type: "editorial",
+  },
 ]

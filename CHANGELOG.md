@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.18.0](https://github.com/guneet-xyz/easyshell/compare/v0.17.0...v0.18.0) (2026-12-17)
+
+
+### Features
+
+* **coordinator:** priority runner routing, 3-strike health/PTY ping stale detection, dropped session cleanup & failover tests ([#639](https://github.com/guneet-xyz/easyshell/issues/639)) ([84adaf7](https://github.com/guneet-xyz/easyshell/commit/84adaf78dcfcc7e9dd9fe5f20337aa1c58ed2499))
+* **problems:** add 5 new Firecracker linux-systemd labs ([#145](https://github.com/guneet-xyz/easyshell/issues/145)-[#149](https://github.com/guneet-xyz/easyshell/issues/149)) ([#640](https://github.com/guneet-xyz/easyshell/issues/640)) ([8d69fc3](https://github.com/guneet-xyz/easyshell/commit/8d69fc3cf0c6b1082a02b72fa5d7662e9200f6e4))
+* **runner:** support optional RUNNER_HOST bind address ([#633](https://github.com/guneet-xyz/easyshell/issues/633)) ([781ec30](https://github.com/guneet-xyz/easyshell/commit/781ec30848246c26601de92125d38a5610053bd1))
+
 ## [0.17.0](https://github.com/guneet-xyz/easyshell/compare/v0.16.1...v0.17.0) (2026-12-17)
 
 

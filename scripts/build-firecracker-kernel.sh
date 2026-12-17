@@ -28,7 +28,10 @@
 set -euo pipefail
 
 KERNEL_VERSION="6.1.188"
+KERNEL_TARBALL_SHA256="ed4d0acb1307c235230c89efc094e210e6290593f94a7e617f28b1001101a33a"
 FIRECRACKER_TAG="v1.18.0"
+FIRECRACKER_CONFIG_SHA256_X86_64="153ca1b40f3312bfb40b7587b471ea548a915f98f480f0d0892a1537957a2147"
+FIRECRACKER_CONFIG_SHA256_AARCH64="5c73202d00b5591ad987d9f808208a318e317fd32dbc17de613c5a93fabe2939"
 DOCKER_BUILD_IMAGE="${DOCKER_BUILD_IMAGE:-debian:13}"
 
 OUTPUT="./vmlinux-${KERNEL_VERSION}"
@@ -38,7 +41,7 @@ WORK_DIR=""
 BUILD_MODE="auto" # auto | docker | local
 
 usage() {
-  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -90,6 +93,7 @@ case "${ARCH}" in
   x86_64|amd64)
     ARCH="x86_64"
     FC_CONFIG_ARCH="x86_64"
+    BASE_CONFIG_SHA256="${FIRECRACKER_CONFIG_SHA256_X86_64}"
     KERNEL_MAKE_ARCH="x86_64"
     KERNEL_TARGET="vmlinux"
     KERNEL_ARTIFACT="vmlinux"
@@ -98,6 +102,7 @@ case "${ARCH}" in
   arm64|aarch64)
     ARCH="arm64"
     FC_CONFIG_ARCH="aarch64"
+    BASE_CONFIG_SHA256="${FIRECRACKER_CONFIG_SHA256_AARCH64}"
     KERNEL_MAKE_ARCH="arm64"
     KERNEL_TARGET="Image"
     KERNEL_ARTIFACT="arch/arm64/boot/Image"
@@ -269,12 +274,16 @@ if [[ ! -s "${TARBALL}" ]]; then
   curl -fsSL --retry 3 "${KERNEL_URL}" -o "${TARBALL}.part"
   mv -f "${TARBALL}.part" "${TARBALL}"
 fi
+echo "Verifying SHA-256 checksum for ${TARBALL}..."
+printf '%s  %s\n' "${KERNEL_TARBALL_SHA256}" "${TARBALL}" | sha256sum -c -
 
 if [[ ! -s "${BASE_CONFIG}" ]]; then
   echo "Fetching Firecracker ${FIRECRACKER_TAG} 6.1 microVM base config (${FC_CONFIG_ARCH})..."
   curl -fsSL --retry 3 "${BASE_CONFIG_URL}" -o "${BASE_CONFIG}.part"
   mv -f "${BASE_CONFIG}.part" "${BASE_CONFIG}"
 fi
+echo "Verifying SHA-256 checksum for ${BASE_CONFIG}..."
+printf '%s  %s\n' "${BASE_CONFIG_SHA256}" "${BASE_CONFIG}" | sha256sum -c -
 
 if [[ ! -d "${SRC_DIR}/scripts" ]]; then
   echo "Extracting Linux ${KERNEL_VERSION}..."

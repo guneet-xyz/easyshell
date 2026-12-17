@@ -290,6 +290,30 @@ export const K8S_HELM_VERSION = "v4.3.3"
 export const K8S_KUSTOMIZE_VERSION = "v5.8.3"
 export const K8S_CRANE_VERSION = "v0.22.1"
 
+/**
+ * Verified upstream SHA-256 digests for every downloaded binary/archive in
+ * `K8S_BASE_STAGE` (`amd64` & `arm64`). Every artifact is verified via
+ * `sha256sum -c -` before extraction or execution.
+ */
+export const K8S_ARTIFACT_SHA256 = {
+  k3s: {
+    amd64: "6f549a6b19f92a3626de9490ac63ae5286504e42de05aca58de85a7d95ac0ae8",
+    arm64: "dff6dde891bb7f08b23b78380e000514688c02253843a3790e3ea917ddb1c233",
+  },
+  helm: {
+    amd64: "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
+    arm64: "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637",
+  },
+  kustomize: {
+    amd64: "cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61",
+    arm64: "9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f",
+  },
+  crane: {
+    amd64: "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0",
+    arm64: "898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110",
+  },
+} as const
+
 /** Core networking & CLI packages added in `easyshell-base-k8s`. */
 export const K8S_APT_PACKAGES = [
   "iptables",
@@ -338,23 +362,45 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \\
 RUN set -eux; \\
     arch="\${TARGETARCH:-\$(dpkg --print-architecture)}"; \\
     case "\$arch" in \\
-      amd64) k3s_asset="k3s"; crane_arch="x86_64" ;; \\
-      arm64) k3s_asset="k3s-arm64"; crane_arch="arm64" ;; \\
+      amd64) \\
+        k3s_asset="k3s"; \\
+        k3s_sha256="${K8S_ARTIFACT_SHA256.k3s.amd64}"; \\
+        helm_sha256="${K8S_ARTIFACT_SHA256.helm.amd64}"; \\
+        kustomize_sha256="${K8S_ARTIFACT_SHA256.kustomize.amd64}"; \\
+        crane_arch="x86_64"; \\
+        crane_sha256="${K8S_ARTIFACT_SHA256.crane.amd64}"; \\
+        ;; \\
+      arm64) \\
+        k3s_asset="k3s-arm64"; \\
+        k3s_sha256="${K8S_ARTIFACT_SHA256.k3s.arm64}"; \\
+        helm_sha256="${K8S_ARTIFACT_SHA256.helm.arm64}"; \\
+        kustomize_sha256="${K8S_ARTIFACT_SHA256.kustomize.arm64}"; \\
+        crane_arch="arm64"; \\
+        crane_sha256="${K8S_ARTIFACT_SHA256.crane.arm64}"; \\
+        ;; \\
       *) echo "Unsupported TARGETARCH: \$arch" >&2; exit 1 ;; \\
     esac; \\
-    curl -fsSL "https://github.com/k3s-io/k3s/releases/download/${K8S_K3S_VERSION_URL}/\${k3s_asset}" -o /usr/local/bin/k3s; \\
-    chmod 0755 /usr/local/bin/k3s; \\
+    curl -fsSL "https://github.com/k3s-io/k3s/releases/download/${K8S_K3S_VERSION_URL}/\${k3s_asset}" -o /tmp/k3s; \\
+    printf '%s  %s\\n' "\$k3s_sha256" /tmp/k3s | sha256sum -c -; \\
+    install -m 0755 /tmp/k3s /usr/local/bin/k3s; \\
+    rm -f /tmp/k3s; \\
     ln -sf /usr/local/bin/k3s /usr/local/bin/kubectl; \\
     ln -sf /usr/local/bin/k3s /usr/local/bin/crictl; \\
     ln -sf /usr/local/bin/k3s /usr/local/bin/ctr; \\
-    curl -fsSL "https://get.helm.sh/helm-${K8S_HELM_VERSION}-linux-\${arch}.tar.gz" \\
-      | tar -xz --strip-components=1 -C /usr/local/bin "linux-\${arch}/helm"; \\
+    curl -fsSL "https://get.helm.sh/helm-${K8S_HELM_VERSION}-linux-\${arch}.tar.gz" -o /tmp/helm.tar.gz; \\
+    printf '%s  %s\\n' "\$helm_sha256" /tmp/helm.tar.gz | sha256sum -c -; \\
+    tar -xzf /tmp/helm.tar.gz --strip-components=1 -C /usr/local/bin "linux-\${arch}/helm"; \\
     chmod 0755 /usr/local/bin/helm; \\
-    curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${K8S_KUSTOMIZE_VERSION}/kustomize_${K8S_KUSTOMIZE_VERSION}_linux_\${arch}.tar.gz" \\
-      | tar -xz -C /usr/local/bin kustomize; \\
+    rm -f /tmp/helm.tar.gz; \\
+    curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${K8S_KUSTOMIZE_VERSION}/kustomize_${K8S_KUSTOMIZE_VERSION}_linux_\${arch}.tar.gz" -o /tmp/kustomize.tar.gz; \\
+    printf '%s  %s\\n' "\$kustomize_sha256" /tmp/kustomize.tar.gz | sha256sum -c -; \\
+    tar -xzf /tmp/kustomize.tar.gz -C /usr/local/bin kustomize; \\
     chmod 0755 /usr/local/bin/kustomize; \\
-    curl -fsSL "https://github.com/google/go-containerregistry/releases/download/${K8S_CRANE_VERSION}/go-containerregistry_Linux_\${crane_arch}.tar.gz" \\
-      | tar -xz -C /tmp crane; \\
+    rm -f /tmp/kustomize.tar.gz; \\
+    curl -fsSL "https://github.com/google/go-containerregistry/releases/download/${K8S_CRANE_VERSION}/go-containerregistry_Linux_\${crane_arch}.tar.gz" -o /tmp/crane.tar.gz; \\
+    printf '%s  %s\\n' "\$crane_sha256" /tmp/crane.tar.gz | sha256sum -c -; \\
+    tar -xzf /tmp/crane.tar.gz -C /tmp crane; \\
+    rm -f /tmp/crane.tar.gz; \\
     mkdir -p /var/lib/rancher/k3s/agent/images; \\
     idx=0; \\
     for img in ${[...K8S_AIRGAP_SYSTEM_IMAGES, ...K8S_AIRGAP_LAB_IMAGES].join(" ")}; do \\

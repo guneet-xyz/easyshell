@@ -20,6 +20,7 @@ import {
   K8S_AIRGAP_LAB_IMAGES,
   K8S_AIRGAP_SYSTEM_IMAGES,
   K8S_APT_PACKAGES,
+  K8S_ARTIFACT_SHA256,
   K8S_BASE_STAGE,
   K8S_HELM_VERSION,
   K8S_K3S_VERSION,
@@ -276,10 +277,16 @@ describe("problem image Dockerfile generation (build.ts)", () => {
       "RUN bash /tmp/easyshell-setup.sh && rm -f /tmp/easyshell-setup.sh",
     )
 
-    // Pinned k3s, helm, kustomize & kubectl ergonomics
+    // Pinned k3s, helm, kustomize & kubectl ergonomics + SHA-256 verification (zero unverified curl | tar)
     expect(K8S_BASE_STAGE).toContain(encodeURIComponent(K8S_K3S_VERSION))
     expect(K8S_BASE_STAGE).toContain(K8S_HELM_VERSION)
     expect(K8S_BASE_STAGE).toContain(K8S_KUSTOMIZE_VERSION)
+    expect(K8S_BASE_STAGE).toContain("sha256sum -c -")
+    expect(K8S_BASE_STAGE).not.toMatch(/curl[^\n]*\|\s*tar/)
+    for (const hashes of Object.values(K8S_ARTIFACT_SHA256)) {
+      expect(K8S_BASE_STAGE).toContain(hashes.amd64)
+      expect(K8S_BASE_STAGE).toContain(hashes.arm64)
+    }
     expect(K8S_BASE_STAGE).toContain(
       "ln -sf /usr/local/bin/k3s /usr/local/bin/kubectl",
     )

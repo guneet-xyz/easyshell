@@ -388,7 +388,7 @@ export class FirecrackerImageCache {
 
   /**
    * Resolves an OCI image to its SHA-256 digest and returns the path to its
-   * cached sparse ext4 base image (`<poolDir>/images/<sha256>[.<size>m].ext4`),
+   * cached sparse ext4 base image (`<poolDir>/images/<sha256>[-<size>m].ext4`),
    * building it atomically on cache miss with in-process singleflight +
    * lockfile coalescing. Cache keys incorporate non-default `rootfsSizeMb` so
    * differing ext4 sizes for the same digest never collide.

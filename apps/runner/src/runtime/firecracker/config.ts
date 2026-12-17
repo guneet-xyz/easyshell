@@ -208,10 +208,8 @@ export function resolveRootfsSizeMbForRuntime(
 ): number {
   const defaultSize =
     runtime === "k8s-cluster" ? config.k8sRootfsSizeMb : config.rootfsSizeMb
-  if (requestedSizeMb === undefined) {
-    return defaultSize
-  }
-  const rounded = Math.round(requestedSizeMb)
+  const rawSize = requestedSizeMb ?? defaultSize
+  const rounded = Math.round(rawSize)
   const effectiveMax = Math.max(
     MIN_FIRECRACKER_ROOTFS_SIZE_MB,
     config.maxRootfsSizeMb,

@@ -1,0 +1,45 @@
+## Approach
+
+Ubuntu Server uses Netplan v2 YAML files under `/etc/netplan/` to declaratively render backend configs for `systemd-networkd` (under `/run/systemd/network/`). Setting mode `0600` satisfies Netplan's security check, and running `netplan apply` both renders the `.network` unit and reloads `systemd-networkd` live without rebooting.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/netplan/01-static.yaml
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    veth-srv:
+      dhcp4: false
+      addresses:
+        - 10.73.0.2/24
+      routes:
+        - to: 10.73.99.0/24
+          via: 10.73.0.10
+      nameservers:
+        addresses:
+          - 10.73.0.10
+EOF
+
+chmod 0600 /etc/netplan/01-static.yaml
+netplan apply
+
+ip -4 -br addr show veth-srv
+ip route show 10.73.99.0/24
+ping -c 1 10.73.0.10
+ping -c 1 10.73.99.1
+```
+
+## Step-by-Step Breakdown
+
+- **`chmod 0600 /etc/netplan/01-static.yaml`**: Prevents Netplan's "Permissions are too open" warning and enforces root-only access to network config.
+- **`renderer: networkd`**: Targets `systemd-networkd`, generating `/run/systemd/network/10-netplan-veth-srv.network`.
+- **`routes: [{ to: 10.73.99.0/24, via: 10.73.0.10 }]`**: Installs a persistent static route using the modern Netplan `routes` syntax (replacing deprecated `gateway4`).
+- **`netplan apply`**: Generates backend configs and signals `systemd-networkd` to apply IP, route, and DNS settings immediately.
+
+## Common Pitfalls
+
+- **Leaving permissions at `0644`**: Netplan warns about overly permissive config files and automated security audits require `0600`.
+- **Running `netplan generate` without `netplan apply`**: Renders files into `/run/systemd/network/` without actually configuring the live interface.
+- **Using tabs in YAML**: YAML strictly requires spaces for indentation; tabs cause `netplan generate` / `apply` to fail.

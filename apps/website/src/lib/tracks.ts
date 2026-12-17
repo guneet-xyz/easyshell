@@ -246,6 +246,12 @@ const LFCS_TRACK: CertificationTrack = {
         "systemd-dependency-ordering-boot",
         "systemd-template-multi-instance",
         "systemd-path-unit-watcher",
+        "lfcs-sysctl-kernel-tuning",
+        "lfcs-journald-persist-and-targets",
+        "lfcs-at-and-batch-scheduling",
+        "lfcs-podman-container-lifecycle",
+        "lfcs-podman-build-containerfile",
+        "lfcs-podman-systemd-quadlet",
         "filter-logs",
         "five-hundred-reasons",
         "rush-hour",
@@ -253,7 +259,7 @@ const LFCS_TRACK: CertificationTrack = {
       ],
       studyGuideSlug: "lfcs-guide-operations-and-deployment",
       stageNote:
-        "Includes Ubuntu container labs (processes, cron, unit authoring, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage) plus 8 live PID 1 systemd Firecracker VM labs (services, calendar timers, drop-in overrides, socket activation, cgroup limits, boot dependency ordering, template instances, and path units). Persistent sysctl and libvirt/VM labs arrive next.",
+        "100% LFCS syllabus coverage: combines Ubuntu container labs (processes, cron, unit authoring, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage) with 14 live PID 1 systemd Firecracker VM labs covering systemd services, timers, cgroups, drop-ins, socket/path activation, persistent sysctl kernel tuning, persistent journald & custom targets, atd scheduling, and airgapped Podman containers, Containerfile builds, and systemd Quadlet units.",
     },
     {
       slug: "networking",
@@ -304,6 +310,12 @@ const LFCS_TRACK: CertificationTrack = {
         "lfcs-rsync-mirror-and-exclude",
         "lfcs-http-socket-troubleshoot",
         "lfcs-pcap-traffic-forensics",
+        "lfcs-ufw-host-firewall",
+        "lfcs-nftables-ruleset-persistence",
+        "lfcs-ip-routing-and-netns-nat",
+        "lfcs-netplan-live-apply",
+        "lfcs-live-tcpdump-and-ss-triage",
+        "lfcs-chrony-and-timedatectl",
         "get-it-curl",
         "pulse-check",
         "header-whisperer",
@@ -312,7 +324,7 @@ const LFCS_TRACK: CertificationTrack = {
       ],
       studyGuideSlug: "lfcs-guide-networking",
       stageNote:
-        "Stage A covers HTTP diagnostics, reverse proxies, local sockets, DNS/hosts, and OpenSSH configuration in isolated containers. Live ufw/nftables firewalls and NAT/routing labs arrive in Stage B VM runners.",
+        "100% LFCS syllabus coverage: combines Ubuntu container labs (HTTP diagnostics, reverse proxies, TLS, local sockets, DNS/hosts, rsync, and OpenSSH hardening) with 6 live zero-TAP Firecracker VM labs covering UFW host firewalls, persistent nftables rulesets, IPv4 routing & MASQUERADE NAT, live Netplan + systemd-networkd apply, live tcpdump/ss packet triage, and Chrony/timedatectl time sync.",
     },
     {
       slug: "storage",
@@ -363,13 +375,56 @@ const LFCS_TRACK: CertificationTrack = {
         "lfcs-fstab-authoring",
         "lfcs-incremental-tar-backup",
         "lfcs-sparse-and-swap-prep",
+        "lfcs-partition-ext4-fstab",
+        "lfcs-xfs-mount-options-grow",
+        "lfcs-lvm-provision-stack",
+        "lfcs-lvm-online-extend",
+        "lfcs-lvm-snapshot-backup",
+        "lfcs-swap-partition-and-file",
+        "lfcs-fstab-and-ext4-repair",
+        "lfcs-bind-mount-and-mount-options",
       ],
       studyGuideSlug: "lfcs-guide-storage",
       stageNote:
-        "Stage A covers inode exhaustion triage, lsof +L1 deleted open file recovery, /etc/fstab authoring and validation, GNU tar incremental backups, swapfile and sparse disk image preparation, and archive triage inside Ubuntu containers. Block partitioning (fdisk/parted), mkfs, live mount/swapon, and LVM labs arrive in Stage B VM runners.",
+        "100% LFCS syllabus coverage: combines Ubuntu container labs (inode exhaustion triage, lsof +L1 recovery, /etc/fstab authoring, GNU tar incremental backups, and sparse/swap prep) with 8 live Firecracker VM labs featuring real virtio block devices for GPT partitioning, ext4 & XFS online growth, LVM provisioning/extension/snapshots, swap tiers, e2fsck/fstab repair, and hardened read-only bind mounts.",
     },
   ],
 }
+
+export const LFCS_STAGE_B_VM_SLUGS: ReadonlySet<string> = new Set([
+  // Stage B1 — Real PID 1 systemd operations (#142–#149)
+  "systemd-broken-service",
+  "systemd-timer-log-rotator",
+  "systemd-dropin-override-triage",
+  "systemd-socket-activation",
+  "systemd-resource-cgroup-limits",
+  "systemd-dependency-ordering-boot",
+  "systemd-template-multi-instance",
+  "systemd-path-unit-watcher",
+  // Stage B2 — LFCS Storage KVM labs (#150–#157)
+  "lfcs-partition-ext4-fstab",
+  "lfcs-xfs-mount-options-grow",
+  "lfcs-lvm-provision-stack",
+  "lfcs-lvm-online-extend",
+  "lfcs-lvm-snapshot-backup",
+  "lfcs-swap-partition-and-file",
+  "lfcs-fstab-and-ext4-repair",
+  "lfcs-bind-mount-and-mount-options",
+  // Stage B3 — LFCS Networking KVM labs (#158–#163)
+  "lfcs-ufw-host-firewall",
+  "lfcs-nftables-ruleset-persistence",
+  "lfcs-ip-routing-and-netns-nat",
+  "lfcs-netplan-live-apply",
+  "lfcs-live-tcpdump-and-ss-triage",
+  "lfcs-chrony-and-timedatectl",
+  // Stage B4 — LFCS Operations & Deployment KVM labs (#164–#169)
+  "lfcs-sysctl-kernel-tuning",
+  "lfcs-journald-persist-and-targets",
+  "lfcs-at-and-batch-scheduling",
+  "lfcs-podman-container-lifecycle",
+  "lfcs-podman-build-containerfile",
+  "lfcs-podman-systemd-quadlet",
+])
 
 export const TRACK_REGISTRY: TrackRegistry = {
   lfcs: LFCS_TRACK,

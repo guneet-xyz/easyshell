@@ -71,16 +71,38 @@ EOF
 sshd -t
 ```
 
-### File Sync & Host Firewalls
+### File Sync, Host Firewalls & NAT (`rsync`, `ufw`, `nftables`)
 
 ```bash
 # Archive sync with trailing slash on source (copies contents of /src into /dst)
 rsync -avz --delete /srv/src/ /srv/dst/
 
-# UFW essentials (always allow SSH before enabling!)
-ufw allow 22/tcp
-ufw allow 80,443/tcp
-ufw status numbered
+# UFW essentials (always allow admin ports before enabling!)
+ufw default deny incoming
+ufw allow from 10.70.0.0/24 to any port 2222 proto tcp
+ufw deny 9090/tcp
+ufw --force enable && ufw status verbose
+
+# Persistent nftables inet filter + MASQUERADE NAT
+nft -c -f /etc/nftables.conf && nft -f /etc/nftables.conf
+systemctl enable nftables
+nft list ruleset
+```
+
+### Live Netplan, Packet Capture & Time Sync (`netplan`, `tcpdump`, `chrony`)
+
+```bash
+# Validate and apply Netplan v2 config live via systemd-networkd
+chmod 0600 /etc/netplan/01-static.yaml
+netplan apply && ip -br addr && ip route
+
+# Capture live packets on an interface and inspect a saved pcap
+tcpdump -ni veth-mon -c 6 -w /var/tmp/fixed.pcap tcp port 8888
+tcpdump -nn -r /var/tmp/fixed.pcap
+
+# Standardize timezone and verify Chrony NTP daemon
+timedatectl set-timezone UTC
+chronyd -p && systemctl enable --now chrony && chronyc tracking
 ```
 
 ## Common Exam Traps & Pitfalls
@@ -88,12 +110,34 @@ ufw status numbered
 - **Trailing slash in `rsync`**: `rsync -a /src/ /dst/` copies the _contents_ of `/src` into `/dst/`; omitting the trailing slash (`rsync -a /src /dst/`) creates `/dst/src/`!
 - **Wrong permissions on `~/.ssh` or `authorized_keys`**: If `~`, `~/.ssh`, or `~/.ssh/authorized_keys` is group/world-writable, OpenSSH silently refuses public-key login. Use `0700` on `~/.ssh` and `0600` on `authorized_keys`.
 - **Testing DNS with `dig` when checking `/etc/hosts`**: `dig` queries DNS servers directly and completely ignores `/etc/hosts`. Use `getent hosts <name>` to test real system resolution!
-- **Locking yourself out with `ufw enable`**: Always add `ufw allow 22/tcp` (or your custom SSH port) _before_ enabling a deny-by-default firewall.
+- **Locking yourself out with `ufw enable`**: Always add `ufw allow 22/tcp` (or your custom admin port) _before_ enabling a deny-by-default firewall.
+- **Editing `/etc/nftables.conf` without loading it live**: Always run `nft -c -f /etc/nftables.conf`, `nft -f /etc/nftables.conf`, and `systemctl enable nftables`.
 - **Restarting `sshd` or `nginx` without `-t` syntax check**: Always run `sshd -t` or `nginx -t` first so a typo never kills a live service.
 
 ## Practice Labs on EasyShell
 
+### Live Firecracker VM Labs (Firewalls, NAT, Netplan, tcpdump & Chrony)
+
+- [Configure a Deny-by-Default UFW Host Firewall](/problems/lfcs-ufw-host-firewall)
+- [Author and Persist an nftables inet Filter Ruleset](/problems/lfcs-nftables-ruleset-persistence)
+- [Configure IPv4 Forwarding, Routing, and nftables MASQUERADE NAT](/problems/lfcs-ip-routing-and-netns-nat)
+- [Configure Static Addressing and Routes Live with Netplan & systemd-networkd](/problems/lfcs-netplan-live-apply)
+- [Live Packet & Socket Triage with tcpdump, ss, and nftables](/problems/lfcs-live-tcpdump-and-ss-triage)
+- [Configure System Timezone and Chrony NTP Time Synchronization](/problems/lfcs-chrony-and-timedatectl)
+
+### Container & HTTP Labs
+
 - [Fix Broken Nginx Site](/problems/lfcs-fix-broken-nginx)
+- [Configure /etc/hosts and /etc/nsswitch.conf](/problems/lfcs-etc-hosts-and-nsswitch)
+- [Harden OpenSSH Server Configuration](/problems/lfcs-sshd-hardening)
+- [Generate SSH Keys and Client Config](/problems/lfcs-ssh-keys-and-client-config)
+- [Resolve TCP Port Conflict with ss](/problems/lfcs-ss-port-conflict-fix)
+- [Configure Nginx Reverse Proxy](/problems/lfcs-nginx-reverse-proxy)
+- [Configure Nginx HTTPS with Self-Signed TLS](/problems/lfcs-nginx-tls-self-signed)
+- [Author Static Netplan v2 Configuration](/problems/lfcs-netplan-static-config)
+- [Mirror Directory with rsync and Exclusions](/problems/lfcs-rsync-mirror-and-exclude)
+- [Troubleshoot Local HTTP Service and Health Checker](/problems/lfcs-http-socket-troubleshoot)
+- [Analyze Packet Capture with tcpdump](/problems/lfcs-pcap-traffic-forensics)
 - [Get it Curl](/problems/get-it-curl)
 - [Pulse Check](/problems/pulse-check)
 - [Header Whisperer](/problems/header-whisperer)

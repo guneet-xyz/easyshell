@@ -73,26 +73,78 @@ EOF
 chmod 0644 /etc/cron.d/app-cleanup
 ```
 
-### Kernel Runtime Tuning (`sysctl`)
+### Kernel Runtime Tuning, Persistent Journald & `at` Scheduling
 
 ```bash
 # Inspect live value, write persistent drop-in, and apply immediately
-sysctl net.ipv4.ip_forward
-printf 'net.ipv4.ip_forward = 1\n' > /etc/sysctl.d/99-forwarding.conf
-sysctl --system
+sysctl net.core.somaxconn vm.swappiness
+sysctl -p /etc/sysctl.d/99-production.conf
+
+# Persist journald to /var/log/journal and flush runtime logs
+mkdir -p /var/log/journal && systemctl restart systemd-journald && journalctl --flush
+
+# Restrict one-off at scheduling via /etc/at.allow and inspect queued jobs
+systemctl enable --now atd
+printf 'root\nopsadmin\n' > /etc/at.allow && rm -f /etc/at.deny
+atq && at -c <job_id>
+```
+
+### Podman Containers, Containerfiles & Systemd Quadlets
+
+```bash
+# Run detached container with loopback port publish and read-only bind mount
+podman run -d --name web-edge --pull=never -p 127.0.0.1:8088:80 \
+  -v /srv/web-content:/usr/share/nginx/html:ro,Z -e ENV_TIER=prod nginx:1.27-alpine
+
+# Build a non-root OCI image offline from a Containerfile
+podman build --pull=never -t localhost/custom-api:1.0 /root/app
+
+# Generate and supervise a Podman container with systemd Quadlet
+# Author /etc/containers/systemd/<name>.container, then:
+systemctl daemon-reload && systemctl start <name>.service
 ```
 
 ## Common Exam Traps & Pitfalls
 
 - **Forgetting `systemctl enable --now`**: Starting a service without enabling it fails persistence checks after reboot; enabling without `--now` leaves it stopped right now.
 - **Omitting the user column in `/etc/cron.d/*`**: User crontabs (`crontab -e`) have 5 schedule fields + command, whereas `/etc/cron.d/` files require 5 schedule fields + **username** + command (and must be owned by `root:root`, mode `0644`, with no dots in the filename).
-- **Forgetting `systemctl daemon-reload`**: Editing a `.service` unit file without reloading systemd leaves the old unit definition cached in memory.
+- **Forgetting `systemctl daemon-reload`**: Editing a `.service` or Quadlet `.container` file without reloading systemd leaves the old definition cached in memory.
+- **Running `systemctl enable` on a Quadlet-generated service**: Quadlet units under `/etc/containers/systemd/` are enabled via `[Install] WantedBy=...` inside the `.container` file plus `systemctl daemon-reload`.
 - **Not checking listening sockets after fixing a daemon**: `nginx -t` passing does not prove Nginx is actually running and responding — always verify with `ss -tulpn` and `curl -I http://127.0.0.1/`.
 - **Using bare `sysctl -w` without `/etc/sysctl.d/`**: Runtime-only changes vanish on reboot.
 
 ## Practice Labs on EasyShell
 
+### Live Firecracker VM Labs (PID 1 systemd, Kernel Tuning, Scheduling & Podman)
+
+- [Diagnose and Repair a Broken Systemd Service](/problems/systemd-broken-service)
+- [Schedule an Audit Snapshot with a Systemd Timer](/problems/systemd-timer-log-rotator)
+- [Triage a Crash-Looping Service with Systemd Drop-In Overrides](/problems/systemd-dropin-override-triage)
+- [Configure On-Demand Systemd Socket Activation](/problems/systemd-socket-activation)
+- [Confine a Service with Systemd Cgroup v2 Limits & Sandboxing](/problems/systemd-resource-cgroup-limits)
+- [Fix Multi-Service Dependency Ordering & Readiness Notification](/problems/systemd-dependency-ordering-boot)
+- [Deploy Multi-Instance Shards with a Systemd Template Unit](/problems/systemd-template-multi-instance)
+- [Auto-Reload a Daemon on Config Changes with a Systemd Path Unit](/problems/systemd-path-unit-watcher)
+- [Persist and Apply Production Kernel Parameters with sysctl](/problems/lfcs-sysctl-kernel-tuning)
+- [Configure Persistent systemd-journald Storage and a Custom Target](/problems/lfcs-journald-persist-and-targets)
+- [Configure atd Access Control and Schedule One-Off Jobs with at](/problems/lfcs-at-and-batch-scheduling)
+- [Run and Configure a Detached Podman Container with Read-Only Bind Mount](/problems/lfcs-podman-container-lifecycle)
+- [Build and Run a Non-Root OCI Image Offline with Podman Containerfile](/problems/lfcs-podman-build-containerfile)
+- [Manage an Auto-Healing Podman Container with a Systemd Quadlet Unit](/problems/lfcs-podman-systemd-quadlet)
+
+### Container & Log Triage Labs
+
 - [Fix Broken Nginx Site](/problems/lfcs-fix-broken-nginx)
+- [Process Signals, Renice, and Reporting](/problems/lfcs-process-signals-and-nice)
+- [Configure System and User Cron Schedules](/problems/lfcs-cron-backup-schedule)
+- [Author and Verify a Systemd Service Unit](/problems/lfcs-systemd-service-unit)
+- [Author a Systemd Oneshot Service and Calendar Timer](/problems/lfcs-systemd-timer-unit)
+- [Configure and Test a Logrotate Policy](/problems/lfcs-logrotate-policy)
+- [Install a Local .deb Package and Audit with dpkg](/problems/lfcs-dpkg-package-audit)
+- [Configure System-Wide Environment and Login Profile](/problems/lfcs-env-and-profile-setup)
+- [Troubleshoot and Repair a Broken Cron Job](/problems/lfcs-fix-broken-cron-job)
+- [Syslog Incident Triage and JSON Summary](/problems/lfcs-syslog-incident-triage)
+- [Recover a Broken Local Service Daemon](/problems/lfcs-service-daemon-recovery)
 - [Filter JSON Logs](/problems/filter-logs)
 - [Five Hundred Reasons](/problems/five-hundred-reasons)
 - [Rush Hour](/problems/rush-hour)

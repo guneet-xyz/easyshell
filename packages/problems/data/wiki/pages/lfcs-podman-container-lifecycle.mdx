@@ -1,0 +1,31 @@
+## Approach
+
+Podman runs OCI containers daemonlessly with full CLI compatibility for lifecycle flags: `-d` detaches the container, `-p 127.0.0.1:8088:80` restricts port publication to loopback, `-v /srv/web-content:/usr/share/nginx/html:ro,Z` prevents the container from modifying host content, and `-e ENV_TIER=prod` injects runtime configuration.
+
+## Verified Solution
+
+```bash
+podman images
+
+podman run -d --name web-edge \
+  --pull=never \
+  -p 127.0.0.1:8088:80 \
+  -v /srv/web-content:/usr/share/nginx/html:ro,Z \
+  -e ENV_TIER=prod \
+  nginx:1.27-alpine
+
+podman ps
+curl -fsS http://127.0.0.1:8088/
+```
+
+## Step-by-Step Breakdown
+
+- **`--pull=never`**: Guarantees Podman uses the local offline `nginx:1.27-alpine` image without attempting a registry lookup.
+- **`-p 127.0.0.1:8088:80`**: Maps container port `80` strictly to host loopback `127.0.0.1:8088`.
+- **`-v /srv/web-content:/usr/share/nginx/html:ro,Z`**: Mounts the static site directory read-only (`RW: false`) into Nginx's document root.
+- **`-e ENV_TIER=prod`**: Sets the required environment variable inside the container runtime config.
+
+## Common Pitfalls
+
+- **Forgetting `:ro` on the bind mount**: Leaving `/srv/web-content` read-write allows a compromised web container to tamper with host files.
+- **Publishing `-p 8088:80` instead of `-p 127.0.0.1:8088:80`**: Binds `0.0.0.0` (all interfaces) instead of restricting exposure to loopback.

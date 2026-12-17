@@ -1,0 +1,29 @@
+## Approach
+
+Unlike `cron` (recurring schedules), `at` / `batch` executes one-off deferred commands via `atd.service`. Access control follows the classic allowlist-over-denylist rule: when `/etc/at.allow` exists, **only** users listed inside it are allowed to schedule or inspect jobs.
+
+## Verified Solution
+
+```bash
+systemctl enable --now atd
+
+printf 'root\nopsadmin\n' > /etc/at.allow
+chmod 0644 /etc/at.allow
+rm -f /etc/at.deny
+
+printf '/usr/local/bin/nightly-report\n' | su -s /bin/bash - opsadmin -c 'at now + 2 hours'
+
+atq
+```
+
+## Step-by-Step Breakdown
+
+- **`systemctl enable --now atd`**: Starts the `atd` scheduling daemon immediately and enables it on boot.
+- **`/etc/at.allow` + `rm -f /etc/at.deny`**: Enforces an explicit allowlist containing strictly `root` and `opsadmin` while removing the legacy denylist.
+- **`su -s /bin/bash - opsadmin -c 'at now + 2 hours'`**: Submits the deferred job under `opsadmin`'s UID so `atq` shows owner `opsadmin` and `at -c <id>` shows `/usr/local/bin/nightly-report`.
+
+## Common Pitfalls
+
+- **Scheduling the job as `root` instead of `opsadmin`**: `atq` records the submitting user; always switch to `opsadmin` via `su` or `sudo -u opsadmin`.
+- **Leaving `/etc/at.deny` without creating `/etc/at.allow`**: Any user not listed in `/etc/at.deny` (such as `contractor`) remains allowed to submit jobs.
+- **Scheduling for `now`**: If the job executes immediately before grading, it disappears from `atq`; schedule a future window like `now + 2 hours`.

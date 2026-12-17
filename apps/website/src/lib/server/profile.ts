@@ -21,7 +21,9 @@ import {
   type SeriesProgressItem,
 } from "@/lib/profile-stats"
 import {
+  computeFirstTryAchievements,
   computeSeriesBadges,
+  type FirstTryAchievementsSummary,
   type SeriesBadgesSummary,
 } from "@/lib/series-badges"
 import {
@@ -31,6 +33,7 @@ import {
   type StreakSummary,
 } from "@/lib/server/daily-challenge"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
+import { getUserFirstTryProblemIds } from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
 import {
   computeTrackProgress,
@@ -62,6 +65,10 @@ export interface ProfileData {
   heatmap: ActivityHeatmapData
   series: Array<SeriesProgressItem>
   badges: SeriesBadgesSummary
+  firstTryCount: number
+  firstTryRate: number
+  firstTryProblemIds: Array<number>
+  firstTryAchievements: FirstTryAchievementsSummary
   lfcsTrack: ProfileTrackSummary | null
   totalSubmissions: number
   acceptedSubmissions: number
@@ -341,6 +348,7 @@ export async function getProfileData(
     catalog,
     allSeries,
     problemSummaryRows,
+    firstTryIdSet,
     dailySubmissionRows,
     recentPage,
     dailyActivityRows,
@@ -349,6 +357,7 @@ export async function getProfileData(
     loadProblemCatalog(),
     getAllSeries(),
     buildProfileProblemSummaryQuery(userId),
+    getUserFirstTryProblemIds(userId),
     buildProfileDailyActivityQuery(userId, heatmapCutoff),
     getProfileSubmissionsPage({
       userId,
@@ -387,6 +396,7 @@ export async function getProfileData(
   ])
 
   const solvedSlugs = new Set<string>()
+  const firstTryProblemIds: Array<number> = []
   let totalSubmissions = 0
   let acceptedSubmissions = 0
 
@@ -399,8 +409,13 @@ export async function getProfileData(
 
     if (Boolean(row.solved)) {
       solvedSlugs.add(info.slug)
+      if (firstTryIdSet.has(row.problemId)) {
+        firstTryProblemIds.push(row.problemId)
+      }
     }
   }
+
+  firstTryProblemIds.sort((a, b) => a - b)
 
   const passRate =
     totalSubmissions > 0
@@ -408,6 +423,12 @@ export async function getProfileData(
       : 0
 
   const difficulty = computeDifficultyBreakdown(catalog.infos, solvedSlugs)
+  const firstTryCount = firstTryProblemIds.length
+  const firstTryRate =
+    difficulty.totalSolved > 0
+      ? Math.round((firstTryCount / difficulty.totalSolved) * 100)
+      : 0
+  const firstTryAchievements = computeFirstTryAchievements(firstTryCount)
   const { byDate, solveDates } = mergeAggregatedDailyActivityCounts(
     dailyActivityRows,
     dailySubmissionRows.map((row) => ({
@@ -438,6 +459,10 @@ export async function getProfileData(
     heatmap,
     series,
     badges,
+    firstTryCount,
+    firstTryRate,
+    firstTryProblemIds,
+    firstTryAchievements,
     lfcsTrack,
     totalSubmissions,
     acceptedSubmissions,

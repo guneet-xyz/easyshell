@@ -19,6 +19,7 @@ import {
 import Link from "next/link"
 import { useEffect, useMemo, useRef, useState } from "react"
 
+import { FirstTryBadge } from "@/components/first-try-badge"
 import {
   Dialog,
   DialogClose,
@@ -29,7 +30,10 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { EasyTooltip } from "@/components/ui/tooltip"
-import { useProblemStatusOverrides } from "@/lib/client/problem-status-sync"
+import {
+  useProblemFirstTryOverrides,
+  useProblemStatusOverrides,
+} from "@/lib/client/problem-status-sync"
 import {
   applyDrawerStatusesBySlug,
   filterDrawerGroups,
@@ -165,6 +169,9 @@ function DrawerProblemRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {item.status === "solved" && item.firstTry ? (
+            <FirstTryBadge size="xs" />
+          ) : null}
           {isCurrent ? (
             <span className="inline-flex items-center rounded-full border border-emerald-600/35 bg-emerald-100/90 px-1.5 py-0.5 font-geist-mono text-[10px] font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-900/70 dark:text-emerald-200 gruvbox:border-emerald-400/40 gruvbox:bg-emerald-900 gruvbox:text-emerald-200">
               Current
@@ -539,15 +546,22 @@ export function ProblemNavBar({
   const statusOverrides = useProblemStatusOverrides(
     isAuthenticated ? userId : null,
   )
+  const firstTryOverrides = useProblemFirstTryOverrides(
+    isAuthenticated ? userId : null,
+  )
 
   const effectiveDrawer = useMemo(
     () =>
       drawer
         ? isAuthenticated
-          ? applyDrawerStatusesBySlug(drawer, statusOverrides)
+          ? applyDrawerStatusesBySlug(
+              drawer,
+              statusOverrides,
+              firstTryOverrides,
+            )
           : drawer
         : null,
-    [drawer, isAuthenticated, statusOverrides],
+    [drawer, firstTryOverrides, isAuthenticated, statusOverrides],
   )
 
   const progress = useMemo(
@@ -612,7 +626,9 @@ export function ProblemNavBar({
                       )}
                     >
                       {progress.solved}/{progress.total}
-                      <span className="hidden @[420px]:inline"> solved</span>
+                      <span className="hidden @[420px]:ml-1 @[420px]:inline">
+                        solved
+                      </span>
                       <span className="sr-only @[420px]:hidden"> solved</span>
                     </span>
                     <span

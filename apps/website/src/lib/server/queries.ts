@@ -1,6 +1,6 @@
 // DEPRECATED
 // TODO: Remove this file
-import { and, desc, eq, inArray, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm"
 
 import {
   accounts,
@@ -324,9 +324,191 @@ export async function getAllUserProblemStatuses(
   return statuses
 }
 
-export async function getUserSubmissionStats(
+export interface FirstTrySubmissionRecord {
+  problemId: number
+  submissionId: number
+  submittedAt: Date
+  queuedTestcases: ReadonlyArray<{
+    testcaseId: number
+    status: "pending" | "running" | "finished" | "failed" | "cancelled"
+  }>
+  gradedTestcases: ReadonlyArray<{
+    testcaseId: number
+    passed: boolean
+  }>
+}
+
+/**
+ * Pure reference evaluator matching `buildUserFirstTryProblemsQuery`:
+ * selects each problem's earliest submission (by `submittedAt ASC, submissionId ASC`)
+ * that has at least one graded testcase row, and marks the problem as First Try iff
+ * that submission has >= 1 queued testcase and every queued testcase is `finished`
+ * with a corresponding graded `passed === true` row.
+ */
+export function evaluateFirstTryProblemIds(
+  records: ReadonlyArray<FirstTrySubmissionRecord>,
+): Set<number> {
+  const earliestByProblem = new Map<number, FirstTrySubmissionRecord>()
+
+  for (const record of records) {
+    if (record.gradedTestcases.length === 0) continue
+    const existing = earliestByProblem.get(record.problemId)
+    if (!existing) {
+      earliestByProblem.set(record.problemId, record)
+      continue
+    }
+    const timeDiff =
+      record.submittedAt.getTime() - existing.submittedAt.getTime()
+    if (
+      timeDiff < 0 ||
+      (timeDiff === 0 && record.submissionId < existing.submissionId)
+    ) {
+      earliestByProblem.set(record.problemId, record)
+    }
+  }
+
+  const result = new Set<number>()
+  for (const [problemId, earliest] of earliestByProblem.entries()) {
+    if (earliest.queuedTestcases.length === 0) continue
+    const gradedByTestcaseId = new Map<number, boolean>()
+    for (const tc of earliest.gradedTestcases) {
+      gradedByTestcaseId.set(tc.testcaseId, tc.passed)
+    }
+    const allFinishedAndPassed = earliest.queuedTestcases.every(
+      (q) =>
+        q.status === "finished" &&
+        gradedByTestcaseId.get(q.testcaseId) === true,
+    )
+    if (allFinishedAndPassed) {
+      result.add(problemId)
+    }
+  }
+
+  return result
+}
+
+export function buildUserFirstTryProblemsQuery(
   userId: string,
-): Promise<{ problems: Record<string, "solved" | "attempted"> }> {
+  uniqueProblemIds?: ReadonlyArray<number>,
+  database: typeof db = db,
+) {
+  const hasFilter = Boolean(uniqueProblemIds && uniqueProblemIds.length > 0)
+  const whereClause = hasFilter
+    ? and(
+        eq(submissions.userId, userId),
+        inArray(submissions.problemId, [...uniqueProblemIds!]),
+        sql`exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id})`,
+      )
+    : and(
+        eq(submissions.userId, userId),
+        sql`exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id})`,
+      )
+
+  const earliestGraded = database.$with("user_earliest_graded_submissions").as(
+    database
+      .selectDistinctOn([submissions.problemId], {
+        problemId: submissions.problemId,
+        submissionId: submissions.id,
+      })
+      .from(submissions)
+      .where(whereClause)
+      .orderBy(
+        submissions.problemId,
+        asc(submissions.submittedAt),
+        asc(submissions.id),
+      ),
+  )
+
+  return database
+    .with(earliestGraded)
+    .select({
+      problemId: earliestGraded.problemId,
+      submissionId: earliestGraded.submissionId,
+      firstTry:
+        sql<boolean>`(count(${submissionTestcaseQueue.testcaseId}) > 0 and coalesce(bool_and(${submissionTestcaseQueue.status} = 'finished' and coalesce(${submissionTestcases.passed}, false) = true), false))`.as(
+          "first_try",
+        ),
+    })
+    .from(earliestGraded)
+    .leftJoin(
+      submissionTestcaseQueue,
+      eq(submissionTestcaseQueue.submissionId, earliestGraded.submissionId),
+    )
+    .leftJoin(
+      submissionTestcases,
+      and(
+        eq(
+          submissionTestcaseQueue.submissionId,
+          submissionTestcases.submissionId,
+        ),
+        eq(submissionTestcaseQueue.testcaseId, submissionTestcases.testcaseId),
+      ),
+    )
+    .groupBy(earliestGraded.problemId, earliestGraded.submissionId)
+}
+
+/**
+ * Returns the set of problem IDs that `userId` solved on their first graded
+ * submission (earliest submission with at least one graded testcase where every
+ * queued testcase finished and passed). Unifies both `script` and `live_verify`
+ * submissions without requiring any schema migration.
+ */
+export async function getUserFirstTryProblemIds(
+  userId: string,
+  problemIds?: ReadonlyArray<number>,
+): Promise<Set<number>> {
+  if (!userId) return new Set<number>()
+
+  let uniqueProblemIds: Array<number> | undefined
+  if (problemIds !== undefined) {
+    uniqueProblemIds = Array.from(
+      new Set(problemIds.filter((id) => Number.isInteger(id))),
+    )
+    if (uniqueProblemIds.length === 0) return new Set<number>()
+  }
+
+  const rows = await buildUserFirstTryProblemsQuery(userId, uniqueProblemIds)
+  const firstTryIds = new Set<number>()
+  for (const row of rows) {
+    if (Boolean(row.firstTry)) {
+      firstTryIds.add(row.problemId)
+    }
+  }
+  return firstTryIds
+}
+
+/**
+ * Checks whether a specific submission represents a first-try solve for `userId`.
+ */
+export async function isFirstTrySubmission(
+  userId: string,
+  submissionId: number,
+): Promise<boolean> {
+  if (!userId || !Number.isInteger(submissionId) || submissionId <= 0) {
+    return false
+  }
+
+  const submissionRows = await db
+    .select({ problemId: submissions.problemId })
+    .from(submissions)
+    .where(
+      and(eq(submissions.id, submissionId), eq(submissions.userId, userId)),
+    )
+    .limit(1)
+
+  const problemId = submissionRows[0]?.problemId
+  if (problemId === undefined) return false
+
+  const rows = await buildUserFirstTryProblemsQuery(userId, [problemId])
+  return rows.some(
+    (row) => Boolean(row.firstTry) && row.submissionId === submissionId,
+  )
+}
+
+export async function getUserSubmissionStats(userId: string): Promise<{
+  problems: Record<string, "solved" | "attempted">
+  firstTryProblems: Record<string, boolean>
+}> {
   const user_submissions = db.$with("user_submissions").as(
     db
       .select({
@@ -383,18 +565,23 @@ export async function getUserSubmissionStats(
       .groupBy(submissions.problemId),
   )
 
-  const result = await db
-    .with(user_problem_passed)
-    .select()
-    .from(user_problem_passed)
+  const [result, firstTryProblemIds] = await Promise.all([
+    db.with(user_problem_passed).select().from(user_problem_passed),
+    getUserFirstTryProblemIds(userId),
+  ])
 
   const result_map: Record<string, "solved" | "attempted"> = {}
+  const first_try_map: Record<string, boolean> = {}
   for (const { problemId, passed } of result) {
     const slug = await getProblemSlugFromId(problemId)
     result_map[slug] = passed ? "solved" : "attempted"
+    if (passed && firstTryProblemIds.has(problemId)) {
+      first_try_map[slug] = true
+    }
   }
 
   return {
     problems: result_map,
+    firstTryProblems: first_try_map,
   }
 }

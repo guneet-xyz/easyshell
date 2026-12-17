@@ -1272,9 +1272,14 @@ function LoadedTestcaseTerminal({
         notifyProblemStatusChange(
           problemSlug,
           resp.result.passed ? "solved" : "attempted",
+          { firstTry: Boolean(resp.firstTry) },
         )
         if (resp.result.passed) {
-          toast.success("All environment checks passed!")
+          toast.success(
+            resp.firstTry
+              ? "All environment checks passed — First Try!"
+              : "All environment checks passed!",
+          )
         } else {
           toast.warning(
             `Passed ${resp.result.score} / ${resp.result.max_score} points`,

@@ -18,6 +18,7 @@ import { toast } from "sonner"
 import type { GradingMode } from "@easyshell/problems/schema"
 
 import { Back } from "@/components/back"
+import { FirstTryBadge } from "@/components/first-try-badge"
 import { Button } from "@/components/ui/button"
 import {
   celebrateSubmissionIfEligible,
@@ -190,7 +191,9 @@ export function Submission({
 
           if (sawInProgress) {
             if (allPassed) {
-              notifyProblemStatusChange(problemSlug, "solved")
+              notifyProblemStatusChange(problemSlug, "solved", {
+                firstTry: newInfo.submission.attempt === 1,
+              })
             } else if (newInfo.testcases.length > 0) {
               notifyProblemStatusChange(problemSlug, "attempted")
             }
@@ -319,9 +322,12 @@ export function Submission({
           verdictMeta.containerClass,
         )}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {verdictMeta.icon}
           <span>{verdictMeta.title}</span>
+          {allPassed && info.submission.attempt === 1 ? (
+            <FirstTryBadge size="sm" label="First Try!" />
+          ) : null}
         </div>
         <span className="font-geist-mono text-xs">#{info.submission.id}</span>
       </div>

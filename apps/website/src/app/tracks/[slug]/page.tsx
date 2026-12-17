@@ -23,6 +23,7 @@ import type {
   TerminalMode,
 } from "@easyshell/problems/schema"
 
+import { FirstTryBadge } from "@/components/first-try-badge"
 import { Footer } from "@/components/footer"
 import { Progress } from "@/components/ui/progress"
 import { buildProblemHref } from "@/lib/problem-navigation"
@@ -367,6 +368,9 @@ export default async function TrackDetailPage({
                             lab={lab}
                             trackSlug={track.slug}
                             status={status}
+                            firstTry={Boolean(
+                              submissionStats?.firstTryProblems[lab.slug],
+                            )}
                           />
                         )
                       })}
@@ -417,10 +421,12 @@ function LabRow({
   lab,
   trackSlug,
   status,
+  firstTry = false,
 }: {
   lab: LabMeta
   trackSlug: string
   status?: "solved" | "attempted"
+  firstTry?: boolean
 }) {
   const isSolved = status === "solved"
   const isAttempted = status === "attempted"
@@ -446,13 +452,14 @@ function LabRow({
         </div>
 
         <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-geist-mono text-xs text-neutral-400 dark:text-neutral-500">
               #{lab.id}
             </span>
             <span className="font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
               {lab.title}
             </span>
+            {isSolved && firstTry ? <FirstTryBadge size="xs" /> : null}
           </div>
           <p className="mt-0.5 line-clamp-1 text-xs text-neutral-500 dark:text-neutral-400">
             {stripInlineMarkdown(lab.description)}

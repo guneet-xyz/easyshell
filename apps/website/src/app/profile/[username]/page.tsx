@@ -1,4 +1,11 @@
-import { Award, Calendar, CheckCircle2, Flame, Settings } from "lucide-react"
+import {
+  Award,
+  Calendar,
+  CheckCircle2,
+  Flame,
+  Settings,
+  Zap,
+} from "lucide-react"
 import moment from "moment"
 import type { Metadata } from "next"
 import Link from "next/link"
@@ -147,6 +154,16 @@ export default async function ProfilePage({
                         : "badges"}
                     </a>
                   ) : null}
+
+                  {profileData.firstTryCount > 0 ? (
+                    <a
+                      href="#first-try-achievements"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/15 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/20"
+                    >
+                      <Zap className="size-3.5" aria-hidden="true" />
+                      {profileData.firstTryCount} First Try
+                    </a>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -192,6 +209,12 @@ export default async function ProfilePage({
                   / {profileData.difficulty.totalProblems}
                 </span>
               </div>
+              {profileData.firstTryCount > 0 ? (
+                <p className="mt-1 font-geist-mono text-[11px] text-amber-800 dark:text-amber-300">
+                  {profileData.firstTryCount} first try (
+                  {profileData.firstTryRate}%)
+                </p>
+              ) : null}
             </div>
 
             <div className="rounded-xl border border-neutral-200/80 bg-white/85 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950/60">
@@ -281,9 +304,10 @@ export default async function ProfilePage({
           </div>
         </div>
 
-        {/* Row 2: Earned Series & Mastery Badges */}
+        {/* Row 2: Earned Series & Mastery Badges + First Try Achievements */}
         <SeriesBadgesCard
           badgesSummary={profileData.badges}
+          firstTryAchievements={profileData.firstTryAchievements}
           isOwnProfile={isOwnProfile}
         />
 

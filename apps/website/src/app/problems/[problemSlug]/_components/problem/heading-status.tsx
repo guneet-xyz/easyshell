@@ -2,23 +2,31 @@
 
 import { CheckCircle2, Circle, CircleDot } from "lucide-react"
 
+import { FirstTryBadge } from "@/components/first-try-badge"
 import { EasyTooltip } from "@/components/ui/tooltip"
-import { useProblemStatus } from "@/lib/client/problem-status-sync"
+import {
+  useProblemFirstTry,
+  useProblemStatus,
+} from "@/lib/client/problem-status-sync"
 import type { ProblemSolveStatus } from "@/lib/series"
 import { cn } from "@/lib/utils"
 
 export function ProblemHeadingStatus({
   slug,
   initialStatus,
+  initialFirstTry = false,
   userId,
   className,
 }: {
   slug: string
   initialStatus?: ProblemSolveStatus | null
+  initialFirstTry?: boolean
   userId?: string | null
   className?: string
 }) {
   const status = useProblemStatus(slug, initialStatus, userId)
+  const liveFirstTry = useProblemFirstTry(slug, initialFirstTry, userId)
+  const isFirstTry = status === "solved" && liveFirstTry
 
   const meta =
     status === "solved"
@@ -54,7 +62,7 @@ export function ProblemHeadingStatus({
             ),
           }
 
-  return (
+  const statusIcon = (
     <EasyTooltip tip={meta.tip}>
       <span
         data-testid="problem-heading-status"
@@ -68,5 +76,16 @@ export function ProblemHeadingStatus({
         <span className="sr-only">{meta.tip}</span>
       </span>
     </EasyTooltip>
+  )
+
+  if (!isFirstTry) {
+    return statusIcon
+  }
+
+  return (
+    <div className="inline-flex shrink-0 items-center gap-1.5">
+      <FirstTryBadge size="xs" />
+      {statusIcon}
+    </div>
   )
 }

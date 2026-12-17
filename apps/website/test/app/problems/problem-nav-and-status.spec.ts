@@ -47,7 +47,9 @@ const {
   summarizeDrawerProgress,
 } = await import("@/lib/problem-navigation")
 const {
+  getProblemFirstTryOverridesSnapshot,
   getProblemStatusOverridesSnapshot,
+  mergeProblemFirstTry,
   mergeProblemStatus,
   notifyProblemStatusChange,
   resetProblemStatusSyncForTest,
@@ -162,6 +164,29 @@ describe("ProblemHeadingStatus", () => {
     expect(unsolvedHtml).toContain("text-neutral-600")
     expect(unsolvedHtml).toContain('<span class="sr-only">Not Attempted</span>')
   })
+
+  it("renders First Try badge alongside solved icon when initialFirstTry is true and omits it when not solved", () => {
+    const firstTryHtml = renderWithTooltip(
+      React.createElement(ProblemHeadingStatus, {
+        slug: "say-hello",
+        initialStatus: "solved",
+        initialFirstTry: true,
+      }),
+    )
+    expect(firstTryHtml).toContain('data-testid="first-try-badge"')
+    expect(firstTryHtml).toContain('aria-label="Solved on first try"')
+    expect(firstTryHtml).toContain("First Try")
+    expect(firstTryHtml).toContain('data-status="solved"')
+
+    const attemptedHtml = renderWithTooltip(
+      React.createElement(ProblemHeadingStatus, {
+        slug: "say-hello",
+        initialStatus: "attempted",
+        initialFirstTry: true,
+      }),
+    )
+    expect(attemptedHtml).not.toContain('data-testid="first-try-badge"')
+  })
 })
 
 describe("ProblemNavBar overall progress & drawer trigger", () => {
@@ -202,7 +227,12 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
     expect(html).toContain("Shell Basics")
     expect(html).toContain('data-testid="problem-nav-progress-badge"')
     expect(html).toContain(
-      '1/3<span class="hidden @[420px]:inline"> solved</span><span class="sr-only @[420px]:hidden"> solved</span>',
+      '1/3<span class="hidden @[420px]:ml-1 @[420px]:inline">solved</span><span class="sr-only @[420px]:hidden"> solved</span>',
+    )
+    // Regression guard: inside an inline-flex pill, CSS Flexbox strips leading
+    // whitespace from child spans; spacing must come from @[420px]:ml-1.
+    expect(html).not.toContain(
+      '<span class="hidden @[420px]:inline"> solved</span>',
     )
     expect(html).toContain('data-testid="problem-nav-mini-progress"')
     expect(html).toContain("@[480px]:inline-flex")
@@ -240,7 +270,7 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
 
     expect(html).toContain("LFCS Track")
     expect(html).toContain(
-      '2/2<span class="hidden @[420px]:inline"> solved</span>',
+      '2/2<span class="hidden @[420px]:ml-1 @[420px]:inline">solved</span>',
     )
     expect(html).toContain("width:100%")
     expect(html).toContain("/problems/grep-version?track=lfcs")
@@ -314,25 +344,36 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
       statusByProblemId: { 1: "solved" },
     })!
 
-    // Simulate confetti solve event for the currently open problem
-    notifyProblemStatusChange("cat-out-loud", "solved")
+    // Simulate confetti solve event on attempt #1 for the currently open problem
+    notifyProblemStatusChange("cat-out-loud", "solved", { firstTry: true })
     const overrides = getProblemStatusOverridesSnapshot()
+    const firstTryOverrides = getProblemFirstTryOverridesSnapshot()
 
     const mergedHeadingStatus = mergeProblemStatus(
       null,
       overrides["cat-out-loud"],
     )
+    const mergedFirstTry = mergeProblemFirstTry(
+      false,
+      firstTryOverrides["cat-out-loud"],
+    )
     const headingHtml = renderWithTooltip(
       React.createElement(ProblemHeadingStatus, {
         slug: "cat-out-loud",
         initialStatus: mergedHeadingStatus,
+        initialFirstTry: mergedFirstTry,
         userId: "user-1",
       }),
     )
     expect(headingHtml).toContain('data-status="solved"')
     expect(headingHtml).toContain('<span class="sr-only">Solved</span>')
+    expect(headingHtml).toContain('data-testid="first-try-badge"')
 
-    const updatedDrawer = applyDrawerStatusesBySlug(initialDrawer, overrides)
+    const updatedDrawer = applyDrawerStatusesBySlug(
+      initialDrawer,
+      overrides,
+      firstTryOverrides,
+    )
     const navHtml = renderWithTooltip(
       React.createElement(ProblemNavBar, {
         navigation,
@@ -342,9 +383,26 @@ describe("ProblemNavBar overall progress & drawer trigger", () => {
       }),
     )
     expect(navHtml).toContain(
-      '2/3<span class="hidden @[420px]:inline"> solved</span>',
+      '2/3<span class="hidden @[420px]:ml-1 @[420px]:inline">solved</span>',
     )
     expect(navHtml).toContain("width:67%")
+
+    const drawerHtml = renderToStaticMarkup(
+      React.createElement(ProblemNavDrawerPanel, {
+        drawer: updatedDrawer,
+        navigation: { position: 2, total: 3 },
+        showProgress: true,
+        progress: summarizeDrawerProgress(updatedDrawer),
+        statusFilter: "all",
+        searchQuery: "",
+        onStatusFilterChange: vi.fn(),
+        onSearchQueryChange: vi.fn(),
+        onClose: vi.fn(),
+        useDialogPrimitives: false,
+      }),
+    )
+    expect(drawerHtml).toContain('data-testid="first-try-badge"')
+    expect(drawerHtml).toContain("First Try")
   })
 
   it("edge/failure paths: returns empty markup when navigation is null and falls back to link when drawer is omitted", () => {

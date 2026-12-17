@@ -16,6 +16,7 @@ import {
 import { buildProblemHref } from "@/lib/problem-navigation"
 import { cn } from "@/lib/utils"
 
+import { FirstTryBadge } from "./first-try-badge"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
 import { EasyTooltip } from "./ui/tooltip"
@@ -132,6 +133,10 @@ function ProblemRow({
           <span className="min-w-0 truncate font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
             {info.title}
           </span>
+
+          {info.status === "solved" && info.firstTry ? (
+            <FirstTryBadge size="xs" />
+          ) : null}
 
           {/* Track / Series & Mode indicators */}
           <div className="flex flex-wrap items-center gap-1">

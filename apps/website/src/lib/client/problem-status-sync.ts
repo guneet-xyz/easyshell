@@ -9,14 +9,19 @@ export const PROBLEM_STATUS_EVENT = "easyshell:problem-solved"
 export interface ProblemStatusEventDetail {
   problemSlug: string
   status: ProblemSolveStatus
+  firstTry?: boolean
 }
 
 const EMPTY_SNAPSHOT: Readonly<Record<string, ProblemSolveStatus>> =
+  Object.freeze({})
+const EMPTY_FIRST_TRY_SNAPSHOT: Readonly<Record<string, boolean>> =
   Object.freeze({})
 
 let statusOverridesOwnerId: string | null = null
 let statusOverridesSnapshot: Readonly<Record<string, ProblemSolveStatus>> =
   EMPTY_SNAPSHOT
+let firstTryOverridesSnapshot: Readonly<Record<string, boolean>> =
+  EMPTY_FIRST_TRY_SNAPSHOT
 
 const listeners = new Set<() => void>()
 const newlyCreatedSubmissionIds = new Set<number>()
@@ -59,26 +64,48 @@ export function mergeProblemStatus(
   return null
 }
 
+export function mergeProblemFirstTry(
+  serverFirstTry: boolean | null | undefined,
+  optimisticFirstTry: boolean | null | undefined,
+): boolean {
+  return Boolean(serverFirstTry) || Boolean(optimisticFirstTry)
+}
+
 function applyStatusUpdate(
   problemSlug: string,
   status: ProblemSolveStatus,
+  firstTry?: boolean,
 ): boolean {
   const normalizedSlug = problemSlug.trim()
   if (normalizedSlug.length === 0) return false
 
+  let changed = false
   const current = statusOverridesSnapshot[normalizedSlug]
-  if (statusRank(current) >= statusRank(status)) {
-    return false
+  if (statusRank(current) < statusRank(status)) {
+    statusOverridesSnapshot = {
+      ...statusOverridesSnapshot,
+      [normalizedSlug]: status,
+    }
+    changed = true
   }
 
-  statusOverridesSnapshot = {
-    ...statusOverridesSnapshot,
-    [normalizedSlug]: status,
+  if (
+    status === "solved" &&
+    firstTry === true &&
+    !firstTryOverridesSnapshot[normalizedSlug]
+  ) {
+    firstTryOverridesSnapshot = {
+      ...firstTryOverridesSnapshot,
+      [normalizedSlug]: true,
+    }
+    changed = true
   }
 
-  notifyListeners()
+  if (changed) {
+    notifyListeners()
+  }
 
-  return true
+  return changed
 }
 
 function handleWindowProblemStatusEvent(event: Event): void {
@@ -92,7 +119,7 @@ function handleWindowProblemStatusEvent(event: Event): void {
     return
   }
 
-  applyStatusUpdate(detail.problemSlug, detail.status)
+  applyStatusUpdate(detail.problemSlug, detail.status, detail.firstTry)
 }
 
 function ensureWindowListener(): void {
@@ -121,9 +148,12 @@ function detachWindowListenerIfIdle(): void {
  * tracking state (called on logout or account switch).
  */
 export function clearProblemStatusOverrides(): void {
-  const hadOverrides = statusOverridesSnapshot !== EMPTY_SNAPSHOT
+  const hadOverrides =
+    statusOverridesSnapshot !== EMPTY_SNAPSHOT ||
+    firstTryOverridesSnapshot !== EMPTY_FIRST_TRY_SNAPSHOT
   statusOverridesOwnerId = null
   statusOverridesSnapshot = EMPTY_SNAPSHOT
+  firstTryOverridesSnapshot = EMPTY_FIRST_TRY_SNAPSHOT
   newlyCreatedSubmissionIds.clear()
   refreshedSubmissionIds.clear()
   if (hadOverrides) {
@@ -147,9 +177,12 @@ export function syncProblemStatusOwner(userId: string | null): void {
   }
 
   if (statusOverridesOwnerId !== null) {
-    const hadOverrides = statusOverridesSnapshot !== EMPTY_SNAPSHOT
+    const hadOverrides =
+      statusOverridesSnapshot !== EMPTY_SNAPSHOT ||
+      firstTryOverridesSnapshot !== EMPTY_FIRST_TRY_SNAPSHOT
     statusOverridesOwnerId = nextOwnerId
     statusOverridesSnapshot = EMPTY_SNAPSHOT
+    firstTryOverridesSnapshot = EMPTY_FIRST_TRY_SNAPSHOT
     newlyCreatedSubmissionIds.clear()
     refreshedSubmissionIds.clear()
     if (hadOverrides) {
@@ -175,16 +208,21 @@ export function getProblemStatusOwner(): string | null {
 export function notifyProblemStatusChange(
   problemSlug: string,
   status: ProblemSolveStatus = "solved",
+  options?: { firstTry?: boolean },
 ): boolean {
   const normalizedSlug = problemSlug.trim()
   if (normalizedSlug.length === 0) return false
 
-  const changed = applyStatusUpdate(normalizedSlug, status)
+  const isFirstTry = status === "solved" && options?.firstTry === true
+  const changed = applyStatusUpdate(normalizedSlug, status, isFirstTry)
 
   if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+    const detail: ProblemStatusEventDetail = isFirstTry
+      ? { problemSlug: normalizedSlug, status, firstTry: true }
+      : { problemSlug: normalizedSlug, status }
     window.dispatchEvent(
       new CustomEvent<ProblemStatusEventDetail>(PROBLEM_STATUS_EVENT, {
-        detail: { problemSlug: normalizedSlug, status },
+        detail,
       }),
     )
   }
@@ -196,6 +234,12 @@ export function getProblemStatusOverridesSnapshot(): Readonly<
   Record<string, ProblemSolveStatus>
 > {
   return statusOverridesSnapshot
+}
+
+export function getProblemFirstTryOverridesSnapshot(): Readonly<
+  Record<string, boolean>
+> {
+  return firstTryOverridesSnapshot
 }
 
 export function subscribeProblemStatusOverrides(
@@ -236,6 +280,7 @@ export function clearSubmissionRefreshed(submissionId: number): void {
 export function resetProblemStatusSyncForTest(): void {
   statusOverridesOwnerId = null
   statusOverridesSnapshot = EMPTY_SNAPSHOT
+  firstTryOverridesSnapshot = EMPTY_FIRST_TRY_SNAPSHOT
   newlyCreatedSubmissionIds.clear()
   refreshedSubmissionIds.clear()
   notifyListeners()
@@ -284,6 +329,40 @@ export function useProblemStatusOverrides(
   return snapshot
 }
 
+export function useProblemFirstTryOverrides(
+  userId?: string | null,
+): Readonly<Record<string, boolean>> {
+  const hasExplicitOwner = userId !== undefined
+  const normalizedUserId = normalizeUserId(userId)
+
+  useEffect(() => {
+    if (!hasExplicitOwner) return
+    syncProblemStatusOwner(normalizedUserId)
+  }, [hasExplicitOwner, normalizedUserId])
+
+  const snapshot = useSyncExternalStore(
+    subscribeProblemStatusOverrides,
+    getProblemFirstTryOverridesSnapshot,
+    () => EMPTY_FIRST_TRY_SNAPSHOT,
+  )
+
+  if (!hasExplicitOwner) {
+    return snapshot
+  }
+
+  if (normalizedUserId === null) {
+    return EMPTY_FIRST_TRY_SNAPSHOT
+  }
+  if (
+    statusOverridesOwnerId !== null &&
+    statusOverridesOwnerId !== normalizedUserId
+  ) {
+    return EMPTY_FIRST_TRY_SNAPSHOT
+  }
+
+  return snapshot
+}
+
 export function useProblemStatus(
   problemSlug: string,
   serverStatus: ProblemSolveStatus | null | undefined,
@@ -291,4 +370,13 @@ export function useProblemStatus(
 ): ProblemSolveStatus | null {
   const overrides = useProblemStatusOverrides(userId)
   return mergeProblemStatus(serverStatus, overrides[problemSlug])
+}
+
+export function useProblemFirstTry(
+  problemSlug: string,
+  serverFirstTry: boolean | null | undefined,
+  userId?: string | null,
+): boolean {
+  const overrides = useProblemFirstTryOverrides(userId)
+  return mergeProblemFirstTry(serverFirstTry, overrides[problemSlug])
 }

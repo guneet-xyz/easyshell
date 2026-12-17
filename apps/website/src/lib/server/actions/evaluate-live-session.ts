@@ -11,6 +11,7 @@ import { auth } from "@/lib/server/auth"
 import { coordinatorEvaluateSession } from "@/lib/server/coordinator"
 import { recordUserDailySolve } from "@/lib/server/daily-activity"
 import { getUtcDateString } from "@/lib/server/daily-challenge"
+import { isFirstTrySubmission } from "@/lib/server/queries"
 import { checkSubmissionRateLimit } from "@/lib/server/rate-limit"
 import { withUserLock } from "@/lib/server/user-limits"
 
@@ -23,6 +24,7 @@ export type EvaluateLiveSessionResponse =
       submissionId: number
       testcaseId: number
       result: LiveVerifyResult
+      firstTry?: boolean
     }
   | {
       status: "error"
@@ -187,11 +189,17 @@ export async function evaluateLiveSession({
     }
   }
 
+  let firstTry = false
   if (resp.result.passed) {
     try {
       await recordUserDailySolve(user.id, getUtcDateString())
     } catch {
       // Non-fatal: daily activity is also reconciled from passed submissions.
+    }
+    try {
+      firstTry = await isFirstTrySubmission(user.id, resp.submission_id)
+    } catch {
+      // Non-fatal: server refresh will reconcile first-try status.
     }
   }
 
@@ -200,5 +208,6 @@ export async function evaluateLiveSession({
     submissionId: resp.submission_id,
     testcaseId: resp.testcase_id,
     result: resp.result,
+    ...(firstTry ? { firstTry: true } : {}),
   }
 }

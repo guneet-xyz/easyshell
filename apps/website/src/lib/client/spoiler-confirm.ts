@@ -78,6 +78,7 @@ export function mergeServerRevealedHints(
 export function requestHintToggle(
   state: HintRevealState,
   nextValue: string,
+  options?: { isSolved?: boolean },
 ): HintToggleResult {
   if (nextValue === "") {
     return {
@@ -100,7 +101,7 @@ export function requestHintToggle(
     }
   }
 
-  if (state.revealedHints.has(hintIndex)) {
+  if (options?.isSolved || state.revealedHints.has(hintIndex)) {
     return {
       state: {
         ...state,

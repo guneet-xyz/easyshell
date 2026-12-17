@@ -92,6 +92,7 @@ export default async function Page() {
     .filter((option) => option.count > 0)
 
   const bookmarkedIdSet = new Set(userProgress?.bookmarkedProblemIds ?? [])
+  const firstTryIdSet = new Set(userProgress?.firstTryProblemIds ?? [])
   const problemStatuses: Record<string, ProblemSolveStatus> = {}
   const lastActivityBySlug = new Map<string, number>()
   const problemById = new Map<number, BrowseProblemSummary>()
@@ -108,6 +109,7 @@ export default async function Page() {
     const item: BrowseProblemItem = {
       ...info,
       status,
+      firstTry: status === "solved" && firstTryIdSet.has(info.id),
       bookmarked: bookmarkedIdSet.has(info.id),
       seriesSlugs: seriesSlugsByProblem.get(info.slug) ?? [],
       seriesNames: seriesNamesByProblem.get(info.slug) ?? [],

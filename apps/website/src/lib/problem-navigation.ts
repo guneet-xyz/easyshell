@@ -32,6 +32,7 @@ export interface ProblemNavContext {
 
 export interface ProblemDrawerItem extends ProblemNavLink {
   status: ProblemSolveStatus | null
+  firstTry?: boolean
 }
 
 export interface ProblemDrawerGroup {
@@ -74,6 +75,7 @@ export interface ResolveProblemNavigationInput {
 
 export interface BuildProblemNavDrawerInput extends ResolveProblemNavigationInput {
   statusByProblemId?: Readonly<Record<number, ProblemSolveStatus>> | null
+  firstTryProblemIds?: ReadonlySet<number> | ReadonlyArray<number> | null
 }
 
 export function extractSingleSearchParam(
@@ -244,15 +246,30 @@ function mergeSolveStatus(
   return null
 }
 
+function toFirstTrySet(
+  firstTryProblemIds?: ReadonlySet<number> | ReadonlyArray<number> | null,
+): ReadonlySet<number> | null {
+  if (!firstTryProblemIds) return null
+  if (Array.isArray(firstTryProblemIds)) {
+    return firstTryProblemIds.length > 0 ? new Set(firstTryProblemIds) : null
+  }
+  const set = firstTryProblemIds as ReadonlySet<number>
+  return set.size > 0 ? set : null
+}
+
 function toDrawerItem(
   problem: ProblemNavRef,
   linkContext: { series?: string | null; track?: string | null } | undefined,
   statusByProblemId?: Readonly<Record<number, ProblemSolveStatus>> | null,
+  firstTrySet?: ReadonlySet<number> | null,
 ): ProblemDrawerItem {
+  const status = statusByProblemId?.[problem.id] ?? null
+  const firstTry = status === "solved" && Boolean(firstTrySet?.has(problem.id))
   return {
     ...problem,
     href: buildProblemHref(problem.slug, linkContext),
-    status: statusByProblemId?.[problem.id] ?? null,
+    status,
+    ...(firstTry ? { firstTry: true } : {}),
   }
 }
 
@@ -282,6 +299,8 @@ export function buildProblemNavDrawer(
     return null
   }
 
+  const firstTrySet = toFirstTrySet(input.firstTryProblemIds)
+
   const seriesSlug = input.requestedSeriesSlug?.trim() || null
   if (seriesSlug && input.seriesList) {
     const matchedSeries = input.seriesList.find((s) => s.slug === seriesSlug)
@@ -301,7 +320,12 @@ export function buildProblemNavDrawer(
             if (!problem) continue
             seenInSection.add(slug)
             items.push(
-              toDrawerItem(problem, linkContext, input.statusByProblemId),
+              toDrawerItem(
+                problem,
+                linkContext,
+                input.statusByProblemId,
+                firstTrySet,
+              ),
             )
           }
           if (items.length > 0) {
@@ -348,7 +372,12 @@ export function buildProblemNavDrawer(
           if (!problem) continue
           seenInDomain.add(slug)
           items.push(
-            toDrawerItem(problem, linkContext, input.statusByProblemId),
+            toDrawerItem(
+              problem,
+              linkContext,
+              input.statusByProblemId,
+              firstTrySet,
+            ),
           )
           if (!seenOverall.has(slug)) {
             seenOverall.add(slug)
@@ -383,7 +412,7 @@ export function buildProblemNavDrawer(
   }
 
   const items = canonical.map((problem) =>
-    toDrawerItem(problem, undefined, input.statusByProblemId),
+    toDrawerItem(problem, undefined, input.statusByProblemId, firstTrySet),
   )
 
   return {
@@ -408,8 +437,13 @@ export function buildProblemNavDrawer(
 export function applyDrawerStatusesById(
   drawer: ProblemNavDrawerData,
   statusByProblemId?: Readonly<Record<number, ProblemSolveStatus>> | null,
+  firstTryProblemIds?: ReadonlySet<number> | ReadonlyArray<number> | null,
 ): ProblemNavDrawerData {
-  if (!statusByProblemId || Object.keys(statusByProblemId).length === 0) {
+  const firstTrySet = toFirstTrySet(firstTryProblemIds)
+  const hasStatuses = Boolean(
+    statusByProblemId && Object.keys(statusByProblemId).length > 0,
+  )
+  if (!hasStatuses && !firstTrySet) {
     return drawer
   }
 
@@ -417,10 +451,20 @@ export function applyDrawerStatusesById(
     ...drawer,
     groups: drawer.groups.map((group) => ({
       ...group,
-      items: group.items.map((item) => ({
-        ...item,
-        status: mergeSolveStatus(item.status, statusByProblemId[item.id]),
-      })),
+      items: group.items.map((item) => {
+        const status = mergeSolveStatus(
+          item.status,
+          statusByProblemId?.[item.id],
+        )
+        const firstTry =
+          status === "solved" &&
+          (Boolean(item.firstTry) || Boolean(firstTrySet?.has(item.id)))
+        return {
+          ...item,
+          status,
+          ...(firstTry ? { firstTry: true } : {}),
+        }
+      }),
     })),
   }
 }
@@ -428,8 +472,15 @@ export function applyDrawerStatusesById(
 export function applyDrawerStatusesBySlug(
   drawer: ProblemNavDrawerData,
   statusBySlug?: Readonly<Record<string, ProblemSolveStatus>> | null,
+  firstTryBySlug?: Readonly<Record<string, boolean>> | null,
 ): ProblemNavDrawerData {
-  if (!statusBySlug || Object.keys(statusBySlug).length === 0) {
+  const hasStatuses = Boolean(
+    statusBySlug && Object.keys(statusBySlug).length > 0,
+  )
+  const hasFirstTry = Boolean(
+    firstTryBySlug && Object.keys(firstTryBySlug).length > 0,
+  )
+  if (!hasStatuses && !hasFirstTry) {
     return drawer
   }
 
@@ -437,11 +488,18 @@ export function applyDrawerStatusesBySlug(
   const nextGroups = drawer.groups.map((group) => {
     let groupChanged = false
     const nextItems = group.items.map((item) => {
-      const merged = mergeSolveStatus(item.status, statusBySlug[item.slug])
-      if (merged !== item.status) {
+      const merged = mergeSolveStatus(item.status, statusBySlug?.[item.slug])
+      const nextFirstTry =
+        merged === "solved" &&
+        (Boolean(item.firstTry) || Boolean(firstTryBySlug?.[item.slug]))
+      if (merged !== item.status || nextFirstTry !== Boolean(item.firstTry)) {
         groupChanged = true
         anyChanged = true
-        return { ...item, status: merged }
+        return {
+          ...item,
+          status: merged,
+          ...(nextFirstTry ? { firstTry: true } : {}),
+        }
       }
       return item
     })

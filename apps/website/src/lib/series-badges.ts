@@ -19,6 +19,10 @@ export type BadgeIconName =
   | "flame"
   | "cpu"
   | "award"
+  | "zap"
+  | "crosshair"
+  | "target"
+  | "crown"
 
 export type BadgeAccent =
   | "emerald"
@@ -506,4 +510,127 @@ export function partitionBadges(badges: ReadonlyArray<ComputedBadge>): {
   })
 
   return { earned, inProgress, locked }
+}
+
+export interface FirstTryAchievementDefinition {
+  id: string
+  title: string
+  shortTitle: string
+  description: string
+  target: number
+  icon: BadgeIconName
+  accent: BadgeAccent
+  tier: BadgeTier
+}
+
+export interface ComputedFirstTryAchievement extends FirstTryAchievementDefinition {
+  criteria: string
+  status: BadgeStatus
+  current: number
+  percentage: number
+}
+
+export interface FirstTryAchievementsSummary {
+  achievements: Array<ComputedFirstTryAchievement>
+  earnedCount: number
+  inProgressCount: number
+  lockedCount: number
+  totalCount: number
+  firstTryCount: number
+}
+
+export const FIRST_TRY_ACHIEVEMENT_DEFINITIONS: ReadonlyArray<FirstTryAchievementDefinition> =
+  [
+    {
+      id: "first-try-1",
+      title: "First Shot",
+      shortTitle: "First Shot",
+      description: "Solved your very first problem cleanly on the first try.",
+      target: 1,
+      icon: "zap",
+      accent: "amber",
+      tier: "series",
+    },
+    {
+      id: "first-try-10",
+      title: "Sharp Shooter",
+      shortTitle: "Sharp Shooter",
+      description: "Nailed 10 different problems without a single retry.",
+      target: 10,
+      icon: "crosshair",
+      accent: "orange",
+      tier: "series",
+    },
+    {
+      id: "first-try-25",
+      title: "One-Shot Specialist",
+      shortTitle: "One-Shot",
+      description: "Solved 25 problems accurately on the very first attempt.",
+      target: 25,
+      icon: "target",
+      accent: "violet",
+      tier: "series",
+    },
+    {
+      id: "first-try-50",
+      title: "Flawless Operator",
+      shortTitle: "Flawless",
+      description:
+        "Master-level precision: 50 problems solved cleanly on the first try.",
+      target: 50,
+      icon: "crown",
+      accent: "emerald",
+      tier: "mastery",
+    },
+  ]
+
+export function computeFirstTryAchievements(
+  firstTryCount: number,
+): FirstTryAchievementsSummary {
+  const safeCount =
+    Number.isFinite(firstTryCount) && firstTryCount > 0
+      ? Math.floor(firstTryCount)
+      : 0
+
+  let assignedInProgress = false
+  let earnedCount = 0
+  let inProgressCount = 0
+  let lockedCount = 0
+
+  const achievements: Array<ComputedFirstTryAchievement> =
+    FIRST_TRY_ACHIEVEMENT_DEFINITIONS.map((def) => {
+      const current = Math.min(safeCount, def.target)
+      const percentage = Math.min(100, Math.round((current / def.target) * 100))
+
+      let status: BadgeStatus
+      if (safeCount >= def.target) {
+        status = "earned"
+        earnedCount += 1
+      } else if (safeCount > 0 && !assignedInProgress) {
+        status = "in_progress"
+        assignedInProgress = true
+        inProgressCount += 1
+      } else {
+        status = "locked"
+        lockedCount += 1
+      }
+
+      const problemNoun = def.target === 1 ? "problem" : "problems"
+      return {
+        ...def,
+        criteria: `Solve ${def.target} ${problemNoun} on your first try`,
+        status,
+        current,
+        percentage,
+      }
+    })
+
+  return {
+    achievements,
+    earnedCount,
+    inProgressCount,
+    lockedCount,
+    totalCount: achievements.length,
+    firstTryCount: safeCount,
+  }
 }

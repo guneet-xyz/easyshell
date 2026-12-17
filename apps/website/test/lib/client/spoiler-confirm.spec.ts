@@ -173,6 +173,22 @@ describe("Hint reveal confirmation gate", () => {
     const merged = mergeServerRevealedHints(initial, [1, 2])
     expect(Array.from(merged.revealedHints)).toEqual([1, 2])
   })
+
+  it("opens unrevealed hints directly without confirmation when isSolved is true", () => {
+    const initial = createHintRevealState([])
+    const opened = requestHintToggle(initial, "2", { isSolved: true })
+
+    expect(opened.action).toBe("open-revealed")
+    expect(opened.hintIndex).toBe(2)
+    expect(opened.state.openHint).toBe("2")
+    expect(opened.state.pendingHint).toBeNull()
+    // Does not falsely mark hints as used during the solve
+    expect(opened.state.revealedHints.size).toBe(0)
+
+    const collapsed = requestHintToggle(opened.state, "", { isSolved: true })
+    expect(collapsed.action).toBe("collapse")
+    expect(collapsed.state.openHint).toBe("")
+  })
 })
 
 describe("executeHintRevealSideEffects", () => {

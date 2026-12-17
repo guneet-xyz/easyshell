@@ -1,0 +1,31 @@
+## Approach
+
+LVM snapshots freeze a consistent block-level point-in-time view of an active origin logical volume using Copy-on-Write (COW). Mounting the snapshot read-only allows `tar` to archive a consistent dataset without halting the database, after which the snapshot must be unmounted and removed so ongoing writes to the origin volume do not fill the snapshot's COW allocation.
+
+## Verified Solution
+
+```bash
+lvcreate -s -L 64M -n lv_pg_snap /dev/vg_db/lv_pg
+
+mkdir -p /mnt/pgdata-snap /var/backups
+mount -o ro /dev/vg_db/lv_pg_snap /mnt/pgdata-snap
+tar -czf /var/backups/pgdata-snap.tar.gz -C /mnt/pgdata-snap .
+
+umount /mnt/pgdata-snap
+lvremove -f /dev/vg_db/lv_pg_snap
+
+lvs vg_db
+tar -tzf /var/backups/pgdata-snap.tar.gz
+```
+
+## Step-by-Step Breakdown
+
+- **`lvcreate -s -L 64M -n lv_pg_snap /dev/vg_db/lv_pg`**: Allocates a `64 MiB` COW snapshot tracking `vg_db/lv_pg` and archives the VG metadata transaction under `/etc/lvm/archive/`.
+- **`mount -o ro /dev/vg_db/lv_pg_snap /mnt/pgdata-snap`**: Mounts the snapshot read-only so backup tools cannot mutate it (note: on XFS snapshots, pass `-o ro,nouuid` to avoid duplicate-UUID mount errors).
+- **`tar -czf /var/backups/pgdata-snap.tar.gz -C /mnt/pgdata-snap .`**: Captures every file in the snapshot root into a compressed backup tarball.
+- **`umount` + `lvremove -f /dev/vg_db/lv_pg_snap`**: Releases the mount and reclaims the COW extents cleanly.
+
+## Common Pitfalls
+
+- **Archiving `/var/lib/pgdata` directly**: Skipping the LVM snapshot risks torn reads on active databases and fails the LVM snapshot verification.
+- **Leaving the snapshot mounted or unremoved**: Unremoved snapshots degrade origin write performance and become permanently invalid if their COW space reaches 100%.

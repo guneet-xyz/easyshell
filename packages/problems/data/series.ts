@@ -449,7 +449,7 @@ export const SeriesList: Array<{
     slug: "systemd-operations",
     name: "Systemd & Linux VM Operations",
     description:
-      "Master real PID 1 systemd inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule persistent calendar timers, enforce cgroup v2 resource limits, repair vendor units with drop-in overrides, configure socket activation, readiness ordering, template instances, and path watchers.",
+      "Master real PID 1 systemd and bare-metal Linux storage inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule timers, enforce cgroup v2 limits, configure socket activation and path watchers, and provision GPT partitions, ext4/XFS online growth, LVM stacks/snapshots, swap tiers, ext4 repair, and read-only bind mounts.",
     image: "",
     sections: [
       {
@@ -472,6 +472,21 @@ export const SeriesList: Array<{
           "systemd-dependency-ordering-boot",
           "systemd-template-multi-instance",
           "systemd-path-unit-watcher",
+        ],
+      },
+      {
+        title: "LFCS Storage, LVM & Filesystems",
+        description:
+          "Partition real virtio block devices, format ext4 and hardened XFS with online growth, provision and extend LVM stacks, back up via LVM snapshots, tune swap partitions and files, repair broken /etc/fstab and dirty ext4 volumes, and enforce read-only bind mounts.",
+        problems: [
+          "lfcs-partition-ext4-fstab",
+          "lfcs-xfs-mount-options-grow",
+          "lfcs-lvm-provision-stack",
+          "lfcs-lvm-online-extend",
+          "lfcs-lvm-snapshot-backup",
+          "lfcs-swap-partition-and-file",
+          "lfcs-fstab-and-ext4-repair",
+          "lfcs-bind-mount-and-mount-options",
         ],
       },
     ],

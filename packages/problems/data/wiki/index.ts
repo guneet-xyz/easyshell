@@ -773,4 +773,45 @@ export const wiki_pages: Array<{
     title: "Auto-Reload a Daemon on Config Changes with a Systemd Path Unit",
     type: "editorial",
   },
+  {
+    slug: "lfcs-partition-ext4-fstab",
+    title: "Partition a Block Device, Format ext4, and Persist in /etc/fstab",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-xfs-mount-options-grow",
+    title: "Create Hardened XFS Mount and Grow Partition & Filesystem Online",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-lvm-provision-stack",
+    title:
+      "Provision an LVM Storage Stack (PV, VG, LV) with Persistent ext4 Mount",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-lvm-online-extend",
+    title: "Extend an LVM Volume Group and Grow an ext4 Logical Volume Online",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-lvm-snapshot-backup",
+    title: "Create an LVM Snapshot for Consistent Backup and Clean Up",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-swap-partition-and-file",
+    title: "Configure Swap Partition, Swapfile, Priorities, and vm.swappiness",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-fstab-and-ext4-repair",
+    title: "Diagnose and Repair Broken /etc/fstab and Dirty ext4 Filesystem",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-bind-mount-and-mount-options",
+    title: "Configure Hardened ext4 Mount and Persistent Read-Only Bind Mount",
+    type: "editorial",
+  },
 ]

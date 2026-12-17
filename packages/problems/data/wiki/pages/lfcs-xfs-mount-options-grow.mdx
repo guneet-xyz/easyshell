@@ -1,0 +1,33 @@
+## Approach
+
+`XFS` supports fast online growth while mounted, but growing the underlying partition alone does not increase the filesystem's usable space. You must first provision and mount the volume with security-hardened options (`noexec,nodev,nosuid`), expand partition `/dev/vdc1` to cover the remaining disk capacity, and finally invoke `xfs_growfs` on the mountpoint `/mnt/logs`.
+
+## Verified Solution
+
+```bash
+parted -s /dev/vdc mklabel gpt mkpart primary xfs 1MiB 321MiB
+mkfs.xfs -L logs /dev/vdc1
+
+mkdir -p /mnt/logs
+UUID=$(blkid -s UUID -o value /dev/vdc1)
+printf 'UUID=%s /mnt/logs xfs defaults,noexec,nodev,nosuid 0 0\n' "$UUID" >> /etc/fstab
+mount -a
+
+growpart /dev/vdc 1
+xfs_growfs /mnt/logs
+
+findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS /mnt/logs
+df -h /mnt/logs
+```
+
+## Step-by-Step Breakdown
+
+- **`mkfs.xfs -L logs /dev/vdc1`**: Creates an `XFS` filesystem with label `logs` on the initial `320 MiB` partition (`xfsprogs 6.x` enforces a 300 MB minimum filesystem size).
+- **`noexec,nodev,nosuid`**: Prevents executing binaries, interpreting device special files, or honoring setuid/setgid bits on the log volume.
+- **`growpart /dev/vdc 1`** (or `parted -s /dev/vdc resizepart 1 100%`): Updates the GPT partition table and notifies the kernel of the new partition end without unmounting `/mnt/logs`.
+- **`xfs_growfs /mnt/logs`**: Expands the live mounted `XFS` filesystem to fill the grown partition. Note that `xfs_growfs` always takes the **mountpoint** (not the block device) and cannot shrink an `XFS` filesystem.
+
+## Common Pitfalls
+
+- **Growing the partition without running `xfs_growfs`**: `lsblk` shows the larger partition, but `df -h /mnt/logs` remains stuck at ~320 MiB until `xfs_growfs /mnt/logs` runs.
+- **Passing `/dev/vdc1` instead of `/mnt/logs` to `xfs_growfs`**: `xfs_growfs` operates on a mounted filesystem path.

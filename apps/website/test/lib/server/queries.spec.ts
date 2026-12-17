@@ -551,6 +551,9 @@ describe("getUserFirstTryProblemIds & buildUserFirstTryProblemsQuery", () => {
     expect(sqlLower).toContain(
       'coalesce("easyshell_submission_testcase"."success", false) = true',
     )
+    expect(sqlLower).toContain(
+      'select "user_earliest_graded_submissions"."problem_id", "user_earliest_graded_submissions"."id",',
+    )
     expect(unbounded.params).toEqual(["user-77"])
 
     const bounded = buildUserFirstTryProblemsQuery(
@@ -589,7 +592,7 @@ describe("getUserFirstTryProblemIds & buildUserFirstTryProblemsQuery", () => {
     expect(whereSql.params).toEqual(["user-77", 1, 2, 9])
   })
 
-  it("isFirstTrySubmission validates inputs and resolves true/false via bounded first-try lookup", async () => {
+  it("isFirstTrySubmission validates inputs and verifies the earliest graded submissionId matches", async () => {
     expect(await isFirstTrySubmission("", 10)).toBe(false)
     expect(await isFirstTrySubmission("user-1", 0)).toBe(false)
     expect(await isFirstTrySubmission("user-1", -4)).toBe(false)
@@ -597,13 +600,25 @@ describe("getUserFirstTryProblemIds & buildUserFirstTryProblemsQuery", () => {
     submissionLookupLimitSpy.mockResolvedValueOnce([])
     expect(await isFirstTrySubmission("user-1", 55)).toBe(false)
 
+    // Matching earliest graded submission #101 -> true
     submissionLookupLimitSpy.mockResolvedValueOnce([{ problemId: 7 }])
-    firstTryGroupBySpy.mockResolvedValueOnce([{ problemId: 7, firstTry: true }])
+    firstTryGroupBySpy.mockResolvedValueOnce([
+      { problemId: 7, submissionId: 101, firstTry: true },
+    ])
     expect(await isFirstTrySubmission("user-1", 101)).toBe(true)
 
+    // Regression: Attempt #2+ re-evaluation (#202) on an already first-try-solved
+    // problem (earliest graded submission #101) must NOT return true
+    submissionLookupLimitSpy.mockResolvedValueOnce([{ problemId: 7 }])
+    firstTryGroupBySpy.mockResolvedValueOnce([
+      { problemId: 7, submissionId: 101, firstTry: true },
+    ])
+    expect(await isFirstTrySubmission("user-1", 202)).toBe(false)
+
+    // Earliest graded submission failed -> false
     submissionLookupLimitSpy.mockResolvedValueOnce([{ problemId: 8 }])
     firstTryGroupBySpy.mockResolvedValueOnce([
-      { problemId: 8, firstTry: false },
+      { problemId: 8, submissionId: 102, firstTry: false },
     ])
     expect(await isFirstTrySubmission("user-1", 102)).toBe(false)
   })

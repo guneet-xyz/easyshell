@@ -423,6 +423,7 @@ export function buildUserFirstTryProblemsQuery(
     .with(earliestGraded)
     .select({
       problemId: earliestGraded.problemId,
+      submissionId: earliestGraded.submissionId,
       firstTry:
         sql<boolean>`(count(${submissionTestcaseQueue.testcaseId}) > 0 and coalesce(bool_and(${submissionTestcaseQueue.status} = 'finished' and coalesce(${submissionTestcases.passed}, false) = true), false))`.as(
           "first_try",
@@ -498,8 +499,10 @@ export async function isFirstTrySubmission(
   const problemId = submissionRows[0]?.problemId
   if (problemId === undefined) return false
 
-  const firstTryIds = await getUserFirstTryProblemIds(userId, [problemId])
-  return firstTryIds.has(problemId)
+  const rows = await buildUserFirstTryProblemsQuery(userId, [problemId])
+  return rows.some(
+    (row) => Boolean(row.firstTry) && row.submissionId === submissionId,
+  )
 }
 
 export async function getUserSubmissionStats(userId: string): Promise<{

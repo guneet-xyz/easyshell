@@ -232,7 +232,7 @@ export function PastSubmissions({
               className="group flex flex-col gap-1.5 rounded-lg border border-border bg-card/50 px-3.5 py-2.5 transition-colors hover:border-foreground/20 hover:bg-accent/40"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-foreground">
                     Attempt #{submission.attemptNumber}
                   </span>

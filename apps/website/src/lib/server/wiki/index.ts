@@ -39,6 +39,7 @@ export async function getWikiPages(): Promise<
 }
 
 export async function getWikiMetadata(slug: string) {
+  if (!Object.hasOwn(parsedData, slug)) return null
   const info = parsedData[slug]
   if (!info) return null
   return {
@@ -49,6 +50,7 @@ export async function getWikiMetadata(slug: string) {
 }
 
 export async function getWikiFull(slug: string) {
+  if (!Object.hasOwn(parsedData, slug)) return null
   const info = parsedData[slug]
   if (!info) return null
   return info

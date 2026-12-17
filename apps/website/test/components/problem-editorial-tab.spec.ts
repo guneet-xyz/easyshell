@@ -80,14 +80,19 @@ const {
   getCachedProblemEditorial,
   loadProblemEditorial,
   resolveInitialLeftPaneTab,
+  resolveNextLeftPaneTab,
   shouldAutoRevealEditorial,
 } =
   await import("@/app/problems/[problemSlug]/_components/problem/workspace-tabs")
-const { WikiEditorialGate } =
+const { WikiEditorialGate, applyEditorialPreviewInert } =
   await import("@/app/wiki/[slug]/_components/wiki-editorial-gate")
 const { Markdown } = await import("@/app/wiki/[slug]/_components/markdown")
 const { filterWikiWalkthroughs } =
   await import("@/app/wiki/_components/wiki-walkthroughs-browser")
+const { getWikiFull, getWikiMetadata } = await import("@/lib/server/wiki")
+const { ProblemLink: ServerProblemLink } =
+  await import("@/components/problem-link/server")
+const { auth: authMock } = await import("@/lib/server/auth")
 const {
   getProblemStatusOverridesSnapshot,
   mergeProblemStatus,
@@ -109,6 +114,69 @@ describe("In-workspace Editorial tab state & deep-linking helpers", () => {
     expect(resolveInitialLeftPaneTab("testcases", true)).toBe("description")
     expect(resolveInitialLeftPaneTab("editorial", true)).toBe("editorial")
     expect(resolveInitialLeftPaneTab("editorial", false)).toBe("description")
+  })
+
+  it("keeps Editorial open when right-pane tab params (?tab=submissions / ?tab=testcases) change on the same slug", () => {
+    expect(
+      resolveNextLeftPaneTab({
+        currentTab: "editorial",
+        prevSlug: "sre-nginx-502-bad-upstream",
+        slug: "sre-nginx-502-bad-upstream",
+        requestedTab: "submissions",
+        hasEditorial: true,
+      }),
+    ).toBe("editorial")
+
+    expect(
+      resolveNextLeftPaneTab({
+        currentTab: "editorial",
+        prevSlug: "sre-nginx-502-bad-upstream",
+        slug: "sre-nginx-502-bad-upstream",
+        requestedTab: "testcases",
+        hasEditorial: true,
+      }),
+    ).toBe("editorial")
+
+    expect(
+      resolveNextLeftPaneTab({
+        currentTab: "editorial",
+        prevSlug: "sre-nginx-502-bad-upstream",
+        slug: "sre-nginx-502-bad-upstream",
+        requestedTab: null,
+        hasEditorial: true,
+      }),
+    ).toBe("editorial")
+
+    // Explicit left-pane param updates work on the same slug
+    expect(
+      resolveNextLeftPaneTab({
+        currentTab: "description",
+        prevSlug: "sre-nginx-502-bad-upstream",
+        slug: "sre-nginx-502-bad-upstream",
+        requestedTab: "editorial",
+        hasEditorial: true,
+      }),
+    ).toBe("editorial")
+
+    // Cross-problem navigation resets according to the new slug's query param
+    expect(
+      resolveNextLeftPaneTab({
+        currentTab: "editorial",
+        prevSlug: "lab-1",
+        slug: "lab-2",
+        requestedTab: "submissions",
+        hasEditorial: true,
+      }),
+    ).toBe("description")
+    expect(
+      resolveNextLeftPaneTab({
+        currentTab: "description",
+        prevSlug: "lab-1",
+        slug: "lab-2",
+        requestedTab: "editorial",
+        hasEditorial: true,
+      }),
+    ).toBe("editorial")
   })
 
   it("gates unsolved editorials unless explicitly confirmed, solved, or reveal=1", () => {
@@ -287,6 +355,48 @@ describe("ProblemWorkspaceTabs & ProblemEditorialPanel", () => {
     expect(getCachedProblemEditorial("missing-lab")).toBeUndefined()
   })
 
+  it("cross-problem navigation from unlocked lab-1 to unsolved lab-2?tab=editorial remounts cleanly (key={slug}) and stays locked with zero fetch/telemetry", () => {
+    const workspaceTabsSource = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/app/problems/[problemSlug]/_components/problem/workspace-tabs.tsx",
+      ),
+      "utf8",
+    )
+    expect(workspaceTabsSource).toContain("key={slug}")
+
+    // First render solved lab-1 on Editorial tab
+    searchParamsState.current = new URLSearchParams("tab=editorial")
+    const lab1Html = renderToStaticMarkup(
+      React.createElement(ProblemWorkspaceTabs, {
+        slug: "lab-1",
+        title: "Lab One",
+        hasEditorial: true,
+        initialProblemStatus: "solved",
+        userId: "user-1",
+        descriptionContent: sampleDescription,
+      }),
+    )
+    expect(lab1Html).toContain("Solved — Compare Approaches")
+
+    // Navigate to unsolved lab-2?tab=editorial -> must start locked with zero eager fetch or telemetry
+    const lab2Html = renderToStaticMarkup(
+      React.createElement(ProblemWorkspaceTabs, {
+        slug: "lab-2",
+        title: "Lab Two",
+        hasEditorial: true,
+        initialProblemStatus: null,
+        userId: "user-1",
+        descriptionContent: sampleDescription,
+      }),
+    )
+    expect(lab2Html).toContain('data-testid="editorial-spoiler-shield"')
+    expect(lab2Html).toContain("Lab Two")
+    expect(lab2Html).not.toContain("Lab One")
+    expect(getProblemEditorialMock).not.toHaveBeenCalled()
+    expect(trackEventMock).not.toHaveBeenCalled()
+  })
+
   it("renders Back to Description without Next Problem when no nextProblem exists", () => {
     const html = renderToStaticMarkup(
       React.createElement(ProblemEditorialPanel, {
@@ -317,13 +427,16 @@ describe("Standalone /wiki/[slug] WikiEditorialGate & real SSR HTML", () => {
     ),
   )
 
-  it("unsolved standalone /wiki/[slug] renders explicit confirmation card + blur while keeping 100% real SSR HTML in the DOM", () => {
+  it("unsolved standalone /wiki/[slug] renders a single consolidated confirmation card + blur + inert while keeping 100% real SSR HTML in the DOM", () => {
     const html = renderToStaticMarkup(
       React.createElement(
         WikiEditorialGate,
         {
           slug: "sre-nginx-502-bad-upstream",
           title: "Nginx 502 Bad Upstream",
+          problemId: 140,
+          problemTitle: "Nginx 502 Bad Upstream",
+          difficulty: "hard",
           isSolved: false,
         },
         sampleSsrArticle,
@@ -331,39 +444,75 @@ describe("Standalone /wiki/[slug] WikiEditorialGate & real SSR HTML", () => {
     )
 
     expect(html).toContain('data-testid="wiki-editorial-confirm-card"')
+    expect(html).not.toContain('data-testid="wiki-editorial-unlocked-bar"')
+    expect(html).toContain("#140 Nginx 502 Bad Upstream")
+    expect(html).toContain("hard")
     expect(html).toContain("Show Editorial")
     expect(html).toContain("Practice in Live Terminal")
     expect(html).toContain('href="/problems/sre-nginx-502-bad-upstream"')
     expect(html).toContain('data-locked="true"')
+    expect(html).toContain('aria-hidden="true"')
     expect(html).toContain("blur-md")
     // Critical SEO requirement: full SSR content MUST be in initial HTML
     expect(html).toContain("<h2>Approach</h2>")
     expect(html).toContain("Inspect /var/log/nginx/error.log.")
     expect(html).toContain("nginx -t &amp;&amp; nginx -s reload")
+
+    // Verify inert helper locks & unlocks preview DOM node cleanly
+    const fakeEl = { inert: false }
+    applyEditorialPreviewInert(fakeEl, true)
+    expect(fakeEl.inert).toBe(true)
+    applyEditorialPreviewInert(fakeEl, false)
+    expect(fakeEl.inert).toBe(false)
+    applyEditorialPreviewInert(null, true)
   })
 
-  it("solved standalone /wiki/[slug] unlocks immediately with Solved badge, zero blur, and zero confirmation card", () => {
+  it("solved standalone /wiki/[slug] renders a single calm non-spoiler bar with Solved badge, zero blur, and zero contradictory spoiler copy", () => {
     const html = renderToStaticMarkup(
       React.createElement(
         WikiEditorialGate,
         {
           slug: "sre-nginx-502-bad-upstream",
           title: "Nginx 502 Bad Upstream",
+          problemId: 140,
+          problemTitle: "Nginx 502 Bad Upstream",
+          difficulty: "hard",
           isSolved: true,
         },
         sampleSsrArticle,
       ),
     )
 
+    expect(html).toContain('data-testid="wiki-editorial-unlocked-bar"')
     expect(html).toContain('data-testid="wiki-solved-unlocked-badge"')
     expect(html).toContain("Solved — Editorial Unlocked")
+    expect(html).toContain(
+      "Follow along or test these commands in a live container.",
+    )
+    expect(html).toContain("Open in Live Terminal")
     expect(html).not.toContain('data-testid="wiki-editorial-confirm-card"')
+    expect(html).not.toContain("Spoiler note")
+    expect(html).not.toContain("Try it live")
     expect(html).not.toContain("blur-md")
     expect(html).toContain('data-locked="false"')
     expect(html).toContain("<h2>Approach</h2>")
   })
 
-  it("server-renders real editorial MDX to HTML with headings, syntax highlighting, and NO ssr: false", async () => {
+  it("prevents prototype-key 500s in getWikiFull / getWikiMetadata and degrades gracefully in server ProblemLink", async () => {
+    expect(await getWikiFull("constructor")).toBeNull()
+    expect(await getWikiMetadata("constructor")).toBeNull()
+    expect(await getWikiFull("toString")).toBeNull()
+    expect(await getWikiMetadata("toString")).toBeNull()
+    expect(await getWikiFull("__proto__")).toBeNull()
+    expect(await getWikiMetadata("__proto__")).toBeNull()
+
+    // Server ProblemLink must not throw when auth() fails during SSR
+    vi.mocked(authMock).mockRejectedValueOnce(new Error("auth unavailable"))
+    const el = await ServerProblemLink({ slug: "grep-version" })
+    expect(el).toBeTruthy()
+  })
+
+  it("server-renders real editorial MDX to HTML with headings, syntax highlighting, key={slug}, single banner, and NO ssr: false", async () => {
     const wikiDir = path.resolve(process.cwd(), "src/app/wiki/[slug]")
     const markdownSourceFile = fs.readFileSync(
       path.join(wikiDir, "_components/markdown/index.tsx"),
@@ -376,6 +525,9 @@ describe("Standalone /wiki/[slug] WikiEditorialGate & real SSR HTML", () => {
 
     expect(markdownSourceFile).not.toContain("ssr: false")
     expect(pageSourceFile).not.toContain("ssr: false")
+    expect(pageSourceFile).toContain("key={slug}")
+    // No duplicate top spoiler banner in page.tsx (consolidated into WikiEditorialGate)
+    expect(pageSourceFile).not.toContain("Spoiler note:")
     expect(
       fs.existsSync(path.join(wikiDir, "_components/markdown/dynamic.tsx")),
     ).toBe(false)

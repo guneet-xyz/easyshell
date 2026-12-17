@@ -403,7 +403,10 @@ export function buildWikiMetadata(page: WikiMetadataInput | null): Metadata {
         )
       }
     } else {
-      description = `Step-by-step Linux solution walkthrough and editorial for ${page.title} on ${SITE_NAME}.`
+      description = truncateAtWordBoundary(
+        `Step-by-step Linux solution walkthrough and editorial for ${page.title} on ${SITE_NAME}.`,
+        MAX_META_DESCRIPTION_LENGTH,
+      )
     }
   } else {
     const cleanSummary = page.description
@@ -423,7 +426,10 @@ export function buildWikiMetadata(page: WikiMetadataInput | null): Metadata {
         MAX_META_DESCRIPTION_LENGTH,
       )
     } else {
-      description = `${page.title} — Linux and shell reference guide on ${SITE_NAME}.`
+      description = truncateAtWordBoundary(
+        `${page.title} — Linux and shell reference guide on ${SITE_NAME}.`,
+        MAX_META_DESCRIPTION_LENGTH,
+      )
     }
   }
 

@@ -215,6 +215,26 @@ describe("buildWikiMetadata", () => {
     expect((guideMeta.description ?? "").length).toBeLessThanOrEqual(160)
   })
 
+  it("bounds fallback meta descriptions to <= 160 chars even for very long titles", () => {
+    const longTitle =
+      "Comprehensive Linux System Administration Troubleshooting Walkthrough for Distributed Multi-Node Reverse Proxies and Kernel Networking"
+    const editorialFallback = buildWikiMetadata({
+      slug: "long-editorial",
+      title: longTitle,
+      type: "editorial",
+    })
+    const guideFallback = buildWikiMetadata({
+      slug: "long-guide",
+      title: longTitle,
+      type: "guide",
+    })
+
+    expect((editorialFallback.description ?? "").length).toBeLessThanOrEqual(
+      160,
+    )
+    expect((guideFallback.description ?? "").length).toBeLessThanOrEqual(160)
+  })
+
   it("returns noindex metadata for missing wiki pages", () => {
     const meta = buildWikiMetadata(null)
     expect(meta.title).toBe("Wiki Page Not Found")

@@ -14,7 +14,7 @@ import moment from "moment"
 import { MDXRemote } from "next-mdx-remote"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   PiBookOpenDuotone,
   PiCheckCircleDuotone,
@@ -97,6 +97,34 @@ export function resolveInitialLeftPaneTab(
     return "editorial"
   }
   return "description"
+}
+
+export function resolveNextLeftPaneTab({
+  currentTab,
+  prevSlug,
+  slug,
+  requestedTab,
+  hasEditorial,
+}: {
+  currentTab: LeftPaneTab
+  prevSlug: string
+  slug: string
+  requestedTab: string | null
+  hasEditorial: boolean
+}): LeftPaneTab {
+  if (!hasEditorial) {
+    return "description"
+  }
+  if (prevSlug !== slug) {
+    return resolveInitialLeftPaneTab(requestedTab, hasEditorial)
+  }
+  if (requestedTab === "editorial") {
+    return "editorial"
+  }
+  if (requestedTab === "description") {
+    return "description"
+  }
+  return currentTab
 }
 
 export function shouldAutoRevealEditorial({
@@ -247,13 +275,6 @@ export function ProblemEditorialPanel({
     },
     [slug],
   )
-
-  useEffect(() => {
-    setLocalRevealed(false)
-    setEditorial(getCachedProblemEditorial(slug) ?? null)
-    setError(null)
-    setLoading(false)
-  }, [slug])
 
   useEffect(() => {
     if (!isUnlocked) return
@@ -517,9 +538,20 @@ export function ProblemWorkspaceTabs({
   const [activeTab, setActiveTab] = useState<LeftPaneTab>(() =>
     resolveInitialLeftPaneTab(requestedTab, hasEditorial),
   )
+  const prevSlugRef = useRef(slug)
 
   useEffect(() => {
-    setActiveTab(resolveInitialLeftPaneTab(requestedTab, hasEditorial))
+    const prevSlug = prevSlugRef.current
+    prevSlugRef.current = slug
+    setActiveTab((currentTab) =>
+      resolveNextLeftPaneTab({
+        currentTab,
+        prevSlug,
+        slug,
+        requestedTab,
+        hasEditorial,
+      }),
+    )
   }, [slug, requestedTab, hasEditorial])
 
   if (!hasEditorial) {
@@ -588,6 +620,7 @@ export function ProblemWorkspaceTabs({
       >
         {activeTab === "editorial" ? (
           <ProblemEditorialPanel
+            key={slug}
             slug={slug}
             title={title}
             isSolved={isSolved}

@@ -98,7 +98,15 @@ export async function renderServerMdx(
     Fragment: jsxRuntime.Fragment,
     jsx: jsxRuntime.jsx,
     jsxs: jsxRuntime.jsxs,
-    jsxDEV: jsxRuntime.jsx,
+    jsxDEV: (
+      type: Parameters<typeof jsxRuntime.jsx>[0],
+      props: Parameters<typeof jsxRuntime.jsx>[1],
+      key: Parameters<typeof jsxRuntime.jsx>[2],
+      isStaticChildren?: boolean,
+    ) =>
+      isStaticChildren
+        ? jsxRuntime.jsxs(type, props, key)
+        : jsxRuntime.jsx(type, props, key),
   }
 
   const fullScope: Record<string, unknown> = Object.assign(

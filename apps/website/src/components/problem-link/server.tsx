@@ -10,9 +10,22 @@ export async function ProblemLink({
   slug: string
   className?: string
 }) {
-  const userId = (await auth())?.user.id
-  const difficulty = await getProblemDifficulty(slug)
-  const status = userId ? await getProblemStatus(slug, userId) : undefined
+  let difficulty: "easy" | "medium" | "hard" | undefined
+  try {
+    difficulty = await getProblemDifficulty(slug)
+  } catch {
+    difficulty = undefined
+  }
+
+  let status: "solved" | "attempted" | undefined
+  try {
+    const userId = (await auth())?.user?.id
+    if (userId) {
+      status = await getProblemStatus(slug, userId)
+    }
+  } catch {
+    status = undefined
+  }
 
   return (
     <ProblemLinkBase

@@ -1,0 +1,45 @@
+## Approach
+
+Inspect `/etc/systemd/system/metrics-collector.service`, check the real binary and working directory on disk, and test starting the unit with `systemctl status` and `journalctl -u metrics-collector`. Four defects prevent healthy operation:
+
+1. `User=metricz` references a non-existent user instead of `metrics`.
+2. `ExecStart=` points to `/usr/local/sbin/metrics-collector` instead of `/usr/local/bin/metrics-collector`.
+3. `WorkingDirectory=/var/lib/metrics-collector` is missing, so the daemon cannot locate `./config.json`.
+4. `Restart=no` disables automatic recovery instead of `Restart=on-failure`, and the unit is not enabled under `multi-user.target`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/metrics-collector.service
+[Unit]
+Description=Internal Metrics Collector Daemon
+After=local-fs.target
+
+[Service]
+Type=simple
+User=metrics
+WorkingDirectory=/var/lib/metrics-collector
+ExecStart=/usr/local/bin/metrics-collector --port 9108
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now metrics-collector.service
+systemctl status metrics-collector.service --no-pager
+curl -s http://127.0.0.1:9108/health | jq .
+```
+
+## Step-by-Step Breakdown
+
+- **`systemctl daemon-reload`**: Tells PID 1 `systemd` to re-read modified unit files from `/etc/systemd/system/` so `NeedDaemonReload` returns to `no`.
+- **`systemctl enable --now metrics-collector.service`**: Atomically creates the `multi-user.target.wants` enablement symlink and starts the unit immediately.
+- **`Restart=on-failure` + `RestartSec=2`**: Instructs `systemd` to supervise the daemon and automatically respawn it if it exits non-zero or is terminated by an unexpected signal like `SIGKILL`.
+
+## Common Pitfalls
+
+- **Forgetting `systemctl daemon-reload`**: Editing a unit file without reloading leaves `systemd` running with the old cached unit definition (`NeedDaemonReload=yes`).
+- **Using `systemctl start` without `enable`**: Starting the unit makes it active right now, but it will not survive a reboot unless enabled.

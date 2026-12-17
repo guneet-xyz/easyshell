@@ -733,4 +733,19 @@ export const wiki_pages: Array<{
     title: "Repair Stalled Nightly Backup Cron Job",
     type: "editorial",
   },
+  {
+    slug: "systemd-broken-service",
+    title: "Diagnose and Repair a Broken Systemd Service",
+    type: "editorial",
+  },
+  {
+    slug: "systemd-timer-log-rotator",
+    title: "Schedule an Audit Snapshot with a Systemd Timer",
+    type: "editorial",
+  },
+  {
+    slug: "systemd-dropin-override-triage",
+    title: "Triage a Crash-Looping Service with Systemd Drop-In Overrides",
+    type: "editorial",
+  },
 ]

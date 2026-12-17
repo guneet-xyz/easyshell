@@ -412,7 +412,9 @@ export class FirecrackerImageCache {
 
   /**
    * Creates an instant Copy-on-Write clone of a cached base ext4 image using
-   * `cp --reflink=<mode> --sparse=always`.
+   * `cp --reflink=<mode> --sparse=auto` (GNU coreutils `cp` requires
+   * `--sparse=auto` when `--reflink` is set; XFS `FICLONE` preserves sparse
+   * extents in O(1) metadata time).
    */
   async cloneRootfs(basePath: string, destPath: string): Promise<void> {
     if (!this.isValidExt4File(basePath)) {
@@ -426,7 +428,7 @@ export class FirecrackerImageCache {
       "cp",
       [
         `--reflink=${this.reflinkMode}`,
-        "--sparse=always",
+        "--sparse=auto",
         "--",
         basePath,
         destPath,

@@ -113,6 +113,7 @@ function ProblemRow({
     isLfcs && Boolean(info.seriesSlugs?.includes("lfcs-labs"))
   const isLiveVerify = info.grading_mode === "live_verify"
   const isUbuntu = info.runtime === "linux-container"
+  const isLinuxVm = info.runtime === "linux-systemd"
 
   return (
     <Link
@@ -161,6 +162,10 @@ function ProblemRow({
 
             {isUbuntu ? (
               <span className="hidden items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-amber-700 lg:inline-flex dark:text-amber-300">
+                {getRuntimeLabel(info.runtime)}
+              </span>
+            ) : isLinuxVm ? (
+              <span className="hidden items-center rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-purple-700 lg:inline-flex dark:text-purple-300">
                 {getRuntimeLabel(info.runtime)}
               </span>
             ) : null}

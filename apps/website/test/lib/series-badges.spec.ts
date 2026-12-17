@@ -72,7 +72,7 @@ beforeEach(() => {
 
 describe("series badge registry integrity", () => {
   it("defines a unique, complete badge definition for every series in production SeriesList", () => {
-    expect(SeriesList.length).toBe(11)
+    expect(SeriesList.length).toBe(12)
 
     const seenTitles = new Set<string>()
     const seenIcons = new Set<string>()
@@ -313,7 +313,7 @@ describe("computeLfcsMasterBadge", () => {
 })
 
 describe("computeSeriesBadges & partitionBadges", () => {
-  it("computes all 11 series badges plus LFCS Stage-A Master badge (12 total) for production SeriesList", () => {
+  it("computes all 12 series badges plus LFCS Stage-A Master badge (13 total) for production SeriesList", () => {
     const shellBasics = SeriesList.find((s) => s.slug === "shell-basics")!
     const shellSlugs = getUniqueSeriesProblems(shellBasics)
     const lfcsSlugs = getLfcsStageALabSlugs()
@@ -324,10 +324,10 @@ describe("computeSeriesBadges & partitionBadges", () => {
       "find-that-file",
     ])
 
-    expect(summary.totalCount).toBe(12)
+    expect(summary.totalCount).toBe(13)
     expect(summary.earnedCount).toBe(3) // shell-basics, lfcs-labs, lfcs-stage-a-master
     expect(summary.inProgressCount).toBe(1) // file-management (find-that-file)
-    expect(summary.lockedCount).toBe(8)
+    expect(summary.lockedCount).toBe(9)
 
     const { earned, inProgress, locked } = partitionBadges(summary.badges)
     expect(earned).toHaveLength(3)
@@ -336,7 +336,7 @@ describe("computeSeriesBadges & partitionBadges", () => {
     expect(earned[1]?.id).toBe("shell-basics")
     expect(earned[2]?.id).toBe("lfcs-labs")
     expect(inProgress.map((b) => b.id)).toEqual(["file-management"])
-    expect(locked).toHaveLength(8)
+    expect(locked).toHaveLength(9)
   })
 
   it("deduplicates duplicate series entries and handles empty series list cleanly", () => {

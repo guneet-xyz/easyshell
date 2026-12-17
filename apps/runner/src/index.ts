@@ -10,6 +10,7 @@ import { getDb } from "./db/sqlite"
 import { env } from "./env"
 import { createAppRouter } from "./router"
 import { createDefaultRuntimeRegistry } from "./runtime"
+import { listenRunnerServer } from "./server"
 import { getCapacity } from "./services/capacity"
 import { attachPtyWebSocketServer } from "./services/pty-ws"
 import {
@@ -90,16 +91,19 @@ async function main(): Promise<void> {
 
   attachPtyWebSocketServer(server, undefined, runtimeRegistry)
 
-  server.listen(env.RUNNER_PORT, () => {
+  const onListening = () => {
     log.info(
       {
+        host: env.RUNNER_HOST ?? "0.0.0.0",
         port: env.RUNNER_PORT,
         backends: runtimeRegistry.getBackends().map((b) => b.name),
         runtimes: runtimeRegistry.getSupportedRuntimes(),
       },
       "runner listening",
     )
-  })
+  }
+
+  listenRunnerServer(server, env.RUNNER_PORT, env.RUNNER_HOST, onListening)
 }
 
 main().catch((err: unknown) => {

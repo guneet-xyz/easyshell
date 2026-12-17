@@ -3,6 +3,10 @@ import { z } from "zod"
 
 export const env = createEnv({
   server: {
+    RUNNER_HOST: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.string().trim().min(1).optional(),
+    ),
     RUNNER_PORT: z.coerce.number().int().positive().default(4200),
     RUNNER_NAME: z.string().min(1),
     RUNNER_PUBLIC_URL: z.url(),

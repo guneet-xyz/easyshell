@@ -1,0 +1,33 @@
+## Approach
+
+Recovering a failed storage mount requires fixing both the filesystem layer and the mount configuration without destroying existing data. First inspect `/dev/vdc` with `blkid` and `dumpe2fs -h` to discover its true UUID and `clean with errors` state, run `e2fsck -fy /dev/vdc` while unmounted to clear the error flag cleanly, then create `/mnt/archive`, correct `/etc/fstab`, and mount with `mount -a`.
+
+## Verified Solution
+
+```bash
+e2fsck -fy /dev/vdc
+mkdir -p /mnt/archive
+
+REAL_UUID=$(blkid -s UUID -o value /dev/vdc)
+sed -i "\|[[:space:]]/mnt/archive[[:space:]]|d" /etc/fstab
+printf 'UUID=%s /mnt/archive ext4 defaults,noatime 0 2\n' "$REAL_UUID" >> /etc/fstab
+
+findmnt --verify --tab-file /etc/fstab
+mount -a
+
+dumpe2fs -h /dev/vdc | grep -i 'Filesystem state'
+findmnt /mnt/archive
+cat /mnt/archive/manifest.json
+```
+
+## Step-by-Step Breakdown
+
+- **`e2fsck -fy /dev/vdc`**: Force-checks the unmounted `ext4` filesystem, repairs metadata, and clears the `EXT2_ERROR_FS` (`clean with errors`) superblock flag back to `clean` while leaving all existing files intact.
+- **`blkid -s UUID -o value /dev/vdc`**: Retrieves the real filesystem UUID to replace the bogus `00000000-dead-beef-...` entry in `/etc/fstab`.
+- **Fixing mount options (`defaults,noatime`)**: Removes the misspelled `noatme` and nonexistent `invalidopt` options that caused `mount` to reject the entry.
+- **`findmnt --verify --tab-file /etc/fstab && mount -a`**: Confirms `/etc/fstab` syntax, target directory presence, and clean live mounting.
+
+## Common Pitfalls
+
+- **Mounting `/dev/vdc` without running `e2fsck`**: Linux can mount an `ext4` volume marked `clean with errors`, but the error flag remains set in the superblock until repaired offline with `e2fsck`.
+- **Reformatting `/dev/vdc` with `mkfs.ext4`**: This wipes `/mnt/archive/manifest.json` and causes data-preservation checks to fail.

@@ -1,0 +1,37 @@
+## Approach
+
+Linux supports multiple concurrent swap spaces with numeric priorities: higher priority numbers are used first before spilling over to lower-priority devices. Combining a dedicated swap partition (`pri=10`) with a fallback swapfile (`pri=5`), persisting both in `/etc/fstab`, and setting `vm.swappiness = 20` via `/etc/sysctl.d/` mirrors a classic LFCS storage task.
+
+## Verified Solution
+
+```bash
+parted -s /dev/vdc mklabel gpt mkpart swap linux-swap 1MiB 129MiB
+mkswap /dev/vdc1
+
+dd if=/dev/zero of=/swapfile bs=1M count=64 status=none
+chmod 0600 /swapfile
+mkswap /swapfile
+
+SWAP_UUID=$(blkid -s UUID -o value /dev/vdc1)
+printf 'UUID=%s none swap sw,pri=10 0 0\n' "$SWAP_UUID" >> /etc/fstab
+printf '/swapfile none swap sw,pri=5 0 0\n' >> /etc/fstab
+swapon -a
+
+printf 'vm.swappiness = 20\n' > /etc/sysctl.d/99-swap.conf
+sysctl -p /etc/sysctl.d/99-swap.conf
+
+swapon --show
+cat /proc/sys/vm/swappiness
+```
+
+## Step-by-Step Breakdown
+
+- **`parted` + `mkswap /dev/vdc1`**: Creates the `128 MiB` GPT swap partition and writes the swap signature.
+- **`dd if=/dev/zero ...` + `chmod 0600` + `mkswap /swapfile`**: Allocates contiguous non-sparse blocks (preventing kernel rejection of sparse swapfiles) and secures `/swapfile` against world readability.
+- **`sw,pri=10` / `sw,pri=5` in `/etc/fstab` + `swapon -a`**: Activates all configured swap spaces using their declared priorities.
+- **`/etc/sysctl.d/99-swap.conf` + `sysctl --system`**: Persists `vm.swappiness = 20` across reboots and applies it immediately to `/proc/sys/vm/swappiness`.
+
+## Common Pitfalls
+
+- **Activating swap with `swapon` before setting `pri=`**: Running `swapon /dev/vdc1` assigns default negative priority (`-2`) instead of `10`. Either pass `-p 10` or configure `/etc/fstab` first and run `swapon -a`.
+- **Creating `/etc/sysctl.d/99-swap.conf` without running `sysctl --system` (or `sysctl -p`)**: The file won't affect the live kernel until reloaded.

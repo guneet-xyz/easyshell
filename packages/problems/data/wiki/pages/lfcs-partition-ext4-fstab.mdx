@@ -1,0 +1,30 @@
+## Approach
+
+Provisioning a new Linux data volume requires four standard steps: creating a GPT partition table and partition, formatting the partition with `ext4` and a descriptive label, registering a stable `UUID=` or `LABEL=` entry in `/etc/fstab`, and verifying the mount with `findmnt --verify` and `mount -a`.
+
+## Verified Solution
+
+```bash
+parted -s /dev/vdc mklabel gpt mkpart primary ext4 1MiB 201MiB
+mkfs.ext4 -L appdata /dev/vdc1
+
+mkdir -p /mnt/appdata
+UUID=$(blkid -s UUID -o value /dev/vdc1)
+printf 'UUID=%s /mnt/appdata ext4 defaults 0 2\n' "$UUID" >> /etc/fstab
+
+findmnt --verify --tab-file /etc/fstab
+mount -a
+findmnt /mnt/appdata
+```
+
+## Step-by-Step Breakdown
+
+- **`parted -s /dev/vdc mklabel gpt mkpart primary ext4 1MiB 201MiB`**: Writes a GPT partition table and creates a properly 1 MiB-aligned `200 MiB` partition `/dev/vdc1`.
+- **`mkfs.ext4 -L appdata /dev/vdc1`**: Builds the `ext4` filesystem and stamps the `appdata` volume label into the superblock.
+- **`blkid -s UUID -o value /dev/vdc1`**: Retrieves the persistent filesystem UUID so `/etc/fstab` remains resilient even if block device letters shift across boots.
+- **`findmnt --verify --tab-file /etc/fstab && mount -a`**: Checks `/etc/fstab` syntax and target directories before mounting all configured filesystems.
+
+## Common Pitfalls
+
+- **Writing raw `/dev/vdc1` into `/etc/fstab`**: Kernel device names can change when disks are added or reordered; always prefer `UUID=` or `LABEL=`.
+- **Forgetting to create `/mnt/appdata`**: `mount -a` fails if the target directory does not exist.

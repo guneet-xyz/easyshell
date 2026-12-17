@@ -180,6 +180,11 @@ export const SYSTEMD_APT_PACKAGES = [
   "tar",
   "gzip",
   "lvm2",
+  "parted",
+  "fdisk",
+  "xfsprogs",
+  "e2fsprogs",
+  "cloud-guest-utils",
 ] as const
 
 /**
@@ -221,6 +226,8 @@ export const SYSTEMD_MASKED_UNITS = [
   "dpkg-db-backup.service",
   "e2scrub_all.timer",
   "e2scrub_reap.service",
+  "xfs_scrub_all.timer",
+  "xfs_scrub_all.service",
   "fstrim.timer",
   "fstrim.service",
   "man-db.timer",

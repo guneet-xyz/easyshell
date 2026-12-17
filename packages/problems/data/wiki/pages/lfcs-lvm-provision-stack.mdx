@@ -1,0 +1,31 @@
+## Approach
+
+LVM abstracts physical block devices into three layers: **Physical Volumes (PVs)** initialized with `pvcreate`, **Volume Groups (VGs)** pooling PVs with `vgcreate`, and **Logical Volumes (LVs)** carved from the VG pool with `lvcreate`. Pooling both 256 MiB disks into `vg_data` yields ~504 MiB of contiguous logical space, easily accommodating a 300 MiB `lv_app` volume.
+
+## Verified Solution
+
+```bash
+pvcreate /dev/vdc /dev/vdd
+vgcreate vg_data /dev/vdc /dev/vdd
+lvcreate -L 300M -n lv_app vg_data
+mkfs.ext4 /dev/vg_data/lv_app
+
+mkdir -p /srv/app-data
+printf '/dev/vg_data/lv_app /srv/app-data ext4 defaults 0 2\n' >> /etc/fstab
+mount -a
+
+pvs && vgs && lvs
+findmnt /srv/app-data
+```
+
+## Step-by-Step Breakdown
+
+- **`pvcreate /dev/vdc /dev/vdd`**: Writes LVM physical volume headers onto both raw disks.
+- **`vgcreate vg_data /dev/vdc /dev/vdd`**: Combines both PVs into a single storage pool (`vg_data`).
+- **`lvcreate -L 300M -n lv_app vg_data`**: Allocates 75 physical extents (4 MiB each = 300 MiB) spanning across the two PVs as `/dev/vg_data/lv_app` (also accessible as `/dev/mapper/vg_data-lv_app`).
+- **`mkfs.ext4 /dev/vg_data/lv_app` + `/etc/fstab` + `mount -a`**: Formats the LV and ensures the mount persists across reboots.
+
+## Common Pitfalls
+
+- **Mounting manually without updating `/etc/fstab`**: The volume works immediately, but disappears on reboot.
+- **Using only `/dev/vdc` in `vgcreate`**: A single 256 MiB disk cannot fit a 300 MiB logical volume.

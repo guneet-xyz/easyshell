@@ -1,0 +1,26 @@
+## Approach
+
+Adding capacity to a live `ext4`-backed LVM volume requires zero downtime: initialize the new disk with `pvcreate`, add its extents to the existing Volume Group with `vgextend`, and grow both the Logical Volume and its mounted `ext4` filesystem together using `lvextend -r` (`--resizefs`).
+
+## Verified Solution
+
+```bash
+pvcreate /dev/vdd
+vgextend vg_store /dev/vdd
+lvextend -r -L +200M /dev/vg_store/lv_media
+
+pvs && vgs && lvs
+df -h /srv/media
+cat /srv/media/keep.txt
+```
+
+## Step-by-Step Breakdown
+
+- **`pvcreate /dev/vdd`**: Formats the new 256 MiB disk as an LVM Physical Volume.
+- **`vgextend vg_store /dev/vdd`**: Pools `/dev/vdd`'s free extents into `vg_store`, expanding total VG capacity from ~252 MiB to ~504 MiB.
+- **`lvextend -r -L +200M /dev/vg_store/lv_media`**: Adds `200 MiB` to `lv_media` (reaching `328 MiB`) and automatically invokes `resize2fs` online to expand the mounted `ext4` filesystem while preserving `/srv/media/keep.txt`.
+
+## Common Pitfalls
+
+- **Omitting `-r` / `resize2fs`**: `lvs` shows the larger logical volume, but `df -h /srv/media` stays at ~128 MiB until the filesystem itself is resized.
+- **Unnecessarily reformatting with `mkfs.ext4`**: Reformatting destroys `/srv/media/keep.txt`; `ext4` natively supports online expansion while mounted.

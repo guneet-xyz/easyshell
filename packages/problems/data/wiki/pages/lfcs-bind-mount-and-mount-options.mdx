@@ -1,0 +1,33 @@
+## Approach
+
+Bind mounts expose an existing directory subtree at a second mountpoint, and Linux allows applying independent per-mount flags—such as read-only (`ro`)—on the bind mount while keeping the underlying source mount read-write. Persisting both `/srv/storage` and the `/var/www/public` bind mount in `/etc/fstab` ensures the publishing pipeline can write to `/srv/storage/exports` while the web root at `/var/www/public` stays strictly read-only.
+
+## Verified Solution
+
+```bash
+mkfs.ext4 /dev/vdc
+mkdir -p /srv/storage /var/www/public
+
+UUID=$(blkid -s UUID -o value /dev/vdc)
+printf 'UUID=%s /srv/storage ext4 defaults,noatime,nodev 0 2\n' "$UUID" >> /etc/fstab
+mount /srv/storage
+
+mkdir -p /srv/storage/exports
+printf '/srv/storage/exports /var/www/public none bind,ro 0 0\n' >> /etc/fstab
+
+findmnt --verify --tab-file /etc/fstab
+mount -a
+
+findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS /srv/storage /var/www/public
+```
+
+## Step-by-Step Breakdown
+
+- **`UUID=... /srv/storage ext4 defaults,noatime,nodev 0 2`**: Mounts the `ext4` volume persistently with `noatime` (avoids access-time metadata writes) and `nodev` (blocks interpreting device nodes).
+- **`mkdir -p /srv/storage/exports` (after mounting `/srv/storage`)**: Ensures `exports` lives on `/dev/vdc` rather than hidden underneath the mountpoint on the root filesystem.
+- **`/srv/storage/exports /var/www/public none bind,ro 0 0`**: Modern `mount` (util-linux) automatically performs both the bind mount and the read-only remount when mounting from `/etc/fstab`, yielding `/dev/vdc[/exports]` mounted `ro` at `/var/www/public`.
+
+## Common Pitfalls
+
+- **Creating `/srv/storage/exports` before mounting `/srv/storage`**: Once `/dev/vdc` is mounted at `/srv/storage`, directories created beforehand on the root filesystem are obscured.
+- **Using `bind` without `ro`**: A plain bind mount inherits the source's `rw` permissions, leaving `/var/www/public` writable.

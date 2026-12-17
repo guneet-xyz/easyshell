@@ -1,0 +1,159 @@
+import { env } from "../../env"
+
+export const RUNNER_BACKEND_NAMES = ["docker", "firecracker"] as const
+export type RunnerBackendName = (typeof RUNNER_BACKEND_NAMES)[number]
+
+export type FirecrackerReflinkMode = "always" | "auto"
+
+export const DEFAULT_FIRECRACKER_BIN = "/usr/local/bin/firecracker"
+export const DEFAULT_FIRECRACKER_JAILER_BIN = "/usr/local/bin/jailer"
+export const DEFAULT_FIRECRACKER_KERNEL_PATH =
+  "/var/lib/easyshell-runner/firecracker/vmlinux"
+export const DEFAULT_FIRECRACKER_AGENT_DISK_PATH =
+  "/var/lib/easyshell-runner/firecracker/agent.ext4"
+export const DEFAULT_FIRECRACKER_POOL_DIR =
+  "/var/lib/easyshell-runner/firecracker/pool"
+export const DEFAULT_FIRECRACKER_CHROOT_BASE_DIR = "/srv/jailer"
+export const DEFAULT_FIRECRACKER_JAILER_UID = 1000
+export const DEFAULT_FIRECRACKER_JAILER_GID = 1000
+export const DEFAULT_FIRECRACKER_VSOCK_PORT = 10789
+export const DEFAULT_FIRECRACKER_BOOT_TIMEOUT_MS = 15_000
+export const DEFAULT_FIRECRACKER_DEFAULT_VCPUS = 2
+export const DEFAULT_FIRECRACKER_DEFAULT_MEM_MIB = 512
+export const DEFAULT_FIRECRACKER_REFLINK_MODE: FirecrackerReflinkMode = "always"
+export const DEFAULT_FIRECRACKER_BOOT_ARGS =
+  "console=ttyS0 reboot=k panic=1 pci=off init=/sbin/init"
+export const DEFAULT_FIRECRACKER_ROOTFS_SIZE_MB = 2048
+export const DEFAULT_FIRECRACKER_PIDS_MAX = 64
+
+export interface FirecrackerConfig {
+  firecrackerBin: string
+  jailerBin: string
+  kernelPath: string
+  agentDiskPath: string
+  poolDir: string
+  chrootBaseDir: string
+  jailerUid: number
+  jailerGid: number
+  vsockPort: number
+  bootTimeoutMs: number
+  defaultVcpus: number
+  defaultMemMib: number
+  reflinkMode: FirecrackerReflinkMode
+  bootArgs: string
+  rootfsSizeMb: number
+  pidsMax: number
+  newPidNs: boolean
+  dockerRegistry?: string
+  workingDir: string
+}
+
+/**
+ * Parses a comma-separated `RUNNER_BACKENDS` string (default `"docker"`) into
+ * a deduplicated list of validated backend names.
+ */
+export function parseRunnerBackends(raw?: string): RunnerBackendName[] {
+  const input = raw?.trim()
+  if (!input) {
+    return ["docker"]
+  }
+
+  const seen = new Set<RunnerBackendName>()
+  const result: RunnerBackendName[] = []
+
+  for (const part of input.split(",")) {
+    const token = part.trim().toLowerCase()
+    if (!token) continue
+    if (token !== "docker" && token !== "firecracker") {
+      throw new Error(
+        `Invalid RUNNER_BACKENDS entry "${part.trim()}": expected "docker" or "firecracker"`,
+      )
+    }
+    if (!seen.has(token)) {
+      seen.add(token)
+      result.push(token)
+    }
+  }
+
+  if (result.length === 0) {
+    throw new Error(
+      'RUNNER_BACKENDS must specify at least one backend ("docker" and/or "firecracker")',
+    )
+  }
+
+  return result
+}
+
+type PartialRunnerEnv = Partial<typeof env>
+
+/**
+ * Resolves `FirecrackerConfig` from `env` (falling back safely to defaults when
+ * tests provide a partial `env` mock) plus optional explicit overrides.
+ */
+export function resolveFirecrackerConfig(
+  overrides: Partial<FirecrackerConfig> = {},
+): FirecrackerConfig {
+  const e = env as PartialRunnerEnv
+  return {
+    firecrackerBin:
+      overrides.firecrackerBin ?? e.FIRECRACKER_BIN ?? DEFAULT_FIRECRACKER_BIN,
+    jailerBin:
+      overrides.jailerBin ??
+      e.FIRECRACKER_JAILER_BIN ??
+      DEFAULT_FIRECRACKER_JAILER_BIN,
+    kernelPath:
+      overrides.kernelPath ??
+      e.FIRECRACKER_KERNEL_PATH ??
+      DEFAULT_FIRECRACKER_KERNEL_PATH,
+    agentDiskPath:
+      overrides.agentDiskPath ??
+      e.FIRECRACKER_AGENT_DISK_PATH ??
+      DEFAULT_FIRECRACKER_AGENT_DISK_PATH,
+    poolDir:
+      overrides.poolDir ??
+      e.FIRECRACKER_POOL_DIR ??
+      DEFAULT_FIRECRACKER_POOL_DIR,
+    chrootBaseDir:
+      overrides.chrootBaseDir ??
+      e.FIRECRACKER_CHROOT_BASE_DIR ??
+      DEFAULT_FIRECRACKER_CHROOT_BASE_DIR,
+    jailerUid:
+      overrides.jailerUid ??
+      e.FIRECRACKER_JAILER_UID ??
+      DEFAULT_FIRECRACKER_JAILER_UID,
+    jailerGid:
+      overrides.jailerGid ??
+      e.FIRECRACKER_JAILER_GID ??
+      DEFAULT_FIRECRACKER_JAILER_GID,
+    vsockPort:
+      overrides.vsockPort ??
+      e.FIRECRACKER_VSOCK_PORT ??
+      DEFAULT_FIRECRACKER_VSOCK_PORT,
+    bootTimeoutMs:
+      overrides.bootTimeoutMs ??
+      e.FIRECRACKER_BOOT_TIMEOUT_MS ??
+      DEFAULT_FIRECRACKER_BOOT_TIMEOUT_MS,
+    defaultVcpus:
+      overrides.defaultVcpus ??
+      e.FIRECRACKER_DEFAULT_VCPUS ??
+      DEFAULT_FIRECRACKER_DEFAULT_VCPUS,
+    defaultMemMib:
+      overrides.defaultMemMib ??
+      e.FIRECRACKER_DEFAULT_MEM_MIB ??
+      DEFAULT_FIRECRACKER_DEFAULT_MEM_MIB,
+    reflinkMode:
+      overrides.reflinkMode ??
+      e.FIRECRACKER_REFLINK_MODE ??
+      DEFAULT_FIRECRACKER_REFLINK_MODE,
+    bootArgs: overrides.bootArgs ?? DEFAULT_FIRECRACKER_BOOT_ARGS,
+    rootfsSizeMb: overrides.rootfsSizeMb ?? DEFAULT_FIRECRACKER_ROOTFS_SIZE_MB,
+    pidsMax: overrides.pidsMax ?? DEFAULT_FIRECRACKER_PIDS_MAX,
+    newPidNs: overrides.newPidNs ?? true,
+    ...(overrides.dockerRegistry !== undefined
+      ? { dockerRegistry: overrides.dockerRegistry }
+      : e.DOCKER_REGISTRY !== undefined
+        ? { dockerRegistry: e.DOCKER_REGISTRY }
+        : {}),
+    workingDir: overrides.workingDir ?? e.WORKING_DIR ?? "/tmp/easyshell",
+  }
+}

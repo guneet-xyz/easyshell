@@ -399,11 +399,11 @@ describe("runRunnerStartupProbes", () => {
     expect(checkHealth).toHaveBeenCalledTimes(1)
     expect(loggerMock.info).toHaveBeenCalledWith(
       expect.objectContaining({ dependency: "firecracker", attempts: 1 }),
-      "runner.boot.runtime-ok",
+      "runner.boot.firecracker-ok",
     )
   })
 
-  it("fails fast with runner.boot.runtime-unreachable when a registered non-Docker backend is unhealthy", async () => {
+  it("fails fast with runner.boot.firecracker-unreachable when Firecracker backend is unhealthy", async () => {
     const { RuntimeRegistry } = await import("../../src/runtime/registry")
     const clock = makeFakeClock()
     const checkHealth = vi
@@ -448,6 +448,68 @@ describe("runRunnerStartupProbes", () => {
       expect.objectContaining({
         dependency: "firecracker",
         error: "/dev/kvm is not accessible",
+      }),
+      expect.stringContaining("runner.boot.firecracker-unreachable"),
+    )
+  })
+
+  it("logs runner.boot.runtime-ok and runner.boot.runtime-unreachable for other non-Docker backends", async () => {
+    const { RuntimeRegistry } = await import("../../src/runtime/registry")
+    const clock = makeFakeClock()
+    const checkHealth = vi.fn().mockResolvedValue(undefined)
+    const customRegistry = new RuntimeRegistry([
+      {
+        name: "custom-k8s",
+        supportedRuntimes: ["k8s-cluster"],
+        init: vi.fn(),
+        checkHealth,
+        prepareImage: vi.fn(),
+        startInstance: vi.fn(),
+        exec: vi.fn(),
+        execSessionCommand: vi.fn(),
+        attachPty: vi.fn(),
+        inspectInstance: vi.fn(),
+        isOomKilled: vi.fn(),
+        snapshotHome: vi.fn(),
+        verifyLive: vi.fn(),
+        killInstance: vi.fn(),
+        destroyInstance: vi.fn(),
+        listExpiredSessions: vi.fn(),
+        recoverOrphans: vi.fn(),
+      },
+    ])
+    const fetchImpl = vi.fn().mockResolvedValue(makeOkHealthResponse())
+
+    await expect(
+      runRunnerStartupProbes({
+        runtimeRegistry: customRegistry,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        now: clock.now,
+        sleep: clock.sleep,
+      }),
+    ).resolves.toBeUndefined()
+
+    expect(loggerMock.info).toHaveBeenCalledWith(
+      expect.objectContaining({ dependency: "custom-k8s", attempts: 1 }),
+      "runner.boot.runtime-ok",
+    )
+
+    checkHealth.mockRejectedValue(new Error("cluster unreachable"))
+    await expect(
+      runRunnerStartupProbes({
+        timeoutMs: 1_000,
+        retryIntervalMs: 500,
+        runtimeRegistry: customRegistry,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        now: clock.now,
+        sleep: clock.sleep,
+      }),
+    ).rejects.toThrow(/custom-k8s \(cluster unreachable\)/)
+
+    expect(loggerMock.fatal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dependency: "custom-k8s",
+        error: "cluster unreachable",
       }),
       expect.stringContaining("runner.boot.runtime-unreachable"),
     )

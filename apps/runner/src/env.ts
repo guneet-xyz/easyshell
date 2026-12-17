@@ -49,6 +49,46 @@ export const env = createEnv({
     RUNNER_TOKEN: z.string().min(1),
     COORDINATOR_URL: z.url(),
     DOCKER_REGISTRY: z.string().optional(),
+    RUNNER_BACKENDS: z.string().default("docker"),
+    FIRECRACKER_BIN: z.string().default("/usr/local/bin/firecracker"),
+    FIRECRACKER_JAILER_BIN: z.string().default("/usr/local/bin/jailer"),
+    FIRECRACKER_KERNEL_PATH: z
+      .string()
+      .default("/var/lib/easyshell-runner/firecracker/vmlinux"),
+    FIRECRACKER_AGENT_DISK_PATH: z
+      .string()
+      .default("/var/lib/easyshell-runner/firecracker/agent.ext4"),
+    FIRECRACKER_POOL_DIR: z
+      .string()
+      .default("/var/lib/easyshell-runner/firecracker/pool"),
+    FIRECRACKER_CHROOT_BASE_DIR: z.string().default("/srv/jailer"),
+    FIRECRACKER_JAILER_UID: z.coerce.number().int().min(0).default(1000),
+    FIRECRACKER_JAILER_GID: z.coerce.number().int().min(0).default(1000),
+    FIRECRACKER_VSOCK_PORT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(65_535)
+      .default(10789),
+    FIRECRACKER_BOOT_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(15_000),
+    FIRECRACKER_DEFAULT_VCPUS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(16)
+      .default(2),
+    FIRECRACKER_DEFAULT_MEM_MIB: z.coerce
+      .number()
+      .int()
+      .min(128)
+      .max(16_384)
+      .default(512),
+    FIRECRACKER_REFLINK_MODE: z.enum(["always", "auto"]).default("always"),
     TRUSTED_SHELL_PATH: z.string().optional(),
     WORKING_DIR: z.string().default("/tmp/easyshell"),
     SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),

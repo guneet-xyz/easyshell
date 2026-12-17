@@ -403,6 +403,29 @@ export async function runRunnerStartupProbes(
           "runner.boot.docker-ok",
         )
       }
+    } else if (name === "firecracker") {
+      if (!result.ok) {
+        log.fatal(
+          {
+            dependency: "firecracker",
+            attempts: result.attempts,
+            elapsed_ms: result.elapsedMs,
+            timeout_ms: timeoutMs,
+            error: result.error,
+          },
+          "runner.boot.firecracker-unreachable — Firecracker backend health check failed; check /dev/kvm, /dev/vhost-vsock, firecracker/jailer binaries, kernel, agent.ext4, and pool directory before starting the runner",
+        )
+        failures.push(`firecracker (${result.error})`)
+      } else {
+        log.info(
+          {
+            dependency: "firecracker",
+            attempts: result.attempts,
+            elapsed_ms: result.elapsedMs,
+          },
+          "runner.boot.firecracker-ok",
+        )
+      }
     } else if (!result.ok) {
       log.fatal(
         {

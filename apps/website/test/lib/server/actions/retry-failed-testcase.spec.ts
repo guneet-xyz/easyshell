@@ -59,6 +59,9 @@ const mockTx = {
       }
     }),
   })),
+  delete: vi.fn(() => ({
+    where: vi.fn().mockResolvedValue([]),
+  })),
 }
 
 vi.mock("@/env", () => ({
@@ -68,6 +71,7 @@ vi.mock("@/env", () => ({
 vi.mock("@easyshell/db/schema", () => ({
   submissions: "submissions_table",
   submissionTestcaseQueue: "queue_table",
+  submissionTestcases: "submission_testcases_table",
 }))
 
 vi.mock("@/lib/server/user-limits", () => ({
@@ -140,6 +144,7 @@ describe("retryFailedTestcase", () => {
         updatedAt: expect.any(Date),
       }),
     )
+    expect(mockTx.delete).toHaveBeenCalledWith("submission_testcases_table")
     expect(result).toEqual({ status: "queued" })
   })
 

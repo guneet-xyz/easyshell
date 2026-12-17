@@ -54,3 +54,49 @@ describe("runner env — RUNNER_HOST parsing", () => {
     expect(env.RUNNER_HOST).toBe("100.106.99.23")
   })
 })
+
+describe("runner env — RUNNER_LABELS & RUNNER_PRIORITY parsing", () => {
+  it("parses key=value RUNNER_LABELS (e.g. priority=100,tier=dedicated)", async () => {
+    vi.stubEnv("RUNNER_LABELS", "priority=100, tier=dedicated")
+    const { env } = await import("../src/env")
+    expect(env.RUNNER_LABELS).toEqual({
+      priority: "100",
+      tier: "dedicated",
+    })
+  })
+
+  it("parses JSON RUNNER_LABELS and coerces numeric priority to string for heartbeat schema compatibility", async () => {
+    vi.stubEnv("RUNNER_LABELS", '{"priority":100,"kvm":true}')
+    const { env } = await import("../src/env")
+    expect(env.RUNNER_LABELS).toEqual({
+      priority: "100",
+      kvm: "true",
+    })
+  })
+
+  it("parses optional RUNNER_PRIORITY integer and ignores empty string", async () => {
+    vi.stubEnv("RUNNER_PRIORITY", "")
+    const { env: emptyEnv } = await import("../src/env")
+    expect(emptyEnv.RUNNER_PRIORITY).toBeUndefined()
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_PRIORITY", "100")
+    const { env: priorityEnv } = await import("../src/env")
+    expect(priorityEnv.RUNNER_PRIORITY).toBe(100)
+  })
+
+  it("rejects malformed RUNNER_LABELS entries synchronously", async () => {
+    vi.stubEnv("RUNNER_LABELS", "missing-equals")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_LABELS", "{}")
+    const { parseRunnerLabelsEnv } = await import("../src/env")
+    expect(() => parseRunnerLabelsEnv("missing-equals")).toThrow(/key=value/)
+    expect(() => parseRunnerLabelsEnv('{"nested":{}}')).toThrow(
+      /string, finite number, or boolean/,
+    )
+  })
+})

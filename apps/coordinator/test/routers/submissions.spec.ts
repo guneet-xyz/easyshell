@@ -61,6 +61,10 @@ const updateWhereSpy = vi.fn<AnyFn>()
 const updateReturningSpy = vi.fn<AnyFn>().mockResolvedValue([])
 const updateWhereThenSpy = vi.fn<AnyFn>().mockResolvedValue([])
 
+// DELETE chain (`delete(tbl).where(cond)`).
+const deleteTableSpy = vi.fn<AnyFn>()
+const deleteWhereSpy = vi.fn<AnyFn>().mockResolvedValue([])
+
 vi.mock("../../src/db", () => {
   type Then = (
     onResolve: (v: unknown) => unknown,
@@ -138,6 +142,12 @@ vi.mock("../../src/db", () => {
         updateTableSpy(table)
         return makeUpdateChain()
       },
+      delete: (table: unknown) => {
+        deleteTableSpy(table)
+        return {
+          where: (cond: unknown) => deleteWhereSpy(cond),
+        }
+      },
     },
   }
 })
@@ -160,6 +170,8 @@ beforeEach(() => {
   updateWhereSpy.mockReset()
   updateReturningSpy.mockReset().mockResolvedValue([])
   updateWhereThenSpy.mockReset().mockResolvedValue([])
+  deleteTableSpy.mockReset()
+  deleteWhereSpy.mockReset().mockResolvedValue([])
 })
 
 const websiteCtx = { actor: "website" as const }
@@ -221,6 +233,7 @@ describe("submissions.retryTestcase", () => {
     })
 
     expect(result).toEqual({ status: "queued" })
+    expect(deleteTableSpy).toHaveBeenCalledTimes(1)
     expect(updateTableSpy).toHaveBeenCalledTimes(1)
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("pending")
@@ -291,6 +304,7 @@ describe("submissions.retryAllFailedForSubmission", () => {
 
     expect(result).toEqual({ status: "queued", requeued_count: 2 })
     expect(updateTableSpy).toHaveBeenCalledTimes(1)
+    expect(deleteTableSpy).toHaveBeenCalledTimes(1)
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("pending")
     expect(setArg.attempts).toBe(0)

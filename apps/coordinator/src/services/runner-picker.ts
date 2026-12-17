@@ -60,6 +60,29 @@ export function extractRunnerRuntimes(labels: unknown): string[] {
 }
 
 /**
+ * Extracts a finite numeric routing priority from `runner.labels.priority`.
+ * Accepts finite numbers or numeric strings (e.g. `100` or `"100"`) and
+ * defaults to `0` when omitted or invalid. Higher priority runners are picked
+ * first whenever they are active and have spare capacity.
+ */
+export function extractRunnerPriority(labels: unknown): number {
+  if (!labels || typeof labels !== "object" || Array.isArray(labels)) {
+    return 0
+  }
+  const raw = (labels as Record<string, unknown>).priority
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : 0
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) return 0
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+  return 0
+}
+
+/**
  * Checks whether a runner's `labels` satisfy `requiredRuntime`.
  *
  * Backward compatibility: runners with `{}` or no explicit `runtime` /
@@ -122,7 +145,6 @@ export async function pickRunnerWithReason(
   const compatible = results.filter((row) =>
     runnerMatchesRuntime(row.labels, requiredRuntime),
   )
-  const best = compatible[0]
   if (compatible.length === 0) {
     log.warn(
       {
@@ -138,7 +160,20 @@ export async function pickRunnerWithReason(
       totalActiveRunners: results.length,
     }
   }
-  if (!best || best.spareCapacity <= 0) {
+
+  const available = compatible
+    .filter((row) => row.spareCapacity > 0)
+    .sort((a, b) => {
+      const priorityDiff =
+        extractRunnerPriority(b.labels) - extractRunnerPriority(a.labels)
+      if (priorityDiff !== 0) return priorityDiff
+      const capacityDiff = b.spareCapacity - a.spareCapacity
+      if (capacityDiff !== 0) return capacityDiff
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    })
+
+  const best = available[0]
+  if (!best) {
     log.warn(
       {
         mode,

@@ -88,6 +88,8 @@ const insertTableSpy = vi.fn<AnyFn>()
 const insertValuesSpy = vi.fn<AnyFn>()
 const onConflictDoNothingSpy = vi.fn<AnyFn>().mockResolvedValue([])
 const onConflictDoUpdateSpy = vi.fn<AnyFn>().mockResolvedValue([])
+const testcaseOnConflictDoUpdateSpy = vi.fn<AnyFn>().mockResolvedValue([])
+const dailyActivityOnConflictDoUpdateSpy = vi.fn<AnyFn>().mockResolvedValue([])
 
 // UPDATE chain (`db.update(tbl).set(vals).where(cond)[.returning(cols)]`)
 const updateTableSpy = vi.fn<AnyFn>()
@@ -128,7 +130,7 @@ vi.mock("../../src/db", () => {
     }
     return chain
   }
-  const insertChain = {
+  const makeInsertChain = (table: unknown) => ({
     values: (vals: unknown) => {
       insertValuesSpy(vals)
       const p: Promise<unknown[]> & {
@@ -136,10 +138,20 @@ vi.mock("../../src/db", () => {
         onConflictDoUpdate?: typeof onConflictDoUpdateSpy
       } = Promise.resolve([])
       p.onConflictDoNothing = onConflictDoNothingSpy
-      p.onConflictDoUpdate = onConflictDoUpdateSpy
+      p.onConflictDoUpdate = ((cfg: unknown) => {
+        onConflictDoUpdateSpy(cfg)
+        const tableName =
+          table && typeof table === "object"
+            ? (table as Record<symbol, unknown>)[Symbol.for("drizzle:BaseName")]
+            : undefined
+        if (tableName === "submission_testcase") {
+          return testcaseOnConflictDoUpdateSpy(cfg)
+        }
+        return dailyActivityOnConflictDoUpdateSpy(cfg)
+      }) as typeof onConflictDoUpdateSpy
       return p
     },
-  }
+  })
   const updateChain = {
     set: (vals: unknown) => {
       updateSetSpy(vals)
@@ -163,7 +175,7 @@ vi.mock("../../src/db", () => {
     },
     insert: (table: unknown) => {
       insertTableSpy(table)
-      return insertChain
+      return makeInsertChain(table)
     },
     update: (table: unknown) => {
       updateTableSpy(table)
@@ -198,6 +210,8 @@ beforeEach(() => {
   insertValuesSpy.mockReset()
   onConflictDoNothingSpy.mockReset().mockResolvedValue([])
   onConflictDoUpdateSpy.mockReset().mockResolvedValue([])
+  testcaseOnConflictDoUpdateSpy.mockReset().mockResolvedValue([])
+  dailyActivityOnConflictDoUpdateSpy.mockReset().mockResolvedValue([])
   updateTableSpy.mockReset()
   updateSetSpy.mockReset()
   updateWhereSpy.mockReset().mockResolvedValue([])
@@ -274,7 +288,7 @@ describe("jobs.reportResult — succeeded path", () => {
     // 2 inserts: submission_testcases (inside tx) + user_daily_activity (post-commit)
     expect(insertTableSpy).toHaveBeenCalledTimes(2)
     expect(insertValuesSpy).toHaveBeenCalledTimes(2)
-    expect(onConflictDoNothingSpy).toHaveBeenCalledTimes(1)
+    expect(testcaseOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
     const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
       string,
       unknown
@@ -292,7 +306,7 @@ describe("jobs.reportResult — succeeded path", () => {
       activityDate: "2026-12-14",
       solvesCount: 2,
     })
-    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(dailyActivityOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
 
     // Verify date-bounded SQL window on the daily solve count query
     const dayCountWhere = renderWhere(
@@ -348,7 +362,7 @@ describe("jobs.reportResult — succeeded path", () => {
     expect(result).toEqual({ acked: true })
     // Only submission_testcases was inserted; user_daily_activity was NOT touched.
     expect(insertTableSpy).toHaveBeenCalledTimes(1)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
   })
 
   it("does not upsert user_daily_activity when another testcase failed", async () => {
@@ -383,7 +397,7 @@ describe("jobs.reportResult — succeeded path", () => {
 
     expect(result).toEqual({ acked: true })
     expect(insertTableSpy).toHaveBeenCalledTimes(1)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
   })
 
   it("does not query or upsert user_daily_activity when the reported testcase itself failed", async () => {
@@ -415,7 +429,7 @@ describe("jobs.reportResult — succeeded path", () => {
     expect(result).toEqual({ acked: true })
     expect(insertTableSpy).toHaveBeenCalledTimes(1)
     expect(selectLeftJoinSpy).not.toHaveBeenCalled()
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
   })
 
   it("still acks cleanly if the post-commit daily activity upsert throws", async () => {
@@ -440,7 +454,9 @@ describe("jobs.reportResult — succeeded path", () => {
     selectWhereThenSpy
       .mockResolvedValueOnce([{ status: "finished", passed: true }])
       .mockResolvedValueOnce([{ solvesCount: 1 }])
-    onConflictDoUpdateSpy.mockRejectedValueOnce(new Error("transient db error"))
+    dailyActivityOnConflictDoUpdateSpy.mockRejectedValueOnce(
+      new Error("transient db error"),
+    )
 
     const caller = jobsRouter.createCaller(runnerCtx)
     const result = await caller.reportResult({
@@ -450,7 +466,7 @@ describe("jobs.reportResult — succeeded path", () => {
 
     expect(result).toEqual({ acked: true })
     expect(transactionSpy).toHaveBeenCalledTimes(1)
-    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(dailyActivityOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
   })
 
   it("stores verificationResult and combines computePassed && verify_result.passed when verify_result is present", async () => {
@@ -530,7 +546,7 @@ describe("jobs.reportResult — succeeded path", () => {
     >
     expect(insertedRow.passed).toBe(false)
     expect(insertedRow.verificationResult).toEqual(verifyFail)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
   })
 
   it("fails the testcase when verify_result.passed is true but computePassed is false", async () => {
@@ -678,7 +694,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
     expect(insertedRow.passed).toBe(false)
     expect(insertedRow.verificationResult).toBeUndefined()
     expect(selectLeftJoinSpy).not.toHaveBeenCalled()
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
     expect(logWarnSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         job_id: "job-admin-sock-missing",
@@ -727,7 +743,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
     >
     expect(insertedRow.passed).toBe(false)
     expect(selectLeftJoinSpy).not.toHaveBeenCalled()
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
     expect(logWarnSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         job_id: "job-verify-script-missing",
@@ -780,7 +796,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
       unknown
     >
     expect(insertedRow.passed).toBe(false)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
     expect(logWarnSpy).toHaveBeenCalledWith(
       expect.objectContaining({ job_id: "job-live-verify-missing" }),
       "reportResult.missing-required-verify-result",
@@ -820,7 +836,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
       unknown
     >
     expect(insertedRow.passed).toBe(false)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
     expect(logWarnSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         job_id: "job-missing-problem",
@@ -873,7 +889,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
     >
     expect(insertedRow.passed).toBe(true)
     expect(insertedRow.verificationResult).toEqual(verifyPass)
-    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(dailyActivityOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
     expect(logWarnSpy).not.toHaveBeenCalled()
   })
 
@@ -919,7 +935,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
     >
     expect(insertedRow.passed).toBe(false)
     expect(insertedRow.verificationResult).toEqual(verifyFail)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
   })
 
   it("passes when verify_script is defined, computePassed is true, and verify_result.passed is true", async () => {
@@ -965,7 +981,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
     >
     expect(insertedRow.passed).toBe(true)
     expect(insertedRow.verificationResult).toEqual(verifyPass)
-    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(dailyActivityOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
   })
 
   it("continues grading normally via computePassed when sidecar has verify_via_admin_sock: false and verify_result is omitted", async () => {
@@ -1030,7 +1046,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
       unknown
     >
     expect(insertedRow.passed).toBe(true)
-    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(dailyActivityOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
     expect(logWarnSpy).not.toHaveBeenCalled()
   })
 
@@ -1070,7 +1086,7 @@ describe("jobs.reportResult — fail-closed required verify_result (#602)", () =
       unknown
     >
     expect(insertedRow.passed).toBe(true)
-    expect(onConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    expect(dailyActivityOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
     expect(logWarnSpy).not.toHaveBeenCalled()
   })
 })
@@ -1154,7 +1170,7 @@ describe("jobs.reportResult — OOM-killed run", () => {
     expect(insertedRow.exitCode).toBe(137)
     expect(insertedRow.stderr).toBe("Process killed: out of memory (exit 137)")
     expect(insertedRow.passed).toBe(false)
-    expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
 
     // Execution job succeeded and queue row is finished (NOT requeued to pending).
     expect(updateTableSpy).toHaveBeenCalledTimes(2)
@@ -1560,6 +1576,90 @@ describe("jobs.reportResult — idempotency", () => {
     expect(result).toEqual({ acked: true })
     expect(insertTableSpy).not.toHaveBeenCalled()
     expect(updateTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("soft-deletes linked terminal_session on idempotent failed recovery push for an already-lost session job", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-lost-sess",
+        runnerId: "r-1",
+        mode: "session",
+        submissionId: null,
+        testcaseId: null,
+        terminalSessionId: 88,
+        status: "lost",
+      },
+    ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const result = await caller.reportResult({
+      job_id: "job-lost-sess",
+      outcome: {
+        status: "failed",
+        error: "container disappeared during runner downtime",
+      },
+    })
+
+    expect(result).toEqual({ acked: true })
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    expect(updateTableSpy).toHaveBeenCalledTimes(1)
+    const sessionSet = updateSetSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(sessionSet.deletedAt).toBeInstanceOf(Date)
+    const whereRendered = renderWhere(updateWhereSpy.mock.calls[0]?.[0])
+    expect(whereRendered.sql).toContain('"deleted_at" is null')
+    expect(whereRendered.params).toContain(88)
+  })
+
+  it("guards submission_testcase onConflictDoUpdate strictly to synthetic MAX_ATTEMPTS rows", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-retry-pass",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 55,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-17T10:00:00.000Z"),
+        },
+      ])
+    selectWhereThenSpy
+      .mockResolvedValueOnce([{ status: "finished", passed: true }])
+      .mockResolvedValueOnce([{ solvesCount: 1 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-retry-pass",
+      outcome: successOutcome,
+    })
+
+    expect(testcaseOnConflictDoUpdateSpy).toHaveBeenCalledTimes(1)
+    const conflictCfg = testcaseOnConflictDoUpdateSpy.mock.calls[0]?.[0] as {
+      set: Record<string, unknown>
+      setWhere: SQL
+    }
+    expect(conflictCfg.set.passed).toBe(true)
+    expect(conflictCfg.set.exitCode).toBe(0)
+    const rendered = renderWhere(conflictCfg.setWhere)
+    expect(rendered.sql).toContain('"exit_code"')
+    expect(rendered.sql).toContain('"success"')
+    expect(rendered.sql).toContain('"stderr" like')
+    expect(rendered.params).toEqual(
+      expect.arrayContaining([
+        -1,
+        false,
+        "coordinator: max attempts exceeded%",
+      ]),
+    )
   })
 })
 

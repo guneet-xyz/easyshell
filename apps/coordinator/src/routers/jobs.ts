@@ -16,7 +16,7 @@
 // ==========================================
 
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq, inArray, isNull } from "drizzle-orm"
+import { and, eq, inArray, isNull, like } from "drizzle-orm"
 
 import { recordSubmissionDailySolveIfPassed } from "@easyshell/db/daily-activity"
 import {
@@ -59,6 +59,8 @@ const runnerProcedure = t.procedure.use(({ ctx, next }) => {
 })
 
 const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
+const SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX =
+  "coordinator: max attempts exceeded"
 
 // ─── shared helpers ────────────────────────────────────────────────────────
 
@@ -172,8 +174,35 @@ export const jobsRouter = router({
         })
       }
 
-      // Idempotency: a terminal job is a no-op.
+      // Idempotency: a terminal job is a no-op, EXCEPT when an already-lost
+      // session job later receives a failed/cancelled recovery push — ensure
+      // the linked terminal_sessions row is soft-deleted if still open.
       if (!(IN_FLIGHT_STATUSES as readonly string[]).includes(job.status)) {
+        if (
+          job.status === "lost" &&
+          job.mode === "session" &&
+          job.terminalSessionId != null &&
+          (input.outcome.status === "failed" ||
+            input.outcome.status === "cancelled")
+        ) {
+          await db
+            .update(terminalSessions)
+            .set({ deletedAt: new Date() })
+            .where(
+              and(
+                eq(terminalSessions.id, job.terminalSessionId),
+                isNull(terminalSessions.deletedAt),
+              ),
+            )
+          log.info(
+            {
+              job_id: input.job_id,
+              terminal_session_id: job.terminalSessionId,
+              current_status: job.status,
+            },
+            "reportResult.idempotent-session-cleanup",
+          )
+        }
         log.info(
           { job_id: input.job_id, current_status: job.status },
           "reportResult.idempotent-skip",
@@ -314,6 +343,8 @@ export const jobsRouter = router({
             job.submissionId != null &&
             job.testcaseId != null
           ) {
+            const startedAt = new Date(outcome.started_at)
+            const finishedAt = new Date(outcome.finished_at)
             await tx
               .insert(submissionTestcases)
               .values({
@@ -323,14 +354,41 @@ export const jobsRouter = router({
                 stderr: outcome.stderr,
                 exitCode: outcome.exit_code,
                 fs: outcome.fs,
-                startedAt: new Date(outcome.started_at),
-                finishedAt: new Date(outcome.finished_at),
+                startedAt,
+                finishedAt,
                 passed,
                 ...(outcome.verify_result !== undefined
                   ? { verificationResult: outcome.verify_result }
                   : {}),
               })
-              .onConflictDoNothing()
+              .onConflictDoUpdate({
+                target: [
+                  submissionTestcases.submissionId,
+                  submissionTestcases.testcaseId,
+                ],
+                set: {
+                  stdout: outcome.stdout,
+                  stderr: outcome.stderr,
+                  exitCode: outcome.exit_code,
+                  fs: outcome.fs,
+                  startedAt,
+                  finishedAt,
+                  passed,
+                  verificationResult: outcome.verify_result ?? null,
+                },
+                // Only overwrite a synthetic coordinator MAX_ATTEMPTS failure
+                // row (exitCode = -1, passed = false, coordinator stderr
+                // prefix) when a manual retry succeeds; real prior runner
+                // results remain immutable.
+                setWhere: and(
+                  eq(submissionTestcases.exitCode, -1),
+                  eq(submissionTestcases.passed, false),
+                  like(
+                    submissionTestcases.stderr,
+                    `${SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX}%`,
+                  ),
+                ),
+              })
 
             await tx
               .update(submissionTestcaseQueue)

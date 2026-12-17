@@ -1,8 +1,12 @@
 "use server"
 
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, like } from "drizzle-orm"
 
-import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
+import {
+  submissions,
+  submissionTestcaseQueue,
+  submissionTestcases,
+} from "@easyshell/db/schema"
 
 import { auth } from "@/lib/server/auth"
 import { getProblemInfo, getProblemSlugFromId } from "@/lib/server/problems"
@@ -88,6 +92,24 @@ export async function retryAllFailedTestcases({
         ),
       )
       .returning({ testcaseId: submissionTestcaseQueue.testcaseId })
+
+    if (updated.length > 0) {
+      await tx.delete(submissionTestcases).where(
+        and(
+          eq(submissionTestcases.submissionId, submissionId),
+          inArray(
+            submissionTestcases.testcaseId,
+            updated.map((row) => row.testcaseId),
+          ),
+          eq(submissionTestcases.exitCode, -1),
+          eq(submissionTestcases.passed, false),
+          like(
+            submissionTestcases.stderr,
+            "coordinator: max attempts exceeded%",
+          ),
+        ),
+      )
+    }
 
     return { status: "queued" as const, requeued_count: updated.length }
   })

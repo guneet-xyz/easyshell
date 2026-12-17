@@ -1,9 +1,14 @@
 // ==========================================
 // watchdog.ts — coordinator-side periodic sweepers.
 //
-// 5 sweepers per the protocol contract:
-//   1. markStaleRunners     — every 10s — flip runners with no heartbeat
-//                            in 30s+ from "active" → "stale".
+// 6 sweepers per the protocol contract:
+//   0. pingActiveRunners    — every  3s — actively probe active runners'
+//                            `/health.ping` endpoint; mark `stale` once
+//                            consecutive failures exceed WATCHDOG_MAX_MISSED_PINGS
+//                            (default 3 → 4th consecutive failure) and
+//                            immediately trigger `watchdogJobs`.
+//   1. markStaleRunners     — every 10s — fallback: flip runners with no
+//                            heartbeat in 30s+ from "active" → "stale".
 //   2. watchdogJobs         — every  5s — for in-flight jobs with no
 //                            recent push/poll, query the runner with
 //                            jobs.get and either reconcile or mark lost.
@@ -40,9 +45,26 @@ import { createLogger } from "@easyshell/logger"
 
 import { db } from "../db"
 import { env } from "../env"
-import { createRunnerClientFromDb } from "../services/runner-client"
+import {
+  createRunnerClientFromDb,
+  pingRunnerHealth,
+} from "../services/runner-client"
+import {
+  clearAllRunnerPingState,
+  getRunnerMissedPings,
+  pruneRunnerPingState,
+  recordRunnerPingFailure,
+  recordRunnerPingSuccess,
+  resetRunnerMissedPings,
+} from "../services/runner-ping-state"
+
+export { clearAllRunnerPingState, getRunnerMissedPings, resetRunnerMissedPings }
 
 const log = createLogger("coordinator:watchdog")
+
+export const DEFAULT_WATCHDOG_PING_INTERVAL_MS = 3_000
+export const DEFAULT_WATCHDOG_PING_TIMEOUT_MS = 2_000
+export const DEFAULT_WATCHDOG_MAX_MISSED_PINGS = 3
 
 const STALE_INTERVAL_MS = 10_000
 const WATCHDOG_INTERVAL_MS = 5_000
@@ -55,7 +77,96 @@ export const JOB_STALE_AFTER_MS = 10_000
 const JOB_BATCH_SIZE = 20
 const TERMINAL_BATCH_SIZE = 20
 
-// ─── 1. Runner staleness sweeper ────────────────────────────────────────────
+// ─── 0. Active runner health-ping sweeper ───────────────────────────────────
+
+export type PingActiveRunnersOptions = {
+  timeoutMs?: number
+  maxMissedPings?: number
+  pingFn?: (publicUrl: string, timeoutMs: number) => Promise<boolean>
+  triggerJobSweep?: boolean
+}
+
+export async function pingActiveRunners(
+  options?: PingActiveRunnersOptions,
+): Promise<string[]> {
+  const timeoutMs =
+    options?.timeoutMs ??
+    env.WATCHDOG_PING_TIMEOUT_MS ??
+    DEFAULT_WATCHDOG_PING_TIMEOUT_MS
+  const maxMissedPings =
+    options?.maxMissedPings ??
+    env.WATCHDOG_MAX_MISSED_PINGS ??
+    DEFAULT_WATCHDOG_MAX_MISSED_PINGS
+  const pingFn = options?.pingFn ?? pingRunnerHealth
+  const triggerJobSweep = options?.triggerJobSweep ?? true
+
+  const activeRunners = await db
+    .select({ id: runners.id, publicUrl: runners.publicUrl })
+    .from(runners)
+    .where(and(eq(runners.status, "active"), isNull(runners.revokedAt)))
+
+  pruneRunnerPingState(new Set(activeRunners.map((r) => r.id)))
+
+  if (activeRunners.length === 0) return []
+
+  const staleRunnerIds: string[] = []
+
+  await Promise.all(
+    activeRunners.map(async (runner) => {
+      let ok = false
+      try {
+        ok = await pingFn(runner.publicUrl, timeoutMs)
+      } catch {
+        ok = false
+      }
+
+      if (ok) {
+        recordRunnerPingSuccess(runner.id)
+        return
+      }
+
+      const missed = recordRunnerPingFailure(runner.id)
+      if (missed > maxMissedPings) {
+        const updated = await db
+          .update(runners)
+          .set({ status: "stale" })
+          .where(and(eq(runners.id, runner.id), eq(runners.status, "active")))
+          .returning({ id: runners.id })
+
+        resetRunnerMissedPings(runner.id)
+
+        if (updated.length > 0) {
+          staleRunnerIds.push(runner.id)
+          log.warn(
+            {
+              runner_id: runner.id,
+              consecutive_missed_pings: missed,
+              max_missed_pings: maxMissedPings,
+            },
+            "watchdog.runner-stale-pings",
+          )
+        }
+      } else {
+        log.warn(
+          {
+            runner_id: runner.id,
+            consecutive_missed_pings: missed,
+            max_missed_pings: maxMissedPings,
+          },
+          "watchdog.runner-ping-failed",
+        )
+      }
+    }),
+  )
+
+  if (staleRunnerIds.length > 0 && triggerJobSweep) {
+    await watchdogJobs({ runnerIds: staleRunnerIds })
+  }
+
+  return staleRunnerIds
+}
+
+// ─── 1. Runner staleness sweeper (last_seen_at fallback) ────────────────────
 
 export async function markStaleRunners(): Promise<void> {
   const cutoff = new Date(Date.now() - RUNNER_STALE_AFTER_MS)
@@ -65,6 +176,9 @@ export async function markStaleRunners(): Promise<void> {
     .where(and(eq(runners.status, "active"), lt(runners.lastSeenAt, cutoff)))
     .returning({ id: runners.id })
   if (result.length > 0) {
+    for (const r of result) {
+      resetRunnerMissedPings(r.id)
+    }
     log.warn(
       { count: result.length, runner_ids: result.map((r) => r.id) },
       "watchdog.runners-marked-stale",
@@ -74,25 +188,38 @@ export async function markStaleRunners(): Promise<void> {
 
 // ─── 2. Job watchdog (poll runner for jobs without recent push) ─────────────
 
-export async function watchdogJobs(): Promise<void> {
-  const staleCutoff = new Date(Date.now() - JOB_STALE_AFTER_MS)
-  const staleJobs = await db
-    .select()
-    .from(executionJobs)
-    .where(
-      and(
-        inArray(executionJobs.status, [
-          "dispatched",
-          "accepted",
-          "running",
-        ] as const),
-        // Bind the cutoff explicitly: with a raw SQL left operand drizzle cannot
-        // infer the column type and would send Date.toString(), which
-        // PostgreSQL rejects (the sweeper failed on every tick).
-        sql`GREATEST(COALESCE(${executionJobs.lastPushAt}, ${executionJobs.dispatchedAt}), COALESCE(${executionJobs.lastPollAt}, ${executionJobs.dispatchedAt})) < ${staleCutoff.toISOString()}::timestamptz`,
-      ),
-    )
-    .limit(JOB_BATCH_SIZE)
+export async function watchdogJobs(options?: {
+  runnerIds?: string[]
+}): Promise<void> {
+  const runnerIds = options?.runnerIds
+  const inFlightFilter = inArray(executionJobs.status, [
+    "dispatched",
+    "accepted",
+    "running",
+  ] as const)
+
+  const staleJobs =
+    runnerIds && runnerIds.length > 0
+      ? await db
+          .select()
+          .from(executionJobs)
+          .where(
+            and(inFlightFilter, inArray(executionJobs.runnerId, runnerIds)),
+          )
+          .limit(JOB_BATCH_SIZE)
+      : await db
+          .select()
+          .from(executionJobs)
+          .where(
+            and(
+              inFlightFilter,
+              // Bind the cutoff explicitly: with a raw SQL left operand drizzle cannot
+              // infer the column type and would send Date.toString(), which
+              // PostgreSQL rejects (the sweeper failed on every tick).
+              sql`GREATEST(COALESCE(${executionJobs.lastPushAt}, ${executionJobs.dispatchedAt}), COALESCE(${executionJobs.lastPollAt}, ${executionJobs.dispatchedAt})) < ${new Date(Date.now() - JOB_STALE_AFTER_MS).toISOString()}::timestamptz`,
+            ),
+          )
+          .limit(JOB_BATCH_SIZE)
 
   for (const job of staleJobs) {
     try {
@@ -176,6 +303,26 @@ async function markJobLost(jobId: string, reason: string): Promise<void> {
       finishedAt: new Date(),
     })
     .where(eq(executionJobs.id, jobId))
+
+  if (job.mode === "session" && job.terminalSessionId != null) {
+    await db
+      .update(terminalSessions)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(terminalSessions.id, job.terminalSessionId),
+          isNull(terminalSessions.deletedAt),
+        ),
+      )
+    log.info(
+      {
+        job_id: jobId,
+        terminal_session_id: job.terminalSessionId,
+        reason,
+      },
+      "watchdog.dropped-terminal-session-cleaned",
+    )
+  }
 
   if (job.submissionId == null || job.testcaseId == null) return
 
@@ -367,7 +514,44 @@ function runSafely(name: string, fn: () => Promise<void>): () => void {
   }
 }
 
+function runNonOverlappingSafely(
+  name: string,
+  fn: () => Promise<void>,
+): () => void {
+  let inFlight = false
+  return () => {
+    if (inFlight) return
+    inFlight = true
+    fn()
+      .catch((err: unknown) => {
+        log.error(
+          {
+            sweeper: name,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          "watchdog.sweeper-error",
+        )
+      })
+      .finally(() => {
+        inFlight = false
+      })
+  }
+}
+
 export function startWatchdog(): void {
+  const pingIntervalMs =
+    env.WATCHDOG_PING_INTERVAL_MS ?? DEFAULT_WATCHDOG_PING_INTERVAL_MS
+  const pingTimeoutMs =
+    env.WATCHDOG_PING_TIMEOUT_MS ?? DEFAULT_WATCHDOG_PING_TIMEOUT_MS
+  const maxMissedPings =
+    env.WATCHDOG_MAX_MISSED_PINGS ?? DEFAULT_WATCHDOG_MAX_MISSED_PINGS
+
+  setInterval(
+    runNonOverlappingSafely("runner-ping", async () => {
+      await pingActiveRunners()
+    }),
+    pingIntervalMs,
+  )
   setInterval(runSafely("staleness", markStaleRunners), STALE_INTERVAL_MS)
   setInterval(runSafely("watchdog-jobs", watchdogJobs), WATCHDOG_INTERVAL_MS)
   setInterval(runSafely("requeue-lost", requeueLostJobs), REQUEUE_INTERVAL_MS)
@@ -383,6 +567,9 @@ export function startWatchdog(): void {
   )
   log.info(
     {
+      ping_interval_ms: pingIntervalMs,
+      ping_timeout_ms: pingTimeoutMs,
+      max_missed_pings: maxMissedPings,
       staleness_ms: STALE_INTERVAL_MS,
       watchdog_ms: WATCHDOG_INTERVAL_MS,
       requeue_ms: REQUEUE_INTERVAL_MS,

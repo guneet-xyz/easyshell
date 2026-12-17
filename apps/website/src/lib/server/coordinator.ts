@@ -21,7 +21,10 @@ import {
   TERMINAL_SESSION_TTL_MS,
   withUserLock,
 } from "@/lib/server/user-limits"
-import { isTerminalCapacityError } from "@/lib/terminal-capacity"
+import {
+  isNoMatchingRuntimeError,
+  isTerminalCapacityError,
+} from "@/lib/terminal-capacity"
 
 const _cClient = createCoordinatorClient({
   url: env.COORDINATOR_URL,
@@ -260,9 +263,10 @@ export async function startTerminalSession({
     )[0]
     if (row?.deletedAt) await coordinatorKill(sessionId)
   } catch (err) {
-    if (isTerminalCapacityError(err)) {
-      // Remove the never-started session row so auto-retries while runners are
-      // at capacity do not consume the user's rolling creation rate limit.
+    if (isTerminalCapacityError(err) || isNoMatchingRuntimeError(err)) {
+      // Remove the never-started session row so retries while runners are at
+      // capacity or a runtime runner is offline do not consume the user's
+      // rolling creation rate limit.
       await db
         .delete(terminalSessions)
         .where(eq(terminalSessions.id, sessionId))

@@ -7,6 +7,7 @@ import { runners, terminalSessions } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 
 import { db } from "../db"
+import { env } from "../env"
 import {
   buildRunnerPtyWsUrl,
   signRunnerPtyToken,
@@ -18,6 +19,16 @@ const log = createLogger("coordinator:pty-gateway")
 
 const MAX_WS_PAYLOAD_BYTES = 64 * 1024
 const MAX_PENDING_MESSAGES = 64
+
+export const DEFAULT_PTY_UPSTREAM_PING_INTERVAL_MS = 3_000
+export const DEFAULT_PTY_UPSTREAM_MAX_MISSED_PONGS = 3
+export const RUNNER_OFFLINE_PTY_ERROR_MESSAGE =
+  "Terminal runner went offline. Click Reset Sandbox to start a fresh terminal."
+
+export type PtyGatewayOptions = {
+  pingIntervalMs?: number
+  maxMissedPongs?: number
+}
 
 function rejectUpgrade(socket: Duplex, statusLine: string): void {
   try {
@@ -50,6 +61,7 @@ function safeCloseWs(ws: WebSocket, code = 1000, reason = ""): void {
 
 export function attachCoordinatorPtyGateway(
   httpServer: http.Server,
+  options?: PtyGatewayOptions,
 ): WebSocketServer {
   const wss = new WebSocketServer({
     noServer: true,
@@ -57,13 +69,15 @@ export function attachCoordinatorPtyGateway(
   })
 
   httpServer.on("upgrade", (req, socket, head) => {
-    void handleUpgrade(wss, req, socket, head).catch((err: unknown) => {
-      log.error(
-        { error: err instanceof Error ? err.message : String(err) },
-        "pty-gateway.upgrade-error",
-      )
-      rejectUpgrade(socket, "500 Internal Server Error")
-    })
+    void handleUpgrade(wss, req, socket, head, options).catch(
+      (err: unknown) => {
+        log.error(
+          { error: err instanceof Error ? err.message : String(err) },
+          "pty-gateway.upgrade-error",
+        )
+        rejectUpgrade(socket, "500 Internal Server Error")
+      },
+    )
   })
 
   return wss
@@ -74,6 +88,7 @@ async function handleUpgrade(
   req: http.IncomingMessage,
   socket: Duplex,
   head: Buffer,
+  options?: PtyGatewayOptions,
 ): Promise<void> {
   const rawUrl = req.url ?? ""
   let url: URL
@@ -151,24 +166,105 @@ async function handleUpgrade(
   )
 
   wss.handleUpgrade(req, socket, head, (clientWs) => {
-    proxyWebSocket(clientWs, upstreamUrl, {
-      sessionId,
-      runnerId,
-      containerName,
-    })
+    proxyWebSocket(
+      clientWs,
+      upstreamUrl,
+      {
+        sessionId,
+        runnerId,
+        containerName,
+      },
+      options,
+    )
   })
 }
 
-function proxyWebSocket(
+export function proxyWebSocket(
   clientWs: WebSocket,
   upstreamUrl: string,
   meta: { sessionId: number; runnerId: string; containerName: string },
-): void {
+  options?: PtyGatewayOptions,
+): WebSocket {
+  const pingIntervalMs =
+    options?.pingIntervalMs ??
+    env.PTY_UPSTREAM_PING_INTERVAL_MS ??
+    DEFAULT_PTY_UPSTREAM_PING_INTERVAL_MS
+  const maxMissedPongs =
+    options?.maxMissedPongs ??
+    env.PTY_UPSTREAM_MAX_MISSED_PONGS ??
+    DEFAULT_PTY_UPSTREAM_MAX_MISSED_PONGS
+
   const upstreamWs = new WebSocket(upstreamUrl)
   const pendingFromClient: Array<{ data: RawData; isBinary: boolean }> = []
 
+  let pingTimer: ReturnType<typeof setInterval> | null = null
+  let awaitingPong = false
+  let missedPongs = 0
+  let terminatedByKeepalive = false
+
+  const stopKeepalive = (): void => {
+    if (pingTimer !== null) {
+      clearInterval(pingTimer)
+      pingTimer = null
+    }
+  }
+
+  const startKeepalive = (): void => {
+    stopKeepalive()
+    pingTimer = setInterval(() => {
+      if (terminatedByKeepalive || upstreamWs.readyState !== WebSocket.OPEN) {
+        stopKeepalive()
+        return
+      }
+
+      if (awaitingPong) {
+        missedPongs += 1
+        if (missedPongs > maxMissedPongs) {
+          terminatedByKeepalive = true
+          stopKeepalive()
+          log.warn(
+            {
+              ...meta,
+              missed_pongs: missedPongs,
+              max_missed_pongs: maxMissedPongs,
+            },
+            "pty-gateway.upstream-ping-timeout",
+          )
+          try {
+            upstreamWs.terminate()
+          } catch {
+            // Ignore errors terminating an already-dead socket.
+          }
+          if (clientWs.readyState === WebSocket.OPEN) {
+            clientWs.send(
+              JSON.stringify({
+                type: "error",
+                message: RUNNER_OFFLINE_PTY_ERROR_MESSAGE,
+              }),
+            )
+          }
+          safeCloseWs(clientWs, 1011, "Runner ping timeout")
+          return
+        }
+      }
+
+      try {
+        awaitingPong = true
+        upstreamWs.ping()
+      } catch {
+        // If ping itself fails synchronously, the error/close handler cleans up.
+      }
+    }, pingIntervalMs)
+  }
+
+  upstreamWs.on("pong", () => {
+    awaitingPong = false
+    missedPongs = 0
+  })
+
   upstreamWs.on("open", () => {
     log.info(meta, "pty-gateway.connected")
+    startKeepalive()
     for (const msg of pendingFromClient.splice(0)) {
       if (upstreamWs.readyState === WebSocket.OPEN) {
         upstreamWs.send(msg.data, { binary: msg.isBinary })
@@ -183,10 +279,14 @@ function proxyWebSocket(
   })
 
   upstreamWs.on("close", (code, reason) => {
+    stopKeepalive()
+    if (terminatedByKeepalive) return
     safeCloseWs(clientWs, code, reason.toString("utf8"))
   })
 
   upstreamWs.on("error", (err) => {
+    stopKeepalive()
+    if (terminatedByKeepalive) return
     log.warn({ ...meta, error: err.message }, "pty-gateway.upstream-error")
     if (clientWs.readyState === WebSocket.OPEN) {
       clientWs.send(
@@ -211,11 +311,15 @@ function proxyWebSocket(
   })
 
   clientWs.on("close", (code, reason) => {
+    stopKeepalive()
     safeCloseWs(upstreamWs, code, reason.toString("utf8"))
     log.info(meta, "pty-gateway.disconnected")
   })
 
   clientWs.on("error", () => {
+    stopKeepalive()
     safeCloseWs(upstreamWs, 1011, "Client WebSocket error")
   })
+
+  return upstreamWs
 }

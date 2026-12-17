@@ -66,16 +66,16 @@ export async function getTerminalSession({
     })
     return session
   } catch (err) {
-    const capacityError = classifyTerminalSessionError(err)
-    if (capacityError) {
+    const classifiedError = classifyTerminalSessionError(err)
+    if (classifiedError) {
       if (ipRateLimitAuditId) {
         try {
           await releaseAnonymousSessionIpRateLimitAudit(ipRateLimitAuditId)
         } catch {
-          // Best-effort rollback: never mask the capacity_reached response.
+          // Best-effort rollback: never mask the classified error response.
         }
       }
-      return capacityError
+      return classifiedError
     }
     throw err
   }

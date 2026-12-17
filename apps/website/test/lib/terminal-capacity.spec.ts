@@ -5,10 +5,17 @@ const {
   CAPACITY_REACHED_ERROR,
   CAPACITY_RETRY_BACKOFF_SECONDS,
   DEFAULT_CAPACITY_REACHED_MESSAGE,
+  DEFAULT_RUNTIME_UNAVAILABLE_MESSAGE,
+  DEFAULT_RUNTIME_UNAVAILABLE_TITLE,
+  RUNTIME_UNAVAILABLE_ERROR,
+  VM_RUNNER_OFFLINE_MESSAGE,
+  VM_RUNNER_OFFLINE_TITLE,
   classifyTerminalSessionError,
   createCapacityRetryState,
+  extractNoMatchingRuntime,
   getCapacityRetryDelaySeconds,
   isAutoRetryExhausted,
+  isNoMatchingRuntimeError,
   isTerminalCapacityError,
   recordCapacityRetryFailed,
   startManualCapacityRetry,
@@ -54,8 +61,57 @@ describe("isTerminalCapacityError & classifyTerminalSessionError", () => {
     expect(isTerminalCapacityError(wrapped)).toBe(true)
   })
 
-  it("passes through non-capacity errors without misclassifying them", () => {
-    const nonCapacityErrors: unknown[] = [
+  it("classifies NO_MATCHING_RUNTIME errors with friendly VM runner offline copy for linux-systemd", () => {
+    const systemdErr = Object.assign(
+      new Error(
+        'NO_MATCHING_RUNTIME:linux-systemd: No active runner available for runtime "linux-systemd"',
+      ),
+      { data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 } },
+    )
+    expect(isTerminalCapacityError(systemdErr)).toBe(false)
+    expect(isNoMatchingRuntimeError(systemdErr)).toBe(true)
+    expect(extractNoMatchingRuntime(systemdErr)).toEqual({
+      matched: true,
+      runtime: "linux-systemd",
+    })
+    expect(classifyTerminalSessionError(systemdErr)).toEqual({
+      error: RUNTIME_UNAVAILABLE_ERROR,
+      runtime: "linux-systemd",
+      title: VM_RUNNER_OFFLINE_TITLE,
+      message: VM_RUNNER_OFFLINE_MESSAGE,
+    })
+
+    // Also matches wrapped causes and plain coordinator messages
+    const wrapped = new Error("outer error", {
+      cause: new Error(
+        'No active runner available for runtime "linux-systemd"',
+      ),
+    })
+    expect(classifyTerminalSessionError(wrapped)).toEqual({
+      error: RUNTIME_UNAVAILABLE_ERROR,
+      runtime: "linux-systemd",
+      title: "VM lab runner is currently offline",
+      message:
+        "This Systemd VM lab needs a KVM runner that is currently offline. All container labs remain available, or try again shortly.",
+    })
+  })
+
+  it("classifies NO_MATCHING_RUNTIME errors for non-VM runtimes with generic runner-offline copy", () => {
+    const k8sErr = new Error(
+      'no session-capable runner available for runtime "k8s-cluster"',
+    )
+    expect(isTerminalCapacityError(k8sErr)).toBe(false)
+    expect(isNoMatchingRuntimeError(k8sErr)).toBe(true)
+    expect(classifyTerminalSessionError(k8sErr)).toEqual({
+      error: RUNTIME_UNAVAILABLE_ERROR,
+      runtime: "k8s-cluster",
+      title: DEFAULT_RUNTIME_UNAVAILABLE_TITLE,
+      message: DEFAULT_RUNTIME_UNAVAILABLE_MESSAGE,
+    })
+  })
+
+  it("passes through unrelated errors without misclassifying them", () => {
+    const unrelatedErrors: unknown[] = [
       null,
       undefined,
       "",
@@ -63,9 +119,6 @@ describe("isTerminalCapacityError & classifyTerminalSessionError", () => {
       {},
       new Error("ECONNREFUSED"),
       new Error("docker run failed: image not found"),
-      new Error(
-        'no session-capable runner available for runtime "k8s-cluster"',
-      ),
       Object.assign(new Error("internal error"), {
         data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
       }),
@@ -75,8 +128,9 @@ describe("isTerminalCapacityError & classifyTerminalSessionError", () => {
       { error: "rate_limited", message: "Too many sessions recently" },
     ]
 
-    for (const err of nonCapacityErrors) {
+    for (const err of unrelatedErrors) {
       expect(isTerminalCapacityError(err)).toBe(false)
+      expect(isNoMatchingRuntimeError(err)).toBe(false)
       expect(classifyTerminalSessionError(err)).toBeNull()
     }
   })

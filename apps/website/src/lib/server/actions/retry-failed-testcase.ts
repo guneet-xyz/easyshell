@@ -1,8 +1,12 @@
 "use server"
 
-import { and, eq } from "drizzle-orm"
+import { and, eq, like } from "drizzle-orm"
 
-import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
+import {
+  submissions,
+  submissionTestcaseQueue,
+  submissionTestcases,
+} from "@easyshell/db/schema"
 
 import { auth } from "@/lib/server/auth"
 import { getProblemInfo, getProblemSlugFromId } from "@/lib/server/problems"
@@ -97,6 +101,24 @@ export async function retryFailedTestcase({
       .returning({ testcaseId: submissionTestcaseQueue.testcaseId })
 
     if (updated.length === 0) return { status: "not_failed" as const }
+
+    // Clear any synthetic coordinator MAX_ATTEMPTS failure row so the UI
+    // immediately reflects the pending retry and the real runner result writes
+    // cleanly.
+    await tx
+      .delete(submissionTestcases)
+      .where(
+        and(
+          eq(submissionTestcases.submissionId, submissionId),
+          eq(submissionTestcases.testcaseId, testcaseId),
+          eq(submissionTestcases.exitCode, -1),
+          eq(submissionTestcases.passed, false),
+          like(
+            submissionTestcases.stderr,
+            "coordinator: max attempts exceeded%",
+          ),
+        ),
+      )
 
     return { status: "queued" as const }
   })

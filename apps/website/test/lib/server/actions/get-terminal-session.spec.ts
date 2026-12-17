@@ -349,6 +349,33 @@ describe("getTerminalSession", () => {
     })
   })
 
+  it("returns friendly runtime_unavailable error for linux-systemd NO_MATCHING_RUNTIME and rolls back anonymous per-IP audit row", async () => {
+    authMock.mockResolvedValueOnce({
+      user: { id: "anon-1", isAnonymous: true },
+    })
+    const offlineErr = Object.assign(
+      new Error(
+        'NO_MATCHING_RUNTIME:linux-systemd: No active runner available for runtime "linux-systemd"',
+      ),
+      { data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 } },
+    )
+    coordinatorGetTerminalSessionMock.mockRejectedValueOnce(offlineErr)
+
+    const result = await getTerminalSession({ problemId: 1, testcaseId: 1 })
+
+    expect(result).toEqual({
+      error: "runtime_unavailable",
+      runtime: "linux-systemd",
+      title: "VM lab runner is currently offline",
+      message:
+        "This Systemd VM lab needs a KVM runner that is currently offline. All container labs remain available, or try again shortly.",
+    })
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).toHaveBeenCalledTimes(1)
+    expect(releaseAnonymousSessionIpRateLimitAuditMock).toHaveBeenCalledWith(
+      "audit-row-1",
+    )
+  })
+
   it("rethrows non-capacity coordinator errors without rolling back anonymous per-IP audit row", async () => {
     authMock.mockResolvedValueOnce({
       user: { id: "anon-1", isAnonymous: true },

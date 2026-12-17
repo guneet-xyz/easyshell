@@ -12,6 +12,7 @@ import {
   HeartbeatInputSchema,
   HeartbeatOutputSchema,
 } from "../schemas"
+import { resetRunnerMissedPings } from "../services/runner-ping-state"
 
 const log = createLogger("coordinator:runners")
 
@@ -79,6 +80,8 @@ export const runnersRouter = router({
             submissionConcurrencyMax: input.capacity.submission_max,
           },
         })
+
+      resetRunnerMissedPings(ctx.runnerId)
 
       log.debug({ runner_id: ctx.runnerId }, "runner.heartbeat")
       return { status: "ack" as const }

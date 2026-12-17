@@ -822,13 +822,14 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     let rmdirAttempts = 0
     const origRmdirSync = fs.rmdirSync.bind(fs)
     const rmdirSpy = vi.spyOn(fs, "rmdirSync").mockImplementation((p) => {
-      if (String(p) === cgDir && rmdirAttempts < 2) {
+      if (String(p) === cgDir) {
         rmdirAttempts += 1
-        const err = new Error("EBUSY") as NodeJS.ErrnoException
-        err.code = "EBUSY"
-        throw err
+        if (rmdirAttempts <= 2) {
+          const err = new Error("EBUSY") as NodeJS.ErrnoException
+          err.code = "EBUSY"
+          throw err
+        }
       }
-      rmdirAttempts += 1
       return origRmdirSync(p)
     })
 

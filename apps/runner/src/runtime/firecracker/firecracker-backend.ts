@@ -257,8 +257,11 @@ export class FirecrackerBackend implements RuntimeBackend {
 
   /**
    * Verifies Firecracker KVM host prerequisites without touching Docker:
-   * `/dev/kvm`, `/dev/vhost-vsock`, `firecracker` & `jailer` executables,
-   * `vmlinux` kernel, `agent.ext4`, and writable pool directory.
+   * `/dev/kvm`, `firecracker` & `jailer` executables, `vmlinux` kernel,
+   * `agent.ext4`, and writable pool directory.
+   *
+   * Note: Firecracker implements userspace hybrid vsock over Unix sockets
+   * (`uds_path`) and does NOT require `/dev/vhost-vsock` on the host.
    */
   async checkHealth(_opts?: HealthCheckOptions): Promise<void> {
     const problems: string[] = []
@@ -277,11 +280,6 @@ export class FirecrackerBackend implements RuntimeBackend {
     }
 
     checkAccess("/dev/kvm", fs.constants.R_OK | fs.constants.W_OK, "/dev/kvm")
-    checkAccess(
-      "/dev/vhost-vsock",
-      fs.constants.R_OK | fs.constants.W_OK,
-      "/dev/vhost-vsock",
-    )
     checkAccess(
       this.config.firecrackerBin,
       fs.constants.X_OK,

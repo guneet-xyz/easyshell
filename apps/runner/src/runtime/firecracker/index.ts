@@ -56,8 +56,10 @@ export {
   FirecrackerJailer,
   isOwnedFirecrackerProcess,
   isSafeJailerId,
+  resolveExecBasename,
   SAFE_JAILER_ID_RE,
   validateJailerId,
+  type ChownFn,
   type FirecrackerApiLike,
   type FirecrackerJailerDeps,
   type JailerSpawnFn,
@@ -66,6 +68,7 @@ export {
   type VmAgentHealthClientLike,
   type VmInstanceMetadata,
 } from "./jailer"
+export { openUnixSocketNoFollow, type OpenedUnixSocket } from "./unix-socket"
 export {
   DEFAULT_VM_AGENT_VSOCK_PORT,
   encodeFrame,

@@ -474,11 +474,15 @@ describe("firecracker/vm-agent-client RPCs over unix transport", () => {
     const attachment = await client.attachPty({ cols: 100, rows: 30 })
 
     const lines: string[] = []
-    const ended = new Promise<void>((resolve) => {
+    let closeFired = false
+    const done = new Promise<void>((resolve) => {
       attachment.stream.on("data", (chunk: Buffer) => {
         lines.push(chunk.toString("utf8"))
       })
-      attachment.stream.on("end", () => resolve())
+      attachment.stream.on("close", () => {
+        closeFired = true
+        resolve()
+      })
     })
 
     // Exercise direct API + Duplex JSON control write (as bridgePtyStreams does)
@@ -487,7 +491,8 @@ describe("firecracker/vm-agent-client RPCs over unix transport", () => {
     attachment.stream.write('{"type":"resize","cols":140,"rows":50}\n')
     attachment.stream.write('{"type":"input","data":"bye\\r"}\n')
 
-    await ended
+    await done
+    expect(closeFired).toBe(true)
 
     const parsedFrames = lines
       .join("")
@@ -588,5 +593,54 @@ describe("firecracker/vm-agent-client RPCs over unix transport", () => {
         rpcTimeoutMs: 60,
       }),
     ).rejects.toThrow(VmAgentTimeoutError)
+  })
+
+  it("connects to host Unix socket paths longer than Linux's 108-byte sun_path limit via O_PATH and rejects symlinks", async () => {
+    fs.mkdirSync("/tmp/opencode", { recursive: true })
+    const root = fs.mkdtempSync("/tmp/opencode/fc-longsock-")
+    tempDirs.push(root)
+
+    // Bind in short root, then rename into a >120-byte nested chroot path
+    const shortSock = path.join(root, "v.sock")
+    const deepDir = path.join(
+      root,
+      "vm-pool/chroot/firecracker/easyshell-550e8400-e29b-41d4-a716-446655440000/root",
+    )
+    fs.mkdirSync(deepDir, { recursive: true })
+    const longSock = path.join(deepDir, "v.sock")
+    expect(Buffer.byteLength(longSock, "utf8")).toBeGreaterThan(108)
+
+    await startUnixServer(shortSock, (conn) => {
+      const decoder = new FrameDecoder()
+      conn.on("data", (chunk: Buffer) => {
+        for (const frame of decoder.push(chunk)) {
+          if (frame.type === FrameType.REQ) {
+            conn.write(
+              encodeJsonFrame(FrameType.RESP, {
+                ok: true,
+                agent_version: "0.1.0",
+                pid: 99,
+                uptime_ms: 1,
+                ready: true,
+              }),
+            )
+            conn.end()
+          }
+        }
+      })
+    })
+    fs.renameSync(shortSock, longSock)
+
+    const client = new VmAgentClient({ kind: "unix", socketPath: longSock })
+    const res = await client.health()
+    expect(res.ok).toBe(true)
+    expect(res.pid).toBe(99)
+
+    // Symlinked socket MUST be rejected by O_NOFOLLOW
+    const symlinkSock = path.join(root, "link.sock")
+    fs.symlinkSync(longSock, symlinkSock)
+    await expect(
+      new VmAgentClient({ kind: "unix", socketPath: symlinkSock }).health(),
+    ).rejects.toThrow()
   })
 })

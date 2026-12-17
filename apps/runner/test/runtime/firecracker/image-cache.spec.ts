@@ -57,6 +57,7 @@ describe("firecracker/image-cache", () => {
     )
     const unitContent = fs.readFileSync(unitPath, "utf8")
     expect(unitContent).toContain("/dev/vdb")
+    expect(unitContent).toContain("ro,noload,noatime,nosuid,nodev")
     expect(unitContent).toContain("/.easyshell-ro/entrypoint -mode vm-agent")
     expect(unitContent).toContain("vsock://:10789")
     expect(unitContent).toContain("-verify-shell /.easyshell-ro/busybox")
@@ -111,6 +112,8 @@ describe("firecracker/image-cache", () => {
         return { stdout: "", stderr: "", exitCode: 0 }
       }
       if (file === "tar") {
+        expect(args[0]).toBe("--numeric-owner")
+        expect(args[1]).toBe("-xpf")
         return { stdout: "", stderr: "", exitCode: 0 }
       }
       if (file === "mkfs.ext4") {
@@ -182,6 +185,8 @@ describe("firecracker/image-cache", () => {
         return { stdout: "", stderr: "", exitCode: 0 }
       }
       if (file === "tar") {
+        expect(args[0]).toBe("--numeric-owner")
+        expect(args[1]).toBe("-xpf")
         return { stdout: "", stderr: "", exitCode: 0 }
       }
       if (file === "mkfs.ext4") {
@@ -293,6 +298,7 @@ describe("firecracker/image-cache", () => {
       agentDiskPath: agentDisk,
       lockTimeoutMs: 120,
       lockPollMs: 15,
+      isPidAlive: () => true,
       commandRunner: async (file, args) => {
         if (file === "docker" && args[0] === "image") {
           return { stdout: `sha256:${DIGEST_A}\n`, stderr: "", exitCode: 0 }
@@ -302,7 +308,7 @@ describe("firecracker/image-cache", () => {
     })
     cache.ensureDirectories()
 
-    // Simulate another process holding the lockfile and finishing the ext4 file
+    // Simulate another live process holding the lockfile and finishing the ext4 file
     const lockPath = path.join(poolDir, "images", `.${DIGEST_A}.lock`)
     const finalPath = path.join(poolDir, "images", `${DIGEST_A}.ext4`)
     fs.writeFileSync(lockPath, "99999\n")
@@ -315,7 +321,7 @@ describe("firecracker/image-cache", () => {
     expect(prepared.cached).toBe(true)
     expect(prepared.ext4Path).toBe(finalPath)
 
-    // Lock timeout when another process never finishes
+    // Lock timeout when another live process never finishes
     const staleLock = path.join(poolDir, "images", `.${DIGEST_B}.lock`)
     fs.writeFileSync(staleLock, "88888\n")
     const timeoutCache = new FirecrackerImageCache({
@@ -323,6 +329,7 @@ describe("firecracker/image-cache", () => {
       agentDiskPath: agentDisk,
       lockTimeoutMs: 50,
       lockPollMs: 15,
+      isPidAlive: () => true,
       commandRunner: async () => ({
         stdout: `sha256:${DIGEST_B}\n`,
         stderr: "",
@@ -332,6 +339,44 @@ describe("firecracker/image-cache", () => {
     await expect(
       timeoutCache.prepareImage("easyshell-problems/locked-lab"),
     ).rejects.toThrow(/Timed out waiting for image build lock/)
+
+    // Stale lock recovery when previous owner PID is dead -> reclaims lock and builds!
+    const deadPidCache = new FirecrackerImageCache({
+      poolDir,
+      agentDiskPath: agentDisk,
+      rootfsSizeMb: 1,
+      isPidAlive: () => false,
+      commandRunner: async (file, args) => {
+        if (file === "docker" && args[0] === "image") {
+          return { stdout: `sha256:${DIGEST_B}\n`, stderr: "", exitCode: 0 }
+        }
+        if (file === "docker" && args[0] === "create") {
+          return { stdout: "cid-recovered\n", stderr: "", exitCode: 0 }
+        }
+        if (file === "docker" && args[0] === "export") {
+          fs.writeFileSync(args[args.indexOf("-o") + 1]!, "tar")
+          return { stdout: "", stderr: "", exitCode: 0 }
+        }
+        if (file === "docker" && args[0] === "rm") {
+          return { stdout: "", stderr: "", exitCode: 0 }
+        }
+        if (file === "tar") {
+          return { stdout: "", stderr: "", exitCode: 0 }
+        }
+        if (file === "mkfs.ext4") {
+          fs.writeFileSync(args[args.length - 1]!, "recovered-ext4")
+          return { stdout: "", stderr: "", exitCode: 0 }
+        }
+        return { stdout: "", stderr: "unexpected", exitCode: 1 }
+      },
+    })
+    const recovered = await deadPidCache.prepareImage(
+      "easyshell-problems/recovered-lab",
+    )
+    expect(recovered.cached).toBe(false)
+    expect(recovered.digest).toBe(DIGEST_B)
+    expect(fs.existsSync(staleLock)).toBe(false)
+    expect(fs.existsSync(recovered.ext4Path)).toBe(true)
 
     // Pull failure & bad digest errors
     const pullFailCache = new FirecrackerImageCache({

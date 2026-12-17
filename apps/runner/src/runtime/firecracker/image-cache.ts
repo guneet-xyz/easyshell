@@ -50,7 +50,20 @@ const DEFAULT_BUILD_CMD_TIMEOUT_MS = 180_000
 const DEFAULT_CLONE_TIMEOUT_MS = 15_000
 const DEFAULT_LOCK_TIMEOUT_MS = 180_000
 const DEFAULT_LOCK_POLL_MS = 50
+const DEFAULT_STALE_LOCK_TTL_MS = 10 * 60 * 1000 // 10 minutes
+const UNPARSEABLE_LOCK_GRACE_MS = 5_000
 const MAX_CLI_BUFFER_BYTES = 4 * 1024 * 1024
+
+function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err: unknown) {
+    // EPERM means the process exists under another UID; ESRCH means dead.
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
 
 export interface CommandRunResult {
   stdout: string
@@ -123,6 +136,8 @@ export interface FirecrackerImageCacheOptions {
   commandRunner?: CommandRunner
   lockTimeoutMs?: number
   lockPollMs?: number
+  staleLockTtlMs?: number
+  isPidAlive?: (pid: number) => boolean
 }
 
 export function buildGuestVmAgentUnit(vsockPort: number): string {
@@ -133,7 +148,7 @@ export function buildGuestVmAgentUnit(vsockPort: number): string {
     "",
     "[Service]",
     "Type=simple",
-    "ExecStartPre=/bin/sh -c 'mkdir -p /.easyshell-ro && (mountpoint -q /.easyshell-ro || mount -t ext4 -o ro,noatime,nosuid,nodev /dev/vdb /.easyshell-ro)'",
+    "ExecStartPre=/bin/sh -c 'mkdir -p /.easyshell-ro && (mountpoint -q /.easyshell-ro || mount -t ext4 -o ro,noload,noatime,nosuid,nodev /dev/vdb /.easyshell-ro)'",
     `ExecStart=/.easyshell-ro/entrypoint -mode vm-agent -vm-agent-listen vsock://:${vsockPort} -verify-shell /.easyshell-ro/busybox -verify-shell-args sh,-s`,
     "Restart=always",
     "RestartSec=1",
@@ -189,6 +204,8 @@ export class FirecrackerImageCache {
   private readonly runCmd: CommandRunner
   private readonly lockTimeoutMs: number
   private readonly lockPollMs: number
+  private readonly staleLockTtlMs: number
+  private readonly isPidAlive: (pid: number) => boolean
 
   private readonly inFlightResolves = new Map<
     string,
@@ -209,6 +226,8 @@ export class FirecrackerImageCache {
     this.runCmd = opts.commandRunner ?? defaultCommandRunner
     this.lockTimeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
     this.lockPollMs = opts.lockPollMs ?? DEFAULT_LOCK_POLL_MS
+    this.staleLockTtlMs = opts.staleLockTtlMs ?? DEFAULT_STALE_LOCK_TTL_MS
+    this.isPidAlive = opts.isPidAlive ?? defaultIsPidAlive
   }
 
   ensureDirectories(): void {
@@ -470,6 +489,9 @@ export class FirecrackerImageCache {
         if (code !== "EEXIST") {
           throw err
         }
+        if (this.tryReclaimStaleLock(lockPath)) {
+          continue
+        }
         if (Date.now() >= deadline) {
           throw new Error(
             `Timed out waiting for image build lock "${lockPath}" after ${this.lockTimeoutMs}ms`,
@@ -504,6 +526,60 @@ export class FirecrackerImageCache {
       } catch {
         // Ignore lock cleanup failure.
       }
+    }
+  }
+
+  private tryReclaimStaleLock(lockPath: string): boolean {
+    let st1: fs.Stats
+    try {
+      st1 = fs.statSync(lockPath)
+    } catch (err: unknown) {
+      // Lock was already released by the owner; retry acquisition immediately.
+      return (err as NodeJS.ErrnoException).code === "ENOENT"
+    }
+
+    let raw = ""
+    try {
+      raw = fs.readFileSync(lockPath, "utf8").trim()
+    } catch {
+      return false
+    }
+
+    const ageMs = Date.now() - st1.mtimeMs
+    const parsedPid = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : null
+    const isExpired = ageMs >= this.staleLockTtlMs
+    const isPidDead = parsedPid !== null && !this.isPidAlive(parsedPid)
+    const isUnparseableStale =
+      parsedPid === null &&
+      ageMs >= Math.min(this.staleLockTtlMs, UNPARSEABLE_LOCK_GRACE_MS)
+
+    if (!isPidDead && !isExpired && !isUnparseableStale) {
+      return false
+    }
+
+    // Race-safe reclaim: re-stat and verify inode + mtime still match before unlinking.
+    try {
+      const st2 = fs.statSync(lockPath)
+      if (st2.ino !== st1.ino || st2.mtimeMs !== st1.mtimeMs) {
+        return false
+      }
+      fs.unlinkSync(lockPath)
+      log.warn(
+        {
+          lock_path: lockPath,
+          owner_pid: parsedPid,
+          age_ms: Math.max(0, Math.round(ageMs)),
+          reason: isPidDead
+            ? "dead_pid"
+            : isExpired
+              ? "ttl_expired"
+              : "unparseable",
+        },
+        "firecracker.image-cache.stale-lock-reclaimed",
+      )
+      return true
+    } catch {
+      return false
     }
   }
 
@@ -553,7 +629,7 @@ export class FirecrackerImageCache {
 
       const tarRes = await this.runCmd(
         "tar",
-        ["-xf", tarPath, "-C", stageDir],
+        ["--numeric-owner", "-xpf", tarPath, "-C", stageDir],
         { timeoutMs: DEFAULT_BUILD_CMD_TIMEOUT_MS },
       )
       if (tarRes.exitCode !== 0) {

@@ -160,14 +160,17 @@ describe("firecracker/firecracker-api", () => {
     const sockPath = makeSocketPath("fc-api-err")
     let hang = false
 
-    const server = http.createServer((_req, res) => {
+    const server = http.createServer((req, res) => {
       if (hang) return
-      res.writeHead(400, { "content-type": "application/json" })
-      res.end(
-        JSON.stringify({
-          fault_message: "Invalid memory size: must be positive",
-        }),
-      )
+      req.resume()
+      req.on("end", () => {
+        res.writeHead(400, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            fault_message: "Invalid memory size: must be positive",
+          }),
+        )
+      })
     })
     openServers.push(server)
     await new Promise<void>((resolve) => server.listen(sockPath, resolve))
@@ -203,5 +206,39 @@ describe("firecracker/firecracker-api", () => {
 
     hang = true
     await expect(api.startInstance(50)).rejects.toThrow(/timed out/)
+  })
+
+  it("connects to Firecracker API socket paths exceeding Linux's 108-byte sun_path limit via O_PATH", async () => {
+    fs.mkdirSync("/tmp/opencode", { recursive: true })
+    const root = fs.mkdtempSync("/tmp/opencode/fc-api-long-")
+    tempDirs.push(root)
+
+    const shortSock = path.join(root, "fc.sock")
+    const deepDir = path.join(
+      root,
+      "vm-pool/chroot/firecracker/easyshell-550e8400-e29b-41d4-a716-446655440000/root",
+    )
+    fs.mkdirSync(deepDir, { recursive: true })
+    const longSock = path.join(deepDir, "fc.sock")
+    expect(Buffer.byteLength(longSock, "utf8")).toBeGreaterThan(108)
+
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ id: "long-path-vm", state: "Running" }))
+    })
+    openServers.push(server)
+    await new Promise<void>((resolve) => server.listen(shortSock, resolve))
+    fs.renameSync(shortSock, longSock)
+
+    const api = new FirecrackerApiClient({ socketPath: longSock })
+    const info = await api.getInstanceInfo()
+    expect(info.id).toBe("long-path-vm")
+
+    // Regular file (non-socket) MUST be rejected with ENOTSOCK
+    const regFile = path.join(root, "not-a-socket")
+    fs.writeFileSync(regFile, "x")
+    await expect(
+      new FirecrackerApiClient({ socketPath: regFile }).getInstanceInfo(),
+    ).rejects.toMatchObject({ code: "ENOTSOCK" })
   })
 })

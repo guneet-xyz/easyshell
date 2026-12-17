@@ -2,14 +2,19 @@
 // Firecracker `jailer` Process Manager & Orphan Reaper.
 //
 // Security invariants:
-//   - Strict jailer ID validation (`^[a-zA-Z0-9_-]{1,64}$`) blocks any `../`
-//     or path-separator traversal before touching chroot or pool directories.
+//   - Strict jailer ID validation (`^[a-zA-Z0-9-]{1,64}$`, matching Firecracker's
+//     `validate_instance_id`) blocks underscores, dots, slashes, and traversal.
+//   - Resolves symlinked `firecrackerBin` via `fs.realpathSync` to match
+//     `jailer`'s `canonicalize(exec_file)` chroot directory naming.
 //   - Configures cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`) and
-//     optional `--new-pid-ns` isolation via `jailer`.
-//   - Attaches shared `agent.ext4` strictly read-only (`0444`, hypervisor
-//     `is_read_only: true`) and configures vsock-only (ZERO guest NIC).
-//   - Persists atomic `instance.json` metadata so `destroyVm`, `inspectVm`,
-//     `listExpiredSessions`, and `reapOrphans` survive runner restarts.
+//     optional `--new-pid-ns` isolation via `jailer`, tracking the real VMM
+//     host PID from `<chrootRoot>/<execBasename>.pid`.
+//   - Never `chown`s shared read-only `vmlinux` or `agent.ext4` hardlinks to
+//     `jailerUid` (prevents a compromised VMM from `chmod`ing/modifying shared
+//     host assets); only the per-VM CoW `rootfs.ext4` is owned by `jailerUid`.
+//   - Uses short in-chroot socket paths (`/fc.sock`, `/v.sock`) combined with
+//     host `O_PATH | O_NOFOLLOW` + `/proc/self/fd` dialing to avoid Linux's
+//     108-byte `sun_path` limit.
 //   - Verifies `/proc/<pid>/cmdline` belongs to Firecracker/jailer (and matches
 //     `--id <id>` when present) BEFORE signaling any PID so recycled OS PIDs
 //     are NEVER killed.
@@ -31,11 +36,10 @@ import { VmAgentClient, type VmAgentHealthResponse } from "./vm-agent-client"
 const log = createLogger("runner:firecracker:jailer")
 
 /**
- * Strict Firecracker `jailer --id` allowlist. Disallows dots, slashes,
- * whitespace, and NUL bytes so IDs can never escape `<chrootBaseDir>` or
- * `<poolDir>/instances`.
+ * Strict Firecracker `jailer --id` allowlist matching Firecracker's
+ * `validate_instance_id` (`[a-zA-Z0-9-]{1,64}` — rejects `_`, `.`, `/`, etc.).
  */
-export const SAFE_JAILER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
+export const SAFE_JAILER_ID_RE = /^[a-zA-Z0-9-]{1,64}$/
 
 const API_SOCKET_POLL_MS = 25
 const API_SOCKET_WAIT_MAX_MS = 5_000
@@ -58,6 +62,22 @@ export function validateJailerId(id: string): string {
     )
   }
   return id
+}
+
+/**
+ * Resolves the canonical basename of `execFile` using `fs.realpathSync`,
+ * matching Firecracker `jailer`'s `canonicalize(exec_file)` chroot directory
+ * naming (e.g. `/usr/local/bin/firecracker -> firecracker-v1.18.0-x86_64`).
+ * Falls back to `execFile` when the binary is absent (e.g. unit tests).
+ */
+export function resolveExecBasename(execFile: string): string {
+  let canonical = execFile
+  try {
+    canonical = fs.realpathSync(execFile)
+  } catch {
+    // Binary may not exist on disk in isolated test environments.
+  }
+  return path.basename(canonical) || "firecracker"
 }
 
 export interface VmInstanceMetadata {
@@ -122,9 +142,12 @@ export type JailerSpawnFn = (
 
 export type ProcessKillFn = (pid: number, signal: NodeJS.Signals | 0) => void
 
+export type ChownFn = (filePath: string, uid: number, gid: number) => void
+
 export interface FirecrackerJailerDeps {
   spawnProcess?: JailerSpawnFn
   killProcess?: ProcessKillFn
+  chownFn?: ChownFn
   createApiClient?: (socketPath: string) => FirecrackerApiLike
   createHealthClient?: (
     vsockPath: string,
@@ -141,7 +164,7 @@ export interface FirecrackerJailerDeps {
 
 /**
  * Builds the argv list for Firecracker's `jailer` binary with cgroup v2
- * resource constraints and optional `--new-pid-ns` isolation.
+ * resource constraints, short `/fc.sock` API path, and optional `--new-pid-ns`.
  */
 export function buildJailerArgs(args: {
   id: string
@@ -186,7 +209,7 @@ export function buildJailerArgs(args: {
     argv.push("--new-pid-ns")
   }
 
-  argv.push("--", "--api-sock", "/run/firecracker.socket")
+  argv.push("--", "--api-sock", "/fc.sock")
   return argv
 }
 
@@ -226,7 +249,12 @@ export function isOwnedFirecrackerProcess(
   const allowedBins = new Set<string>([
     "firecracker",
     "jailer",
-    ...(opts.firecrackerBin ? [path.basename(opts.firecrackerBin)] : []),
+    ...(opts.firecrackerBin
+      ? [
+          path.basename(opts.firecrackerBin),
+          resolveExecBasename(opts.firecrackerBin),
+        ]
+      : []),
     ...(opts.jailerBin ? [path.basename(opts.jailerBin)] : []),
   ])
 
@@ -286,7 +314,23 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function hardlinkOrCopy(src: string, dst: string, mode: number): void {
+function readPidFile(pidFilePath: string): number | null {
+  try {
+    const raw = fs.readFileSync(pidFilePath, "utf8").trim()
+    if (!/^\d+$/.test(raw)) return null
+    const parsed = Number.parseInt(raw, 10)
+    return Number.isSafeInteger(parsed) && parsed > 1 ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Hardlinks a shared read-only host asset (`vmlinux` or `agent.ext4`) into the
+ * chroot without mutating the shared host inode's owner or mode. Falls back to
+ * a read-only (`0o444`) copy on cross-device (`EXDEV`) or permission errors.
+ */
+function hardlinkOrCopyReadOnly(src: string, dst: string): void {
   try {
     fs.rmSync(dst, { force: true })
   } catch {
@@ -294,27 +338,16 @@ function hardlinkOrCopy(src: string, dst: string, mode: number): void {
   }
   try {
     fs.linkSync(src, dst)
+    // Shared inode: NEVER chown or mutate permissions on an existing hardlink.
+    return
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException).code
     if (code !== "EXDEV" && code !== "EPERM" && code !== "EACCES") {
       throw err
     }
-    fs.copyFileSync(src, dst)
   }
-  fs.chmodSync(dst, mode)
-}
-
-function tryChown(filePath: string, uid: number, gid: number): void {
-  try {
-    fs.chownSync(filePath, uid, gid)
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code
-    // Non-root test environments cannot chown to arbitrary UIDs; real jailer
-    // deployments run with CAP_CHOWN / root and succeed.
-    if (code !== "EPERM" && code !== "EACCES") {
-      throw err
-    }
-  }
+  fs.copyFileSync(src, dst)
+  fs.chmodSync(dst, 0o444)
 }
 
 export class FirecrackerJailer {
@@ -323,6 +356,7 @@ export class FirecrackerJailer {
   private readonly execBasename: string
   private readonly spawnProcess: JailerSpawnFn
   private readonly killProcess: ProcessKillFn
+  private readonly chownFn: ChownFn
   private readonly createApiClient: (socketPath: string) => FirecrackerApiLike
   private readonly createHealthClient: (
     vsockPath: string,
@@ -335,6 +369,7 @@ export class FirecrackerJailer {
   private readonly killGraceMs: number
   private readonly apiSocketPollMs: number
   private readonly healthPollMs: number
+  private readonly reservedCids = new Set<number>()
 
   constructor(
     config: FirecrackerConfig,
@@ -343,9 +378,10 @@ export class FirecrackerJailer {
   ) {
     this.config = config
     this.imageCache = imageCache
-    this.execBasename = path.basename(config.firecrackerBin) || "firecracker"
+    this.execBasename = resolveExecBasename(config.firecrackerBin)
     this.spawnProcess = deps.spawnProcess ?? defaultSpawnProcess
     this.killProcess = deps.killProcess ?? defaultKillProcess
+    this.chownFn = deps.chownFn ?? fs.chownSync
     this.createApiClient =
       deps.createApiClient ??
       ((socketPath) => new FirecrackerApiClient({ socketPath }))
@@ -360,6 +396,10 @@ export class FirecrackerJailer {
     this.killGraceMs = deps.killGraceMs ?? KILL_GRACE_MS
     this.apiSocketPollMs = deps.apiSocketPollMs ?? API_SOCKET_POLL_MS
     this.healthPollMs = deps.healthPollMs ?? HEALTH_POLL_MS
+  }
+
+  getExecBasename(): string {
+    return this.execBasename
   }
 
   ensureDirectories(): void {
@@ -459,6 +499,7 @@ export class FirecrackerJailer {
 
   /**
    * Stages kernel, CoW rootfs, and read-only `agent.ext4`, spawns `jailer`,
+   * resolves the real VMM host PID from `<chrootRoot>/<execBasename>.pid`,
    * configures the VM over Firecracker's REST API, boots it, and waits for
    * `vm-agent` `health` readiness over vsock. Cleans up everything on failure.
    */
@@ -473,35 +514,40 @@ export class FirecrackerJailer {
     const instanceDir = this.getInstanceDir(safeId)
     const chrootDir = this.getChrootDir(safeId)
     const chrootRoot = path.join(chrootDir, "root")
-    const chrootRunDir = path.join(chrootRoot, "run")
-    const apiSocketPath = path.join(chrootRunDir, "firecracker.socket")
-    const vsockPath = path.join(chrootRunDir, "v.sock")
+    const pidFilePath = path.join(chrootRoot, `${this.execBasename}.pid`)
+    const apiSocketPath = path.join(chrootRoot, "fc.sock")
+    const vsockPath = path.join(chrootRoot, "v.sock")
 
-    const usedCids = new Set(this.listInstances().map((m) => m.cid))
+    // Synchronously reserve CID BEFORE any `await` (e.g. `cloneRootfs`) so
+    // concurrent `launchVm` calls can never allocate the same guest CID.
+    const usedCids = new Set<number>([
+      ...this.reservedCids,
+      ...this.listInstances().map((m) => m.cid),
+    ])
     const cid = allocateGuestCid(safeId, usedCids)
+    this.reservedCids.add(cid)
 
-    let spawnedPid: number | undefined
+    let childPid: number | undefined
+    let vmmPid: number | undefined
 
     try {
       fs.mkdirSync(instanceDir, { recursive: true, mode: 0o755 })
-      fs.mkdirSync(chrootRunDir, { recursive: true, mode: 0o755 })
-      tryChown(chrootRoot, this.config.jailerUid, this.config.jailerGid)
-      tryChown(chrootRunDir, this.config.jailerUid, this.config.jailerGid)
+      fs.mkdirSync(chrootRoot, { recursive: true, mode: 0o755 })
+      // Allow jailerUid to create `/fc.sock` and `/v.sock` inside chrootRoot.
+      this.tryChown(chrootRoot, this.config.jailerUid, this.config.jailerGid)
 
-      // 1. Stage kernel (read-only hardlink/copy)
+      // 1. Stage shared read-only kernel (NEVER chown shared host inode!).
       const stagedKernel = path.join(chrootRoot, "vmlinux")
-      hardlinkOrCopy(this.config.kernelPath, stagedKernel, 0o444)
-      tryChown(stagedKernel, this.config.jailerUid, this.config.jailerGid)
+      hardlinkOrCopyReadOnly(this.config.kernelPath, stagedKernel)
 
-      // 2. Stage CoW rootfs clone (writable by jailer UID/GID)
+      // 2. Stage per-VM CoW rootfs clone (writable by jailer UID/GID).
       const stagedRootfs = path.join(chrootRoot, "rootfs.ext4")
       await this.imageCache.cloneRootfs(params.baseExt4Path, stagedRootfs)
-      tryChown(stagedRootfs, this.config.jailerUid, this.config.jailerGid)
+      this.tryChown(stagedRootfs, this.config.jailerUid, this.config.jailerGid)
 
-      // 3. Stage shared read-only agent disk (immutable 0444 + hypervisor :ro)
+      // 3. Stage shared read-only agent disk (NEVER chown shared host inode!).
       const stagedAgent = path.join(chrootRoot, "agent.ext4")
-      hardlinkOrCopy(agentDiskPath, stagedAgent, 0o444)
-      tryChown(stagedAgent, this.config.jailerUid, this.config.jailerGid)
+      hardlinkOrCopyReadOnly(agentDiskPath, stagedAgent)
 
       // 4. Spawn jailer
       const jailerArgs = buildJailerArgs({
@@ -548,11 +594,79 @@ export class FirecrackerJailer {
           new Error(`jailer failed to start for VM "${safeId}" (no PID)`)
         )
       }
-      spawnedPid = child.pid
+      childPid = child.pid
+
+      const checkJailerExitFatal = (phase: string): void => {
+        if (!earlyExit) return
+        const exitInfo = earlyExit as {
+          code: number | null
+          signal: NodeJS.Signals | null
+        }
+        // With `--new-pid-ns`, Firecracker's `jailer` clones into a new PID
+        // namespace, writes the Firecracker child's host PID to
+        // `<chrootRoot>/<execBasename>.pid`, and the parent exits `0`.
+        if (
+          this.config.newPidNs &&
+          exitInfo.code === 0 &&
+          exitInfo.signal === null
+        ) {
+          return
+        }
+        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
+        const detail = stderr ? `: ${stderr}` : ""
+        throw new Error(
+          `jailer exited ${phase} (code=${String(exitInfo.code)}, signal=${String(exitInfo.signal)})${detail}`,
+        )
+      }
+
+      // 5. Wait for Firecracker API socket AND real VMM PID file
+      //    (`<chrootRoot>/<execBasename>.pid` when `--new-pid-ns` is enabled).
+      const apiDeadline = Math.min(
+        deadline,
+        this.now() + API_SOCKET_WAIT_MAX_MS,
+      )
+      while (true) {
+        if (spawnError) {
+          throw new Error(
+            `jailer spawn error: ${(spawnError as Error).message}`,
+          )
+        }
+        checkJailerExitFatal("before API socket appeared")
+
+        const parsedPid = readPidFile(pidFilePath)
+        if (parsedPid !== null) {
+          vmmPid = parsedPid
+        }
+        const hasSocket = fs.existsSync(apiSocketPath)
+        const hasResolvedPid = this.config.newPidNs
+          ? vmmPid !== undefined
+          : true
+
+        if (hasSocket && hasResolvedPid) {
+          break
+        }
+        if (this.now() >= apiDeadline) {
+          if (!hasSocket) {
+            throw new Error(
+              `Firecracker API socket "${apiSocketPath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
+            )
+          }
+          throw new Error(
+            `Firecracker PID file "${pidFilePath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
+          )
+        }
+        await this.sleep(this.apiSocketPollMs)
+      }
+
+      // Fall back to `child.pid` ONLY when `newPidNs` is false.
+      const resolvedVmmPid = this.config.newPidNs
+        ? vmmPid!
+        : (vmmPid ?? childPid)
+      vmmPid = resolvedVmmPid
 
       const metadata: VmInstanceMetadata = {
         id: safeId,
-        pid: spawnedPid,
+        pid: resolvedVmmPid,
         cid,
         mode: params.mode,
         runtime: params.runtime,
@@ -570,36 +684,6 @@ export class FirecrackerJailer {
         memMib: params.memMib,
       }
       this.writeMetadataAtomic(safeId, metadata)
-
-      // 5. Wait for Firecracker API socket
-      const apiDeadline = Math.min(
-        deadline,
-        this.now() + API_SOCKET_WAIT_MAX_MS,
-      )
-      while (!fs.existsSync(apiSocketPath)) {
-        if (spawnError) {
-          throw new Error(
-            `jailer spawn error: ${(spawnError as Error).message}`,
-          )
-        }
-        if (earlyExit) {
-          const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
-          const detail = stderr ? `: ${stderr}` : ""
-          const exitInfo = earlyExit as {
-            code: number | null
-            signal: NodeJS.Signals | null
-          }
-          throw new Error(
-            `jailer exited before API socket appeared (code=${String(exitInfo.code)}, signal=${String(exitInfo.signal)})${detail}`,
-          )
-        }
-        if (this.now() >= apiDeadline) {
-          throw new Error(
-            `Firecracker API socket "${apiSocketPath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
-          )
-        }
-        await this.sleep(this.apiSocketPollMs)
-      }
 
       // 6. Configure VM over Firecracker REST API (strictly vsock-only, ZERO NIC)
       const api = this.createApiClient(apiSocketPath)
@@ -626,7 +710,7 @@ export class FirecrackerJailer {
       })
       await api.putVsock({
         guest_cid: cid,
-        uds_path: "/run/v.sock",
+        uds_path: "/v.sock",
       })
       await api.startInstance()
 
@@ -639,15 +723,19 @@ export class FirecrackerJailer {
       let ready = false
 
       while (this.now() < deadline) {
-        if (earlyExit) {
+        checkJailerExitFatal("during boot")
+
+        if (
+          !isOwnedFirecrackerProcess(resolvedVmmPid, safeId, {
+            procDir: this.procDir,
+            firecrackerBin: this.config.firecrackerBin,
+            jailerBin: this.config.jailerBin,
+          })
+        ) {
           const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
           const detail = stderr ? `: ${stderr}` : ""
-          const exitInfo = earlyExit as {
-            code: number | null
-            signal: NodeJS.Signals | null
-          }
           throw new Error(
-            `Firecracker VM "${safeId}" exited during boot (code=${String(exitInfo.code)}, signal=${String(exitInfo.signal)})${detail}`,
+            `Firecracker VM "${safeId}" process (pid=${resolvedVmmPid}) exited during boot${detail}`,
           )
         }
 
@@ -661,7 +749,7 @@ export class FirecrackerJailer {
             log.info(
               {
                 vm_id: safeId,
-                pid: spawnedPid,
+                pid: resolvedVmmPid,
                 cid,
                 systemd_state: health.systemdState ?? null,
                 agent_version: health.agentVersion,
@@ -692,8 +780,13 @@ export class FirecrackerJailer {
 
       return metadata
     } catch (err: unknown) {
-      if (spawnedPid !== undefined) {
-        await this.terminatePidSafely(spawnedPid, safeId)
+      this.reservedCids.delete(cid)
+      const finalVmmPid = vmmPid ?? readPidFile(pidFilePath) ?? undefined
+      if (finalVmmPid !== undefined) {
+        await this.terminatePidSafely(finalVmmPid, safeId)
+      }
+      if (childPid !== undefined && childPid !== finalVmmPid) {
+        await this.terminatePidSafely(childPid, safeId)
       }
       this.removeVmDirectories(safeId)
       throw err
@@ -723,6 +816,7 @@ export class FirecrackerJailer {
     const safeId = validateJailerId(id)
     const meta = this.getVmMetadata(safeId)
     if (meta) {
+      this.reservedCids.delete(meta.cid)
       await this.terminatePidSafely(meta.pid, safeId)
     }
     this.removeVmDirectories(safeId)
@@ -793,6 +887,19 @@ export class FirecrackerJailer {
     return reaped
   }
 
+  private tryChown(filePath: string, uid: number, gid: number): void {
+    try {
+      this.chownFn(filePath, uid, gid)
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException).code
+      // Non-root test environments cannot chown to arbitrary UIDs; real jailer
+      // deployments run with CAP_CHOWN / root and succeed.
+      if (code !== "EPERM" && code !== "EACCES") {
+        throw err
+      }
+    }
+  }
+
   private writeMetadataAtomic(id: string, meta: VmInstanceMetadata): void {
     const metaPath = this.getMetadataPath(id)
     const tmpPath = `${metaPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`
@@ -846,6 +953,14 @@ export class FirecrackerJailer {
       } catch {
         // Best-effort removal; retryable cleanup queue will sweep if needed.
       }
+    }
+
+    // Best-effort cleanup of empty cgroup v2 directory created by jailer.
+    const cgroupDir = path.join(this.cgroupRootDir, this.execBasename, id)
+    try {
+      fs.rmdirSync(cgroupDir)
+    } catch {
+      // Ignore ENOENT, EBUSY, EPERM, EACCES.
     }
   }
 }

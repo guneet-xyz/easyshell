@@ -19,6 +19,7 @@ import { Duplex } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 
 import type { PtyAttachment } from "../types"
+import { openUnixSocketNoFollow, type OpenedUnixSocket } from "./unix-socket"
 
 export const DEFAULT_VM_AGENT_VSOCK_PORT = 10789
 export const VM_AGENT_HEADER_SIZE = 5
@@ -360,7 +361,22 @@ function connectTransport(
       return
     }
 
-    const socket = net.createConnection({ path: transport.socketPath })
+    let openedSocket: OpenedUnixSocket
+    try {
+      openedSocket = openUnixSocketNoFollow(transport.socketPath)
+    } catch (err: unknown) {
+      reject(err instanceof Error ? err : new Error(String(err)))
+      return
+    }
+
+    let socket: net.Socket
+    try {
+      socket = net.createConnection({ path: openedSocket.connectPath })
+    } catch (err: unknown) {
+      openedSocket.close()
+      reject(err instanceof Error ? err : new Error(String(err)))
+      return
+    }
     let settled = false
     const handshakeChunks: Buffer[] = []
     let handshakeBytes = 0
@@ -386,6 +402,7 @@ function connectTransport(
       if (settled) return
       settled = true
       detach()
+      openedSocket.close()
       safeDestroySocket(socket)
       reject(err)
     }
@@ -394,6 +411,7 @@ function connectTransport(
       if (settled) return
       settled = true
       detach()
+      openedSocket.close()
       // Keep an error guard attached until the caller installs its own handler.
       socket.on("error", noopErrorGuard)
       resolve({ socket, initialData })
@@ -470,6 +488,8 @@ function connectTransport(
     }
 
     const onConnect = (): void => {
+      // Once connected, the O_PATH fd is no longer needed.
+      openedSocket.close()
       if (transport.kind === "unix") {
         succeed(Buffer.alloc(0))
         return
@@ -1109,6 +1129,9 @@ function createBridgedPtyAttachment(
       stream.push(`${JSON.stringify({ type: "output", data: tail })}\n`)
     }
     stream.push(null)
+    if (!stream.writableEnded && !stream.destroyed) {
+      stream.end()
+    }
   }
 
   const detachSocketListeners = (): void => {
@@ -1235,6 +1258,9 @@ function createBridgedPtyAttachment(
           closed = true
           detachSocketListeners()
           safeDestroySocket(socket)
+          if (!stream.writableEnded && !stream.destroyed) {
+            stream.end()
+          }
           return
         }
         default:

@@ -125,17 +125,21 @@ describe("firecracker/FirecrackerBackend health & registry wiring", () => {
     expect(backend.verifySidecar).toBeUndefined()
   })
 
-  it("checkHealth succeeds with all KVM prerequisites (zero Docker calls) and reports missing prerequisites clearly", async () => {
-    const healthy = new FirecrackerBackend({
-      healthFs: makeFakeHealthFs({}),
+  it("checkHealth succeeds without /dev/vhost-vsock (zero Docker calls) and reports missing prerequisites clearly", async () => {
+    // Firecracker uses userspace hybrid vsock — /dev/vhost-vsock is NOT required!
+    const healthyWithoutVhostVsock = new FirecrackerBackend({
+      healthFs: makeFakeHealthFs({
+        missing: new Set(["/dev/vhost-vsock"]),
+      }),
     })
-    await expect(healthy.checkHealth()).resolves.toBeUndefined()
+    await expect(
+      healthyWithoutVhostVsock.checkHealth(),
+    ).resolves.toBeUndefined()
 
-    const missingKvmAndVsock = new FirecrackerBackend({
+    const missingPrereqs = new FirecrackerBackend({
       healthFs: makeFakeHealthFs({
         missing: new Set([
           "/dev/kvm",
-          "/dev/vhost-vsock",
           "/usr/local/bin/jailer",
           "/var/lib/easyshell-runner/firecracker/vmlinux",
           "/var/lib/easyshell-runner/firecracker/agent.ext4",
@@ -146,12 +150,12 @@ describe("firecracker/FirecrackerBackend health & registry wiring", () => {
 
     let errMsg = ""
     try {
-      await missingKvmAndVsock.checkHealth()
+      await missingPrereqs.checkHealth()
     } catch (err: unknown) {
       errMsg = err instanceof Error ? err.message : String(err)
     }
     expect(errMsg).toContain("/dev/kvm")
-    expect(errMsg).toContain("/dev/vhost-vsock")
+    expect(errMsg).not.toContain("/dev/vhost-vsock")
     expect(errMsg).toContain("jailer binary")
     expect(errMsg).toContain("kernel image")
     expect(errMsg).toContain("agent.ext4")

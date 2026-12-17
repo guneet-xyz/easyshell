@@ -274,6 +274,7 @@ describeWithGo("firecracker/vm-agent live Go <-> TypeScript E2E", () => {
     let collectedOutput = ""
     let exitCode: number | null = null
 
+    let closeFired = false
     const done = new Promise<void>((resolve) => {
       let lineBuf = ""
       pty.stream.on("data", (chunk: Buffer) => {
@@ -297,7 +298,10 @@ describeWithGo("firecracker/vm-agent live Go <-> TypeScript E2E", () => {
           nl = lineBuf.indexOf("\n")
         }
       })
-      pty.stream.on("end", () => resolve())
+      pty.stream.on("close", () => {
+        closeFired = true
+        resolve()
+      })
     })
 
     // Resize PTY live and verify the shell sees the updated dimensions via `stty size`.
@@ -306,6 +310,7 @@ describeWithGo("firecracker/vm-agent live Go <-> TypeScript E2E", () => {
     expect(pty.writeInput("stty size; echo PTY_OK_999; exit 0\n")).toBe(true)
 
     await done
+    expect(closeFired).toBe(true)
     expect(collectedOutput).toContain("42 132")
     expect(collectedOutput).toContain("PTY_OK_999")
     expect(exitCode).toBe(0)

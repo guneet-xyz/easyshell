@@ -78,14 +78,15 @@ afterEach(() => {
 })
 
 describe("firecracker/jailer ID validation, args, CID, and /proc safety", () => {
-  it("sanitizes VM IDs and blocks path traversal", () => {
+  it("sanitizes VM IDs and blocks underscores and path traversal", () => {
     expect(
       isSafeJailerId("easyshell-550e8400-e29b-41d4-a716-446655440000"),
     ).toBe(true)
-    expect(isSafeJailerId("vm_123-ABC")).toBe(true)
+    expect(isSafeJailerId("vm-123-ABC")).toBe(true)
 
     for (const bad of [
       "",
+      "vm_123-ABC",
       "../escape",
       "a/b",
       "vm.with.dot",
@@ -98,7 +99,7 @@ describe("firecracker/jailer ID validation, args, CID, and /proc safety", () => 
     }
   })
 
-  it("builds jailer CLI arguments with cgroup v2 limits and optional --new-pid-ns", () => {
+  it("builds jailer CLI arguments with cgroup v2 limits, short /fc.sock, and optional --new-pid-ns", () => {
     const args = buildJailerArgs({
       id: "vm-01",
       firecrackerBin: "/usr/local/bin/firecracker",
@@ -133,7 +134,7 @@ describe("firecracker/jailer ID validation, args, CID, and /proc safety", () => 
       "--new-pid-ns",
       "--",
       "--api-sock",
-      "/run/firecracker.socket",
+      "/fc.sock",
     ])
 
     const noPidNs = buildJailerArgs({
@@ -241,7 +242,7 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     return { root, config, imageCache, procDir, cgroupRootDir, baseExt4Path }
   }
 
-  it("stages files, configures Firecracker API, waits for vm-agent health, and cleans up cleanly on destroy", async () => {
+  it("handles --new-pid-ns parent exit 0, tracks real VMM PID from .pid file, never chowns shared kernel/agent, and cleans up cgroup dir", async () => {
     const { config, imageCache, procDir, cgroupRootDir, baseExt4Path } =
       setupHarness()
 
@@ -256,8 +257,8 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
       putDrive: vi.fn(async (d) => {
         apiCalls.push(`drive:${d.drive_id}:ro=${String(d.is_read_only)}`)
       }),
-      putVsock: vi.fn(async () => {
-        apiCalls.push("vsock")
+      putVsock: vi.fn(async (v) => {
+        apiCalls.push(`vsock:${v.uds_path}`)
       }),
       startInstance: vi.fn(async () => {
         apiCalls.push("start")
@@ -301,29 +302,38 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
       }
     })
 
+    const chownedPaths: string[] = []
+    const chownFn = vi.fn((filePath: string) => {
+      chownedPaths.push(filePath)
+    })
+
     const spawnProcess = vi.fn((_cmd: string, args: readonly string[]) => {
       const idIdx = args.indexOf("--id")
       const vmId = args[idIdx + 1]!
-      const child = makeFakeChild(5100)
+      // Parent jailer runs as PID 5099, clones real Firecracker VMM as PID 5100,
+      // writes `<chrootRoot>/firecracker.pid`, and immediately exits with code 0!
+      const child = makeFakeChild(5099)
+      const chrootRoot = path.join(
+        config.chrootBaseDir,
+        "firecracker",
+        vmId,
+        "root",
+      )
       writeFakeProcCmdline(procDir, 5100, [
         "/usr/local/bin/firecracker",
         "--id",
         vmId,
       ])
-      // Create fake API socket file right away
-      const apiSock = path.join(
-        config.chrootBaseDir,
-        "firecracker",
-        vmId,
-        "root/run/firecracker.socket",
-      )
-      fs.writeFileSync(apiSock, "")
+      fs.writeFileSync(path.join(chrootRoot, "firecracker.pid"), "5100\n")
+      fs.writeFileSync(path.join(chrootRoot, "fc.sock"), "")
+      setImmediate(() => child.emit("exit", 0, null))
       return child
     })
 
     const jailer = new FirecrackerJailer(config, imageCache, {
       spawnProcess,
       killProcess,
+      chownFn,
       createApiClient: () => apiMock,
       createHealthClient: () => healthMock,
       procDir,
@@ -345,17 +355,26 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
       expiresAtMs: 1_000_000,
     })
 
+    // Recorded PID MUST be the real Firecracker VMM host PID (5100), not exited parent jailer (5099)!
     expect(meta.pid).toBe(5100)
     expect(meta.cid).toBeGreaterThanOrEqual(3)
+    expect(meta.apiSocketPath).toBe(path.join(meta.chrootRoot, "fc.sock"))
+    expect(meta.vsockPath).toBe(path.join(meta.chrootRoot, "v.sock"))
     expect(apiCalls).toEqual([
       "machine-config",
       "boot-source",
       "drive:rootfs:ro=false",
       "drive:agent:ro=true",
-      "vsock",
+      "vsock:/v.sock",
       "start",
     ])
     expect(healthAttempts).toBe(2)
+
+    // CRITICAL security invariant: shared vmlinux and agent.ext4 MUST NEVER be chowned!
+    expect(chownedPaths).toContain(meta.chrootRoot)
+    expect(chownedPaths).toContain(path.join(meta.chrootRoot, "rootfs.ext4"))
+    expect(chownedPaths).not.toContain(path.join(meta.chrootRoot, "vmlinux"))
+    expect(chownedPaths).not.toContain(path.join(meta.chrootRoot, "agent.ext4"))
 
     // Staged files exist inside chroot root
     expect(fs.existsSync(path.join(meta.chrootRoot, "vmlinux"))).toBe(true)
@@ -372,17 +391,125 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     expect(jailer.isVmOomKilled("vm-live-1")).toBe(false)
     const cgDir = path.join(cgroupRootDir, "firecracker", "vm-live-1")
     fs.mkdirSync(cgDir, { recursive: true })
-    fs.writeFileSync(path.join(cgDir, "memory.events"), "low 0\noom_kill 1\n")
+    const memEvents = path.join(cgDir, "memory.events")
+    fs.writeFileSync(memEvents, "low 0\noom_kill 1\n")
     expect(jailer.isVmOomKilled("vm-live-1")).toBe(true)
+    fs.unlinkSync(memEvents) // make empty so rmdirSync removes it on destroy
 
-    // Destroy kills owned PID and removes chroot + instance dirs
+    // Destroy kills real VMM PID (5100) and removes chroot, instance, and empty cgroup dirs
     await jailer.destroyVm("vm-live-1")
     expect(signalsSent).toEqual([{ pid: 5100, signal: "SIGTERM" }])
     expect(fs.existsSync(meta.chrootDir)).toBe(false)
+    expect(fs.existsSync(cgDir)).toBe(false)
     expect(jailer.inspectVm("vm-live-1")).toEqual({
       exists: false,
       running: false,
     })
+  })
+
+  it("resolves symlinked firecrackerBin via fs.realpathSync and reserves unique CIDs across concurrent launches", async () => {
+    const { root, config, imageCache, procDir, baseExt4Path } = setupHarness()
+
+    const realBin = path.join(root, "firecracker-v1.18.0-x86_64")
+    const symlinkBin = path.join(root, "firecracker")
+    fs.writeFileSync(realBin, "elf")
+    fs.symlinkSync(realBin, symlinkBin)
+
+    const symlinkConfig = {
+      ...config,
+      firecrackerBin: symlinkBin,
+    }
+
+    // Slow down cloneRootfs so two concurrent launchVm calls overlap before instance.json exists
+    const slowImageCache = new FirecrackerImageCache({
+      poolDir: symlinkConfig.poolDir,
+      agentDiskPath: symlinkConfig.agentDiskPath,
+      reflinkMode: "auto",
+      commandRunner: async (file, args) => {
+        if (file === "cp") {
+          await new Promise((r) => setTimeout(r, 30))
+          fs.copyFileSync(args[args.length - 2]!, args[args.length - 1]!)
+          return { stdout: "", stderr: "", exitCode: 0 }
+        }
+        return { stdout: "", stderr: "", exitCode: 1 }
+      },
+    })
+
+    let nextPid = 9100
+    const jailer = new FirecrackerJailer(symlinkConfig, slowImageCache, {
+      spawnProcess: (_cmd, args) => {
+        const vmId = args[args.indexOf("--id") + 1]!
+        const pid = nextPid++
+        const child = makeFakeChild(pid - 100)
+        const chrootRoot = path.join(
+          symlinkConfig.chrootBaseDir,
+          "firecracker-v1.18.0-x86_64",
+          vmId,
+          "root",
+        )
+        writeFakeProcCmdline(procDir, pid, [realBin, "--id", vmId])
+        fs.writeFileSync(
+          path.join(chrootRoot, "firecracker-v1.18.0-x86_64.pid"),
+          `${pid}\n`,
+        )
+        fs.writeFileSync(path.join(chrootRoot, "fc.sock"), "")
+        setImmediate(() => child.emit("exit", 0, null))
+        return child
+      },
+      createApiClient: () => ({
+        putMachineConfig: vi.fn().mockResolvedValue(undefined),
+        putBootSource: vi.fn().mockResolvedValue(undefined),
+        putDrive: vi.fn().mockResolvedValue(undefined),
+        putVsock: vi.fn().mockResolvedValue(undefined),
+        startInstance: vi.fn().mockResolvedValue(undefined),
+      }),
+      createHealthClient: () => ({
+        health: vi.fn().mockResolvedValue({
+          ok: true,
+          agentVersion: "0.1.0",
+          pid: 1,
+          uptimeMs: 10,
+          ready: true,
+        }),
+      }),
+      procDir,
+      apiSocketPollMs: 5,
+      healthPollMs: 5,
+    })
+
+    expect(jailer.getExecBasename()).toBe("firecracker-v1.18.0-x86_64")
+    expect(jailer.getChrootDir("vm-sym-1")).toBe(
+      path.join(
+        symlinkConfig.chrootBaseDir,
+        "firecracker-v1.18.0-x86_64",
+        "vm-sym-1",
+      ),
+    )
+
+    const [m1, m2] = await Promise.all([
+      jailer.launchVm({
+        id: "vm-sym-1",
+        mode: "session",
+        runtime: "linux-systemd",
+        image: "img",
+        baseExt4Path,
+        vcpus: 1,
+        cpusQuota: 1,
+        memMib: 256,
+      }),
+      jailer.launchVm({
+        id: "vm-sym-2",
+        mode: "session",
+        runtime: "linux-systemd",
+        image: "img",
+        baseExt4Path,
+        vcpus: 1,
+        cpusQuota: 1,
+        memMib: 256,
+      }),
+    ])
+    expect(m1.cid).not.toBe(m2.cid)
+    expect(m1.chrootDir).toContain("firecracker-v1.18.0-x86_64")
   })
 
   it("rolls back chroot/rootfs and escalates SIGTERM -> SIGKILL on boot failure", async () => {
@@ -392,21 +519,21 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     const jailer = new FirecrackerJailer(config, imageCache, {
       spawnProcess: (_cmd, args) => {
         const vmId = args[args.indexOf("--id") + 1]!
-        const child = makeFakeChild(6200)
+        const child = makeFakeChild(6199)
+        const chrootRoot = path.join(
+          config.chrootBaseDir,
+          "firecracker",
+          vmId,
+          "root",
+        )
         writeFakeProcCmdline(procDir, 6200, [
           "/usr/local/bin/firecracker",
           "--id",
           vmId,
         ])
-        fs.writeFileSync(
-          path.join(
-            config.chrootBaseDir,
-            "firecracker",
-            vmId,
-            "root/run/firecracker.socket",
-          ),
-          "",
-        )
+        fs.writeFileSync(path.join(chrootRoot, "firecracker.pid"), "6200\n")
+        fs.writeFileSync(path.join(chrootRoot, "fc.sock"), "")
+        setImmediate(() => child.emit("exit", 0, null))
         return child
       },
       killProcess: (_pid, sig) => {
@@ -590,17 +717,28 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     const healthTimeoutJailer = new FirecrackerJailer(config, imageCache, {
       spawnProcess: (_cmd, args) => {
         const vmId = args[args.indexOf("--id") + 1]!
-        const child = makeFakeChild(8102)
-        fs.writeFileSync(
-          path.join(
-            config.chrootBaseDir,
-            "firecracker",
-            vmId,
-            "root/run/firecracker.socket",
-          ),
-          "",
+        const child = makeFakeChild(8101)
+        const chrootRoot = path.join(
+          config.chrootBaseDir,
+          "firecracker",
+          vmId,
+          "root",
         )
+        writeFakeProcCmdline(procDir, 8102, [
+          "/usr/local/bin/firecracker",
+          "--id",
+          vmId,
+        ])
+        fs.writeFileSync(path.join(chrootRoot, "firecracker.pid"), "8102\n")
+        fs.writeFileSync(path.join(chrootRoot, "fc.sock"), "")
+        setImmediate(() => child.emit("exit", 0, null))
         return child
+      },
+      killProcess: (pid) => {
+        fs.rmSync(path.join(procDir, String(pid)), {
+          recursive: true,
+          force: true,
+        })
       },
       createApiClient: () => ({
         putMachineConfig: vi.fn().mockResolvedValue(undefined),

@@ -413,7 +413,7 @@ export async function runRunnerStartupProbes(
             timeout_ms: timeoutMs,
             error: result.error,
           },
-          "runner.boot.firecracker-unreachable — Firecracker backend health check failed; check /dev/kvm, /dev/vhost-vsock, firecracker/jailer binaries, kernel, agent.ext4, and pool directory before starting the runner",
+          "runner.boot.firecracker-unreachable — Firecracker backend health check failed; check /dev/kvm, firecracker/jailer binaries, kernel, agent.ext4, and pool directory before starting the runner",
         )
         failures.push(`firecracker (${result.error})`)
       } else {

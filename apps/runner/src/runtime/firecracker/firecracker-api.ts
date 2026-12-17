@@ -7,6 +7,8 @@
 
 import http from "node:http"
 
+import { openUnixSocketNoFollow, type OpenedUnixSocket } from "./unix-socket"
+
 const DEFAULT_API_TIMEOUT_MS = 5_000
 const MAX_API_RESPONSE_BYTES = 256 * 1024
 
@@ -191,6 +193,14 @@ export class FirecrackerApiClient {
     timeoutMs = this.defaultTimeoutMs,
   ): Promise<string> {
     return new Promise<string>((resolve, reject) => {
+      let openedSocket: OpenedUnixSocket
+      try {
+        openedSocket = openUnixSocketNoFollow(this.socketPath)
+      } catch (err: unknown) {
+        reject(err instanceof Error ? err : new Error(String(err)))
+        return
+      }
+
       const payload =
         body !== undefined ? Buffer.from(JSON.stringify(body), "utf8") : null
       let settled = false
@@ -199,6 +209,7 @@ export class FirecrackerApiClient {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        openedSocket.close()
         resolve(text)
       }
 
@@ -206,6 +217,7 @@ export class FirecrackerApiClient {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        openedSocket.close()
         reject(err)
       }
 
@@ -219,10 +231,12 @@ export class FirecrackerApiClient {
 
       const req = http.request(
         {
-          socketPath: this.socketPath,
+          socketPath: openedSocket.connectPath,
           path: apiPath,
           method,
           headers,
+          // Never pool keep-alive sockets under transient `/proc/self/fd/<fd>` keys.
+          agent: false,
         },
         (res) => {
           const chunks: Buffer[] = []

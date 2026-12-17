@@ -19,7 +19,10 @@ const {
   buildTrackMetadata,
   buildTracksCatalogMetadata,
   buildWikiMetadata,
+  buildWikiTechArticleJsonLd,
+  extractMarkdownExcerpt,
   getSiteUrl,
+  serializeJsonLd,
   stripInlineMarkdown,
 } = await import("@/lib/seo")
 
@@ -158,10 +161,123 @@ describe("buildWikiMetadata", () => {
     )
   })
 
+  it("produces unique, concise meta descriptions per editorial from problem metadata (<= 160 chars)", () => {
+    const nginxMeta = buildWikiMetadata({
+      slug: "sre-nginx-502-bad-upstream",
+      title: "Nginx 502 Bad Upstream",
+      type: "editorial",
+      description:
+        "Debug an Nginx `502 Bad Gateway` by fixing the upstream port in `/etc/nginx/sites-available/checkout`.",
+      difficulty: "medium",
+      tags: ["nginx", "http", "troubleshooting"],
+      series: ["SRE Incident Response"],
+    })
+    const grepMeta = buildWikiMetadata({
+      slug: "grep-version",
+      title: "Grep Version",
+      type: "editorial",
+      description:
+        "Locate `__about__.py` and extract the semantic version string using `grep`.",
+      difficulty: "easy",
+      tags: ["grep", "find"],
+      series: ["Shell Basics"],
+    })
+
+    expect(nginxMeta.description).not.toBe(grepMeta.description)
+    expect(nginxMeta.description).toContain("502 Bad Gateway")
+    expect(nginxMeta.description).toContain("easyshell")
+    expect((nginxMeta.description ?? "").length).toBeLessThanOrEqual(160)
+    expect(grepMeta.description).toContain("__about__.py")
+    expect((grepMeta.description ?? "").length).toBeLessThanOrEqual(160)
+    expect(nginxMeta.keywords).toEqual([
+      "nginx",
+      "http",
+      "troubleshooting",
+      "SRE Incident Response",
+    ])
+  })
+
+  it("extracts clean markdown excerpts for study guide descriptions", () => {
+    const excerpt = extractMarkdownExcerpt(
+      "## Exam Overview\n\n**Storage** accounts for **20%** of the LFCS exam with `/etc/fstab`.\n\n```bash\ndf -h\n```",
+    )
+    expect(excerpt).toBe(
+      "Storage accounts for 20% of the LFCS exam with /etc/fstab.",
+    )
+
+    const guideMeta = buildWikiMetadata({
+      slug: "lfcs-guide-storage",
+      title: "LFCS Study Guide: Storage (20%)",
+      type: "guide",
+      bodyExcerpt: excerpt,
+    })
+    expect(guideMeta.description).toContain("Storage accounts for 20%")
+    expect((guideMeta.description ?? "").length).toBeLessThanOrEqual(160)
+  })
+
   it("returns noindex metadata for missing wiki pages", () => {
     const meta = buildWikiMetadata(null)
     expect(meta.title).toBe("Wiki Page Not Found")
     expect(meta.robots).toEqual({ index: false, follow: false })
+  })
+})
+
+describe("buildWikiTechArticleJsonLd & serializeJsonLd", () => {
+  it("builds valid TechArticle JSON-LD with canonical URL, author/publisher, about topics, and proficiencyLevel", () => {
+    const jsonLd = buildWikiTechArticleJsonLd({
+      slug: "sre-nginx-502-bad-upstream",
+      title: "Nginx 502 Bad Upstream",
+      description: "Fix Nginx 502 Bad Gateway in a live Linux sandbox.",
+      type: "editorial",
+      dateModified: new Date("2026-12-17T00:00:00.000Z"),
+      tags: ["nginx", "troubleshooting"],
+      series: ["SRE Incidents"],
+      difficulty: "hard",
+    })
+
+    expect(jsonLd).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: "Nginx 502 Bad Upstream Editorial",
+      description: "Fix Nginx 502 Bad Gateway in a live Linux sandbox.",
+      dateModified: "2026-12-17T00:00:00.000Z",
+      url: "https://easyshell.sh/wiki/sre-nginx-502-bad-upstream",
+      proficiencyLevel: "Advanced",
+      author: {
+        "@type": "Organization",
+        name: "easyshell",
+        url: "https://easyshell.sh",
+      },
+      publisher: {
+        "@type": "Organization",
+        name: "easyshell",
+        url: "https://easyshell.sh",
+      },
+    })
+    expect(jsonLd.about).toEqual([
+      { "@type": "Thing", name: "SRE Incidents" },
+      { "@type": "Thing", name: "nginx" },
+      { "@type": "Thing", name: "troubleshooting" },
+    ])
+  })
+
+  it("escapes </script> and HTML-sensitive characters in serializeJsonLd while remaining valid JSON", () => {
+    const raw = serializeJsonLd({
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: "Test </script><script>alert('xss')</script> & line\u2028break",
+    })
+
+    expect(raw).not.toContain("</script>")
+    expect(raw).not.toContain("<script>")
+    expect(raw).toContain("\\u003c/script\\u003e")
+    expect(raw).toContain("\\u0026")
+    expect(raw).toContain("\\u2028")
+    expect(JSON.parse(raw)).toEqual({
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: "Test </script><script>alert('xss')</script> & line\u2028break",
+    })
   })
 })
 

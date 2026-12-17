@@ -1,84 +1,249 @@
+import { ArrowRight, BookOpen, GraduationCap, Terminal } from "lucide-react"
 import moment from "moment"
 import type { Metadata } from "next"
 import Link from "next/link"
 
 import { Footer } from "@/components/footer"
 import { Card } from "@/components/ui/card"
+import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getWikiPages } from "@/lib/server/wiki"
+import { getAllTracks } from "@/lib/tracks"
+
+import {
+  WikiWalkthroughsBrowser,
+  type WikiWalkthroughItem,
+} from "./_components/wiki-walkthroughs-browser"
 
 export const metadata: Metadata = {
-  title: "Wiki",
+  title: "Wiki & Study Guides",
   description:
-    "Linux, Bash, and shell command editorials and reference guides on easyshell.",
+    "Curated LFCS Linux study guides and searchable step-by-step shell solution walkthroughs paired with live browser terminals on easyshell.",
   alternates: {
     canonical: "/wiki",
   },
 }
 
+interface EnrichedGuide {
+  slug: string
+  title: string
+  lastEdited: Date
+  description: string
+  weight?: number
+  problemCount?: number
+}
+
 export default async function Page() {
-  const pages = await getWikiPages()
+  const [pages, allProblemSlugs] = await Promise.all([
+    getWikiPages(),
+    getProblems(),
+  ])
+
+  const allProblemInfos = await Promise.all(
+    allProblemSlugs.map((slug) => getPublicProblemInfo(slug)),
+  )
+  const problemBySlug = new Map(
+    allProblemInfos.map((info) => [info.slug, info]),
+  )
+
+  const domainByGuideSlug = new Map<
+    string,
+    { description: string; weight: number; problemCount: number; order: number }
+  >()
+  let domainOrder = 0
+  for (const track of getAllTracks()) {
+    for (const domain of track.domains) {
+      if (domain.studyGuideSlug) {
+        domainByGuideSlug.set(domain.studyGuideSlug, {
+          description: domain.description,
+          weight: domain.weight,
+          problemCount: domain.problemSlugs.filter((slug) =>
+            problemBySlug.has(slug),
+          ).length,
+          order: domainOrder++,
+        })
+      }
+    }
+  }
+
+  const guides: Array<EnrichedGuide & { order: number }> = pages
+    .filter((page) => page.type === "guide")
+    .map((page) => {
+      const domainMeta = domainByGuideSlug.get(page.slug)
+      return {
+        slug: page.slug,
+        title: page.title,
+        lastEdited: page.lastEdited,
+        description:
+          domainMeta?.description ??
+          "Curated Linux command cheat sheet, workflows, and exam-ready reference notes.",
+        weight: domainMeta?.weight,
+        problemCount: domainMeta?.problemCount,
+        order: domainMeta?.order ?? 999,
+      }
+    })
+    .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title))
+
+  const walkthroughs: Array<WikiWalkthroughItem> = pages
+    .filter((page) => page.type === "editorial")
+    .map((page) => {
+      const problem = problemBySlug.get(page.slug)
+      return {
+        slug: page.slug,
+        title: page.title,
+        lastEditedIso: page.lastEdited.toISOString(),
+        problemId: problem?.id ?? null,
+        difficulty: problem?.difficulty ?? null,
+        description: problem?.description ?? null,
+        tags: problem?.tags ?? [],
+      }
+    })
+    .sort(
+      (a, b) =>
+        (a.problemId ?? Number.MAX_SAFE_INTEGER) -
+          (b.problemId ?? Number.MAX_SAFE_INTEGER) ||
+        a.title.localeCompare(b.title),
+    )
 
   return (
-    <div className="flex h-full flex-col items-center gap-8">
-      <section className="relative isolate w-full overflow-hidden border-b border-neutral-200/80 bg-card/60 p-10 lg:p-10 dark:border-neutral-800/80 dark:bg-emerald-950">
+    <div className="flex min-h-full flex-col items-center">
+      {/* Hero */}
+      <section className="relative isolate w-full overflow-hidden border-b border-neutral-200/80 bg-card/60 px-4 py-10 sm:px-6 lg:py-12 dark:border-neutral-800/80 dark:bg-emerald-950">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.14),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(34,197,94,0.08),transparent_50%)] dark:hidden"
         />
-        <h1 className="text-center font-clash-display text-3xl font-bold lg:text-6xl dark:text-emerald-100">
-          Wiki
-        </h1>
-      </section>
-      <div className="flex w-2/3 flex-col gap-4">
-        {pages.map((page) => (
-          <WikiPageCard key={page.slug} page={page} />
-        ))}
-      </div>
-      <Footer className="mt-auto" />
-    </div>
-  )
-}
-
-function WikiPageCard({
-  page,
-}: {
-  page: Awaited<ReturnType<typeof getWikiPages>>[number]
-}) {
-  if (page.type === "editorial" || page.type === "guide") {
-    return (
-      <WikiEntryCard
-        title={page.title}
-        slug={page.slug}
-        lastEdited={page.lastEdited}
-        label={page.type === "guide" ? "STUDY GUIDE" : "EDITORIAL"}
-      />
-    )
-  }
-  return null
-}
-
-async function WikiEntryCard({
-  title,
-  lastEdited,
-  slug,
-  label,
-}: {
-  title: string
-  lastEdited: Date
-  slug: string
-  label: string
-}) {
-  return (
-    <Link href={`/wiki/${slug}`} prefetch={true}>
-      <Card className="flex w-full flex-col gap-4 border p-4 transition-colors hover:bg-neutral-100/60 dark:hover:bg-neutral-950/60">
-        <div className="flex flex-col justify-center">
-          <div className="font-clash-display text-4xl font-bold">{title}</div>
-          <div className="flex justify-between font-clash-display text-neutral-500">
-            <div>{moment(lastEdited).format("MMMM Do YYYY")}</div>
-            <div>{label}</div>
+        <div className="mx-auto flex max-w-5xl flex-col items-center gap-3 text-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-600/30 bg-emerald-100/80 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200">
+            <BookOpen className="size-3.5" aria-hidden="true" />
+            <span>
+              {guides.length} Study Guides · {walkthroughs.length} Solution
+              Walkthroughs
+            </span>
           </div>
+          <h1 className="font-clash-display text-3xl font-bold tracking-tight sm:text-5xl dark:text-emerald-100">
+            Wiki &amp; Study Guides
+          </h1>
+          <p className="max-w-2xl text-sm text-neutral-600 sm:text-base dark:text-emerald-200/80">
+            Curated Linux &amp; LFCS reference guides first, followed by
+            searchable step-by-step solution walkthroughs paired with live
+            sandbox terminals.
+          </p>
         </div>
-      </Card>
-    </Link>
+      </section>
+
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-12 px-4 py-10 sm:px-6">
+        {/* Section 1: Featured Study Guides */}
+        <section id="study-guides" aria-labelledby="study-guides-heading">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <GraduationCap
+                  className="size-5 text-emerald-700 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <h2
+                  id="study-guides-heading"
+                  className="font-clash-display text-2xl font-bold text-neutral-950 dark:text-neutral-50"
+                >
+                  Featured Study Guides
+                </h2>
+              </div>
+              <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+                High-frequency command cheat sheets and domain references mapped
+                to the official LFCS certification syllabus.
+              </p>
+            </div>
+            <Link
+              href="/tracks/lfcs"
+              prefetch={true}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 underline-offset-4 transition-colors hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300"
+            >
+              <span>Explore LFCS Track</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {guides.map((guide) => (
+              <Link
+                key={guide.slug}
+                href={`/wiki/${guide.slug}`}
+                prefetch={true}
+                className="group block focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+              >
+                <Card className="flex h-full flex-col justify-between gap-4 border border-neutral-200/90 p-5 transition-colors group-hover:border-emerald-600/40 group-hover:bg-emerald-50/30 dark:border-neutral-800 dark:group-hover:border-emerald-500/40 dark:group-hover:bg-emerald-950/20">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 py-0.5 font-clash-display text-[11px] font-semibold tracking-wide text-emerald-800 uppercase dark:border-emerald-500/35 dark:bg-emerald-950/70 dark:text-emerald-300">
+                        <BookOpen className="size-3" aria-hidden="true" />
+                        <span>Study Guide</span>
+                      </span>
+                      <div className="flex items-center gap-2 font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                        {guide.weight !== undefined ? (
+                          <span>{guide.weight}% exam weight</span>
+                        ) : null}
+                        {guide.problemCount !== undefined &&
+                        guide.problemCount > 0 ? (
+                          <span>· {guide.problemCount} labs</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <h3 className="font-clash-display text-lg leading-snug font-bold text-neutral-950 transition-colors group-hover:text-emerald-700 dark:text-neutral-50 dark:group-hover:text-emerald-300">
+                      {guide.title}
+                    </h3>
+
+                    <p className="line-clamp-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+                      {guide.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-neutral-200/70 pt-3 text-xs dark:border-neutral-800">
+                    <span className="text-neutral-500 dark:text-neutral-400">
+                      Updated {moment(guide.lastEdited).format("MMM D, YYYY")}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 transition-transform group-hover:translate-x-0.5 dark:text-emerald-400">
+                      <span>Read guide</span>
+                      <ArrowRight className="size-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        </section>
+
+        {/* Section 2: Solution Walkthroughs & Editorials */}
+        <section
+          id="walkthroughs"
+          aria-labelledby="walkthroughs-heading"
+          className="border-t border-neutral-200/80 pt-10 dark:border-neutral-800"
+        >
+          <div className="mb-5">
+            <div className="flex items-center gap-2">
+              <Terminal
+                className="size-5 text-emerald-700 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <h2
+                id="walkthroughs-heading"
+                className="font-clash-display text-2xl font-bold text-neutral-950 dark:text-neutral-50"
+              >
+                Solution Walkthroughs &amp; Editorials
+              </h2>
+            </div>
+            <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+              Step-by-step verified solutions for every problem. Unsolved
+              walkthroughs require explicit confirmation before revealing
+              spoilers.
+            </p>
+          </div>
+
+          <WikiWalkthroughsBrowser items={walkthroughs} />
+        </section>
+      </main>
+
+      <Footer className="mt-12" />
+    </div>
   )
 }

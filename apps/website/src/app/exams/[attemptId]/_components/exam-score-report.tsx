@@ -382,7 +382,7 @@ export function ExamScoreReport({
                           </Link>
                           {q.hasEditorial ? (
                             <Link
-                              href={`/wiki/${q.problemSlug}`}
+                              href={`/problems/${q.problemSlug}?tab=editorial&reveal=1`}
                               prefetch={true}
                               className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
                             >

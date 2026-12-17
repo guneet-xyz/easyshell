@@ -308,10 +308,66 @@ export function buildDailyMetadata(): Metadata {
   }
 }
 
+const MAX_META_DESCRIPTION_LENGTH = 160
+
+function truncateAtWordBoundary(text: string, maxLength: number): string {
+  const normalized = text.replace(/\s+/g, " ").trim()
+  if (normalized.length <= maxLength) return normalized
+  if (maxLength <= 1) return normalized.slice(0, maxLength)
+
+  const slice = normalized.slice(0, maxLength - 1)
+  const lastSpace = slice.lastIndexOf(" ")
+  const trimmed = (
+    lastSpace > Math.floor(maxLength * 0.5) ? slice.slice(0, lastSpace) : slice
+  ).replace(/[,:;.\-\s]+$/, "")
+  return `${trimmed}…`
+}
+
+function ensureSentenceEnding(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ""
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
+export function extractMarkdownExcerpt(
+  markdown: string,
+  maxLength = 120,
+): string {
+  const withoutFences = markdown.replace(/```[\s\S]*?```/g, " ")
+  const lines = withoutFences
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !line.startsWith("#") &&
+        !line.startsWith(">") &&
+        !/^[-*+]\s/.test(line) &&
+        !/^\d+\.\s/.test(line) &&
+        !line.startsWith("|"),
+    )
+
+  const candidate = lines[0] ?? ""
+  const plain = stripInlineMarkdown(
+    candidate
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/(\*\*|__|\*|_)/g, ""),
+  )
+
+  return truncateAtWordBoundary(plain, maxLength)
+}
+
 export interface WikiMetadataInput {
   slug: string
   title: string
-  type: "editorial" | string
+  type: "editorial" | "guide" | string
+  description?: string
+  difficulty?: string
+  tags?: Array<string>
+  series?: Array<string>
+  bodyExcerpt?: string
 }
 
 export function buildWikiMetadata(page: WikiMetadataInput | null): Metadata {
@@ -325,15 +381,62 @@ export function buildWikiMetadata(page: WikiMetadataInput | null): Metadata {
 
   const isEditorial = page.type === "editorial"
   const title = isEditorial ? `${page.title} Editorial` : page.title
-  const description = isEditorial
-    ? `Step-by-step shell solution walkthrough and editorial for ${page.title} on ${SITE_NAME}.`
-    : `${page.title} — Linux and shell reference guide on ${SITE_NAME}.`
+
+  let description: string
+  if (isEditorial) {
+    const cleanSummary = page.description
+      ? stripInlineMarkdown(page.description)
+      : ""
+    if (cleanSummary) {
+      const suffix =
+        " Step-by-step Linux solution walkthrough and live terminal lab on easyshell."
+      const maxExcerptBudget = MAX_META_DESCRIPTION_LENGTH - suffix.length
+      const boundedSummary =
+        ensureSentenceEnding(cleanSummary).length <= maxExcerptBudget
+          ? ensureSentenceEnding(cleanSummary)
+          : truncateAtWordBoundary(cleanSummary, Math.max(40, maxExcerptBudget))
+      description = `${boundedSummary}${suffix}`.trim()
+      if (description.length > MAX_META_DESCRIPTION_LENGTH) {
+        description = truncateAtWordBoundary(
+          description,
+          MAX_META_DESCRIPTION_LENGTH,
+        )
+      }
+    } else {
+      description = `Step-by-step Linux solution walkthrough and editorial for ${page.title} on ${SITE_NAME}.`
+    }
+  } else {
+    const cleanSummary = page.description
+      ? stripInlineMarkdown(page.description)
+      : page.bodyExcerpt
+        ? stripInlineMarkdown(page.bodyExcerpt)
+        : ""
+    if (cleanSummary) {
+      const suffix = ` Linux reference guide on ${SITE_NAME}.`
+      const maxExcerptBudget = MAX_META_DESCRIPTION_LENGTH - suffix.length
+      const boundedSummary =
+        ensureSentenceEnding(cleanSummary).length <= maxExcerptBudget
+          ? ensureSentenceEnding(cleanSummary)
+          : truncateAtWordBoundary(cleanSummary, Math.max(40, maxExcerptBudget))
+      description = truncateAtWordBoundary(
+        `${boundedSummary}${suffix}`.trim(),
+        MAX_META_DESCRIPTION_LENGTH,
+      )
+    } else {
+      description = `${page.title} — Linux and shell reference guide on ${SITE_NAME}.`
+    }
+  }
+
   const canonicalPath = `/wiki/${page.slug}`
   const socialTitle = `${title} | ${SITE_NAME}`
+  const keywords = Array.from(
+    new Set([...(page.tags ?? []), ...(page.series ?? [])].filter(Boolean)),
+  )
 
   return {
     title,
     description,
+    ...(keywords.length > 0 ? { keywords } : {}),
     alternates: {
       canonical: canonicalPath,
     },
@@ -352,4 +455,95 @@ export function buildWikiMetadata(page: WikiMetadataInput | null): Metadata {
       images: ["/opengraph-image"],
     },
   }
+}
+
+export interface WikiJsonLdInput {
+  slug: string
+  title: string
+  description: string
+  type: "editorial" | "guide" | string
+  dateModified: Date | string
+  tags?: Array<string>
+  series?: Array<string>
+  difficulty?: string
+}
+
+function mapDifficultyToProficiency(difficulty?: string): string | undefined {
+  switch (difficulty) {
+    case "easy":
+      return "Beginner"
+    case "medium":
+      return "Intermediate"
+    case "hard":
+      return "Advanced"
+    default:
+      return undefined
+  }
+}
+
+export function buildWikiTechArticleJsonLd(
+  input: WikiJsonLdInput,
+): Record<string, unknown> {
+  const isEditorial = input.type === "editorial"
+  const headline = isEditorial ? `${input.title} Editorial` : input.title
+  const url = absoluteUrl(`/wiki/${input.slug}`)
+  const siteUrl = getSiteUrl()
+  const modifiedDate =
+    input.dateModified instanceof Date
+      ? input.dateModified.toISOString()
+      : new Date(input.dateModified).toISOString()
+
+  const aboutNames = Array.from(
+    new Set(
+      [...(input.series ?? []), ...(input.tags ?? [])]
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  )
+  const about = (
+    aboutNames.length > 0 ? aboutNames : ["Linux", "Shell Scripting"]
+  ).map((name) => ({
+    "@type": "Thing",
+    name,
+  }))
+
+  const proficiencyLevel = mapDifficultyToProficiency(input.difficulty)
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    headline,
+    description: input.description,
+    dateModified: modifiedDate,
+    url,
+    mainEntityOfPage: {
+      "@type": "WebPage",
+      "@id": url,
+    },
+    author: {
+      "@type": "Organization",
+      name: SITE_NAME,
+      url: siteUrl,
+    },
+    publisher: {
+      "@type": "Organization",
+      name: SITE_NAME,
+      url: siteUrl,
+    },
+    about,
+    ...(proficiencyLevel ? { proficiencyLevel } : {}),
+  }
+}
+
+/**
+ * Safely serializes JSON-LD for embedding inside a `<script type="application/ld+json">`
+ * element, escaping characters that could terminate the script tag or break parsing.
+ */
+export function serializeJsonLd(data: Record<string, unknown>): string {
+  return JSON.stringify(data)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
 }

@@ -15,9 +15,6 @@ export async function ProblemRelatedWiki({
   isSolved?: boolean
 }) {
   const wikiPages = await getWikiPages()
-  const editorial = wikiPages.find(
-    (page) => page.slug === slug && page.type === "editorial",
-  )
 
   const domainGuideSlugs = new Set<string>()
   for (const track of getAllTracks()) {
@@ -31,28 +28,22 @@ export async function ProblemRelatedWiki({
   const relatedGuides = wikiPages.filter(
     (page) => page.type === "guide" && domainGuideSlugs.has(page.slug),
   )
-
-  const relatedWikiPages = [...(editorial ? [editorial] : []), ...relatedGuides]
   const concepts = getAllConcepts()
 
   return (
     <div className="mx-4 mt-8 border-t dark:text-neutral-200">
       <div className="mt-6 mb-4 text-xl font-bold text-neutral-950 dark:text-neutral-100">
-        Related Wiki
+        Related Study Guides
       </div>
-      {relatedWikiPages.length === 0 ? (
-        <div className="text-sm text-neutral-600 dark:text-neutral-300">
-          This problem does not have any related wiki pages.
-        </div>
-      ) : (
+      {relatedGuides.length > 0 ? (
         <div className="space-y-2.5">
-          {relatedWikiPages.map((page) => (
+          {relatedGuides.map((page) => (
             <WikiPageCard key={page.slug} page={page} isSolved={isSolved} />
           ))}
         </div>
-      )}
+      ) : null}
 
-      <div className="mt-5">
+      <div className={relatedGuides.length > 0 ? "mt-5" : "mt-2"}>
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
             Quick Concept Guides

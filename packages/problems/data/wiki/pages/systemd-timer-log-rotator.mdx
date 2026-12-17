@@ -1,0 +1,52 @@
+## Approach
+
+Create a matching pair of systemd units under `/etc/systemd/system/`:
+
+1. `audit-snapshot.service` with `Type=oneshot` executing `/usr/local/bin/audit-snapshot`.
+2. `audit-snapshot.timer` with `OnCalendar=*:0/15`, `Persistent=true`, and `[Install] WantedBy=timers.target`.
+
+Validate both unit files with `systemd-analyze verify`, reload systemd, enable and start the timer, and trigger a live run of the service to confirm snapshot generation and `journalctl` capture.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/systemd/system/audit-snapshot.service
+[Unit]
+Description=Capture System Audit Snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/audit-snapshot
+EOF
+
+cat <<'EOF' > /etc/systemd/system/audit-snapshot.timer
+[Unit]
+Description=Run System Audit Snapshot Every 15 Minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+systemd-analyze verify /etc/systemd/system/audit-snapshot.service /etc/systemd/system/audit-snapshot.timer
+systemctl daemon-reload
+systemctl enable --now audit-snapshot.timer
+systemctl start audit-snapshot.service
+systemctl list-timers --all audit-snapshot.timer
+journalctl -u audit-snapshot.service --no-pager
+```
+
+## Step-by-Step Breakdown
+
+- **`Type=oneshot`**: Appropriate for finite scripts that perform work and exit cleanly rather than long-running daemons.
+- **`OnCalendar=*:0/15`**: Runs every 15 minutes (`:00`, `:15`, `:30`, `:45`), which systemd normalizes to `*-*-* *:00/15:00`.
+- **`Persistent=true`**: Records the last trigger timestamp so a missed run is caught up immediately after downtime.
+- **`systemctl enable --now audit-snapshot.timer`**: Enables the timer under `timers.target.wants` and activates scheduling immediately without needing to enable the `.service` unit directly.
+
+## Common Pitfalls
+
+- **Enabling the `.service` instead of the `.timer`**: Only the `.timer` unit should be enabled under `timers.target`.
+- **Using cron syntax in `OnCalendar=`**: Systemd calendar specifications use `*:0/15`, not `*/15 * * * *`. Use `systemd-analyze calendar` to validate expressions.

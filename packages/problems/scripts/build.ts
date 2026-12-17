@@ -155,6 +155,127 @@ RUN sed -i '\\|/usr/share/man|d' /etc/dpkg/dpkg.cfg.d/excludes && \\
 COPY --from=entrypoint-build /bin/entrypoint /entrypoint
 `
 
+/** Core packages installed in the Ubuntu 24.04 real-systemd microVM base stage. */
+export const SYSTEMD_APT_PACKAGES = [
+  "systemd",
+  "systemd-sysv",
+  "dbus",
+  "bash",
+  "procps",
+  "iproute2",
+  "iputils-ping",
+  "curl",
+  "jq",
+  "gawk",
+  "man-db",
+  "manpages",
+  "ca-certificates",
+  "sudo",
+  "less",
+  "vim-tiny",
+  "nano",
+  "lsof",
+  "netcat-openbsd",
+  "python3",
+  "tar",
+  "gzip",
+] as const
+
+/**
+ * Hardware, VT, network-wait, and background maintenance units masked in
+ * `easyshell-base-systemd` so Firecracker microVMs boot rapidly to
+ * `multi-user.target` with `systemctl is-system-running` == `running`.
+ */
+export const SYSTEMD_MASKED_UNITS = [
+  "systemd-udevd.service",
+  "systemd-udevd-kernel.socket",
+  "systemd-udevd-control.socket",
+  "systemd-udev-trigger.service",
+  "systemd-udev-settle.service",
+  "getty@tty1.service",
+  "getty-static.service",
+  "console-getty.service",
+  "serial-getty@ttyS0.service",
+  "systemd-networkd.service",
+  "systemd-networkd.socket",
+  "systemd-networkd-wait-online.service",
+  "systemd-resolved.service",
+  "systemd-timesyncd.service",
+  "systemd-binfmt.service",
+  "proc-sys-fs-binfmt_misc.automount",
+  "systemd-modules-load.service",
+  "kmod-static-nodes.service",
+  "systemd-pstore.service",
+  "systemd-fsck-root.service",
+  "systemd-fsck@.service",
+  "systemd-machine-id-commit.service",
+  "systemd-update-utmp.service",
+  "systemd-update-utmp-runlevel.service",
+  "systemd-firstboot.service",
+  "apt-daily.timer",
+  "apt-daily.service",
+  "apt-daily-upgrade.timer",
+  "apt-daily-upgrade.service",
+  "dpkg-db-backup.timer",
+  "dpkg-db-backup.service",
+  "e2scrub_all.timer",
+  "e2scrub_reap.service",
+  "fstrim.timer",
+  "fstrim.service",
+  "man-db.timer",
+  "man-db.service",
+  "motd-news.timer",
+  "motd-news.service",
+  "systemd-tmpfiles-clean.timer",
+] as const
+
+// Every linux-systemd problem image starts from Ubuntu 24.04 with real PID 1
+// systemd, volatile journald, masked hardware/container-irrelevant units, and
+// the baked `easyshell-vm-agent.service` mounting host `/dev/vdb` (`agent.ext4`)
+// read-only at `/.easyshell-ro`.
+export const SYSTEMD_BASE_STAGE = `
+FROM ubuntu:24.04 AS easyshell-base-systemd
+
+RUN sed -i '\\|/usr/share/man|d' /etc/dpkg/dpkg.cfg.d/excludes && \\
+    if [ "$(dpkg-divert --truename /usr/bin/man)" = "/usr/bin/man.REAL" ]; then \\
+      rm -f /usr/bin/man && dpkg-divert --quiet --remove --rename /usr/bin/man; \\
+    fi && \\
+    rm -f /etc/update-motd.d/60-unminimize && \\
+    DEBIAN_FRONTEND=noninteractive apt-get update && \\
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
+    ${SYSTEMD_APT_PACKAGES.join(" ")} && \\
+    rm -rf /var/lib/apt/lists/*
+
+RUN : > /etc/machine-id && \\
+    printf '/dev/vda / ext4 defaults,noatime 0 1\\n' > /etc/fstab && \\
+    printf 'easyshell-vm\\n' > /etc/hostname && \\
+    mkdir -p /.easyshell-ro /etc/systemd/journald.conf.d /etc/systemd/system/multi-user.target.wants && \\
+    chmod 0755 /.easyshell-ro && \\
+    printf '[Journal]\\nStorage=volatile\\nRuntimeMaxUse=32M\\n' > /etc/systemd/journald.conf.d/easyshell.conf && \\
+    ln -sf /lib/systemd/system/multi-user.target /etc/systemd/system/default.target && \\
+    for unit in ${SYSTEMD_MASKED_UNITS.join(" ")}; do \\
+      ln -sf /dev/null "/etc/systemd/system/$unit"; \\
+    done && \\
+    printf '%s\\n' \\
+      '[Unit]' \\
+      'Description=EasyShell Guest VM Agent' \\
+      'After=local-fs.target' \\
+      '' \\
+      '[Service]' \\
+      'Type=simple' \\
+      "ExecStartPre=/bin/sh -c 'mkdir -p /.easyshell-ro && (mountpoint -q /.easyshell-ro || mount -t ext4 -o ro,noload,noatime,nosuid,nodev /dev/vdb /.easyshell-ro)'" \\
+      'ExecStart=/.easyshell-ro/entrypoint -mode vm-agent -vm-agent-listen vsock://:10789 -verify-shell /.easyshell-ro/busybox -verify-shell-args sh,-s' \\
+      'Restart=always' \\
+      'RestartSec=1' \\
+      'KillMode=process' \\
+      '' \\
+      '[Install]' \\
+      'WantedBy=multi-user.target' \\
+      > /etc/systemd/system/easyshell-vm-agent.service && \\
+    chmod 0644 /etc/systemd/system/easyshell-vm-agent.service && \\
+    ln -sf /etc/systemd/system/easyshell-vm-agent.service /etc/systemd/system/multi-user.target.wants/easyshell-vm-agent.service
+`
+
 export type GenerateProblemDockerfileOptions = {
   runtime?: ProblemRuntime
   copyRoot?: boolean
@@ -183,12 +304,19 @@ export function generateProblemDockerfile(
   options: GenerateProblemDockerfileOptions = {},
 ): string {
   const runtime = options.runtime ?? DEFAULT_PROBLEM_RUNTIME
-  const baseStage =
-    runtime === "linux-container" ? UBUNTU_BASE_STAGE : ALPINE_BASE_STAGE
-  const setupShell = runtime === "linux-container" ? "bash" : "sh"
+  const isSystemd = runtime === "linux-systemd"
+  const baseStage = isSystemd
+    ? SYSTEMD_BASE_STAGE
+    : runtime === "linux-container"
+      ? UBUNTU_BASE_STAGE
+      : ALPINE_BASE_STAGE
+  const baseStageAlias = isSystemd ? "easyshell-base-systemd" : "easyshell-base"
+  const setupShell = runtime === "linux-container" || isSystemd ? "bash" : "sh"
   const extra = options.dockerfileExtra?.trim()
 
-  const sections: string[] = [ENTRYPOINT_BUILD_STAGE.trim(), baseStage.trim()]
+  const sections: string[] = isSystemd
+    ? [baseStage.trim()]
+    : [ENTRYPOINT_BUILD_STAGE.trim(), baseStage.trim()]
 
   if (options.daemonBuildSteps) {
     sections.push(
@@ -196,7 +324,7 @@ export function generateProblemDockerfile(
     )
   }
 
-  const finalLines: string[] = ["FROM easyshell-base"]
+  const finalLines: string[] = [`FROM ${baseStageAlias}`]
 
   if (extra) {
     finalLines.push("", extra)
@@ -240,7 +368,10 @@ export function generateProblemDockerfile(
     )
   }
 
-  finalLines.push("", 'ENTRYPOINT ["/entrypoint"]')
+  finalLines.push(
+    "",
+    isSystemd ? 'ENTRYPOINT ["/sbin/init"]' : 'ENTRYPOINT ["/entrypoint"]',
+  )
 
   sections.push(finalLines.join("\n"))
 
@@ -358,9 +489,11 @@ async function prepareProblemContexts(
       recursive: true,
     })
 
-    await cp(`${PROJECT_ROOT}/apps/entrypoint`, `${IMAGE_DIR}/entrypoint`, {
-      recursive: true,
-    })
+    if (info.runtime !== "linux-systemd") {
+      await cp(`${PROJECT_ROOT}/apps/entrypoint`, `${IMAGE_DIR}/entrypoint`, {
+        recursive: true,
+      })
+    }
 
     const TESTCASE_DIR = `${PROBLEM_DIR}/testcases/${testcase.id}`
     await mkdir(TESTCASE_DIR, {

@@ -775,4 +775,96 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     })
     expect(await healthTimeoutJailer.killVm("vm-missing")).toEqual({ ok: true })
   })
+
+  it("waits for kernel reaping after SIGKILL and retries EBUSY when removing cgroup v2 directory", async () => {
+    const { config, imageCache, procDir, cgroupRootDir } = setupHarness()
+    const vmId = "vm-reap-cgroup"
+    const vmmPid = 7788
+
+    // Seed metadata + fake /proc entry + cgroup dir
+    imageCache.ensureDirectories()
+    const instanceDir = path.join(imageCache.instancesDir, vmId)
+    const chrootDir = path.join(config.chrootBaseDir, "firecracker", vmId)
+    const cgDir = path.join(cgroupRootDir, "firecracker", vmId)
+    fs.mkdirSync(instanceDir, { recursive: true })
+    fs.mkdirSync(path.join(chrootDir, "root"), { recursive: true })
+    fs.mkdirSync(cgDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(instanceDir, "instance.json"),
+      JSON.stringify({
+        id: vmId,
+        pid: vmmPid,
+        cid: 4242,
+        mode: "session",
+        runtime: "linux-systemd",
+        image: "img",
+        createdAtMs: 1_000,
+        chrootDir,
+        chrootRoot: path.join(chrootDir, "root"),
+        apiSocketPath: path.join(chrootDir, "root", "fc.sock"),
+        vsockPath: path.join(chrootDir, "root", "v.sock"),
+        vsockPort: 10789,
+        vcpus: 1,
+        memMib: 256,
+      }),
+    )
+
+    const procPidDir = path.join(procDir, String(vmmPid))
+    fs.mkdirSync(procPidDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(procPidDir, "cmdline"),
+      `/usr/local/bin/firecracker\0--id\0${vmId}\0`,
+    )
+
+    const signals: string[] = []
+    let sleepCalls = 0
+    let sigkillSent = false
+    let rmdirAttempts = 0
+    const origRmdirSync = fs.rmdirSync.bind(fs)
+    const rmdirSpy = vi.spyOn(fs, "rmdirSync").mockImplementation((p) => {
+      if (String(p) === cgDir) {
+        rmdirAttempts += 1
+        if (rmdirAttempts <= 2) {
+          const err = new Error("EBUSY") as NodeJS.ErrnoException
+          err.code = "EBUSY"
+          throw err
+        }
+      }
+      return origRmdirSync(p)
+    })
+
+    try {
+      let nowMs = 1_000
+      const jailer = new FirecrackerJailer(config, imageCache, {
+        procDir,
+        cgroupRootDir,
+        killGraceMs: 50,
+        now: () => nowMs,
+        sleep: async (ms) => {
+          nowMs += ms
+          sleepCalls += 1
+          // Simulate kernel taking 2 polls after SIGKILL to reap zombie /proc/<pid>
+          if (sigkillSent && sleepCalls >= 4 && fs.existsSync(procPidDir)) {
+            fs.rmSync(procPidDir, { recursive: true, force: true })
+          }
+        },
+        killProcess: (_pid, sig) => {
+          signals.push(String(sig))
+          if (sig === "SIGKILL") {
+            sigkillSent = true
+            // Zombie state: cmdline becomes empty before /proc/<pid> vanishes
+            fs.writeFileSync(path.join(procPidDir, "cmdline"), "")
+          }
+        },
+      })
+
+      await jailer.destroyVm(vmId)
+      expect(signals).toEqual(["SIGTERM", "SIGKILL"])
+      expect(fs.existsSync(procPidDir)).toBe(false)
+      expect(rmdirAttempts).toBe(3)
+      expect(fs.existsSync(cgDir)).toBe(false)
+    } finally {
+      rmdirSpy.mockRestore()
+    }
+  })
 })

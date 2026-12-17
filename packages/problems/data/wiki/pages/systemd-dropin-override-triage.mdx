@@ -1,0 +1,41 @@
+## Approach
+
+Inspect the failed service with `systemctl status api-worker.service` and `journalctl -u api-worker.service` to identify all four startup defects:
+
+1. `API_WORKER_MODE=production` is missing from the unit's environment.
+2. `/run/api-worker` does not exist when the service starts.
+3. `LimitNOFILE=64` is below the required `4096`.
+4. `MemoryMax=16M` is below the required `128M`.
+
+Instead of editing `/usr/lib/systemd/system/api-worker.service` (which belongs to the vendor package), place a drop-in override in `/etc/systemd/system/api-worker.service.d/override.conf`, reload systemd, and restart the service.
+
+## Verified Solution
+
+```bash
+mkdir -p /etc/systemd/system/api-worker.service.d
+
+cat <<'EOF' > /etc/systemd/system/api-worker.service.d/override.conf
+[Service]
+Environment="API_WORKER_MODE=production"
+LimitNOFILE=4096
+MemoryMax=128M
+ExecStartPre=/bin/mkdir -p /run/api-worker
+EOF
+
+systemctl daemon-reload
+systemctl restart api-worker.service
+systemctl status api-worker.service --no-pager
+curl -s http://127.0.0.1:9200/health | jq .
+systemctl is-system-running
+```
+
+## Step-by-Step Breakdown
+
+- **`/etc/systemd/system/api-worker.service.d/override.conf`**: Drop-in snippets merge cleanly on top of `/usr/lib/systemd/system/api-worker.service` and survive vendor package updates.
+- **`systemctl daemon-reload` + `systemctl restart api-worker.service`**: Loads the drop-in (`DropInPaths`), clears the failed start-limit state, creates `/run/api-worker` via `ExecStartPre=`, applies `LimitNOFILE=4096` and `MemoryMax=128M` in cgroup v2, and brings the daemon up healthy.
+- **`systemctl is-system-running`**: Transitions from `degraded` back to `running` once `api-worker.service` recovers.
+
+## Common Pitfalls
+
+- **Editing `/usr/lib/systemd/system/api-worker.service` directly**: Package upgrades overwrite files in `/usr/lib/systemd/system/`. Always use drop-ins (`systemctl edit <unit>`) for local overrides.
+- **Replacing the whole unit at `/etc/systemd/system/api-worker.service`**: Full unit shadows discard future upstream fixes from the vendor unit file.

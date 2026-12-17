@@ -297,7 +297,7 @@ Agent  -> Client: RESP {"ok":true,"snapshot":"{\"hello.txt\":\"world\\n\"}","fil
 | `-verify-shell`      | `/.easyshell-ro/busybox` | Trusted shell binary invoked by the `verify` RPC    |
 | `-verify-shell-args` | `sh,-s`                  | Comma-separated arguments passed to `-verify-shell` |
 
-Example `systemd` unit baked into `linux-systemd` rootfs images:
+Example `systemd` unit baked into `linux-systemd` rootfs images (`easyshell-base-systemd`):
 
 ```ini
 [Unit]
@@ -306,7 +306,8 @@ After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/entrypoint -mode vm-agent -vm-agent-listen vsock://:10789
+ExecStartPre=/bin/sh -c 'mkdir -p /.easyshell-ro && (mountpoint -q /.easyshell-ro || mount -t ext4 -o ro,noload,noatime,nosuid,nodev /dev/vdb /.easyshell-ro)'
+ExecStart=/.easyshell-ro/entrypoint -mode vm-agent -vm-agent-listen vsock://:10789 -verify-shell /.easyshell-ro/busybox -verify-shell-args sh,-s
 Restart=always
 RestartSec=1
 KillMode=process
@@ -314,3 +315,18 @@ KillMode=process
 [Install]
 WantedBy=multi-user.target
 ```
+
+---
+
+## 6. Building the Read-Only `agent.ext4` Disk
+
+The host runner attaches a shared, hypervisor-enforced read-only ext4 disk (`agent.ext4`) as `/dev/vdb` (`is_read_only: true`). Build it repeatably with `scripts/build-vm-agent-disk.sh`:
+
+```sh
+scripts/build-vm-agent-disk.sh \
+  --output /var/lib/easyshell-runner/firecracker/agent.ext4 \
+  --arch amd64 \
+  --size-mb 16
+```
+
+The script compiles a static (`CGO_ENABLED=0`) `apps/entrypoint` binary, extracts Alpine's static `busybox.static`, verifies both are statically linked ELF executables (`0555`), and writes a sparse `ext4` image labeled `easyshell-agent` containing `/entrypoint` and `/busybox` at its root (`/.easyshell-ro/entrypoint` and `/.easyshell-ro/busybox` inside the guest). Pass `--entrypoint <path>` or `--busybox <path>` to reuse prebuilt binaries.

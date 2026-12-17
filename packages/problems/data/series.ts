@@ -445,4 +445,23 @@ export const SeriesList: Array<{
       },
     ],
   },
+  {
+    slug: "systemd-operations",
+    name: "Systemd & Linux VM Operations",
+    description:
+      "Master real PID 1 systemd inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule persistent calendar timers, and repair vendor units with drop-in overrides.",
+    image: "",
+    sections: [
+      {
+        title: "Services, Timers & Drop-In Overrides",
+        description:
+          "Operate real systemd services, calendar timers, cgroup v2 resource limits, and drop-in overrides in live Ubuntu 24.04 microVMs.",
+        problems: [
+          "systemd-broken-service",
+          "systemd-timer-log-rotator",
+          "systemd-dropin-override-triage",
+        ],
+      },
+    ],
+  },
 ]

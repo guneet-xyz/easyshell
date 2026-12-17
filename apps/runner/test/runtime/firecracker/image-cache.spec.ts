@@ -213,7 +213,7 @@ describe("firecracker/image-cache", () => {
     expect(leftover).toEqual([])
   })
 
-  it("invokes cp --reflink=<mode> --sparse=always for CoW rootfs clones and validates agent.ext4", async () => {
+  it("invokes cp --reflink=<mode> --sparse=auto for CoW rootfs clones and validates agent.ext4", async () => {
     const dir = makeTempDir("fc-clone")
     const poolDir = path.join(dir, "pool")
     const baseExt4 = path.join(dir, "base.ext4")
@@ -250,12 +250,12 @@ describe("firecracker/image-cache", () => {
     fs.writeFileSync(agentDisk, "ext4-agent-contents")
     expect(cache.ensureAgentDisk()).toBe(agentDisk)
 
-    // CoW clone invokes cp --reflink=always --sparse=always
+    // CoW clone invokes cp --reflink=always --sparse=auto (GNU cp rejects --sparse=always with --reflink)
     await cache.cloneRootfs(baseExt4, destExt4)
     expect(cpCalls).toEqual([
       {
         file: "cp",
-        args: ["--reflink=always", "--sparse=always", "--", baseExt4, destExt4],
+        args: ["--reflink=always", "--sparse=auto", "--", baseExt4, destExt4],
       },
     ])
     expect(fs.readFileSync(destExt4, "utf8")).toBe("base-ext4-data")

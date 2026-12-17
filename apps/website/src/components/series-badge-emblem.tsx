@@ -3,6 +3,7 @@ import {
   Award,
   Braces,
   Check,
+  Cpu,
   Database,
   Flame,
   FolderTree,
@@ -183,6 +184,7 @@ const BADGE_ICON_MAP: Readonly<Record<BadgeIconName, LucideIcon>> = {
   globe: Globe,
   "shield-check": ShieldCheck,
   flame: Flame,
+  cpu: Cpu,
   award: Award,
 }
 

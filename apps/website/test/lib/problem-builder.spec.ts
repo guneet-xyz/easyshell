@@ -16,11 +16,15 @@ import {
   generateProblemDockerfile,
   generateSidecarDockerfile,
   LFCS_APT_PACKAGES,
+  SYSTEMD_APT_PACKAGES,
+  SYSTEMD_BASE_STAGE,
+  SYSTEMD_MASKED_UNITS,
   UBUNTU_BASE_STAGE,
   UBUNTU_MAN_REINSTALL_PACKAGES,
 } from "../../../../packages/problems/scripts/build"
 import {
   DAEMON_READINESS_PROBE_SCRIPT,
+  isKvmOnlyRuntime,
   parseLiveVerifyOutput,
   waitForDaemonReady,
 } from "../../../../packages/problems/scripts/test"
@@ -182,6 +186,60 @@ describe("problem image Dockerfile generation (build.ts)", () => {
 
     expect(df).not.toContain(ALPINE_BASE_STAGE.trim())
     expect(df).not.toContain("verify.sh")
+  })
+
+  it("generates an Ubuntu 24.04 real PID 1 systemd base stage for linux-systemd without container entrypoint-build", () => {
+    const df = generateProblemDockerfile({
+      runtime: "linux-systemd",
+      hasTestcaseSetup: true,
+    })
+
+    expect(df).toContain("FROM ubuntu:24.04 AS easyshell-base-systemd")
+    expect(df).toContain("FROM easyshell-base-systemd")
+    expect(df).toContain('ENTRYPOINT ["/sbin/init"]')
+    expect(df).toContain(
+      "RUN bash /tmp/easyshell-testcase-setup.sh && rm -f /tmp/easyshell-testcase-setup.sh",
+    )
+    expect(df).toContain("easyshell-vm-agent.service")
+    expect(df).toContain("/.easyshell-ro/entrypoint -mode vm-agent")
+    expect(df).toContain("/.easyshell-ro/busybox")
+    expect(df).toContain(": > /etc/machine-id")
+    expect(df).not.toContain("entrypoint-build")
+    expect(df).not.toContain('ENTRYPOINT ["/entrypoint"]')
+    expect(df).not.toContain("verify.sh")
+
+    for (const pkg of [
+      "systemd",
+      "systemd-sysv",
+      "dbus",
+      "procps",
+      "iproute2",
+      "curl",
+      "jq",
+      "man-db",
+      "ca-certificates",
+      "sudo",
+      "less",
+      "vim-tiny",
+      "nano",
+    ]) {
+      expect(SYSTEMD_APT_PACKAGES).toContain(pkg)
+      expect(SYSTEMD_BASE_STAGE).toContain(pkg)
+    }
+
+    for (const unit of [
+      "systemd-udevd.service",
+      "getty@tty1.service",
+      "apt-daily.timer",
+      "e2scrub_all.timer",
+      "fstrim.timer",
+    ]) {
+      expect(SYSTEMD_MASKED_UNITS).toContain(unit)
+    }
+
+    expect(isKvmOnlyRuntime("linux-systemd")).toBe(true)
+    expect(isKvmOnlyRuntime("linux-container")).toBe(false)
+    expect(isKvmOnlyRuntime("alpine-shell")).toBe(false)
   })
 
   it("appends Dockerfile.extra after base stage and runs + removes setup.sh scripts", () => {

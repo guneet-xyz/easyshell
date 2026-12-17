@@ -17,6 +17,7 @@ export type BadgeIconName =
   | "globe"
   | "shield-check"
   | "flame"
+  | "cpu"
   | "award"
 
 export type BadgeAccent =
@@ -218,6 +219,19 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     icon: "flame",
     accent: "orange",
     href: "/series/sre-incidents",
+  },
+  "systemd-operations": {
+    id: "systemd-operations",
+    slug: "systemd-operations",
+    kind: "series",
+    tier: "series",
+    title: "Systemd Operator",
+    shortTitle: "Systemd Operator",
+    description:
+      "Operated real PID 1 systemd services, calendar timers, and drop-in overrides inside Firecracker microVMs.",
+    icon: "cpu",
+    accent: "purple",
+    href: "/series/systemd-operations",
   },
 }
 

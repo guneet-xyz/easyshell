@@ -788,7 +788,7 @@ export class FirecrackerJailer {
       if (childPid !== undefined && childPid !== finalVmmPid) {
         await this.terminatePidSafely(childPid, safeId)
       }
-      this.removeVmDirectories(safeId)
+      await this.removeVmDirectories(safeId)
       throw err
     }
   }
@@ -819,7 +819,7 @@ export class FirecrackerJailer {
       this.reservedCids.delete(meta.cid)
       await this.terminatePidSafely(meta.pid, safeId)
     }
-    this.removeVmDirectories(safeId)
+    await this.removeVmDirectories(safeId)
   }
 
   listExpiredSessions(nowMs = this.now()): string[] {
@@ -914,6 +914,8 @@ export class FirecrackerJailer {
         firecrackerBin: this.config.firecrackerBin,
         jailerBin: this.config.jailerBin,
       })
+    const procPath = path.join(this.procDir, String(pid))
+    const isProcPresent = (): boolean => fs.existsSync(procPath)
 
     if (!isOwned()) {
       return
@@ -928,7 +930,8 @@ export class FirecrackerJailer {
 
     const graceDeadline = this.now() + this.killGraceMs
     while (this.now() < graceDeadline) {
-      if (!isOwned()) return
+      if (!isProcPresent()) return
+      if (!isOwned()) break
       await this.sleep(
         Math.min(KILL_POLL_MS, Math.max(1, graceDeadline - this.now())),
       )
@@ -942,9 +945,21 @@ export class FirecrackerJailer {
         throw err
       }
     }
+
+    // Wait briefly for the kernel / PID 1 to finish reaping the killed VMM
+    // process (and releasing KVM vCPU threads from its cgroup) before
+    // attempting cgroup directory removal.
+    const reapDeadline = this.now() + this.killGraceMs
+    let attempts = 0
+    while (isProcPresent() && this.now() < reapDeadline && attempts < 40) {
+      attempts += 1
+      await this.sleep(
+        Math.min(KILL_POLL_MS, Math.max(1, reapDeadline - this.now())),
+      )
+    }
   }
 
-  private removeVmDirectories(id: string): void {
+  private async removeVmDirectories(id: string): Promise<void> {
     for (const dirPath of [this.getChrootDir(id), this.getInstanceDir(id)]) {
       try {
         if (fs.existsSync(dirPath)) {
@@ -956,11 +971,20 @@ export class FirecrackerJailer {
     }
 
     // Best-effort cleanup of empty cgroup v2 directory created by jailer.
+    // Retry briefly on EBUSY while the kernel finishes draining cgroup.procs
+    // after VMM process termination.
     const cgroupDir = path.join(this.cgroupRootDir, this.execBasename, id)
-    try {
-      fs.rmdirSync(cgroupDir)
-    } catch {
-      // Ignore ENOENT, EBUSY, EPERM, EACCES.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      try {
+        fs.rmdirSync(cgroupDir)
+        return
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code !== "EBUSY") {
+          return
+        }
+        await this.sleep(KILL_POLL_MS)
+      }
     }
   }
 }

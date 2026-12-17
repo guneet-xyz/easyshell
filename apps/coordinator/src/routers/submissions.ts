@@ -1,5 +1,5 @@
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray, like } from "drizzle-orm"
 
 import {
   submissions,
@@ -23,6 +23,8 @@ import {
 import { getProblemInfo, getProblemSlugFromId } from "../services/problems"
 
 const log = createLogger("coordinator:submissions")
+const SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX =
+  "coordinator: max attempts exceeded"
 
 const t = initTRPC.context<Context>().create()
 const router = t.router
@@ -134,6 +136,21 @@ export const submissionsRouter = router({
       if (row.status !== "failed") return { status: "not_failed" }
 
       await db
+        .delete(submissionTestcases)
+        .where(
+          and(
+            eq(submissionTestcases.submissionId, input.submission_id),
+            eq(submissionTestcases.testcaseId, input.testcase_id),
+            eq(submissionTestcases.exitCode, -1),
+            eq(submissionTestcases.passed, false),
+            like(
+              submissionTestcases.stderr,
+              `${SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX}%`,
+            ),
+          ),
+        )
+
+      await db
         .update(submissionTestcaseQueue)
         .set({
           status: "pending",
@@ -196,6 +213,24 @@ export const submissionsRouter = router({
           ),
         )
         .returning({ testcaseId: submissionTestcaseQueue.testcaseId })
+
+      if (updated.length > 0) {
+        await db.delete(submissionTestcases).where(
+          and(
+            eq(submissionTestcases.submissionId, input.submission_id),
+            inArray(
+              submissionTestcases.testcaseId,
+              updated.map((r) => r.testcaseId),
+            ),
+            eq(submissionTestcases.exitCode, -1),
+            eq(submissionTestcases.passed, false),
+            like(
+              submissionTestcases.stderr,
+              `${SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX}%`,
+            ),
+          ),
+        )
+      }
 
       log.info(
         {

@@ -85,7 +85,7 @@ type TerminalState =
       message: string
       retry: CapacityRetryState
     }
-  | { status: "error"; message: string }
+  | { status: "error"; title?: string; message: string }
 
 export function TestcaseTerminal({
   problemId,
@@ -161,6 +161,25 @@ export function TestcaseTerminal({
               status: "capacity_reached",
               message: session.message,
               retry: createCapacityRetryState(),
+            }
+          }
+          if (session.error === "runtime_unavailable") {
+            recordDiagnosticError(
+              "terminal",
+              `Terminal runner unavailable (${session.runtime ?? "unknown"}): ${session.message}`,
+            )
+            trackEvent("terminal.error", {
+              problemSlug,
+              properties: {
+                testcase,
+                reason: "runtime_unavailable",
+                runtime: session.runtime ?? "unknown",
+              },
+            })
+            return {
+              status: "error",
+              title: session.title,
+              message: session.message,
             }
           }
           recordDiagnosticError(
@@ -449,7 +468,7 @@ export function TestcaseTerminal({
       <TerminalPlaceholder
         problemSlug={problemSlug}
         testcase={testcase}
-        title="Could not open terminal"
+        title={state.title ?? "Could not open terminal"}
         description={state.message}
         actionLabel="Try Again"
         onAction={() => void reloadSession()}

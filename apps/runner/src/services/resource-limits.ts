@@ -213,15 +213,22 @@ export function clampExecTimeoutMs(
 }
 
 /**
- * Combines `RUNNER_LABELS` and `RUNNER_RUNTIME_LABELS` into the label map
- * reported on heartbeat. Returns `{}` when neither is configured so admin-set
- * labels in Postgres are never overwritten by an unlabeled runner.
+ * Combines `RUNNER_LABELS`, `RUNNER_RUNTIME_LABELS`, and `RUNNER_PRIORITY`
+ * into the label map reported on heartbeat. Returns `{}` when none are
+ * configured so admin-set labels in Postgres are never overwritten by an
+ * unlabeled runner.
  */
 export function getAdvertisedRunnerLabels(): Record<string, string> {
-  const labels: Record<string, string> = { ...(env.RUNNER_LABELS ?? {}) }
+  const labels: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env.RUNNER_LABELS ?? {})) {
+    labels[k] = String(v)
+  }
   const runtimeLabels = env.RUNNER_RUNTIME_LABELS ?? []
   if (runtimeLabels.length > 0) {
     labels.runtime = runtimeLabels.join(",")
+  }
+  if (env.RUNNER_PRIORITY !== undefined) {
+    labels.priority = String(env.RUNNER_PRIORITY)
   }
   return labels
 }

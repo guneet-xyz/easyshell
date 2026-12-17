@@ -69,6 +69,7 @@ vi.mock("../../src/db", () => {
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
 const {
+  extractRunnerPriority,
   extractRunnerRuntimes,
   pickRunner,
   pickRunnerWithReason,
@@ -478,6 +479,162 @@ describe("pickRunnerWithReason", () => {
     ).resolves.toEqual({
       status: "no_matching_runtime",
       totalActiveRunners: 1,
+    })
+  })
+})
+
+describe("extractRunnerPriority & priority-aware runner routing", () => {
+  it("parses finite numbers and numeric strings and safely defaults invalid/missing priority to 0", () => {
+    expect(extractRunnerPriority({ priority: 100 })).toBe(100)
+    expect(extractRunnerPriority({ priority: "100" })).toBe(100)
+    expect(extractRunnerPriority({ priority: "  -5  " })).toBe(-5)
+    expect(extractRunnerPriority({ priority: 0 })).toBe(0)
+    expect(extractRunnerPriority({ priority: "0" })).toBe(0)
+
+    for (const invalid of [
+      null,
+      undefined,
+      {},
+      [],
+      { priority: "" },
+      { priority: "   " },
+      { priority: "high" },
+      { priority: Number.NaN },
+      { priority: Number.POSITIVE_INFINITY },
+      { priority: Number.NEGATIVE_INFINITY },
+      { priority: true },
+      { priority: {} },
+    ]) {
+      expect(extractRunnerPriority(invalid)).toBe(0)
+    }
+  })
+
+  it("always prefers higher-priority kojiro (priority=100) over musashi (priority=0) for alpine-shell, linux-container, and linux-systemd even when musashi has more spare capacity", async () => {
+    const fleet = [
+      {
+        id: "musashi",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "cm",
+        secretNonce: "nm",
+        labels: { runtime: "alpine-shell,linux-container", priority: "0" },
+        spareCapacity: 64,
+      },
+      {
+        id: "kojiro",
+        publicUrl: "http://kojiro:4200",
+        secretCiphertext: "ck",
+        secretNonce: "nk",
+        labels: {
+          runtime: "alpine-shell,linux-container,linux-systemd",
+          priority: "100",
+        },
+        spareCapacity: 4,
+      },
+    ]
+
+    for (const runtime of [
+      "alpine-shell",
+      "linux-container",
+      "linux-systemd",
+    ] as const) {
+      orderBySpy.mockResolvedValueOnce(fleet)
+      const picked = await pickRunnerWithReason("session", runtime)
+      expect(picked.status).toBe("picked")
+      if (picked.status === "picked") {
+        expect(picked.runner.id).toBe("kojiro")
+      }
+    }
+  })
+
+  it("breaks equal-priority ties by higher spareCapacity, then deterministically by runner.id ASC", async () => {
+    // Equal priority, different spare capacity -> higher spareCapacity wins
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "runner-a",
+        publicUrl: "http://a:4200",
+        secretCiphertext: "ca",
+        secretNonce: "na",
+        labels: { runtime: "alpine-shell", priority: "50" },
+        spareCapacity: 4,
+      },
+      {
+        id: "runner-b",
+        publicUrl: "http://b:4200",
+        secretCiphertext: "cb",
+        secretNonce: "nb",
+        labels: { runtime: "alpine-shell", priority: 50 },
+        spareCapacity: 12,
+      },
+    ])
+    expect((await pickRunner("session", "alpine-shell"))?.id).toBe("runner-b")
+
+    // Equal priority AND equal spare capacity -> lowest runner.id ASC wins regardless of DB row order
+    orderBySpy.mockResolvedValueOnce([
+      {
+        id: "runner-z",
+        publicUrl: "http://z:4200",
+        secretCiphertext: "cz",
+        secretNonce: "nz",
+        labels: { runtime: "alpine-shell", priority: "50" },
+        spareCapacity: 8,
+      },
+      {
+        id: "runner-a",
+        publicUrl: "http://a:4200",
+        secretCiphertext: "ca",
+        secretNonce: "na",
+        labels: { runtime: "alpine-shell", priority: "50" },
+        spareCapacity: 8,
+      },
+      {
+        id: "runner-m",
+        publicUrl: "http://m:4200",
+        secretCiphertext: "cm",
+        secretNonce: "nm",
+        labels: { runtime: "alpine-shell", priority: "50" },
+        spareCapacity: 8,
+      },
+    ])
+    expect((await pickRunner("session", "alpine-shell"))?.id).toBe("runner-a")
+  })
+
+  it("seamlessly overflows alpine-shell & linux-container to musashi when kojiro is at 0 spare slots, while linux-systemd reports no_capacity", async () => {
+    const fleet = [
+      {
+        id: "kojiro",
+        publicUrl: "http://kojiro:4200",
+        secretCiphertext: "ck",
+        secretNonce: "nk",
+        labels: {
+          runtime: "alpine-shell,linux-container,linux-systemd",
+          priority: "100",
+        },
+        spareCapacity: 0,
+      },
+      {
+        id: "musashi",
+        publicUrl: "http://musashi:4200",
+        secretCiphertext: "cm",
+        secretNonce: "nm",
+        labels: { runtime: "alpine-shell,linux-container" },
+        spareCapacity: 10,
+      },
+    ]
+
+    orderBySpy.mockResolvedValueOnce(fleet)
+    expect((await pickRunner("session", "alpine-shell"))?.id).toBe("musashi")
+
+    orderBySpy.mockResolvedValueOnce(fleet)
+    expect((await pickRunner("submission", "linux-container"))?.id).toBe(
+      "musashi",
+    )
+
+    orderBySpy.mockResolvedValueOnce(fleet)
+    await expect(
+      pickRunnerWithReason("session", "linux-systemd"),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
     })
   })
 })

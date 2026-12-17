@@ -9,6 +9,7 @@ const { envState, loggerMock } = vi.hoisted(() => ({
     RUNNER_ALLOW_BRIDGE_NETWORK: false,
     RUNNER_LABELS: {} as Record<string, string>,
     RUNNER_RUNTIME_LABELS: [] as string[],
+    RUNNER_PRIORITY: undefined as number | undefined,
   },
   loggerMock: {
     info: vi.fn(),
@@ -40,6 +41,7 @@ beforeEach(() => {
   envState.RUNNER_ALLOW_BRIDGE_NETWORK = false
   envState.RUNNER_LABELS = {}
   envState.RUNNER_RUNTIME_LABELS = []
+  envState.RUNNER_PRIORITY = undefined
   loggerMock.warn.mockReset()
 })
 
@@ -176,6 +178,25 @@ describe("getAdvertisedRunnerLabels", () => {
     expect(getAdvertisedRunnerLabels()).toEqual({
       tier: "dedicated",
       runtime: "linux-systemd,docker-dind",
+    })
+  })
+
+  it("advertises priority from RUNNER_LABELS and lets RUNNER_PRIORITY override it as a string", () => {
+    envState.RUNNER_LABELS = { priority: "100" }
+    envState.RUNNER_RUNTIME_LABELS = [
+      "alpine-shell",
+      "linux-container",
+      "linux-systemd",
+    ]
+    expect(getAdvertisedRunnerLabels()).toEqual({
+      priority: "100",
+      runtime: "alpine-shell,linux-container,linux-systemd",
+    })
+
+    envState.RUNNER_PRIORITY = 250
+    expect(getAdvertisedRunnerLabels()).toEqual({
+      priority: "250",
+      runtime: "alpine-shell,linux-container,linux-systemd",
     })
   })
 })

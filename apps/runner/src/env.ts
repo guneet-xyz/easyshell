@@ -1,6 +1,67 @@
 import { createEnv } from "@t3-oss/env-core"
 import { z } from "zod"
 
+/**
+ * Parses `RUNNER_LABELS` into a flat `Record<string, string>`.
+ *
+ * Accepts either:
+ * - JSON object: `'{"priority":100,"tier":"dedicated"}'` (finite numbers and
+ *   booleans are coerced to strings to match the coordinator heartbeat schema)
+ * - Comma-separated `key=value` pairs: `'priority=100,tier=dedicated'`
+ * - Empty / whitespace-only string → `{}`
+ */
+export function parseRunnerLabelsEnv(raw: string): Record<string, string> {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return {}
+
+  if (trimmed.startsWith("{")) {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("RUNNER_LABELS JSON must be a plain object")
+    }
+    const labels: Record<string, string> = {}
+    for (const [key, value] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      const k = key.trim()
+      if (!k) throw new Error("RUNNER_LABELS keys must be non-empty")
+      if (
+        typeof value === "string" ||
+        (typeof value === "number" && Number.isFinite(value)) ||
+        typeof value === "boolean"
+      ) {
+        labels[k] = String(value)
+      } else {
+        throw new Error(
+          `RUNNER_LABELS value for "${k}" must be a string, finite number, or boolean`,
+        )
+      }
+    }
+    return labels
+  }
+
+  const labels: Record<string, string> = {}
+  for (const part of trimmed.split(",")) {
+    const entry = part.trim()
+    if (!entry) continue
+    const eqIdx = entry.indexOf("=")
+    if (eqIdx <= 0) {
+      throw new Error(
+        `RUNNER_LABELS entry "${entry}" must be in key=value format`,
+      )
+    }
+    const key = entry.slice(0, eqIdx).trim()
+    const value = entry.slice(eqIdx + 1).trim()
+    if (!key) {
+      throw new Error(
+        `RUNNER_LABELS entry "${entry}" must have a non-empty key`,
+      )
+    }
+    labels[key] = value
+  }
+  return labels
+}
+
 export const env = createEnv({
   server: {
     RUNNER_HOST: z.preprocess(
@@ -14,7 +75,21 @@ export const env = createEnv({
     RUNNER_LABELS: z
       .string()
       .default("{}")
-      .transform((s) => JSON.parse(s) as Record<string, string>),
+      .transform((s, ctx) => {
+        try {
+          return parseRunnerLabelsEnv(s)
+        } catch (err) {
+          ctx.addIssue({
+            code: "custom",
+            message: err instanceof Error ? err.message : String(err),
+          })
+          return z.NEVER
+        }
+      }),
+    RUNNER_PRIORITY: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.coerce.number().int().min(-1_000_000).max(1_000_000).optional(),
+    ),
     RUNNER_RUNTIME_LABELS: z
       .string()
       .optional()

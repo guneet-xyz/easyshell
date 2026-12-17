@@ -11,6 +11,36 @@ export const env = createEnv({
     COORDINATOR_PORT: z.coerce.number().int().positive().default(4100),
     MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
     MAX_IN_FLIGHT_DISPATCHES: z.coerce.number().int().positive().default(16),
+    WATCHDOG_PING_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(300_000)
+      .default(3_000),
+    WATCHDOG_PING_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(60_000)
+      .default(2_000),
+    WATCHDOG_MAX_MISSED_PINGS: z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .max(100)
+      .default(3),
+    PTY_UPSTREAM_PING_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(300_000)
+      .default(3_000),
+    PTY_UPSTREAM_MAX_MISSED_PONGS: z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .max(100)
+      .default(3),
     STARTUP_PROBE_TIMEOUT_MS: z.coerce
       .number()
       .int()

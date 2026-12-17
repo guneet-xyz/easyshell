@@ -19,19 +19,19 @@ Auth is bearer-token on every tRPC call except `health.ping`.
 
 **`easyshell_runner`** — one row per registered Runner. Coordinator-owned.
 
-| column            | type                                 | notes                                                                             |
-| ----------------- | ------------------------------------ | --------------------------------------------------------------------------------- |
-| `id`              | `varchar(64) PRIMARY KEY`            | server-issued at registration (`crypto.randomUUID()`)                             |
-| `name`            | `varchar(255) NOT NULL`              | human-friendly label; client-supplied at register                                 |
-| `public_url`      | `varchar(2048) NOT NULL`             | URL Coordinator uses to reach Runner (`RUNNER_PUBLIC_URL` env)                    |
-| `secret_hash`     | `varchar(128) NOT NULL`              | sha256 hex of the per-runner secret                                               |
-| `status`          | `runner_status NOT NULL`             | new enum `{active, draining, stale, deregistered}`; default `active`              |
-| `region`          | `varchar(64)`                        | optional, client-supplied                                                         |
-| `labels`          | `jsonb NOT NULL DEFAULT '{}'`        | optional key-value labels                                                         |
-| `version`         | `varchar(64)`                        | runner binary version, client-supplied                                            |
-| `registered_at`   | `timestamptz NOT NULL DEFAULT now()` |                                                                                   |
-| `last_seen_at`    | `timestamptz NOT NULL DEFAULT now()` | updated on every heartbeat; sweeper marks `stale` if `now() - last_seen_at > 30s` |
-| `deregistered_at` | `timestamptz`                        | nullable; set when Runner deregisters cleanly or is manually retired              |
+| column            | type                                 | notes                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`              | `varchar(64) PRIMARY KEY`            | server-issued at registration (`crypto.randomUUID()`)                                                                                                                                                  |
+| `name`            | `varchar(255) NOT NULL`              | human-friendly label; client-supplied at register                                                                                                                                                      |
+| `public_url`      | `varchar(2048) NOT NULL`             | URL Coordinator uses to reach Runner (`RUNNER_PUBLIC_URL` env)                                                                                                                                         |
+| `secret_hash`     | `varchar(128) NOT NULL`              | sha256 hex of the per-runner secret                                                                                                                                                                    |
+| `status`          | `runner_status NOT NULL`             | new enum `{active, draining, stale, deregistered}`; default `active`                                                                                                                                   |
+| `region`          | `varchar(64)`                        | optional, client-supplied                                                                                                                                                                              |
+| `labels`          | `jsonb NOT NULL DEFAULT '{}'`        | optional key-value labels (`runtime`/`runtimes` for runtime matching; numeric `priority`, default `0`, for priority routing — higher priority runners are preferred when `active` with spare capacity) |
+| `version`         | `varchar(64)`                        | runner binary version, client-supplied                                                                                                                                                                 |
+| `registered_at`   | `timestamptz NOT NULL DEFAULT now()` |                                                                                                                                                                                                        |
+| `last_seen_at`    | `timestamptz NOT NULL DEFAULT now()` | updated on every heartbeat; active health ping marks `stale` after `> WATCHDOG_MAX_MISSED_PINGS` failures (default `> 3` @ 3s interval), with `last_seen_at > 30s` fallback                            |
+| `deregistered_at` | `timestamptz`                        | nullable; set when Runner deregisters cleanly or is manually retired                                                                                                                                   |
 
 Indexes: `idx_runner_status_last_seen` on `(status, last_seen_at DESC)`.
 
@@ -342,12 +342,21 @@ output = z.object({ acked: z.literal(true) })
 
 ```ts
 // terminalSessions.create — auth: WEBSITE_TOKEN
+// Errors:
+//   - TOO_MANY_REQUESTS   — compatible active runners exist, all at 0 spare capacity
+//   - SERVICE_UNAVAILABLE — NO_MATCHING_RUNTIME:<runtime> (no active runner advertises the required runtime)
 input = z.object({
   terminal_session_id: z.number().int().positive(),
   image: z.string().min(1), // e.g. easyshell-foo-7
   problem_id: z.number().int().positive().optional(),
   runtime: z
-    .enum(["alpine-shell", "linux-systemd", "docker-dind", "k8s-cluster"])
+    .enum([
+      "alpine-shell",
+      "linux-container",
+      "linux-systemd",
+      "docker-dind",
+      "k8s-cluster",
+    ])
     .optional(),
   resource_limits: z
     .object({
@@ -730,7 +739,7 @@ output = z.discriminatedUnion("status", [
 For problems configured with `terminal_mode: "pty"`, the browser connects via `xterm.js` over a WebSocket proxied through the Coordinator to the assigned Runner and container PTY socket:
 
 1. **Ticket issuance:** The website calls `coordinator.terminalSessions.issuePtyTicket({ terminal_session_id, user_id })` and receives a 60s HMAC-SHA256 client ticket.
-2. **Coordinator WebSocket gateway (`GET /ws/terminal?ticket=<clientTicket>`):** Validates the client ticket, verifies the session is active and the assigned runner is online, decrypts the runner secret, signs a 60s HMAC-SHA256 runner attach token (`<base64url(payload)>.<base64url(hmac)>`), and opens an upstream WebSocket to the runner at `ws(s)://<runner_public_url>/ws/terminal/<containerName>?token=<runnerToken>`.
+2. **Coordinator WebSocket gateway (`GET /ws/terminal?ticket=<clientTicket>`):** Validates the client ticket, verifies the session is active and the assigned runner is online, decrypts the runner secret, signs a 60s HMAC-SHA256 runner attach token (`<base64url(payload)>.<base64url(hmac)>`), and opens an upstream WebSocket to the runner at `ws(s)://<runner_public_url>/ws/terminal/<containerName>?token=<runnerToken>`. Sends WebSocket-level `ping` frames upstream every `PTY_UPSTREAM_PING_INTERVAL_MS` (default `3000` ms) and resets missed pongs on `pong`; once consecutive missed pongs exceed `PTY_UPSTREAM_MAX_MISSED_PONGS` (default `3`), terminates the dead upstream socket, sends a friendly `{"type":"error","message":"Terminal runner went offline. Click Reset Sandbox to start a fresh terminal."}` frame to the browser, and closes the browser WebSocket (`1011`).
 3. **Runner WebSocket bridge (`GET /ws/terminal/:containerName?token=<runnerToken>`):** Verifies the HMAC-SHA256 runner attach token (`container_name` + expiry), opens `{WORKING_DIR}/sessions/{containerName}/pty.sock` without following symlinks (`O_PATH | O_NOFOLLOW`), updates `terminal_session.last_exec_at` on connect/activity/keepalive so active PTY sessions are never reaped as idle, and bridges JSON frames directly to the container's Go PTY server (`apps/entrypoint/ptyserver`).
 4. **JSON frame contract (newline-delimited JSON on Unix socket, text frames on WebSocket):**
    - Client → Container:
@@ -770,12 +779,24 @@ output = z.object({
 | Cancellation races (Runner finishes mid-cancel) | `jobs.cancel` returns `was_running=true` but `jobs.reportResult` also arrives                                                                                                      | First-write-wins on the `easyshell_execution_job.status` column (`UPDATE … WHERE status IN ('dispatched','accepted','running')`); second write is a no-op log line.                                                                                                                                                                      |
 | Stale Runner SQLite rows (container gone)       | Runner boot reconciliation: for each `accepted_job` with `status IN ('accepted','starting','running')`, run `docker inspect {container_name}`. If exit_code != 0 → container gone. | Runner marks SQLite row `status=lost`, enqueues into `cleanup_pending`, pushes `reportResult` with `status=failed, error="container disappeared during runner downtime"`.                                                                                                                                                                |
 
+## Protocol — Runner Selection & Priority Failover
+
+When picking an `active`, non-revoked runner for `mode` (`session` or `submission`) and `requiredRuntime`:
+
+1. Filter to runners whose `labels.runtime` / `labels.runtimes` match `requiredRuntime` (unlabeled runners match only `alpine-shell`). If none match, return `no_matching_runtime`.
+2. Filter to runners with `spareCapacity > 0` for `mode`. If none have capacity, return `no_capacity`.
+3. Sort eligible runners deterministically by:
+   1. `priority DESC` — parsed from `labels.priority` (finite number or numeric string, defaulting to `0`; advertised by runner via `RUNNER_LABELS=priority=100`, JSON `RUNNER_LABELS`, or `RUNNER_PRIORITY=100`).
+   2. `spareCapacity DESC` — load-balance across equal-priority runners.
+   3. `runner.id ASC` — deterministic tie-breaker.
+
 ## Protocol — periodic sweepers (Coordinator)
 
-- **Runner staleness sweeper** — every 10s: `UPDATE easyshell_runner SET status='stale' WHERE status='active' AND last_seen_at < now() - interval '30 seconds'`.
-- **Job watchdog sweeper** — every 5s: for each `execution_job` in `{dispatched, accepted, running}` with `now() - GREATEST(coalesce(last_push_at, dispatched_at), coalesce(last_poll_at, dispatched_at)) > 10s`, call `runner.jobs.get`.
-- **Lost-job requeue sweeper** — every 10s: for each `execution_job` in `lost` not yet processed, run the failure flow above.
-- **Terminal session expiry sweeper** — every 60s: for each `easyshell_terminal_session` with `expires_at < now() AND deleted_at IS NULL`, call `runner.terminalSessions.kill` on the routed runner, then `UPDATE easyshell_terminal_session SET deleted_at = now()`.
+- **Active runner health-ping sweeper** — every `WATCHDOG_PING_INTERVAL_MS` (default `3s`, `WATCHDOG_PING_TIMEOUT_MS` default `2s`): concurrently `GET <runner.publicUrl>/health.ping?input=%7B%7D` for all `active`, non-revoked runners. A `200 OK` or clean `runners.heartbeat` resets the runner's consecutive missed-ping counter to `0`. Once consecutive failures exceed `WATCHDOG_MAX_MISSED_PINGS` (default `3`, i.e., 4th consecutive failure), immediately mark the runner `stale` and run an immediate `watchdogJobs` sweep for its in-flight jobs.
+- **Runner staleness sweeper (fallback)** — every 10s: `UPDATE easyshell_runner SET status='stale' WHERE status='active' AND last_seen_at < now() - interval '30 seconds'`.
+- **Job watchdog sweeper** — every 5s (and immediately when active health pings mark a runner `stale`): for each `execution_job` in `{dispatched, accepted, running}` with stale push/poll (or assigned to a newly-stale runner), mark `lost` if the runner is `stale`/`deregistered`/revoked or reports `unknown`. For `mode = "session"` jobs marked `lost`, immediately soft-delete the linked `easyshell_terminal_session` (`deleted_at = now()`) so learners can launch a fresh session on a healthy runner without waiting for the startup grace window; `jobs.reportResult` also enforces this soft-delete on idempotent `failed`/`cancelled` recovery pushes for already-`lost` session jobs.
+- **Lost-job requeue sweeper** — every 15s: for each `execution_job` in `lost` not yet processed, run the failure flow above. Manual testcase retries (`submissions.retryTestcase`, `submissions.retryAllFailedForSubmission`, and website retry actions) clear synthetic `MAX_ATTEMPTS` rows, and `jobs.reportResult` uses a guarded `ON CONFLICT DO UPDATE` so retried passing runs cleanly overwrite any synthetic coordinator failure row (`exit_code = -1`, `success = false`, `stderr LIKE 'coordinator: max attempts exceeded%'`).
+- **Terminal session expiry sweeper** — every 60s: for each `easyshell_terminal_session` with `expires_at < now() AND deleted_at IS NULL`, stamp `deleted_at = now()`.
 
 ## Protocol — Runner-side periodic loops
 

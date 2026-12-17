@@ -96,9 +96,11 @@ vi.mock("../../src/db", () => {
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
 const {
+  buildRunnerHealthPingUrl,
   createRunnerClientFromCreds,
   createRunnerClientFromDb,
   createTimeoutFetch,
+  pingRunnerHealth,
   RUNNER_CONTROL_TIMEOUT_MS,
   RUNNER_CREATE_TIMEOUT_MS,
   RUNNER_EXEC_TIMEOUT_MS,
@@ -306,5 +308,67 @@ describe("createRunnerClientFromDb", () => {
       /COORDINATOR_SECRET_KEY is required/,
     )
     expect(createTRPCClientSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("buildRunnerHealthPingUrl & pingRunnerHealth", () => {
+  it("builds normalized /health.ping?input=%7B%7D URLs with or without trailing slashes or subpaths", () => {
+    expect(buildRunnerHealthPingUrl("http://100.106.99.23:4200")).toBe(
+      "http://100.106.99.23:4200/health.ping?input=%7B%7D",
+    )
+    expect(buildRunnerHealthPingUrl("http://100.106.99.23:4200/")).toBe(
+      "http://100.106.99.23:4200/health.ping?input=%7B%7D",
+    )
+    expect(buildRunnerHealthPingUrl("https://runner.example/rpc/")).toBe(
+      "https://runner.example/rpc/health.ping?input=%7B%7D",
+    )
+  })
+
+  it("returns true strictly on HTTP 200 and false on non-200, timeout, transport errors, or invalid URLs", async () => {
+    const okFetch = vi.fn(
+      async () => new Response('{"result":{}}', { status: 200 }),
+    )
+    await expect(
+      pingRunnerHealth("http://kojiro:4200", 2_000, okFetch as typeof fetch),
+    ).resolves.toBe(true)
+    expect(okFetch).toHaveBeenCalledWith(
+      "http://kojiro:4200/health.ping?input=%7B%7D",
+      expect.objectContaining({
+        method: "GET",
+        signal: expect.any(AbortSignal),
+      }),
+    )
+
+    const errStatusFetch = vi.fn(
+      async () => new Response("down", { status: 503 }),
+    )
+    await expect(
+      pingRunnerHealth(
+        "http://kojiro:4200",
+        2_000,
+        errStatusFetch as typeof fetch,
+      ),
+    ).resolves.toBe(false)
+
+    const throwFetch = vi.fn(async () => {
+      throw new Error("ECONNREFUSED")
+    })
+    await expect(
+      pingRunnerHealth("http://kojiro:4200", 2_000, throwFetch as typeof fetch),
+    ).resolves.toBe(false)
+
+    const hungFetch = vi.fn(
+      (_url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+        new Promise<Response>((_res, rej) => {
+          init?.signal?.addEventListener("abort", () => {
+            rej(init.signal?.reason ?? new Error("timeout"))
+          })
+        }),
+    )
+    await expect(
+      pingRunnerHealth("http://kojiro:4200", 25, hungFetch as typeof fetch),
+    ).resolves.toBe(false)
+
+    await expect(pingRunnerHealth("not-a-valid-url", 500)).resolves.toBe(false)
   })
 })

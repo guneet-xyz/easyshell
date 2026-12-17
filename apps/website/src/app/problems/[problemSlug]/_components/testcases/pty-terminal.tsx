@@ -461,6 +461,26 @@ export function PtyTerminal({
           }
           return
         }
+        if (nextSession.error === "runtime_unavailable") {
+          setStatus("error")
+          setErrorMessage(nextSession.message)
+          recordDiagnosticError(
+            "terminal",
+            `Reset sandbox runner unavailable (${nextSession.runtime ?? "unknown"}): ${nextSession.message}`,
+          )
+          trackEvent("terminal.error", {
+            problemSlug,
+            properties: {
+              sessionId,
+              reason: "runtime_unavailable",
+              runtime: nextSession.runtime ?? "unknown",
+            },
+          })
+          toast.error(nextSession.title, {
+            description: nextSession.message,
+          })
+          return
+        }
         setStatus("error")
         setErrorMessage(nextSession.message)
         recordDiagnosticError(
@@ -742,7 +762,9 @@ export function PtyTerminal({
         }
         if (!ticketResp) {
           setStatus("error")
-          setErrorMessage("Could not obtain a PTY terminal ticket.")
+          setErrorMessage(
+            "Runner disconnected — click Reset Sandbox to launch a fresh terminal.",
+          )
           recordDiagnosticError(
             "terminal",
             `PTY ticket fetch failed for session #${sessionId}`,
@@ -812,7 +834,11 @@ export function PtyTerminal({
         socket.addEventListener("error", () => {
           if (disposed) return
           setStatus("error")
-          setErrorMessage("WebSocket connection error.")
+          setErrorMessage(
+            (prev) =>
+              prev ??
+              "Runner disconnected — click Reset Sandbox to launch a fresh terminal.",
+          )
           recordDiagnosticError(
             "terminal",
             `PTY WebSocket error (session #${sessionId})`,
@@ -1029,23 +1055,39 @@ export function PtyTerminal({
         </div>
 
         {canReconnect ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-neutral-200 bg-neutral-100 px-3 py-2 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300">
+          <div
+            data-testid="pty-disconnect-bar"
+            className="flex shrink-0 items-center justify-between gap-3 border-t border-neutral-200 bg-neutral-100 px-3 py-2 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300"
+          >
             <span className="truncate">
               {errorMessage ??
                 (status === "exited"
                   ? "Shell process exited."
-                  : "Terminal connection closed.")}
+                  : "Runner disconnected — click Reset Sandbox to launch a fresh terminal.")}
             </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={handleReconnect}
-              className="h-7 shrink-0 gap-1.5 border border-neutral-300 bg-white text-xs text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Reconnect
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void handleResetSandbox()}
+                className="h-7 shrink-0 gap-1.5 border border-neutral-300 bg-white text-xs text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Sandbox
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={handleReconnect}
+                className="h-7 shrink-0 gap-1.5 border border-neutral-300 bg-white text-xs text-neutral-900 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Reconnect
+              </Button>
+            </div>
           </div>
         ) : null}
       </div>

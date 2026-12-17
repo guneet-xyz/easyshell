@@ -121,3 +121,33 @@ describe("coordinator env — startup probe configuration", () => {
     await expect(import("../src/env")).rejects.toThrow()
   })
 })
+
+describe("coordinator env — watchdog ping & PTY keepalive configuration", () => {
+  it("defaults watchdog ping and PTY keepalive values sensibly", async () => {
+    const { env } = await import("../src/env")
+    expect(env.WATCHDOG_PING_INTERVAL_MS).toBe(3_000)
+    expect(env.WATCHDOG_PING_TIMEOUT_MS).toBe(2_000)
+    expect(env.WATCHDOG_MAX_MISSED_PINGS).toBe(3)
+    expect(env.PTY_UPSTREAM_PING_INTERVAL_MS).toBe(3_000)
+    expect(env.PTY_UPSTREAM_MAX_MISSED_PONGS).toBe(3)
+  })
+
+  it("parses custom watchdog ping and PTY keepalive values", async () => {
+    vi.stubEnv("WATCHDOG_PING_INTERVAL_MS", "5000")
+    vi.stubEnv("WATCHDOG_PING_TIMEOUT_MS", "1500")
+    vi.stubEnv("WATCHDOG_MAX_MISSED_PINGS", "4")
+    vi.stubEnv("PTY_UPSTREAM_PING_INTERVAL_MS", "4000")
+    vi.stubEnv("PTY_UPSTREAM_MAX_MISSED_PONGS", "2")
+    const { env } = await import("../src/env")
+    expect(env.WATCHDOG_PING_INTERVAL_MS).toBe(5_000)
+    expect(env.WATCHDOG_PING_TIMEOUT_MS).toBe(1_500)
+    expect(env.WATCHDOG_MAX_MISSED_PINGS).toBe(4)
+    expect(env.PTY_UPSTREAM_PING_INTERVAL_MS).toBe(4_000)
+    expect(env.PTY_UPSTREAM_MAX_MISSED_PONGS).toBe(2)
+  })
+
+  it("rejects invalid watchdog ping bounds", async () => {
+    vi.stubEnv("WATCHDOG_PING_INTERVAL_MS", "0")
+    await expect(import("../src/env")).rejects.toThrow()
+  })
+})

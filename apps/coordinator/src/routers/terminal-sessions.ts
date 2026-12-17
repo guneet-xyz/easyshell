@@ -159,8 +159,8 @@ export const terminalSessionsRouter = router({
       }
       if (picked.status === "no_matching_runtime") {
         throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `no session-capable runner available for runtime "${runtime}"`,
+          code: "SERVICE_UNAVAILABLE",
+          message: `NO_MATCHING_RUNTIME:${runtime}: No active runner available for runtime "${runtime}"`,
         })
       }
       const runner = picked.runner

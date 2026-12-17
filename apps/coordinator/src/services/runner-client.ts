@@ -223,6 +223,49 @@ export function createTimeoutFetch(
   }
 }
 
+/**
+ * Builds the unauthenticated tRPC `health.ping` URL for a runner's `publicUrl`,
+ * preserving any base path prefix while normalizing trailing slashes.
+ */
+export function buildRunnerHealthPingUrl(publicUrl: string): string {
+  const base = new URL(publicUrl)
+  const normalizedPath = base.pathname.replace(/\/+$/, "")
+  base.pathname = `${normalizedPath}/health.ping`
+  base.search = "?input=%7B%7D"
+  base.hash = ""
+  return base.toString()
+}
+
+/**
+ * Performs a bounded HTTP `GET <runner>/health.ping?input=%7B%7D` probe.
+ * Returns `true` strictly on HTTP 200 OK; any non-200 status, timeout, or
+ * transport error returns `false` without throwing.
+ */
+export async function pingRunnerHealth(
+  publicUrl: string,
+  timeoutMs: number,
+  baseFetch?: typeof fetch,
+): Promise<boolean> {
+  let url: string
+  try {
+    url = buildRunnerHealthPingUrl(publicUrl)
+  } catch {
+    return false
+  }
+
+  const fetchFn = baseFetch ?? globalThis.fetch
+  try {
+    const response = await fetchFn(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    await response.body?.cancel().catch(() => {})
+    return response.status === 200
+  } catch {
+    return false
+  }
+}
+
 // ─── Factory ────────────────────────────────────────────────────────────────
 
 export function createRunnerClientFromCreds(

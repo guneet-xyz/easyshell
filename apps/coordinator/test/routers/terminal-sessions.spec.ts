@@ -352,7 +352,7 @@ describe("terminalSessions.create", () => {
     expect(setArg.acceptedAt).toBeInstanceOf(Date)
   })
 
-  it("throws INTERNAL_SERVER_ERROR with runtime details when no runner matches", async () => {
+  it("throws SERVICE_UNAVAILABLE with structured NO_MATCHING_RUNTIME details when no runner matches", async () => {
     pickRunnerWithReasonSpy.mockResolvedValueOnce({
       status: "no_matching_runtime",
       totalActiveRunners: 1,
@@ -366,8 +366,9 @@ describe("terminalSessions.create", () => {
         runtime: "k8s-cluster",
       }),
     ).rejects.toMatchObject({
-      code: "INTERNAL_SERVER_ERROR",
-      message: 'no session-capable runner available for runtime "k8s-cluster"',
+      code: "SERVICE_UNAVAILABLE",
+      message:
+        'NO_MATCHING_RUNTIME:k8s-cluster: No active runner available for runtime "k8s-cluster"',
     })
 
     expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(

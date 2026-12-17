@@ -248,6 +248,21 @@ describe("startTerminalSession", () => {
     expect(deleteWhereSpy).toHaveBeenCalledTimes(1)
     expect(updateSetSpy).not.toHaveBeenCalled()
   })
+
+  it("deletes the never-started row on NO_MATCHING_RUNTIME so Try Again does not consume rate-limit quota", async () => {
+    const runtimeErr = Object.assign(
+      new Error(
+        'NO_MATCHING_RUNTIME:linux-systemd: No active runner available for runtime "linux-systemd"',
+      ),
+      { data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 } },
+    )
+    terminalsCreateMutate.mockRejectedValueOnce(runtimeErr)
+    await expect(
+      startTerminalSession({ problemId: 1, testcaseId: 1, sessionId: 11 }),
+    ).rejects.toThrow(/NO_MATCHING_RUNTIME:linux-systemd/)
+    expect(deleteWhereSpy).toHaveBeenCalledTimes(1)
+    expect(updateSetSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe("getTerminalSessionLogs", () => {

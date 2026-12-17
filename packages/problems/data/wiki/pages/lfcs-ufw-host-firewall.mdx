@@ -1,0 +1,34 @@
+## Approach
+
+Always configure default policies and explicit allow rules **before** running `ufw enable` so administrative ports are never accidentally locked out. Using subnet-scoped rules (`from 10.70.0.0/24 to any port <port> proto tcp`) limits exposure strictly to the authorized network while keeping internal services like `9090/tcp` unreachable from peer hosts.
+
+## Verified Solution
+
+```bash
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow from 10.70.0.0/24 to any port 2222 proto tcp
+ufw allow from 10.70.0.0/24 to any port 8443 proto tcp
+ufw deny 9090/tcp
+ufw --force enable
+systemctl enable ufw
+
+# Verify posture and live peer probes
+ufw status verbose
+ip netns exec client nc -w 2 10.70.0.1 2222
+ip netns exec client nc -w 2 10.70.0.1 8443
+ip netns exec client nc -w 2 10.70.0.1 9090
+```
+
+## Step-by-Step Breakdown
+
+- **`ufw default deny incoming` / `ufw default allow outgoing`**: Establishes a deny-by-default ingress posture while allowing outbound connections.
+- **`ufw allow from 10.70.0.0/24 to any port 2222 proto tcp`** (and `8443`): Permits only the `10.70.0.0/24` peer subnet to connect to the admin and HTTPS ports.
+- **`ufw deny 9090/tcp`**: Documents and enforces an explicit deny on the internal port even if broader rules are added later.
+- **`ufw --force enable` & `systemctl enable ufw`**: Activates the netfilter ruleset immediately and persists it across reboots.
+
+## Common Pitfalls
+
+- **Adding rules without enabling UFW**: `ufw status` shows `Status: inactive`, leaving every listening port open to peers.
+- **Using bare `ufw allow 2222/tcp`**: Allows `Anywhere` instead of restricting access to `10.70.0.0/24`.
+- **Stopping the daemon on `9090` instead of firewalling it**: The service must remain listening locally while UFW drops peer traffic.

@@ -1,0 +1,31 @@
+## Approach
+
+Systematic packet-level triage isolates multi-layer failures quickly:
+
+1. **`tcpdump -ni veth-mon tcp port 8888`** reveals SYN packets arriving from `10.74.0.2` with zero responses—the signature of a silent firewall `drop`.
+2. **`nft list ruleset`** exposes `table inet triage` dropping `iifname "veth-mon" tcp dport 8888`.
+3. Once the drop rule is removed, probes receive TCP **RST** (Connection refused), and **`ss -tlnp`** shows `telemetry-api` is listening exclusively on `127.0.0.1:8888`.
+4. Updating `/etc/telemetry-api.conf` (`BIND_HOST=0.0.0.0`) and restarting `telemetry-api.service` restores full HTTP health checks, confirmed by capturing live packets to `/var/tmp/fixed.pcap`.
+
+## Verified Solution
+
+```bash
+nft delete table inet triage
+sed -i 's/^BIND_HOST=.*/BIND_HOST=0.0.0.0/' /etc/telemetry-api.conf
+systemctl restart telemetry-api.service
+
+ip netns exec probe curl -fsS http://10.74.0.1:8888/health
+tcpdump -ni veth-mon -c 6 -w /var/tmp/fixed.pcap tcp port 8888
+tcpdump -nn -r /var/tmp/fixed.pcap
+```
+
+## Step-by-Step Breakdown
+
+- **`nft delete table inet triage`**: Eliminates the silent drop rule on `veth-mon`.
+- **`BIND_HOST=0.0.0.0` + `systemctl restart telemetry-api.service`**: Rebinds the API listener from loopback-only to all interfaces so `10.74.0.1:8888` accepts connections.
+- **`tcpdump -ni veth-mon -c 6 -w /var/tmp/fixed.pcap tcp port 8888`**: Writes a valid pcap file containing both client requests (`10.74.0.2 -> 10.74.0.1.8888`) and server responses (`10.74.0.1.8888 -> 10.74.0.2`).
+
+## Common Pitfalls
+
+- **Fixing only the socket bind and forgetting the firewall**: `ss -tln` shows `0.0.0.0:8888`, yet probes still time out because `nftables` drops packets before they reach the socket.
+- **Capturing `/var/tmp/fixed.pcap` before fixing both issues**: A capture containing only unanswered SYNs proves the outage rather than the working fix.

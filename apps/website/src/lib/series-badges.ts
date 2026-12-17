@@ -6,6 +6,7 @@ import {
 import {
   getAllTracks,
   getTrackBySlug,
+  LFCS_STAGE_B_VM_SLUGS,
   type CertificationTrack,
 } from "@/lib/tracks"
 
@@ -322,7 +323,11 @@ export function getLfcsStageALabSlugs(): Array<string> {
 
   for (const domain of lfcsTrack.domains) {
     for (const slug of domain.problemSlugs) {
-      if (slug.startsWith("lfcs-") && !seen.has(slug)) {
+      if (
+        slug.startsWith("lfcs-") &&
+        !LFCS_STAGE_B_VM_SLUGS.has(slug) &&
+        !seen.has(slug)
+      ) {
         seen.add(slug)
         result.push(slug)
       }

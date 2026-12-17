@@ -1,0 +1,52 @@
+## Approach
+
+Modern Linux distributions replace legacy `iptables` with `nftables`, using unified dual-stack `inet` tables (`table inet filter`) and atomic file-based reloads via `/etc/nftables.conf`. Combining `flush ruleset`, a default `drop` input policy, loopback acceptance, stateful conntrack (`ct state established,related`), and explicit port allows produces a clean, maintainable host firewall.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/nftables.conf
+#!/usr/sbin/nft -f
+flush ruleset
+
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    tcp dport 8080 accept
+    tcp dport 5432 drop
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+  }
+}
+EOF
+
+nft -c -f /etc/nftables.conf
+nft -f /etc/nftables.conf
+systemctl enable nftables
+
+# Verify live enforcement
+nft list ruleset
+ip netns exec client nc -w 2 10.71.0.1 8080
+nc -w 2 127.0.0.1 5432
+ip netns exec client nc -w 2 10.71.0.1 5432
+```
+
+## Step-by-Step Breakdown
+
+- **`flush ruleset`**: Guarantees atomic replacement with no stale chains or duplicate rules when reloaded.
+- **`type filter hook input priority 0; policy drop;`**: Drops every unsolicited inbound packet unless matched by an `accept` rule.
+- **`iif "lo" accept`**: Preserves local host-to-host communication (so `127.0.0.1:5432` keeps working).
+- **`ct state established,related accept`**: Permits return packets for outbound connections and established sessions.
+- **`nft -c -f` & `nft -f` & `systemctl enable nftables`**: Validates syntax before applying, loads the ruleset into the running kernel, and persists it across reboots.
+
+## Common Pitfalls
+
+- **Writing `/etc/nftables.conf` without running `nft -f /etc/nftables.conf`**: The file is valid on disk, but the live kernel still has no firewall rules loaded.
+- **Forgetting `iif "lo" accept`**: Breaks local services communicating over `127.0.0.1` once `policy drop` is active.
+- **Forgetting `systemctl enable nftables`**: Live rules vanish after a reboot.

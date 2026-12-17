@@ -814,4 +814,68 @@ export const wiki_pages: Array<{
     title: "Configure Hardened ext4 Mount and Persistent Read-Only Bind Mount",
     type: "editorial",
   },
+  {
+    slug: "lfcs-ufw-host-firewall",
+    title: "Configure a Deny-by-Default UFW Host Firewall",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-nftables-ruleset-persistence",
+    title: "Author and Persist an nftables inet Filter Ruleset",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-ip-routing-and-netns-nat",
+    title: "Configure IPv4 Forwarding, Routing, and nftables MASQUERADE NAT",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-netplan-live-apply",
+    title:
+      "Configure Static Addressing and Routes Live with Netplan & systemd-networkd",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-live-tcpdump-and-ss-triage",
+    title: "Live Packet & Socket Triage with tcpdump, ss, and nftables",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-chrony-and-timedatectl",
+    title: "Configure System Timezone and Chrony NTP Time Synchronization",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-sysctl-kernel-tuning",
+    title: "Persist and Apply Production Kernel Parameters with sysctl",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-journald-persist-and-targets",
+    title: "Configure Persistent systemd-journald Storage and a Custom Target",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-at-and-batch-scheduling",
+    title: "Configure atd Access Control and Schedule One-Off Jobs with at",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-podman-container-lifecycle",
+    title:
+      "Run and Configure a Detached Podman Container with Read-Only Bind Mount",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-podman-build-containerfile",
+    title:
+      "Build and Run a Non-Root OCI Image Offline with Podman Containerfile",
+    type: "editorial",
+  },
+  {
+    slug: "lfcs-podman-systemd-quadlet",
+    title:
+      "Manage an Auto-Healing Podman Container with a Systemd Quadlet Unit",
+    type: "editorial",
+  },
 ]

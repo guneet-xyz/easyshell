@@ -449,7 +449,7 @@ export const SeriesList: Array<{
     slug: "systemd-operations",
     name: "Systemd & Linux VM Operations",
     description:
-      "Master real PID 1 systemd and bare-metal Linux storage inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule timers, enforce cgroup v2 limits, configure socket activation and path watchers, and provision GPT partitions, ext4/XFS online growth, LVM stacks/snapshots, swap tiers, ext4 repair, and read-only bind mounts.",
+      "Master real PID 1 systemd, bare-metal Linux storage, live host networking & firewalls, kernel tuning, and offline Podman containers inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule timers and at jobs, enforce cgroup v2 limits, provision partitions/LVM/XFS/swap, configure UFW/nftables/NAT/Netplan/Chrony, triage live traffic with tcpdump, persist sysctl & journald, and deploy Podman Quadlets.",
     image: "",
     sections: [
       {
@@ -487,6 +487,32 @@ export const SeriesList: Array<{
           "lfcs-swap-partition-and-file",
           "lfcs-fstab-and-ext4-repair",
           "lfcs-bind-mount-and-mount-options",
+        ],
+      },
+      {
+        title: "LFCS Networking & Firewalls",
+        description:
+          "Enforce live UFW and persistent nftables firewalls across isolated peer namespaces, route and source-NAT traffic with MASQUERADE, apply Netplan v2 configs live via systemd-networkd, triage packets with tcpdump and ss, and configure UTC timekeeping with Chrony.",
+        problems: [
+          "lfcs-ufw-host-firewall",
+          "lfcs-nftables-ruleset-persistence",
+          "lfcs-ip-routing-and-netns-nat",
+          "lfcs-netplan-live-apply",
+          "lfcs-live-tcpdump-and-ss-triage",
+          "lfcs-chrony-and-timedatectl",
+        ],
+      },
+      {
+        title: "LFCS Kernel, Scheduling & Containers",
+        description:
+          "Persist production sysctl kernel tuning, configure persistent systemd-journald storage and custom targets, lock down atd one-off scheduling, and run, build, and supervise airgapped Podman containers with systemd Quadlet units.",
+        problems: [
+          "lfcs-sysctl-kernel-tuning",
+          "lfcs-journald-persist-and-targets",
+          "lfcs-at-and-batch-scheduling",
+          "lfcs-podman-container-lifecycle",
+          "lfcs-podman-build-containerfile",
+          "lfcs-podman-systemd-quadlet",
         ],
       },
     ],

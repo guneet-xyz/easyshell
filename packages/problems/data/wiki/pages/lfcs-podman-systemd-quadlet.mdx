@@ -1,0 +1,46 @@
+## Approach
+
+Podman **Quadlet** (`/usr/lib/systemd/system-generators/podman-system-generator`) replaces the deprecated `podman generate systemd` workflow with declarative `.container` unit files under `/etc/containers/systemd/`. On `systemctl daemon-reload`, systemd automatically renders a native `.service` unit under `/run/systemd/generator/` complete with boot activation (`[Install]`) and automatic restart supervision (`[Service]`).
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/containers/systemd/edge-proxy.container
+[Unit]
+Description=Edge Proxy Quadlet Container
+After=local-fs.target
+
+[Container]
+Image=docker.io/library/nginx:1.27-alpine
+ContainerName=edge-proxy
+Pull=never
+PublishPort=127.0.0.1:8090:80
+Volume=/srv/quadlet-site:/usr/share/nginx/html:ro,Z
+
+[Service]
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl start edge-proxy.service
+
+systemctl status edge-proxy.service --no-pager
+curl -fsS http://127.0.0.1:8090/
+```
+
+## Step-by-Step Breakdown
+
+- **`/etc/containers/systemd/edge-proxy.container`**: Declares the container image, name, offline pull policy (`Pull=never`), loopback port mapping (`127.0.0.1:8090:80`), and read-only bind mount (`/srv/quadlet-site:/usr/share/nginx/html:ro,Z`).
+- **`[Service] Restart=always` & `RestartSec=2`**: Instructs PID 1 systemd to recreate and restart `edge-proxy` automatically if the container crashes or is killed.
+- **`[Install] WantedBy=multi-user.target`**: Tells the Quadlet generator to create `/run/systemd/generator/multi-user.target.wants/edge-proxy.service` automatically.
+- **`systemctl daemon-reload && systemctl start edge-proxy.service`**: Triggers `podman-system-generator` and launches the supervised container.
+
+## Common Pitfalls
+
+- **Running `podman run -d` manually instead of writing a Quadlet file**: Manual containers are not managed by systemd and will not recover when killed or across reboots.
+- **Running `systemctl enable edge-proxy.service`**: Generated units cannot be enabled via `systemctl enable`; boot enablement is controlled solely by `[Install]` inside the `.container` file plus `systemctl daemon-reload`.
+- **Forgetting `Pull=never` or using a short image name without offline registry config**: Always specify the full cached image name (`docker.io/library/nginx:1.27-alpine`) and `Pull=never` in airgapped environments.

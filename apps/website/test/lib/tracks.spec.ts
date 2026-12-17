@@ -147,6 +147,60 @@ describe("certification tracks registry", () => {
     }
   })
 
+  it("wires all 20 Stage B2-B4 LFCS Firecracker VM labs (#150-#169) across storage, networking, and operations-and-deployment", () => {
+    const lfcs = getTrackBySlug("lfcs")
+    expect(lfcs).toBeDefined()
+    if (!lfcs) return
+
+    const diskSlugs = getDiskProblemSlugs()
+    const expectedByDomain: Record<string, ReadonlyArray<string>> = {
+      storage: [
+        "lfcs-partition-ext4-fstab",
+        "lfcs-xfs-mount-options-grow",
+        "lfcs-lvm-provision-stack",
+        "lfcs-lvm-online-extend",
+        "lfcs-lvm-snapshot-backup",
+        "lfcs-swap-partition-and-file",
+        "lfcs-fstab-and-ext4-repair",
+        "lfcs-bind-mount-and-mount-options",
+      ],
+      networking: [
+        "lfcs-ufw-host-firewall",
+        "lfcs-nftables-ruleset-persistence",
+        "lfcs-ip-routing-and-netns-nat",
+        "lfcs-netplan-live-apply",
+        "lfcs-live-tcpdump-and-ss-triage",
+        "lfcs-chrony-and-timedatectl",
+      ],
+      "operations-and-deployment": [
+        "lfcs-sysctl-kernel-tuning",
+        "lfcs-journald-persist-and-targets",
+        "lfcs-at-and-batch-scheduling",
+        "lfcs-podman-container-lifecycle",
+        "lfcs-podman-build-containerfile",
+        "lfcs-podman-systemd-quadlet",
+      ],
+    }
+
+    for (const [domainSlug, slugs] of Object.entries(expectedByDomain)) {
+      const domain = lfcs.domains.find((d) => d.slug === domainSlug)
+      expect(domain).toBeDefined()
+      if (!domain) continue
+      expect(domain.stageNote).toContain("100% LFCS syllabus coverage")
+      expect(domain.stageNote).toContain("Firecracker VM")
+      for (const slug of slugs) {
+        expect(domain.problemSlugs).toContain(slug)
+        expect(diskSlugs.has(slug)).toBe(true)
+        const configText = fs.readFileSync(
+          path.join(PROBLEMS_DIR, slug, "config.ts"),
+          "utf8",
+        )
+        expect(configText).toContain('runtime: "linux-systemd"')
+        expect(configText).toContain('network_mode: "none"')
+      }
+    }
+  })
+
   it("links every LFCS domain to a registered non-empty wiki study guide", () => {
     const lfcs = getTrackBySlug("lfcs")
     expect(lfcs).toBeDefined()

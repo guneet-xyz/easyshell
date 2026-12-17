@@ -1,0 +1,37 @@
+## Approach
+
+Production Linux fleets standardize on `UTC` via `timedatectl` and run **Chrony** (`chrony.service`) for accurate time synchronization. Configuring `local stratum 10` together with `allow 10.0.0.0/8` allows an internal node to continue serving time to private peers even when upstream NTP pools are unreachable.
+
+## Verified Solution
+
+```bash
+timedatectl set-timezone UTC
+
+cat <<'EOF' > /etc/chrony/chrony.conf
+pool 0.pool.ntp.org iburst
+driftfile /var/lib/chrony/chrony.drift
+makestep 1 3
+local stratum 10
+allow 10.0.0.0/8
+EOF
+
+chronyd -p
+systemctl enable --now chrony
+
+timedatectl show -p Timezone --value
+chronyc tracking
+```
+
+## Step-by-Step Breakdown
+
+- **`timedatectl set-timezone UTC`**: Updates `/etc/localtime` cleanly via `systemd-timedated`.
+- **`pool 0.pool.ntp.org iburst`**: Configures upstream NTP servers with fast initial burst synchronization.
+- **`local stratum 10` & `allow 10.0.0.0/8`**: Enables local-clock fallback for isolated environments and authorizes queries from `10.0.0.0/8`.
+- **`chronyd -p` & `systemctl enable --now chrony`**: Validates config syntax before starting and enabling the daemon at boot.
+- **`chronyc tracking`**: Queries the running `chronyd` control socket to confirm live daemon health.
+
+## Common Pitfalls
+
+- **Editing `/etc/timezone` without updating `/etc/localtime`**: Always use `timedatectl set-timezone UTC` so both systemd and libc pick up the change immediately.
+- **Starting `chrony` without enabling it**: `systemctl start chrony` leaves the unit disabled across reboots; use `systemctl enable --now chrony`.
+- **Restarting `chrony` after a typo without `chronyd -p`**: Always dry-run parse the configuration first with `chronyd -p`.

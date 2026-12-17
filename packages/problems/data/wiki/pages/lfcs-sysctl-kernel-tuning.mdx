@@ -1,0 +1,30 @@
+## Approach
+
+Kernel runtime parameters exposed under `/proc/sys` should always be configured via numbered drop-in files in `/etc/sysctl.d/` (such as `99-production.conf`) rather than transient `sysctl -w` commands or editing `/etc/sysctl.conf` directly, then loaded immediately with `sysctl -p` or `sysctl --system`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /etc/sysctl.d/99-production.conf
+net.core.somaxconn = 4096
+vm.swappiness = 10
+fs.file-max = 2097152
+net.ipv4.tcp_syncookies = 1
+EOF
+
+sysctl -p /etc/sysctl.d/99-production.conf
+sysctl net.core.somaxconn vm.swappiness fs.file-max net.ipv4.tcp_syncookies
+```
+
+## Step-by-Step Breakdown
+
+- **`net.core.somaxconn = 4096`**: Raises the maximum listen socket accept backlog for high-concurrency servers.
+- **`vm.swappiness = 10`**: Reduces aggressive anonymous-page swapping on latency-sensitive hosts.
+- **`fs.file-max = 2097152`**: Increases the system-wide open file descriptor cap.
+- **`net.ipv4.tcp_syncookies = 1`**: Enables SYN cookie protection against TCP SYN flood exhaustion.
+- **`sysctl -p /etc/sysctl.d/99-production.conf`**: Applies every line in the drop-in to `/proc/sys` immediately.
+
+## Common Pitfalls
+
+- **Using `sysctl -w` without writing `/etc/sysctl.d/99-production.conf`**: Runtime changes work temporarily but vanish on reboot.
+- **Writing `/etc/sysctl.d/99-production.conf` without running `sysctl -p` / `sysctl --system`**: The file is saved on disk, but the live kernel keeps the old values until applied.

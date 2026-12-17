@@ -1,0 +1,46 @@
+## Approach
+
+`systemd-journald` merges drop-in files under `/etc/systemd/journald.conf.d/*.conf` in lexical order, so `persistent.conf` overrides `easyshell.conf` cleanly. Restarting `systemd-journald` and running `journalctl --flush` moves existing `/run/log/journal` entries onto `/var/log/journal/<machine-id>/`. Custom systemd `.target` units group application services cleanly and support `systemctl isolate` when `AllowIsolate=yes` is set.
+
+## Verified Solution
+
+```bash
+mkdir -p /etc/systemd/journald.conf.d /var/log/journal
+cat <<'EOF' > /etc/systemd/journald.conf.d/persistent.conf
+[Journal]
+Storage=persistent
+SystemMaxUse=128M
+MaxRetentionSec=7day
+EOF
+
+systemctl restart systemd-journald
+journalctl --flush
+
+cat <<'EOF' > /etc/systemd/system/app-stack.target
+[Unit]
+Description=Application Stack Custom Target
+Requires=multi-user.target
+After=multi-user.target
+AllowIsolate=yes
+EOF
+
+systemctl daemon-reload
+systemctl enable app-worker.service
+systemctl start app-stack.target
+
+ls -la /var/log/journal/$(cat /etc/machine-id)/
+systemctl list-dependencies app-stack.target --no-pager
+```
+
+## Step-by-Step Breakdown
+
+- **`/etc/systemd/journald.conf.d/persistent.conf`**: Overrides `Storage=volatile` with `Storage=persistent`, caps disk consumption at `128M`, and retains logs for `7day`.
+- **`systemctl restart systemd-journald && journalctl --flush`**: Immediately initializes `/var/log/journal/<machine-id>/system.journal` and flushes boot logs from RAM.
+- **`app-stack.target`**: Builds on top of `multi-user.target` (`Requires=` + `After=`) and allows switching directly to it via `AllowIsolate=yes`.
+- **`systemctl enable app-worker.service && systemctl start app-stack.target`**: Creates `/etc/systemd/system/app-stack.target.wants/app-worker.service` and activates both the target and its worker service.
+
+## Common Pitfalls
+
+- **Writing `persistent.conf` without restarting `systemd-journald` or flushing**: Logs remain volatile in `/run/log/journal` until `systemd-journald` reloads and flushes.
+- **Forgetting `systemctl daemon-reload`**: Systemd does not see newly authored unit files until reloaded.
+- **Forgetting to enable `app-worker.service`**: Starting `app-stack.target` without the `.wants` link leaves `app-worker.service` inactive.

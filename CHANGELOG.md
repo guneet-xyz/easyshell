@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.19.0](https://github.com/guneet-xyz/easyshell/compare/v0.18.0...v0.19.0) (2026-12-17)
+
+
+### Features
+
+* **problems,website:** complete 100% LFCS syllabus with Stage B3 Networking & Stage B4 Operations KVM labs ([#158](https://github.com/guneet-xyz/easyshell/issues/158)-[#169](https://github.com/guneet-xyz/easyshell/issues/169)) ([#649](https://github.com/guneet-xyz/easyshell/issues/649)) ([01873f9](https://github.com/guneet-xyz/easyshell/commit/01873f962ca5bd9e1ac6b7fd1247ae2306fc30fb)), closes [#648](https://github.com/guneet-xyz/easyshell/issues/648)
+* **problems,website:** launch CKAD course with 10 airgapped k3s Firecracker labs ([#170](https://github.com/guneet-xyz/easyshell/issues/170)-[#179](https://github.com/guneet-xyz/easyshell/issues/179)), 5 study guides, /tracks/ckad & mock exams ([#651](https://github.com/guneet-xyz/easyshell/issues/651)) ([c1cafd4](https://github.com/guneet-xyz/easyshell/commit/c1cafd46641de913ae49359fc42a82624c771138))
+* **problems:** add 8 LFCS Stage B2 Storage Firecracker VM labs ([#150](https://github.com/guneet-xyz/easyshell/issues/150)-[#157](https://github.com/guneet-xyz/easyshell/issues/157)) ([#647](https://github.com/guneet-xyz/easyshell/issues/647)) ([6352c8b](https://github.com/guneet-xyz/easyshell/commit/6352c8b23e301e79c8d8b88b6028658549280c99)), closes [#645](https://github.com/guneet-xyz/easyshell/issues/645)
+* **runner,problems:** add Firecracker extra_disks, k8s-cluster airgapped base & custom vmlinux builder ([#642](https://github.com/guneet-xyz/easyshell/issues/642)) ([0ad0a5f](https://github.com/guneet-xyz/easyshell/commit/0ad0a5f878f4cf75c69da02bec4ccef9807457ee))
+* **website:** generalize multi-track & exams UI for CKAD, add k8s-cluster badges, and wire systemd VM labs into LFCS ([#646](https://github.com/guneet-xyz/easyshell/issues/646)) ([f6a18ed](https://github.com/guneet-xyz/easyshell/commit/f6a18ed8dd1cc432ff0b3c1a674e30b8d53223cd))
+
 ## [0.18.0](https://github.com/guneet-xyz/easyshell/compare/v0.17.0...v0.18.0) (2026-12-17)
 
 

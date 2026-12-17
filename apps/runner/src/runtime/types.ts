@@ -1,7 +1,7 @@
 import type { Duplex } from "node:stream"
 import type Database from "better-sqlite3"
 
-import type { ProblemRuntime } from "@easyshell/problems/schema"
+import type { ExtraDiskSpec, ProblemRuntime } from "@easyshell/problems/schema"
 
 import type {
   HomeSnapshotResult,
@@ -19,12 +19,16 @@ export interface HealthCheckOptions {
 export interface PrepareImageOptions {
   coldPullTimeoutMs?: number
   cachedPullTimeoutMs?: number
+  runtime?: ProblemRuntime
+  rootfsSizeMb?: number
 }
 
 export interface InstanceResourceLimits {
   memoryMb: number
   cpus: number
   networkMode: NetworkMode
+  extraDisks?: readonly ExtraDiskSpec[]
+  rootfsSizeMb?: number
 }
 
 export interface StartSubmissionInstanceParams {

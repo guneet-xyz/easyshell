@@ -26,6 +26,12 @@ const { envState } = vi.hoisted(() => ({
     FIRECRACKER_JAILER_GID: 1000,
     FIRECRACKER_VSOCK_PORT: 10789,
     FIRECRACKER_BOOT_TIMEOUT_MS: 15_000,
+    FIRECRACKER_K8S_BOOT_TIMEOUT_MS: 45_000,
+    FIRECRACKER_ROOTFS_SIZE_MB: 2_048,
+    FIRECRACKER_K8S_ROOTFS_SIZE_MB: 4_096,
+    FIRECRACKER_MAX_EXTRA_DISKS: 4,
+    FIRECRACKER_MAX_EXTRA_DISK_MB: 1_024,
+    FIRECRACKER_MAX_ROOTFS_SIZE_MB: 8_192,
     FIRECRACKER_DEFAULT_VCPUS: 2,
     FIRECRACKER_DEFAULT_MEM_MIB: 512,
     FIRECRACKER_REFLINK_MODE: "always" as const,
@@ -116,11 +122,11 @@ afterEach(() => {
 })
 
 describe("firecracker/FirecrackerBackend health & registry wiring", () => {
-  it("exposes name='firecracker' and supportedRuntimes=['linux-systemd'] with zero sidecar methods", () => {
+  it("exposes name='firecracker' and supportedRuntimes=['linux-systemd', 'k8s-cluster'] with zero sidecar methods", () => {
     const backend: RuntimeBackend = new FirecrackerBackend()
     expect(backend.name).toBe("firecracker")
     expect(backend.supportedRuntimes).toEqual(FIRECRACKER_SUPPORTED_RUNTIMES)
-    expect(backend.supportedRuntimes).toEqual(["linux-systemd"])
+    expect(backend.supportedRuntimes).toEqual(["linux-systemd", "k8s-cluster"])
     expect(backend.startSidecar).toBeUndefined()
     expect(backend.verifySidecar).toBeUndefined()
   })
@@ -175,8 +181,12 @@ describe("firecracker/FirecrackerBackend health & registry wiring", () => {
     envState.RUNNER_BACKENDS = "firecracker"
     const fcOnly = createDefaultRuntimeRegistry()
     expect(fcOnly.getBackends().map((b) => b.name)).toEqual(["firecracker"])
-    expect(fcOnly.getSupportedRuntimes()).toEqual(["linux-systemd"])
+    expect(fcOnly.getSupportedRuntimes()).toEqual([
+      "linux-systemd",
+      "k8s-cluster",
+    ])
     expect(fcOnly.getBackend("linux-systemd").name).toBe("firecracker")
+    expect(fcOnly.getBackend("k8s-cluster").name).toBe("firecracker")
     expect(() => fcOnly.getBackend("alpine-shell")).toThrow(
       UnsupportedRuntimeError,
     )
@@ -193,6 +203,7 @@ describe("firecracker/FirecrackerBackend health & registry wiring", () => {
       "alpine-shell",
       "linux-container",
       "linux-systemd",
+      "k8s-cluster",
     ])
 
     // Invalid RUNNER_BACKENDS fails clearly
@@ -258,11 +269,16 @@ describe("firecracker/FirecrackerBackend lifecycle, verifyLive fail-closed, snap
         jailerGid: 1000,
         vsockPort: 10789,
         bootTimeoutMs: 15_000,
+        k8sBootTimeoutMs: 45_000,
         defaultVcpus: 2,
         defaultMemMib: 512,
         reflinkMode: "auto",
         bootArgs: "console=ttyS0",
         rootfsSizeMb: 1,
+        k8sRootfsSizeMb: 4096,
+        maxExtraDisks: 4,
+        maxExtraDiskMb: 1024,
+        maxRootfsSizeMb: 8192,
         pidsMax: 64,
         newPidNs: true,
         workingDir: workDir,
@@ -746,5 +762,73 @@ describe("firecracker/FirecrackerBackend lifecycle, verifyLive fail-closed, snap
     expect(observedActiveCheck?.("vm-active")).toBe(true)
     expect(observedActiveCheck?.("vm-orphan")).toBe(false)
     db.close()
+  })
+
+  it("applies per-runtime rootfsSizeMb / bootTimeoutMs defaults, per-problem overrides, and extraDisks forwarding", async () => {
+    const { dir, backend, imageCache, jailer } = createWiredBackend()
+
+    // 1. k8s-cluster defaults: rootfsSizeMb=4096, bootTimeoutMs=45_000
+    await backend.startInstance({
+      mode: "session",
+      instanceName: "vm-k8s-1",
+      image: "easyshell-problems/ckad-pod-1",
+      runtime: "k8s-cluster",
+      limits: { memoryMb: 768, cpus: 2, networkMode: "none" },
+      sessionDir: path.join(dir, "k8s-sess"),
+      expiresAtMs: Date.now() + 60_000,
+    })
+
+    expect(imageCache.prepareImage).toHaveBeenLastCalledWith(
+      "easyshell-problems/ckad-pod-1",
+      expect.objectContaining({ runtime: "k8s-cluster", rootfsSizeMb: 4096 }),
+    )
+    expect(jailer.launchVm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "vm-k8s-1",
+        runtime: "k8s-cluster",
+        vcpus: 2,
+        memMib: 768,
+        bootTimeoutMs: 45_000,
+      }),
+    )
+
+    // 2. linux-systemd with extraDisks + per-problem rootfsSizeMb override (3072) + bootTimeoutMs=15_000
+    await backend.startInstance({
+      mode: "session",
+      instanceName: "vm-lvm-2",
+      image: "easyshell-problems/lfcs-lvm-1",
+      runtime: "linux-systemd",
+      limits: {
+        memoryMb: 384,
+        cpus: 1,
+        networkMode: "none",
+        extraDisks: [{ size_mb: 256 }, { size_mb: 256 }],
+        rootfsSizeMb: 3072,
+      },
+      sessionDir: path.join(dir, "lvm-sess"),
+      expiresAtMs: Date.now() + 60_000,
+    })
+
+    expect(imageCache.prepareImage).toHaveBeenLastCalledWith(
+      "easyshell-problems/lfcs-lvm-1",
+      expect.objectContaining({ runtime: "linux-systemd", rootfsSizeMb: 3072 }),
+    )
+    expect(jailer.launchVm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "vm-lvm-2",
+        runtime: "linux-systemd",
+        extraDisks: [{ size_mb: 256 }, { size_mb: 256 }],
+        bootTimeoutMs: 15_000,
+      }),
+    )
+
+    // 3. prepareImage forwards runtime-appropriate rootfsSizeMb
+    await backend.prepareImage("easyshell-problems/ckad-netpol-1", {
+      runtime: "k8s-cluster",
+    })
+    expect(imageCache.prepareImage).toHaveBeenLastCalledWith(
+      "easyshell-problems/ckad-netpol-1",
+      expect.objectContaining({ runtime: "k8s-cluster", rootfsSizeMb: 4096 }),
+    )
   })
 })

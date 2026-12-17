@@ -162,12 +162,22 @@ export function resolveSidecarSpec(
   })
 }
 
+export const ExtraDiskSpecSchema = z
+  .object({
+    size_mb: z.number().int().min(16).max(2_048),
+  })
+  .strict()
+
+export type ExtraDiskSpec = z.infer<typeof ExtraDiskSpecSchema>
+
 export const ProblemResourceLimitsSchema = z
   .object({
     memory_mb: z.number().int().min(32).max(16_384).optional(),
     cpus: z.number().min(0.05).max(16).optional(),
     network_mode: NetworkModeSchema.optional(),
     timeout_ms: z.number().int().min(1_000).max(600_000).optional(),
+    extra_disks: z.array(ExtraDiskSpecSchema).max(4).optional(),
+    rootfs_size_mb: z.number().int().min(512).max(8_192).optional(),
   })
   .strict()
 
@@ -178,6 +188,8 @@ export type ResolvedResourceLimits = {
   cpus: number
   network_mode: NetworkMode
   timeout_ms: number
+  extra_disks?: ExtraDiskSpec[]
+  rootfs_size_mb?: number
 }
 
 export function resolveProblemResourceLimits(
@@ -193,6 +205,12 @@ export function resolveProblemResourceLimits(
       (mode === "session"
         ? DEFAULT_RESOURCE_LIMITS.exec_timeout_ms
         : DEFAULT_RESOURCE_LIMITS.submission_timeout_ms),
+    ...(limits?.extra_disks !== undefined
+      ? { extra_disks: limits.extra_disks }
+      : {}),
+    ...(limits?.rootfs_size_mb !== undefined
+      ? { rootfs_size_mb: limits.rootfs_size_mb }
+      : {}),
   }
 }
 

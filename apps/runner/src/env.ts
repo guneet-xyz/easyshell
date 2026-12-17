@@ -155,6 +155,42 @@ export const env = createEnv({
       .min(1_000)
       .max(120_000)
       .default(15_000),
+    FIRECRACKER_K8S_BOOT_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(300_000)
+      .default(45_000),
+    FIRECRACKER_ROOTFS_SIZE_MB: z.coerce
+      .number()
+      .int()
+      .min(512)
+      .max(8_192)
+      .default(2_048),
+    FIRECRACKER_K8S_ROOTFS_SIZE_MB: z.coerce
+      .number()
+      .int()
+      .min(512)
+      .max(8_192)
+      .default(4_096),
+    FIRECRACKER_MAX_EXTRA_DISKS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(8)
+      .default(4),
+    FIRECRACKER_MAX_EXTRA_DISK_MB: z.coerce
+      .number()
+      .int()
+      .min(16)
+      .max(4_096)
+      .default(1_024),
+    FIRECRACKER_MAX_ROOTFS_SIZE_MB: z.coerce
+      .number()
+      .int()
+      .min(512)
+      .max(16_384)
+      .default(8_192),
     FIRECRACKER_DEFAULT_VCPUS: z.coerce
       .number()
       .int()

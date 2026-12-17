@@ -271,15 +271,49 @@ export class FirecrackerImageCache {
     return `${registry}/${imageRef}`
   }
 
-  getCachedImagePath(digestHex: string): string {
+  private resolveEffectiveRootfsSizeMb(requestedSizeMb?: number): number {
+    if (requestedSizeMb === undefined) {
+      return this.rootfsSizeMb
+    }
+    if (
+      !Number.isFinite(requestedSizeMb) ||
+      !Number.isInteger(requestedSizeMb) ||
+      requestedSizeMb < 1
+    ) {
+      throw new Error(
+        `Invalid Firecracker rootfsSizeMb "${String(requestedSizeMb)}": must be a positive integer`,
+      )
+    }
+    return requestedSizeMb
+  }
+
+  private buildCacheKey(digestHex: string, rootfsSizeMb?: number): string {
     if (!SAFE_HEX_DIGEST_RE.test(digestHex)) {
       throw new Error(`Invalid SHA-256 image digest "${digestHex}"`)
     }
-    return path.join(this.imagesDir, `${digestHex}.ext4`)
+    const effectiveSizeMb = this.resolveEffectiveRootfsSizeMb(rootfsSizeMb)
+    return effectiveSizeMb === this.rootfsSizeMb
+      ? digestHex
+      : `${digestHex}-${effectiveSizeMb}m`
   }
 
-  getPreparedImageForRef(imageRef: string): PreparedImage | undefined {
-    const cached = this.resolvedRefCache.get(imageRef)
+  private buildRefCacheKey(imageRef: string, rootfsSizeMb?: number): string {
+    const effectiveSizeMb = this.resolveEffectiveRootfsSizeMb(rootfsSizeMb)
+    return `${imageRef}::${effectiveSizeMb}`
+  }
+
+  getCachedImagePath(digestHex: string, rootfsSizeMb?: number): string {
+    const cacheKey = this.buildCacheKey(digestHex, rootfsSizeMb)
+    return path.join(this.imagesDir, `${cacheKey}.ext4`)
+  }
+
+  getPreparedImageForRef(
+    imageRef: string,
+    rootfsSizeMb?: number,
+  ): PreparedImage | undefined {
+    const cached = this.resolvedRefCache.get(
+      this.buildRefCacheKey(imageRef, rootfsSizeMb),
+    )
     if (cached && this.isValidExt4File(cached.ext4Path)) {
       return cached
     }
@@ -354,19 +388,26 @@ export class FirecrackerImageCache {
 
   /**
    * Resolves an OCI image to its SHA-256 digest and returns the path to its
-   * cached sparse ext4 base image (`<poolDir>/images/<sha256>.ext4`), building
-   * it atomically on cache miss with in-process singleflight + lockfile coalescing.
+   * cached sparse ext4 base image (`<poolDir>/images/<sha256>[-<size>m].ext4`),
+   * building it atomically on cache miss with in-process singleflight +
+   * lockfile coalescing. Cache keys incorporate non-default `rootfsSizeMb` so
+   * differing ext4 sizes for the same digest never collide.
    */
   async prepareImage(
     imageRef: string,
     opts?: PrepareImageOptions,
   ): Promise<PreparedImage> {
     this.ensureDirectories()
+    const effectiveSizeMb = this.resolveEffectiveRootfsSizeMb(
+      opts?.rootfsSizeMb,
+    )
+    const refCacheKey = this.buildRefCacheKey(imageRef, effectiveSizeMb)
     const { fullImageRef, digest } = await this.resolveImageDigest(
       imageRef,
       opts,
     )
-    const ext4Path = this.getCachedImagePath(digest)
+    const cacheKey = this.buildCacheKey(digest, effectiveSizeMb)
+    const ext4Path = this.getCachedImagePath(digest, effectiveSizeMb)
 
     if (this.isValidExt4File(ext4Path)) {
       const hit: PreparedImage = {
@@ -376,11 +417,11 @@ export class FirecrackerImageCache {
         ext4Path,
         cached: true,
       }
-      this.resolvedRefCache.set(imageRef, hit)
+      this.resolvedRefCache.set(refCacheKey, hit)
       return hit
     }
 
-    const existingBuild = this.inFlightBuilds.get(digest)
+    const existingBuild = this.inFlightBuilds.get(cacheKey)
     if (existingBuild) {
       const built = await existingBuild
       const result: PreparedImage = {
@@ -388,7 +429,7 @@ export class FirecrackerImageCache {
         imageRef,
         fullImageRef,
       }
-      this.resolvedRefCache.set(imageRef, result)
+      this.resolvedRefCache.set(refCacheKey, result)
       return result
     }
 
@@ -396,16 +437,18 @@ export class FirecrackerImageCache {
       imageRef,
       fullImageRef,
       digest,
+      cacheKey,
+      effectiveSizeMb,
       ext4Path,
     )
-    this.inFlightBuilds.set(digest, buildPromise)
+    this.inFlightBuilds.set(cacheKey, buildPromise)
     try {
       const built = await buildPromise
-      this.resolvedRefCache.set(imageRef, built)
+      this.resolvedRefCache.set(refCacheKey, built)
       return built
     } finally {
-      if (this.inFlightBuilds.get(digest) === buildPromise) {
-        this.inFlightBuilds.delete(digest)
+      if (this.inFlightBuilds.get(cacheKey) === buildPromise) {
+        this.inFlightBuilds.delete(cacheKey)
       }
     }
   }
@@ -461,9 +504,11 @@ export class FirecrackerImageCache {
     imageRef: string,
     fullImageRef: string,
     digest: string,
+    cacheKey: string,
+    rootfsSizeMb: number,
     finalExt4Path: string,
   ): Promise<PreparedImage> {
-    const lockPath = path.join(this.imagesDir, `.${digest}.lock`)
+    const lockPath = path.join(this.imagesDir, `.${cacheKey}.lock`)
     const deadline = Date.now() + this.lockTimeoutMs
     let acquiredLock = false
 
@@ -514,7 +559,13 @@ export class FirecrackerImageCache {
         }
       }
 
-      await this.buildExt4Atomically(fullImageRef, digest, finalExt4Path)
+      await this.buildExt4Atomically(
+        fullImageRef,
+        digest,
+        cacheKey,
+        rootfsSizeMb,
+        finalExt4Path,
+      )
       return {
         imageRef,
         fullImageRef,
@@ -588,20 +639,25 @@ export class FirecrackerImageCache {
   private async buildExt4Atomically(
     fullImageRef: string,
     digest: string,
+    cacheKey: string,
+    rootfsSizeMb: number,
     finalExt4Path: string,
   ): Promise<void> {
     const nonce = `${process.pid}-${crypto.randomBytes(6).toString("hex")}`
-    const stageDir = path.join(this.imagesDir, `.stage-${digest}-${nonce}`)
-    const tarPath = path.join(this.imagesDir, `.export-${digest}-${nonce}.tar`)
+    const stageDir = path.join(this.imagesDir, `.stage-${cacheKey}-${nonce}`)
+    const tarPath = path.join(
+      this.imagesDir,
+      `.export-${cacheKey}-${nonce}.tar`,
+    )
     const tmpExt4Path = path.join(
       this.imagesDir,
-      `.build-${digest}-${nonce}.ext4`,
+      `.build-${cacheKey}-${nonce}.ext4`,
     )
     let tempContainerId: string | null = null
     let renamed = false
 
     log.info(
-      { image: fullImageRef, digest, rootfs_size_mb: this.rootfsSizeMb },
+      { image: fullImageRef, digest, rootfs_size_mb: rootfsSizeMb },
       "firecracker.image-cache.build-start",
     )
 
@@ -643,7 +699,7 @@ export class FirecrackerImageCache {
       ensureGuestVmAgentContract(stageDir, this.vsockPort)
 
       fs.writeFileSync(tmpExt4Path, Buffer.alloc(0))
-      fs.truncateSync(tmpExt4Path, this.rootfsSizeMb * 1024 * 1024)
+      fs.truncateSync(tmpExt4Path, rootfsSizeMb * 1024 * 1024)
 
       const mkfsRes = await this.runCmd(
         "mkfs.ext4",

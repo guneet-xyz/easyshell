@@ -5,6 +5,8 @@ import {
   DEFAULT_SIDECAR_CONFIG,
   ProblemConfigSchema,
   ProblemInfoSchema,
+  ProblemResourceLimitsSchema,
+  resolveProblemResourceLimits,
   resolveSidecarSpec,
   SidecarConfigSchema,
 } from "@easyshell/problems/schema"
@@ -15,6 +17,14 @@ import {
   ENTRYPOINT_BUILD_STAGE,
   generateProblemDockerfile,
   generateSidecarDockerfile,
+  K8S_AIRGAP_LAB_IMAGES,
+  K8S_AIRGAP_SYSTEM_IMAGES,
+  K8S_APT_PACKAGES,
+  K8S_ARTIFACT_SHA256,
+  K8S_BASE_STAGE,
+  K8S_HELM_VERSION,
+  K8S_K3S_VERSION,
+  K8S_KUSTOMIZE_VERSION,
   LFCS_APT_PACKAGES,
   SYSTEMD_APT_PACKAGES,
   SYSTEMD_BASE_STAGE,
@@ -238,8 +248,124 @@ describe("problem image Dockerfile generation (build.ts)", () => {
     }
 
     expect(isKvmOnlyRuntime("linux-systemd")).toBe(true)
+    expect(isKvmOnlyRuntime("k8s-cluster")).toBe(true)
     expect(isKvmOnlyRuntime("linux-container")).toBe(false)
     expect(isKvmOnlyRuntime("alpine-shell")).toBe(false)
+
+    // LVM udev-free configuration is baked into easyshell-base-systemd
+    expect(SYSTEMD_APT_PACKAGES).toContain("lvm2")
+    expect(SYSTEMD_BASE_STAGE).toContain("udev_sync = 0")
+    expect(SYSTEMD_BASE_STAGE).toContain("udev_rules = 0")
+    expect(SYSTEMD_BASE_STAGE).toContain("/etc/lvm/lvm.conf")
+    expect(SYSTEMD_MASKED_UNITS).toContain("lvm2-monitor.service")
+  })
+
+  it("generates an airgapped k3s base stage extending easyshell-base-systemd for k8s-cluster", () => {
+    const df = generateProblemDockerfile({
+      runtime: "k8s-cluster",
+      hasProblemSetup: true,
+    })
+
+    expect(df).toContain("FROM ubuntu:24.04 AS easyshell-base-systemd")
+    expect(df).toContain("FROM easyshell-base-systemd AS easyshell-base-k8s")
+    expect(df).toContain("FROM easyshell-base-k8s")
+    expect(df).toContain('ENTRYPOINT ["/sbin/init"]')
+    expect(df).not.toContain("entrypoint-build")
+    expect(df).not.toContain('ENTRYPOINT ["/entrypoint"]')
+    expect(df).not.toContain("verify.sh")
+    expect(df).toContain(
+      "RUN bash /tmp/easyshell-setup.sh && rm -f /tmp/easyshell-setup.sh",
+    )
+
+    // Pinned k3s, helm, kustomize & kubectl ergonomics + SHA-256 verification (zero unverified curl | tar)
+    expect(K8S_BASE_STAGE).toContain(encodeURIComponent(K8S_K3S_VERSION))
+    expect(K8S_BASE_STAGE).toContain(K8S_HELM_VERSION)
+    expect(K8S_BASE_STAGE).toContain(K8S_KUSTOMIZE_VERSION)
+    expect(K8S_BASE_STAGE).toContain("sha256sum -c -")
+    expect(K8S_BASE_STAGE).not.toMatch(/curl[^\n]*\|\s*tar/)
+    for (const hashes of Object.values(K8S_ARTIFACT_SHA256)) {
+      expect(K8S_BASE_STAGE).toContain(hashes.amd64)
+      expect(K8S_BASE_STAGE).toContain(hashes.arm64)
+    }
+    expect(K8S_BASE_STAGE).toContain(
+      "ln -sf /usr/local/bin/k3s /usr/local/bin/kubectl",
+    )
+    expect(K8S_BASE_STAGE).toContain("alias k=kubectl")
+    expect(K8S_BASE_STAGE).toContain("kubectl completion bash")
+
+    // Networking & airgapped pre-loaded images
+    for (const pkg of ["iptables", "ipset", "conntrack", "socat"]) {
+      expect(K8S_APT_PACKAGES).toContain(pkg)
+      expect(K8S_BASE_STAGE).toContain(pkg)
+    }
+    for (const img of [...K8S_AIRGAP_SYSTEM_IMAGES, ...K8S_AIRGAP_LAB_IMAGES]) {
+      expect(K8S_BASE_STAGE).toContain(img)
+    }
+    expect(K8S_AIRGAP_LAB_IMAGES).toContain("docker.io/library/busybox:1.36")
+    expect(K8S_AIRGAP_LAB_IMAGES).toContain(
+      "docker.io/library/nginx:1.27-alpine",
+    )
+    expect(K8S_AIRGAP_LAB_IMAGES).toContain("docker.io/library/alpine:3.21")
+
+    // Zero-TAP dummy0 service + lean k3s flags + GOMEMLIMIT
+    expect(K8S_BASE_STAGE).toContain("easyshell-dummy-net.service")
+    expect(K8S_BASE_STAGE).toContain("Before=k3s.service")
+    expect(K8S_BASE_STAGE).toContain("10.250.0.1/24")
+    expect(K8S_BASE_STAGE).toContain("--disable=traefik")
+    expect(K8S_BASE_STAGE).toContain("--disable=servicelb")
+    expect(K8S_BASE_STAGE).toContain("--disable=metrics-server")
+    expect(K8S_BASE_STAGE).toContain("--disable-cloud-controller")
+    expect(K8S_BASE_STAGE).toContain("--flannel-iface=dummy0")
+    expect(K8S_BASE_STAGE).toContain("GOMEMLIMIT")
+  })
+
+  it("validates optional extra_disks and rootfs_size_mb in ProblemResourceLimitsSchema", () => {
+    const parsed = ProblemResourceLimitsSchema.parse({
+      memory_mb: 384,
+      cpus: 1,
+      extra_disks: [{ size_mb: 256 }, { size_mb: 256 }],
+      rootfs_size_mb: 4096,
+    })
+    expect(resolveProblemResourceLimits(parsed, "session")).toEqual({
+      memory_mb: 384,
+      cpus: 1,
+      network_mode: "none",
+      timeout_ms: 5_000,
+      extra_disks: [{ size_mb: 256 }, { size_mb: 256 }],
+      rootfs_size_mb: 4096,
+    })
+
+    // Backward-compatible omission when not specified
+    expect(resolveProblemResourceLimits(undefined, "session")).toEqual({
+      memory_mb: 64,
+      cpus: 0.1,
+      network_mode: "none",
+      timeout_ms: 5_000,
+    })
+
+    // Out-of-bounds rejections
+    expect(
+      ProblemResourceLimitsSchema.safeParse({
+        extra_disks: [{ size_mb: 8 }],
+      }).success,
+    ).toBe(false)
+    expect(
+      ProblemResourceLimitsSchema.safeParse({
+        extra_disks: [
+          { size_mb: 64 },
+          { size_mb: 64 },
+          { size_mb: 64 },
+          { size_mb: 64 },
+          { size_mb: 64 },
+        ],
+      }).success,
+    ).toBe(false)
+    expect(
+      ProblemResourceLimitsSchema.safeParse({ rootfs_size_mb: 256 }).success,
+    ).toBe(false)
+    expect(
+      ProblemResourceLimitsSchema.safeParse({ rootfs_size_mb: 16_384 }).success,
+    ).toBe(false)
   })
 
   it("appends Dockerfile.extra after base stage and runs + removes setup.sh scripts", () => {

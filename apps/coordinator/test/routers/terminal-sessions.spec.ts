@@ -416,6 +416,8 @@ describe("terminalSessions.create", () => {
         cpus: 1,
         network_mode: "bridge",
         timeout_ms: 15_000,
+        extra_disks: [{ size_mb: 256 }],
+        rootfs_size_mb: 3072,
       },
     })
 
@@ -432,6 +434,8 @@ describe("terminalSessions.create", () => {
           cpus: "1",
           network_mode: "bridge",
           timeout_ms: 15_000,
+          extra_disks: [{ size_mb: 256 }],
+          rootfs_size_mb: 3072,
         },
       }),
     )

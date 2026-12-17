@@ -7,6 +7,9 @@ const { envState, loggerMock } = vi.hoisted(() => ({
     RUNNER_MAX_SUBMISSION_TIMEOUT_MS: 120_000,
     RUNNER_MAX_EXEC_TIMEOUT_MS: 30_000,
     RUNNER_ALLOW_BRIDGE_NETWORK: false,
+    FIRECRACKER_MAX_EXTRA_DISKS: 4,
+    FIRECRACKER_MAX_EXTRA_DISK_MB: 1_024,
+    FIRECRACKER_MAX_ROOTFS_SIZE_MB: 8_192,
     RUNNER_LABELS: {} as Record<string, string>,
     RUNNER_RUNTIME_LABELS: [] as string[],
     RUNNER_PRIORITY: undefined as number | undefined,
@@ -39,6 +42,9 @@ beforeEach(() => {
   envState.RUNNER_MAX_SUBMISSION_TIMEOUT_MS = 120_000
   envState.RUNNER_MAX_EXEC_TIMEOUT_MS = 30_000
   envState.RUNNER_ALLOW_BRIDGE_NETWORK = false
+  envState.FIRECRACKER_MAX_EXTRA_DISKS = 4
+  envState.FIRECRACKER_MAX_EXTRA_DISK_MB = 1_024
+  envState.FIRECRACKER_MAX_ROOTFS_SIZE_MB = 8_192
   envState.RUNNER_LABELS = {}
   envState.RUNNER_RUNTIME_LABELS = []
   envState.RUNNER_PRIORITY = undefined
@@ -155,6 +161,65 @@ describe("validateAndClampResourceLimits", () => {
     expect(result.networkMode).toBe("bridge")
     expect(result.memoryMb).toBe(128)
     expect(result.cpus).toBe(0.5)
+  })
+
+  it("validates and clamps extra_disks and rootfs_size_mb against runner ceilings", () => {
+    // Pass-through within ceilings
+    const ok = validateAndClampResourceLimits(
+      {
+        memory_mb: 256,
+        cpus: 0.5,
+        extra_disks: [{ size_mb: 256 }, { size_mb: 512 }],
+        rootfs_size_mb: 4096,
+      },
+      "session",
+    )
+    expect(ok).toEqual({
+      memoryMb: 256,
+      cpus: 0.5,
+      networkMode: "none",
+      timeoutMs: 5_000,
+      extraDisks: [{ size_mb: 256 }, { size_mb: 512 }],
+      rootfsSizeMb: 4096,
+      clamped: false,
+    })
+
+    // Clamps count to FIRECRACKER_MAX_EXTRA_DISKS, per-disk size to [16, FIRECRACKER_MAX_EXTRA_DISK_MB],
+    // and rootfs_size_mb to [512, FIRECRACKER_MAX_ROOTFS_SIZE_MB]
+    envState.FIRECRACKER_MAX_EXTRA_DISKS = 2
+    envState.FIRECRACKER_MAX_EXTRA_DISK_MB = 512
+    envState.FIRECRACKER_MAX_ROOTFS_SIZE_MB = 4096
+    const clamped = validateAndClampResourceLimits(
+      {
+        memory_mb: 128,
+        cpus: 0.5,
+        extra_disks: [{ size_mb: 8 }, { size_mb: 2048 }, { size_mb: 128 }],
+        rootfs_size_mb: 8192,
+      },
+      "session",
+    )
+    expect(clamped.extraDisks).toEqual([{ size_mb: 16 }, { size_mb: 512 }])
+    expect(clamped.rootfsSizeMb).toBe(4096)
+    expect(clamped.clamped).toBe(true)
+
+    // Floor clamping for rootfs_size_mb
+    const floor = validateAndClampResourceLimits(
+      { memory_mb: 128, cpus: 0.5, rootfs_size_mb: 128 },
+      "session",
+    )
+    expect(floor.rootfsSizeMb).toBe(512)
+    expect(floor.clamped).toBe(true)
+
+    // Rejects non-positive extra_disks size_mb or rootfs_size_mb
+    expect(() =>
+      validateAndClampResourceLimits(
+        { extra_disks: [{ size_mb: 0 }] },
+        "session",
+      ),
+    ).toThrow(ResourceLimitError)
+    expect(() =>
+      validateAndClampResourceLimits({ rootfs_size_mb: -1 }, "session"),
+    ).toThrow(ResourceLimitError)
   })
 })
 

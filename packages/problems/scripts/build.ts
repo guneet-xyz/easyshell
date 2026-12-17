@@ -179,6 +179,7 @@ export const SYSTEMD_APT_PACKAGES = [
   "python3",
   "tar",
   "gzip",
+  "lvm2",
 ] as const
 
 /**
@@ -227,12 +228,18 @@ export const SYSTEMD_MASKED_UNITS = [
   "motd-news.timer",
   "motd-news.service",
   "systemd-tmpfiles-clean.timer",
+  "lvm2-monitor.service",
+  "dm-event.socket",
+  "dm-event.service",
+  "lvm2-lvmpolld.socket",
+  "lvm2-lvmpolld.service",
 ] as const
 
 // Every linux-systemd problem image starts from Ubuntu 24.04 with real PID 1
-// systemd, volatile journald, masked hardware/container-irrelevant units, and
-// the baked `easyshell-vm-agent.service` mounting host `/dev/vdb` (`agent.ext4`)
-// read-only at `/.easyshell-ro`.
+// systemd, volatile journald, masked hardware/container-irrelevant units,
+// LVM configured for udev-free operation (`udev_sync = 0`, `udev_rules = 0`),
+// and the baked `easyshell-vm-agent.service` mounting host `/dev/vdb`
+// (`agent.ext4`) read-only at `/.easyshell-ro`.
 export const SYSTEMD_BASE_STAGE = `
 FROM ubuntu:24.04 AS easyshell-base-systemd
 
@@ -244,7 +251,8 @@ RUN sed -i '\\|/usr/share/man|d' /etc/dpkg/dpkg.cfg.d/excludes && \\
     DEBIAN_FRONTEND=noninteractive apt-get update && \\
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
     ${SYSTEMD_APT_PACKAGES.join(" ")} && \\
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \\
+    sed -i -E 's/^[[:space:]]*#?[[:space:]]*udev_sync[[:space:]]*=.*/\\tudev_sync = 0/; s/^[[:space:]]*#?[[:space:]]*udev_rules[[:space:]]*=.*/\\tudev_rules = 0/' /etc/lvm/lvm.conf
 
 RUN : > /etc/machine-id && \\
     printf '/dev/vda / ext4 defaults,noatime 0 1\\n' > /etc/fstab && \\
@@ -276,6 +284,224 @@ RUN : > /etc/machine-id && \\
     ln -sf /etc/systemd/system/easyshell-vm-agent.service /etc/systemd/system/multi-user.target.wants/easyshell-vm-agent.service
 `
 
+/** Pinned airgapped Kubernetes toolchain versions for `easyshell-base-k8s`. */
+export const K8S_K3S_VERSION = "v1.36.8+k3s1"
+export const K8S_HELM_VERSION = "v4.3.3"
+export const K8S_KUSTOMIZE_VERSION = "v5.8.3"
+export const K8S_CRANE_VERSION = "v0.22.1"
+
+/**
+ * Verified upstream SHA-256 digests for every downloaded binary/archive in
+ * `K8S_BASE_STAGE` (`amd64` & `arm64`). Every artifact is verified via
+ * `sha256sum -c -` before extraction or execution.
+ */
+export const K8S_ARTIFACT_SHA256 = {
+  k3s: {
+    amd64: "6f549a6b19f92a3626de9490ac63ae5286504e42de05aca58de85a7d95ac0ae8",
+    arm64: "dff6dde891bb7f08b23b78380e000514688c02253843a3790e3ea917ddb1c233",
+  },
+  helm: {
+    amd64: "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
+    arm64: "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637",
+  },
+  kustomize: {
+    amd64: "cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61",
+    arm64: "9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f",
+  },
+  crane: {
+    amd64: "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0",
+    arm64: "898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110",
+  },
+} as const
+
+/** Core networking & CLI packages added in `easyshell-base-k8s`. */
+export const K8S_APT_PACKAGES = [
+  "iptables",
+  "ipset",
+  "conntrack",
+  "socat",
+  "ethtool",
+  "bash-completion",
+  "zstd",
+] as const
+
+/**
+ * Airgapped OCI images pre-seeded into `/var/lib/rancher/k3s/agent/images/` so
+ * `k8s-cluster` microVMs boot CoreDNS, local-path-provisioner, and CKAD labs
+ * with ZERO guest internet access.
+ */
+export const K8S_AIRGAP_SYSTEM_IMAGES = [
+  "docker.io/rancher/mirrored-pause:3.10.2",
+  "docker.io/rancher/mirrored-coredns-coredns:1.15.0",
+  "docker.io/rancher/local-path-provisioner:v0.0.38",
+  "docker.io/rancher/mirrored-library-busybox:1.38.0",
+] as const
+
+export const K8S_AIRGAP_LAB_IMAGES = [
+  "docker.io/library/busybox:1.36",
+  "docker.io/library/nginx:1.27-alpine",
+  "docker.io/library/alpine:3.21",
+] as const
+
+const K8S_K3S_VERSION_URL = encodeURIComponent(K8S_K3S_VERSION)
+
+// Every k8s-cluster problem image extends easyshell-base-systemd with a lean,
+// 100% airgapped single-node k3s cluster using a dummy0 zero-TAP interface,
+// SQLite datastore, CoreDNS, kube-router NetworkPolicy enforcement, pre-loaded
+// system + lab image tarballs, and kubectl/helm/kustomize CLI ergonomics.
+export const K8S_BASE_STAGE = `
+FROM easyshell-base-systemd AS easyshell-base-k8s
+
+ARG TARGETARCH
+
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \\
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
+    ${K8S_APT_PACKAGES.join(" ")} && \\
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \\
+    arch="\${TARGETARCH:-\$(dpkg --print-architecture)}"; \\
+    case "\$arch" in \\
+      amd64) \\
+        k3s_asset="k3s"; \\
+        k3s_sha256="${K8S_ARTIFACT_SHA256.k3s.amd64}"; \\
+        helm_sha256="${K8S_ARTIFACT_SHA256.helm.amd64}"; \\
+        kustomize_sha256="${K8S_ARTIFACT_SHA256.kustomize.amd64}"; \\
+        crane_arch="x86_64"; \\
+        crane_sha256="${K8S_ARTIFACT_SHA256.crane.amd64}"; \\
+        ;; \\
+      arm64) \\
+        k3s_asset="k3s-arm64"; \\
+        k3s_sha256="${K8S_ARTIFACT_SHA256.k3s.arm64}"; \\
+        helm_sha256="${K8S_ARTIFACT_SHA256.helm.arm64}"; \\
+        kustomize_sha256="${K8S_ARTIFACT_SHA256.kustomize.arm64}"; \\
+        crane_arch="arm64"; \\
+        crane_sha256="${K8S_ARTIFACT_SHA256.crane.arm64}"; \\
+        ;; \\
+      *) echo "Unsupported TARGETARCH: \$arch" >&2; exit 1 ;; \\
+    esac; \\
+    curl -fsSL "https://github.com/k3s-io/k3s/releases/download/${K8S_K3S_VERSION_URL}/\${k3s_asset}" -o /tmp/k3s; \\
+    printf '%s  %s\\n' "\$k3s_sha256" /tmp/k3s | sha256sum -c -; \\
+    install -m 0755 /tmp/k3s /usr/local/bin/k3s; \\
+    rm -f /tmp/k3s; \\
+    ln -sf /usr/local/bin/k3s /usr/local/bin/kubectl; \\
+    ln -sf /usr/local/bin/k3s /usr/local/bin/crictl; \\
+    ln -sf /usr/local/bin/k3s /usr/local/bin/ctr; \\
+    curl -fsSL "https://get.helm.sh/helm-${K8S_HELM_VERSION}-linux-\${arch}.tar.gz" -o /tmp/helm.tar.gz; \\
+    printf '%s  %s\\n' "\$helm_sha256" /tmp/helm.tar.gz | sha256sum -c -; \\
+    tar -xzf /tmp/helm.tar.gz --strip-components=1 -C /usr/local/bin "linux-\${arch}/helm"; \\
+    chmod 0755 /usr/local/bin/helm; \\
+    rm -f /tmp/helm.tar.gz; \\
+    curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${K8S_KUSTOMIZE_VERSION}/kustomize_${K8S_KUSTOMIZE_VERSION}_linux_\${arch}.tar.gz" -o /tmp/kustomize.tar.gz; \\
+    printf '%s  %s\\n' "\$kustomize_sha256" /tmp/kustomize.tar.gz | sha256sum -c -; \\
+    tar -xzf /tmp/kustomize.tar.gz -C /usr/local/bin kustomize; \\
+    chmod 0755 /usr/local/bin/kustomize; \\
+    rm -f /tmp/kustomize.tar.gz; \\
+    curl -fsSL "https://github.com/google/go-containerregistry/releases/download/${K8S_CRANE_VERSION}/go-containerregistry_Linux_\${crane_arch}.tar.gz" -o /tmp/crane.tar.gz; \\
+    printf '%s  %s\\n' "\$crane_sha256" /tmp/crane.tar.gz | sha256sum -c -; \\
+    tar -xzf /tmp/crane.tar.gz -C /tmp crane; \\
+    rm -f /tmp/crane.tar.gz; \\
+    mkdir -p /var/lib/rancher/k3s/agent/images; \\
+    idx=0; \\
+    for img in ${[...K8S_AIRGAP_SYSTEM_IMAGES, ...K8S_AIRGAP_LAB_IMAGES].join(" ")}; do \\
+      idx=\$((idx + 1)); \\
+      slug="\$(printf '%02d-%s' "\$idx" "\$(echo "\$img" | tr '/:' '--')")"; \\
+      /tmp/crane pull --platform="linux/\${arch}" "\$img" "/var/lib/rancher/k3s/agent/images/\${slug}.tar"; \\
+      zstd -T0 -6 --rm -q "/var/lib/rancher/k3s/agent/images/\${slug}.tar"; \\
+    done; \\
+    rm -f /tmp/crane
+
+RUN mkdir -p /etc/profile.d /etc/bash_completion.d /etc/rancher/k3s && \\
+    kubectl completion bash > /etc/bash_completion.d/kubectl && \\
+    printf '%s\\n' \\
+      'export KUBECONFIG=/etc/rancher/k3s/k3s.yaml' \\
+      'alias k=kubectl' \\
+      'if [ -n "\${BASH_VERSION:-}" ] && [ -r /usr/share/bash-completion/bash_completion ]; then' \\
+      '  . /usr/share/bash-completion/bash_completion' \\
+      '  [ -r /etc/bash_completion.d/kubectl ] && . /etc/bash_completion.d/kubectl' \\
+      '  complete -o default -F __start_kubectl k' \\
+      'fi' \\
+      > /etc/profile.d/easyshell-k8s.sh && \\
+    chmod 0644 /etc/profile.d/easyshell-k8s.sh && \\
+    printf '\\n[ -r /etc/profile.d/easyshell-k8s.sh ] && . /etc/profile.d/easyshell-k8s.sh\\n' >> /root/.bashrc && \\
+    printf '%s\\n' \\
+      '#!/bin/sh' \\
+      'set -eu' \\
+      'set -- \$(grep "^MemTotal:" /proc/meminfo)' \\
+      'mem_kb=\$2' \\
+      'gomem_mib=\$(( (mem_kb / 1024) * 55 / 100 ))' \\
+      'if [ "\$gomem_mib" -lt 256 ]; then gomem_mib=256; fi' \\
+      'export GOMEMLIMIT="\${gomem_mib}MiB"' \\
+      'exec /usr/local/bin/k3s server \\' \\
+      '  --disable=traefik \\' \\
+      '  --disable=servicelb \\' \\
+      '  --disable=metrics-server \\' \\
+      '  --disable-cloud-controller \\' \\
+      '  --node-name=easyshell-vm \\' \\
+      '  --node-ip=10.250.0.1 \\' \\
+      '  --flannel-iface=dummy0 \\' \\
+      '  --write-kubeconfig-mode=644 \\' \\
+      '  --kubelet-arg=node-status-update-frequency=2s \\' \\
+      '  --kube-apiserver-arg=default-not-ready-toleration-seconds=10 \\' \\
+      '  --kube-apiserver-arg=default-unreachable-toleration-seconds=10' \\
+      > /usr/local/bin/easyshell-k3s-start && \\
+    chmod 0755 /usr/local/bin/easyshell-k3s-start && \\
+    printf '%s\\n' \\
+      '#!/bin/sh' \\
+      'set -eu' \\
+      'ip link show dummy0 >/dev/null 2>&1 || ip link add dummy0 type dummy' \\
+      'ip addr replace 10.250.0.1/24 dev dummy0' \\
+      'ip link set dummy0 up' \\
+      'ip route replace default dev dummy0' \\
+      'printf "127.0.0.1 localhost easyshell-vm\\n10.250.0.1 easyshell-vm\\n" > /etc/hosts' \\
+      'printf "nameserver 192.0.2.1\\n" > /etc/resolv.conf' \\
+      'sysctl -q -w net.ipv4.ip_forward=1' \\
+      'sysctl -q -w net.bridge.bridge-nf-call-iptables=1 2>/dev/null || true' \\
+      > /usr/local/bin/easyshell-dummy-net && \\
+    chmod 0755 /usr/local/bin/easyshell-dummy-net && \\
+    printf '%s\\n' \\
+      '[Unit]' \\
+      'Description=EasyShell Airgapped Dummy Network Interface' \\
+      'After=local-fs.target' \\
+      'Before=k3s.service' \\
+      '' \\
+      '[Service]' \\
+      'Type=oneshot' \\
+      'RemainAfterExit=yes' \\
+      'ExecStart=/usr/local/bin/easyshell-dummy-net' \\
+      '' \\
+      '[Install]' \\
+      'WantedBy=multi-user.target' \\
+      > /etc/systemd/system/easyshell-dummy-net.service && \\
+    chmod 0644 /etc/systemd/system/easyshell-dummy-net.service && \\
+    ln -sf /etc/systemd/system/easyshell-dummy-net.service /etc/systemd/system/multi-user.target.wants/easyshell-dummy-net.service && \\
+    printf '%s\\n' \\
+      '[Unit]' \\
+      'Description=Lightweight Kubernetes (k3s - EasyShell Airgapped)' \\
+      'After=local-fs.target easyshell-dummy-net.service' \\
+      'Wants=easyshell-dummy-net.service' \\
+      '' \\
+      '[Service]' \\
+      'Type=notify' \\
+      'Environment=KUBECONFIG=/etc/rancher/k3s/k3s.yaml' \\
+      'ExecStart=/usr/local/bin/easyshell-k3s-start' \\
+      'KillMode=process' \\
+      'Delegate=yes' \\
+      'LimitNOFILE=1048576' \\
+      'LimitNPROC=infinity' \\
+      'LimitCORE=infinity' \\
+      'TasksMax=infinity' \\
+      'TimeoutStartSec=0' \\
+      'Restart=always' \\
+      'RestartSec=2s' \\
+      '' \\
+      '[Install]' \\
+      'WantedBy=multi-user.target' \\
+      > /etc/systemd/system/k3s.service && \\
+    chmod 0644 /etc/systemd/system/k3s.service && \\
+    ln -sf /etc/systemd/system/k3s.service /etc/systemd/system/multi-user.target.wants/k3s.service
+`
+
 export type GenerateProblemDockerfileOptions = {
   runtime?: ProblemRuntime
   copyRoot?: boolean
@@ -304,19 +530,27 @@ export function generateProblemDockerfile(
   options: GenerateProblemDockerfileOptions = {},
 ): string {
   const runtime = options.runtime ?? DEFAULT_PROBLEM_RUNTIME
-  const isSystemd = runtime === "linux-systemd"
-  const baseStage = isSystemd
-    ? SYSTEMD_BASE_STAGE
-    : runtime === "linux-container"
-      ? UBUNTU_BASE_STAGE
-      : ALPINE_BASE_STAGE
-  const baseStageAlias = isSystemd ? "easyshell-base-systemd" : "easyshell-base"
-  const setupShell = runtime === "linux-container" || isSystemd ? "bash" : "sh"
+  const isK8s = runtime === "k8s-cluster"
+  const isKvm = runtime === "linux-systemd" || isK8s
+  const baseStageAlias = isK8s
+    ? "easyshell-base-k8s"
+    : runtime === "linux-systemd"
+      ? "easyshell-base-systemd"
+      : "easyshell-base"
+  const setupShell = runtime === "linux-container" || isKvm ? "bash" : "sh"
   const extra = options.dockerfileExtra?.trim()
 
-  const sections: string[] = isSystemd
-    ? [baseStage.trim()]
-    : [ENTRYPOINT_BUILD_STAGE.trim(), baseStage.trim()]
+  const sections: string[] = isK8s
+    ? [SYSTEMD_BASE_STAGE.trim(), K8S_BASE_STAGE.trim()]
+    : runtime === "linux-systemd"
+      ? [SYSTEMD_BASE_STAGE.trim()]
+      : [
+          ENTRYPOINT_BUILD_STAGE.trim(),
+          (runtime === "linux-container"
+            ? UBUNTU_BASE_STAGE
+            : ALPINE_BASE_STAGE
+          ).trim(),
+        ]
 
   if (options.daemonBuildSteps) {
     sections.push(
@@ -370,7 +604,7 @@ export function generateProblemDockerfile(
 
   finalLines.push(
     "",
-    isSystemd ? 'ENTRYPOINT ["/sbin/init"]' : 'ENTRYPOINT ["/entrypoint"]',
+    isKvm ? 'ENTRYPOINT ["/sbin/init"]' : 'ENTRYPOINT ["/entrypoint"]',
   )
 
   sections.push(finalLines.join("\n"))
@@ -489,7 +723,7 @@ async function prepareProblemContexts(
       recursive: true,
     })
 
-    if (info.runtime !== "linux-systemd") {
+    if (info.runtime !== "linux-systemd" && info.runtime !== "k8s-cluster") {
       await cp(`${PROJECT_ROOT}/apps/entrypoint`, `${IMAGE_DIR}/entrypoint`, {
         recursive: true,
       })

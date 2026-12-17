@@ -1,3 +1,5 @@
+import type { ProblemRuntime } from "@easyshell/problems/schema"
+
 import { env } from "../../env"
 
 export const RUNNER_BACKEND_NAMES = ["docker", "firecracker"] as const
@@ -18,12 +20,18 @@ export const DEFAULT_FIRECRACKER_JAILER_UID = 1000
 export const DEFAULT_FIRECRACKER_JAILER_GID = 1000
 export const DEFAULT_FIRECRACKER_VSOCK_PORT = 10789
 export const DEFAULT_FIRECRACKER_BOOT_TIMEOUT_MS = 15_000
+export const DEFAULT_FIRECRACKER_K8S_BOOT_TIMEOUT_MS = 45_000
 export const DEFAULT_FIRECRACKER_DEFAULT_VCPUS = 2
 export const DEFAULT_FIRECRACKER_DEFAULT_MEM_MIB = 512
 export const DEFAULT_FIRECRACKER_REFLINK_MODE: FirecrackerReflinkMode = "always"
 export const DEFAULT_FIRECRACKER_BOOT_ARGS =
   "console=ttyS0 reboot=k panic=1 pci=off init=/sbin/init"
 export const DEFAULT_FIRECRACKER_ROOTFS_SIZE_MB = 2048
+export const DEFAULT_FIRECRACKER_K8S_ROOTFS_SIZE_MB = 4096
+export const DEFAULT_FIRECRACKER_MAX_EXTRA_DISKS = 4
+export const DEFAULT_FIRECRACKER_MAX_EXTRA_DISK_MB = 1024
+export const DEFAULT_FIRECRACKER_MAX_ROOTFS_SIZE_MB = 8192
+export const MIN_FIRECRACKER_ROOTFS_SIZE_MB = 512
 export const DEFAULT_FIRECRACKER_PIDS_MAX = 64
 
 export interface FirecrackerConfig {
@@ -37,11 +45,16 @@ export interface FirecrackerConfig {
   jailerGid: number
   vsockPort: number
   bootTimeoutMs: number
+  k8sBootTimeoutMs: number
   defaultVcpus: number
   defaultMemMib: number
   reflinkMode: FirecrackerReflinkMode
   bootArgs: string
   rootfsSizeMb: number
+  k8sRootfsSizeMb: number
+  maxExtraDisks: number
+  maxExtraDiskMb: number
+  maxRootfsSizeMb: number
   pidsMax: number
   newPidNs: boolean
   dockerRegistry?: string
@@ -133,6 +146,10 @@ export function resolveFirecrackerConfig(
       overrides.bootTimeoutMs ??
       e.FIRECRACKER_BOOT_TIMEOUT_MS ??
       DEFAULT_FIRECRACKER_BOOT_TIMEOUT_MS,
+    k8sBootTimeoutMs:
+      overrides.k8sBootTimeoutMs ??
+      e.FIRECRACKER_K8S_BOOT_TIMEOUT_MS ??
+      DEFAULT_FIRECRACKER_K8S_BOOT_TIMEOUT_MS,
     defaultVcpus:
       overrides.defaultVcpus ??
       e.FIRECRACKER_DEFAULT_VCPUS ??
@@ -146,7 +163,26 @@ export function resolveFirecrackerConfig(
       e.FIRECRACKER_REFLINK_MODE ??
       DEFAULT_FIRECRACKER_REFLINK_MODE,
     bootArgs: overrides.bootArgs ?? DEFAULT_FIRECRACKER_BOOT_ARGS,
-    rootfsSizeMb: overrides.rootfsSizeMb ?? DEFAULT_FIRECRACKER_ROOTFS_SIZE_MB,
+    rootfsSizeMb:
+      overrides.rootfsSizeMb ??
+      e.FIRECRACKER_ROOTFS_SIZE_MB ??
+      DEFAULT_FIRECRACKER_ROOTFS_SIZE_MB,
+    k8sRootfsSizeMb:
+      overrides.k8sRootfsSizeMb ??
+      e.FIRECRACKER_K8S_ROOTFS_SIZE_MB ??
+      DEFAULT_FIRECRACKER_K8S_ROOTFS_SIZE_MB,
+    maxExtraDisks:
+      overrides.maxExtraDisks ??
+      e.FIRECRACKER_MAX_EXTRA_DISKS ??
+      DEFAULT_FIRECRACKER_MAX_EXTRA_DISKS,
+    maxExtraDiskMb:
+      overrides.maxExtraDiskMb ??
+      e.FIRECRACKER_MAX_EXTRA_DISK_MB ??
+      DEFAULT_FIRECRACKER_MAX_EXTRA_DISK_MB,
+    maxRootfsSizeMb:
+      overrides.maxRootfsSizeMb ??
+      e.FIRECRACKER_MAX_ROOTFS_SIZE_MB ??
+      DEFAULT_FIRECRACKER_MAX_ROOTFS_SIZE_MB,
     pidsMax: overrides.pidsMax ?? DEFAULT_FIRECRACKER_PIDS_MAX,
     newPidNs: overrides.newPidNs ?? true,
     ...(overrides.dockerRegistry !== undefined
@@ -156,4 +192,47 @@ export function resolveFirecrackerConfig(
         : {}),
     workingDir: overrides.workingDir ?? e.WORKING_DIR ?? "/tmp/easyshell",
   }
+}
+
+/**
+ * Resolves the sparse ext4 rootfs size (in MiB) for a Firecracker runtime and
+ * optional per-problem override, clamped to runner safety bounds.
+ */
+export function resolveRootfsSizeMbForRuntime(
+  config: Pick<
+    FirecrackerConfig,
+    "rootfsSizeMb" | "k8sRootfsSizeMb" | "maxRootfsSizeMb"
+  >,
+  runtime?: ProblemRuntime,
+  requestedSizeMb?: number,
+): number {
+  const defaultSize =
+    runtime === "k8s-cluster" ? config.k8sRootfsSizeMb : config.rootfsSizeMb
+  const rawSize = requestedSizeMb ?? defaultSize
+  const rounded = Math.round(rawSize)
+  const effectiveMax = Math.max(
+    MIN_FIRECRACKER_ROOTFS_SIZE_MB,
+    config.maxRootfsSizeMb,
+  )
+  return Math.min(
+    Math.max(rounded, MIN_FIRECRACKER_ROOTFS_SIZE_MB),
+    effectiveMax,
+  )
+}
+
+/**
+ * Resolves the guest boot-to-ready timeout (in ms) for a Firecracker runtime
+ * (`k8s-cluster` gets `k8sBootTimeoutMs`, while `linux-systemd` keeps
+ * `bootTimeoutMs`), bounded by an optional caller timeout.
+ */
+export function resolveBootTimeoutMsForRuntime(
+  config: Pick<FirecrackerConfig, "bootTimeoutMs" | "k8sBootTimeoutMs">,
+  runtime?: ProblemRuntime,
+  requestedTimeoutMs?: number,
+): number {
+  const runtimeBootTimeoutMs =
+    runtime === "k8s-cluster" ? config.k8sBootTimeoutMs : config.bootTimeoutMs
+  return requestedTimeoutMs !== undefined
+    ? Math.min(requestedTimeoutMs, runtimeBootTimeoutMs)
+    : runtimeBootTimeoutMs
 }

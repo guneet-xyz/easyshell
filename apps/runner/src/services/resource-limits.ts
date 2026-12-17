@@ -1,4 +1,5 @@
 import { createLogger } from "@easyshell/logger"
+import type { ExtraDiskSpec } from "@easyshell/problems/schema"
 
 import { env } from "../env"
 
@@ -12,6 +13,8 @@ export type RequestedResourceLimits = {
   cpus?: number | string
   network_mode?: NetworkMode
   timeout_ms?: number
+  extra_disks?: readonly ExtraDiskSpec[]
+  rootfs_size_mb?: number
 }
 
 export type RunnerResourceCeilings = {
@@ -19,6 +22,9 @@ export type RunnerResourceCeilings = {
   maxCpus: number
   allowBridgeNetwork: boolean
   maxTimeoutMs: number
+  maxExtraDisks?: number
+  maxExtraDiskMb?: number
+  maxRootfsSizeMb?: number
 }
 
 export type ValidatedResourceLimits = {
@@ -26,12 +32,16 @@ export type ValidatedResourceLimits = {
   cpus: number
   networkMode: NetworkMode
   timeoutMs: number
+  extraDisks?: ExtraDiskSpec[]
+  rootfsSizeMb?: number
   clamped: boolean
 }
 
 export const MIN_MEMORY_MB = 32
 export const MIN_CPUS = 0.05
 export const MIN_TIMEOUT_MS = 1_000
+export const MIN_EXTRA_DISK_MB = 16
+export const MIN_ROOTFS_SIZE_MB = 512
 
 export const DEFAULT_MEMORY_MB = 64
 export const DEFAULT_CPUS = 0.1
@@ -43,6 +53,9 @@ const DEFAULT_MAX_MEMORY_MB = 256
 const DEFAULT_MAX_CPUS = 0.5
 const DEFAULT_MAX_SUBMISSION_TIMEOUT_MS = 120_000
 const DEFAULT_MAX_EXEC_TIMEOUT_MS = 30_000
+const DEFAULT_MAX_EXTRA_DISKS = 4
+const DEFAULT_MAX_EXTRA_DISK_MB = 1_024
+const DEFAULT_MAX_ROOTFS_SIZE_MB = 8_192
 
 export class ResourceLimitError extends Error {
   constructor(message: string) {
@@ -116,6 +129,11 @@ export function getRunnerCeilings(
         ? (env.RUNNER_MAX_EXEC_TIMEOUT_MS ?? DEFAULT_MAX_EXEC_TIMEOUT_MS)
         : (env.RUNNER_MAX_SUBMISSION_TIMEOUT_MS ??
           DEFAULT_MAX_SUBMISSION_TIMEOUT_MS),
+    maxExtraDisks: env.FIRECRACKER_MAX_EXTRA_DISKS ?? DEFAULT_MAX_EXTRA_DISKS,
+    maxExtraDiskMb:
+      env.FIRECRACKER_MAX_EXTRA_DISK_MB ?? DEFAULT_MAX_EXTRA_DISK_MB,
+    maxRootfsSizeMb:
+      env.FIRECRACKER_MAX_ROOTFS_SIZE_MB ?? DEFAULT_MAX_ROOTFS_SIZE_MB,
   }
 }
 
@@ -124,7 +142,8 @@ export function getRunnerCeilings(
  * safety ceilings.
  *
  * - Never trusts the coordinator to exceed `RUNNER_MAX_MEMORY_MB`,
- *   `RUNNER_MAX_CPUS`, or `RUNNER_MAX_*_TIMEOUT_MS`.
+ *   `RUNNER_MAX_CPUS`, `RUNNER_MAX_*_TIMEOUT_MS`, or Firecracker disk/rootfs
+ *   ceilings.
  * - Rejects `network_mode: "bridge"` with `ResourceLimitError` unless
  *   `RUNNER_ALLOW_BRIDGE_NETWORK=true`.
  */
@@ -160,6 +179,18 @@ export function validateAndClampResourceLimits(
   const effectiveMaxMemoryMb = Math.max(MIN_MEMORY_MB, ceilings.maxMemoryMb)
   const effectiveMaxCpus = Math.max(MIN_CPUS, ceilings.maxCpus)
   const effectiveMaxTimeoutMs = Math.max(MIN_TIMEOUT_MS, ceilings.maxTimeoutMs)
+  const effectiveMaxExtraDisks = Math.max(
+    0,
+    Math.floor(ceilings.maxExtraDisks ?? DEFAULT_MAX_EXTRA_DISKS),
+  )
+  const effectiveMaxExtraDiskMb = Math.max(
+    MIN_EXTRA_DISK_MB,
+    Math.round(ceilings.maxExtraDiskMb ?? DEFAULT_MAX_EXTRA_DISK_MB),
+  )
+  const effectiveMaxRootfsSizeMb = Math.max(
+    MIN_ROOTFS_SIZE_MB,
+    Math.round(ceilings.maxRootfsSizeMb ?? DEFAULT_MAX_ROOTFS_SIZE_MB),
+  )
 
   const memoryMb = Math.min(
     Math.max(rawMemoryMb, MIN_MEMORY_MB),
@@ -172,8 +203,67 @@ export function validateAndClampResourceLimits(
     effectiveMaxTimeoutMs,
   )
 
+  let extraDisks: ExtraDiskSpec[] | undefined
+  let extraDisksClamped = false
+  if (requested?.extra_disks !== undefined) {
+    if (!Array.isArray(requested.extra_disks)) {
+      throw new ResourceLimitError("invalid extra_disks: expected an array")
+    }
+    if (requested.extra_disks.length > effectiveMaxExtraDisks) {
+      extraDisksClamped = true
+    }
+    const sliced = requested.extra_disks.slice(0, effectiveMaxExtraDisks)
+    extraDisks = sliced.map((disk, idx) => {
+      if (
+        !disk ||
+        typeof disk.size_mb !== "number" ||
+        !Number.isFinite(disk.size_mb) ||
+        disk.size_mb <= 0
+      ) {
+        throw new ResourceLimitError(
+          `invalid extra_disks[${idx}].size_mb: ${String(disk?.size_mb)}`,
+        )
+      }
+      const rounded = Math.round(disk.size_mb)
+      const clampedSize = Math.min(
+        Math.max(rounded, MIN_EXTRA_DISK_MB),
+        effectiveMaxExtraDiskMb,
+      )
+      if (clampedSize !== disk.size_mb) {
+        extraDisksClamped = true
+      }
+      return { size_mb: clampedSize }
+    })
+  }
+
+  let rootfsSizeMb: number | undefined
+  let rootfsSizeClamped = false
+  if (requested?.rootfs_size_mb !== undefined) {
+    if (
+      typeof requested.rootfs_size_mb !== "number" ||
+      !Number.isFinite(requested.rootfs_size_mb) ||
+      requested.rootfs_size_mb <= 0
+    ) {
+      throw new ResourceLimitError(
+        `invalid rootfs_size_mb limit: ${String(requested.rootfs_size_mb)}`,
+      )
+    }
+    const rounded = Math.round(requested.rootfs_size_mb)
+    rootfsSizeMb = Math.min(
+      Math.max(rounded, MIN_ROOTFS_SIZE_MB),
+      effectiveMaxRootfsSizeMb,
+    )
+    if (rootfsSizeMb !== requested.rootfs_size_mb) {
+      rootfsSizeClamped = true
+    }
+  }
+
   const clamped =
-    memoryMb !== rawMemoryMb || cpus !== rawCpus || timeoutMs !== rawTimeoutMs
+    memoryMb !== rawMemoryMb ||
+    cpus !== rawCpus ||
+    timeoutMs !== rawTimeoutMs ||
+    extraDisksClamped ||
+    rootfsSizeClamped
 
   if (clamped) {
     log.warn(
@@ -183,11 +273,21 @@ export function validateAndClampResourceLimits(
           memory_mb: rawMemoryMb,
           cpus: rawCpus,
           timeout_ms: rawTimeoutMs,
+          ...(requested?.extra_disks !== undefined
+            ? { extra_disks: requested.extra_disks }
+            : {}),
+          ...(requested?.rootfs_size_mb !== undefined
+            ? { rootfs_size_mb: requested.rootfs_size_mb }
+            : {}),
         },
         applied: {
           memory_mb: memoryMb,
           cpus,
           timeout_ms: timeoutMs,
+          ...(extraDisks !== undefined ? { extra_disks: extraDisks } : {}),
+          ...(rootfsSizeMb !== undefined
+            ? { rootfs_size_mb: rootfsSizeMb }
+            : {}),
         },
       },
       "runner.resource-limits.clamped",
@@ -199,6 +299,8 @@ export function validateAndClampResourceLimits(
     cpus,
     networkMode,
     timeoutMs,
+    ...(extraDisks !== undefined ? { extraDisks } : {}),
+    ...(rootfsSizeMb !== undefined ? { rootfsSizeMb } : {}),
     clamped,
   }
 }

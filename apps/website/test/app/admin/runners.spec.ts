@@ -488,7 +488,7 @@ describe("/admin/runners read-only dashboard rendering", () => {
     expect(html).toContain("2 / 8")
     expect(html).toContain("2 / 5 online")
 
-    // Runtime availability badges (online vs offline)
+    // Runtime availability badges (online vs offline) & WCAG AA contrast (no text-neutral-500 or opacity-80)
     expect(html).toContain(
       'data-testid="runtime-coverage-alpine-shell" data-online="true"',
     )
@@ -498,6 +498,9 @@ describe("/admin/runners read-only dashboard rendering", () => {
     expect(html).toContain(
       'data-testid="runtime-coverage-linux-systemd" data-online="false"',
     )
+    expect(html).not.toContain("text-neutral-500")
+    expect(html).not.toContain("opacity-80")
+    expect(html).toContain("text-neutral-600")
 
     // Per-runner details: priority badge, runtime pills, utilization progress bars, no NaN
     expect(html).toContain('data-testid="runner-card-kojiro"')
@@ -507,8 +510,47 @@ describe("/admin/runners read-only dashboard rendering", () => {
     expect(html).toContain('data-testid="runner-card-kvm-backup"')
     expect(html).not.toContain('data-testid="runner-priority-kvm-backup"')
     expect(html).toContain('role="progressbar"')
+    expect(html).toContain('aria-valuetext="25% (16 of 64)"')
+    expect(html).toContain('aria-valuetext="25% (2 of 8)"')
     expect(html).not.toContain("NaN")
     expect(html).not.toContain("Infinity")
+  })
+
+  it("clamps aria-valuenow to 0..100 and reports exact over-capacity usage in aria-valuetext", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(RunnerFleetDashboard, {
+        runners: [
+          makeRunner({
+            name: "overloaded",
+            status: "active",
+            heartbeat: {
+              reportedAt: FIXED_NOW,
+              sessionUsed: 70,
+              sessionMax: 64,
+              submissionUsed: 12,
+              submissionMax: 8,
+            },
+          }),
+        ],
+        now: FIXED_NOW,
+      }),
+    )
+
+    const progressBars =
+      html.match(/<div\b[^>]*role="progressbar"[^>]*>/gi) ?? []
+    expect(progressBars).toHaveLength(4)
+
+    for (const bar of progressBars) {
+      const valueNowMatch = bar.match(/aria-valuenow="(\d+)"/)
+      expect(valueNowMatch).not.toBeNull()
+      const valueNow = Number(valueNowMatch?.[1])
+      expect(valueNow).toBeGreaterThanOrEqual(0)
+      expect(valueNow).toBeLessThanOrEqual(100)
+      expect(valueNow).toBe(100)
+    }
+
+    expect(html).toContain('aria-valuetext="109% (70 of 64)"')
+    expect(html).toContain('aria-valuetext="150% (12 of 8)"')
   })
 
   it("renders empty runner fleet gracefully without NaN or create-runner prompts", () => {

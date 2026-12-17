@@ -5,6 +5,7 @@ import crypto from "node:crypto"
 import { createCoordinatorClient } from "@easyshell/coordinator/client"
 import { runnerHeartbeats } from "@easyshell/db/schema"
 
+import { isSensitiveLabelKey } from "@/app/admin/runners/_lib/runner-stats"
 import { db } from "@/db"
 import { env } from "@/env"
 import { requireAdmin } from "@/lib/server/admin"
@@ -80,7 +81,11 @@ export async function listRunners(): Promise<AdminRunnersListResult> {
       id: runner.id,
       name: runner.name,
       region: runner.region,
-      labels: { ...runner.labels },
+      labels: Object.fromEntries(
+        Object.entries(runner.labels).filter(
+          ([key]) => !isSensitiveLabelKey(key),
+        ),
+      ),
       version: runner.version,
       status: runner.status,
       last_seen_at: runner.last_seen_at,

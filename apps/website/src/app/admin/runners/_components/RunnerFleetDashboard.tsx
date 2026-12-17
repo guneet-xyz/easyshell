@@ -130,7 +130,8 @@ function UtilizationBar({
       <div
         role="progressbar"
         aria-label={ariaLabel}
-        aria-valuenow={metrics.pct}
+        aria-valuenow={metrics.barWidthPct}
+        aria-valuetext={`${metrics.pct}% (${metrics.used.toLocaleString()} of ${metrics.max.toLocaleString()})`}
         aria-valuemin={0}
         aria-valuemax={100}
         className="h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
@@ -247,7 +248,8 @@ export function RunnerFleetDashboard({
             <div
               role="progressbar"
               aria-label="Fleet live terminal session utilization"
-              aria-valuenow={fleet.sessions.pct}
+              aria-valuenow={fleet.sessions.barWidthPct}
+              aria-valuetext={`${fleet.sessions.pct}% (${fleet.sessions.used.toLocaleString()} of ${fleet.sessions.max.toLocaleString()})`}
               aria-valuemin={0}
               aria-valuemax={100}
               className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
@@ -291,7 +293,8 @@ export function RunnerFleetDashboard({
             <div
               role="progressbar"
               aria-label="Fleet live submission utilization"
-              aria-valuenow={fleet.submissions.pct}
+              aria-valuenow={fleet.submissions.barWidthPct}
+              aria-valuetext={`${fleet.submissions.pct}% (${fleet.submissions.used.toLocaleString()} of ${fleet.submissions.max.toLocaleString()})`}
               aria-valuemin={0}
               aria-valuemax={100}
               className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
@@ -339,7 +342,7 @@ export function RunnerFleetDashboard({
                     "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-geist-mono text-[11px] font-medium",
                     item.online
                       ? "border-emerald-700/25 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200"
-                      : "border-neutral-200 bg-neutral-100/80 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400",
+                      : "border-neutral-200 bg-neutral-100/80 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400",
                   )}
                 >
                   <span
@@ -352,7 +355,7 @@ export function RunnerFleetDashboard({
                     )}
                   />
                   <span>{item.runtime}</span>
-                  <span className="opacity-80">
+                  <span>
                     {item.online ? `(${item.activeRunnerCount})` : "offline"}
                   </span>
                 </span>

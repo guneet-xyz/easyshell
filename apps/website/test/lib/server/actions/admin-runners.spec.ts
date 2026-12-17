@@ -221,6 +221,54 @@ describe("listRunners", () => {
     )
   })
 
+  it("strips sensitive label keys at the Server Action boundary before returning runners", async () => {
+    const now = new Date("2026-12-17T12:00:00Z")
+    listQueryMock.mockResolvedValueOnce({
+      runners: [
+        {
+          id: "r-sec",
+          name: "kojiro",
+          public_url: "http://100.64.0.10:4200",
+          region: "in-central",
+          labels: {
+            runtime: "alpine-shell,linux-container",
+            priority: "100",
+            tier: "primary",
+            runner_token: "leaked-token-value",
+            api_secret: "leaked-secret-value",
+            secretHash: "leaked-hash-value",
+            password: "leaked-password-value",
+            private_key: "leaked-key-value",
+            auth_header: "leaked-auth-value",
+          },
+          version: "0.17.0",
+          status: "active",
+          last_seen_at: now,
+          revoked_at: null,
+          registered_at: now,
+          capabilities: [{ mode: "session", concurrency: 64 }],
+        },
+      ],
+    })
+
+    const result = await listRunners()
+
+    expect(result.runners).toHaveLength(1)
+    expect(result.runners[0]?.labels).toEqual({
+      runtime: "alpine-shell,linux-container",
+      priority: "100",
+      tier: "primary",
+    })
+
+    const serialized = JSON.stringify(result)
+    expect(serialized).not.toContain("leaked-token-value")
+    expect(serialized).not.toContain("leaked-secret-value")
+    expect(serialized).not.toContain("leaked-hash-value")
+    expect(serialized).not.toContain("leaked-password-value")
+    expect(serialized).not.toContain("leaked-key-value")
+    expect(serialized).not.toContain("leaked-auth-value")
+  })
+
   it("throws Response(403) BEFORE touching the coordinator or database when requireAdmin rejects", async () => {
     requireAdminMock.mockRejectedValueOnce(
       new Response("Forbidden", { status: 403 }),

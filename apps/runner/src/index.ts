@@ -94,6 +94,7 @@ async function main(): Promise<void> {
     log.info(
       {
         port: env.RUNNER_PORT,
+        backends: runtimeRegistry.getBackends().map((b) => b.name),
         runtimes: runtimeRegistry.getSupportedRuntimes(),
       },
       "runner listening",

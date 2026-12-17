@@ -21,6 +21,7 @@ const {
   getGradingModeCounts,
   getPaginationPageNumbers,
   getRuntimeCounts,
+  getRuntimeLabel,
   getStatusCounts,
   getTagCounts,
   getVisibleTags,
@@ -531,6 +532,17 @@ describe("count helpers & active filter counts", () => {
     expect(getRuntimeCounts(SAMPLE_PROBLEMS)).toEqual([
       { runtime: "alpine-shell", label: "Alpine", count: 3 },
       { runtime: "linux-container", label: "Ubuntu", count: 2 },
+    ])
+    expect(getRuntimeLabel("k8s-cluster")).toBe("K8s VM")
+    expect(getRuntimeLabel("linux-systemd")).toBe("Linux VM")
+    expect(
+      getRuntimeCounts([
+        { runtime: "linux-systemd" },
+        { runtime: "k8s-cluster" },
+      ]),
+    ).toEqual([
+      { runtime: "linux-systemd", label: "Linux VM", count: 1 },
+      { runtime: "k8s-cluster", label: "K8s VM", count: 1 },
     ])
     expect(getGradingModeCounts(SAMPLE_PROBLEMS)).toEqual([
       { grading: "script", label: "Script", count: 3 },

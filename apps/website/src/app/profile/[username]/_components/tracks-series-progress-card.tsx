@@ -6,11 +6,11 @@ import type { SeriesProgressItem } from "@/lib/profile-stats"
 import type { ProfileTrackSummary } from "@/lib/server/profile"
 
 export function TracksSeriesProgressCard({
-  lfcsTrack,
+  tracks,
   series,
   isOwnProfile,
 }: {
-  lfcsTrack: ProfileTrackSummary | null
+  tracks: ReadonlyArray<ProfileTrackSummary>
   series: Array<SeriesProgressItem>
   isOwnProfile: boolean
 }) {
@@ -52,62 +52,69 @@ export function TracksSeriesProgressCard({
         </div>
       </div>
 
-      {/* LFCS Certification Track Progress */}
-      {lfcsTrack ? (
-        <div className="rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-900/50">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Link
-              href={`/tracks/${lfcsTrack.slug}`}
-              prefetch={true}
-              className="group inline-flex items-center gap-2"
+      {/* Certification Tracks Progress */}
+      {tracks.length > 0 ? (
+        <div className="flex flex-col gap-3">
+          {tracks.map((track) => (
+            <div
+              key={track.slug}
+              className="rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-900/50"
             >
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                <Award className="size-3.5" aria-hidden="true" />
-                {lfcsTrack.code}
-              </span>
-              <span className="text-sm font-semibold text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-white dark:group-hover:text-emerald-400">
-                {lfcsTrack.shortTitle}
-              </span>
-            </Link>
-
-            <div className="flex items-center gap-2 font-geist-mono text-xs">
-              <span className="text-neutral-600 dark:text-neutral-300">
-                <strong className="font-semibold text-neutral-950 dark:text-white">
-                  {lfcsTrack.progress.solved}
-                </strong>
-                /{lfcsTrack.progress.total} labs
-              </span>
-              <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                {lfcsTrack.progress.weightedReadiness}% ready
-              </span>
-            </div>
-          </div>
-
-          <Progress
-            value={lfcsTrack.progress.overallPercentage}
-            className="mt-3 h-2 bg-neutral-200/80 *:bg-emerald-600 dark:bg-neutral-800 dark:*:bg-emerald-500"
-          />
-
-          {/* 5 Official LFCS Domains */}
-          <div className="mt-3.5 grid gap-x-4 gap-y-2 sm:grid-cols-2">
-            {lfcsTrack.progress.domains.map((domain) => (
-              <div key={domain.domainSlug} className="space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate font-medium text-neutral-700 dark:text-neutral-300">
-                    {lfcsTrack.domainNames[domain.domainSlug] ??
-                      domain.domainSlug}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Link
+                  href={`/tracks/${track.slug}`}
+                  prefetch={true}
+                  className="group inline-flex items-center gap-2"
+                >
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Award className="size-3.5" aria-hidden="true" />
+                    {track.code}
                   </span>
-                  <span className="shrink-0 font-geist-mono text-neutral-500 dark:text-neutral-400">
-                    {domain.solved}/{domain.total}
+                  <span className="text-sm font-semibold text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-white dark:group-hover:text-emerald-400">
+                    {track.shortTitle}
+                  </span>
+                </Link>
+
+                <div className="flex items-center gap-2 font-geist-mono text-xs">
+                  <span className="text-neutral-600 dark:text-neutral-300">
+                    <strong className="font-semibold text-neutral-950 dark:text-white">
+                      {track.progress.solved}
+                    </strong>
+                    /{track.progress.total} labs
+                  </span>
+                  <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                    {track.progress.weightedReadiness}% ready
                   </span>
                 </div>
-                <Progress
-                  value={domain.percentage}
-                  className="h-1.5 bg-neutral-200/80 *:bg-emerald-500 dark:bg-neutral-800 dark:*:bg-emerald-500"
-                />
               </div>
-            ))}
-          </div>
+
+              <Progress
+                value={track.progress.overallPercentage}
+                className="mt-3 h-2 bg-neutral-200/80 *:bg-emerald-600 dark:bg-neutral-800 dark:*:bg-emerald-500"
+              />
+
+              {/* Official Track Domains */}
+              <div className="mt-3.5 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                {track.progress.domains.map((domain) => (
+                  <div key={domain.domainSlug} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-medium text-neutral-700 dark:text-neutral-300">
+                        {track.domainNames[domain.domainSlug] ??
+                          domain.domainSlug}
+                      </span>
+                      <span className="shrink-0 font-geist-mono text-neutral-500 dark:text-neutral-400">
+                        {domain.solved}/{domain.total}
+                      </span>
+                    </div>
+                    <Progress
+                      value={domain.percentage}
+                      className="h-1.5 bg-neutral-200/80 *:bg-emerald-500 dark:bg-neutral-800 dark:*:bg-emerald-500"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       ) : null}
 

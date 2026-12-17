@@ -106,6 +106,42 @@ describe("buildQuickJumpCatalog & searchQuickJumpItems", () => {
       true,
     )
     expect(flat.some((item) => item.id === "track:lfcs")).toBe(true)
+    expect(QUICK_JUMP_PAGES.some((page) => page.id === "page:/tracks")).toBe(
+      true,
+    )
+    expect(
+      QUICK_JUMP_PAGES.some((page) => page.id === "page:/tracks/lfcs"),
+    ).toBe(false)
+  })
+
+  it("indexes multiple certification tracks (LFCS + CKAD) cleanly without LFCS-only page duplication", () => {
+    const multiTrackCatalog = buildQuickJumpCatalog({
+      problems: [],
+      series: [],
+      tracks: [
+        {
+          slug: "lfcs",
+          code: "LFCS",
+          title: "Linux Foundation Certified System Administrator",
+          shortTitle: "LFCS Certification Track",
+          domainNames: ["Essential Commands"],
+        },
+        {
+          slug: "ckad",
+          code: "CKAD",
+          title: "Certified Kubernetes Application Developer",
+          shortTitle: "CKAD Certification Track",
+          domainNames: ["Services & Networking"],
+        },
+      ],
+      guides: [],
+    })
+
+    const ckadGroups = searchQuickJumpItems(multiTrackCatalog, "ckad")
+    const flat = flattenQuickJumpGroups(ckadGroups)
+    expect(flat.some((item) => item.id === "track:ckad")).toBe(true)
+    expect(flat.some((item) => item.id === "page:/tracks")).toBe(true)
+    expect(flat.some((item) => item.id === "page:/exams")).toBe(true)
   })
 
   it("returns an empty array when nothing matches the query", () => {

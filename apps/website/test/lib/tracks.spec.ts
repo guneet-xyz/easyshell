@@ -97,6 +97,56 @@ describe("certification tracks registry", () => {
     expect(existingCount).toBeGreaterThan(20)
   })
 
+  it("wires all 8 live PID 1 systemd Firecracker VM labs (#142-#149) into LFCS operations-and-deployment", () => {
+    const lfcs = getTrackBySlug("lfcs")
+    expect(lfcs).toBeDefined()
+    if (!lfcs) return
+
+    const opsDomain = lfcs.domains.find(
+      (d) => d.slug === "operations-and-deployment",
+    )
+    expect(opsDomain).toBeDefined()
+    if (!opsDomain) return
+
+    const expectedSystemdSlugs = [
+      "systemd-broken-service",
+      "systemd-timer-log-rotator",
+      "systemd-dropin-override-triage",
+      "systemd-socket-activation",
+      "systemd-resource-cgroup-limits",
+      "systemd-dependency-ordering-boot",
+      "systemd-template-multi-instance",
+      "systemd-path-unit-watcher",
+    ]
+
+    const diskSlugs = getDiskProblemSlugs()
+    for (const slug of expectedSystemdSlugs) {
+      expect(opsDomain.problemSlugs).toContain(slug)
+      expect(diskSlugs.has(slug)).toBe(true)
+      const configText = fs.readFileSync(
+        path.join(PROBLEMS_DIR, slug, "config.ts"),
+        "utf8",
+      )
+      expect(configText).toContain('runtime: "linux-systemd"')
+    }
+
+    expect(opsDomain.stageNote).toContain("PID 1 systemd")
+    expect(opsDomain.stageNote).toContain("Firecracker VM")
+    expect(opsDomain.stageNote).not.toContain(
+      "Labs requiring live PID 1 systemd",
+    )
+
+    const progress = computeTrackProgress(lfcs, diskSlugs, expectedSystemdSlugs)
+    const opsProgress = progress.domains.find(
+      (d) => d.domainSlug === "operations-and-deployment",
+    )
+    expect(opsProgress?.solved).toBe(8)
+    for (const slug of expectedSystemdSlugs) {
+      expect(opsProgress?.availableSlugs).toContain(slug)
+      expect(opsProgress?.solvedSlugs).toContain(slug)
+    }
+  })
+
   it("links every LFCS domain to a registered non-empty wiki study guide", () => {
     const lfcs = getTrackBySlug("lfcs")
     expect(lfcs).toBeDefined()

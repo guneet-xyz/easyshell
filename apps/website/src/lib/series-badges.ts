@@ -3,7 +3,11 @@ import {
   type ProblemSolveStatus,
   type SeriesDefinition,
 } from "@/lib/series"
-import { getTrackBySlug } from "@/lib/tracks"
+import {
+  getAllTracks,
+  getTrackBySlug,
+  type CertificationTrack,
+} from "@/lib/tracks"
 
 export type BadgeIconName =
   | "terminal"
@@ -253,6 +257,30 @@ export const LFCS_STAGE_A_MASTER_BADGE: SeriesBadgeDefinition = {
   href: "/tracks/lfcs",
 }
 
+export const TRACK_MASTERY_BADGE_DEFINITIONS: Readonly<
+  Record<string, SeriesBadgeDefinition>
+> = {
+  lfcs: LFCS_STAGE_A_MASTER_BADGE,
+}
+
+export function getFallbackTrackMasteryBadgeDefinition(
+  track: Pick<CertificationTrack, "slug" | "code" | "shortTitle">,
+): SeriesBadgeDefinition {
+  const code = track.code.trim() || track.slug.toUpperCase()
+  return {
+    id: `${track.slug}-track-master`,
+    slug: track.slug,
+    kind: "track",
+    tier: "mastery",
+    title: `${code} Track Master`,
+    shortTitle: `${code} Master`,
+    description: `Completed every hands-on lab across all official ${code} exam domains.`,
+    icon: "award",
+    accent: "cyan",
+    href: `/tracks/${track.slug}`,
+  }
+}
+
 export function getSeriesBadgeDefinition(
   slug: string,
 ): SeriesBadgeDefinition | null {
@@ -260,6 +288,10 @@ export function getSeriesBadgeDefinition(
   if (slug === LFCS_STAGE_A_MASTER_BADGE_ID) {
     return LFCS_STAGE_A_MASTER_BADGE
   }
+  const trackBadge = Object.values(TRACK_MASTERY_BADGE_DEFINITIONS).find(
+    (def) => def.id === slug,
+  )
+  if (trackBadge) return trackBadge
   return SERIES_BADGE_DEFINITIONS[slug] ?? null
 }
 
@@ -426,6 +458,57 @@ export function computeLfcsMasterBadge(
   }
 }
 
+export function computeTrackMasterBadge(
+  track: Pick<CertificationTrack, "slug" | "code" | "shortTitle" | "domains">,
+  solvedInput?: SolvedSlugsInput,
+  options?: {
+    availableSlugs?: Iterable<string>
+  },
+): ComputedBadge {
+  const definition =
+    TRACK_MASTERY_BADGE_DEFINITIONS[track.slug] ??
+    getFallbackTrackMasteryBadgeDefinition(track)
+  const solvedSet = normalizeSolvedSlugs(solvedInput)
+  const availableSet = options?.availableSlugs
+    ? new Set(options.availableSlugs)
+    : null
+
+  const uniqueSlugs = Array.from(
+    new Set(
+      track.domains
+        .flatMap((domain) => domain.problemSlugs)
+        .map((slug) => slug.trim())
+        .filter(
+          (slug) =>
+            slug.length > 0 && (availableSet ? availableSet.has(slug) : true),
+        ),
+    ),
+  )
+
+  const total = uniqueSlugs.length
+  let solved = 0
+  for (const slug of uniqueSlugs) {
+    if (solvedSet.has(slug)) solved += 1
+  }
+
+  const percentage = total > 0 ? Math.round((solved / total) * 100) : 0
+  const status = deriveBadgeStatus(solved, total)
+  const labLabel = total === 1 ? "lab" : "labs"
+
+  return {
+    ...definition,
+    sourceName: track.shortTitle,
+    criteria:
+      total > 0
+        ? `Solve all ${total} ${track.code} track ${labLabel}`
+        : `Solve all ${track.code} track labs`,
+    status,
+    solved,
+    total,
+    percentage,
+  }
+}
+
 export function computeSeriesBadges(
   allSeries: ReadonlyArray<
     Pick<SeriesDefinition, "slug" | "name" | "sections">
@@ -435,6 +518,9 @@ export function computeSeriesBadges(
     availableSlugs?: Iterable<string>
     includeLfcsMaster?: boolean
     lfcsLabSlugs?: ReadonlyArray<string>
+    tracks?: ReadonlyArray<
+      Pick<CertificationTrack, "slug" | "code" | "shortTitle" | "domains">
+    >
   },
 ): SeriesBadgesSummary {
   const solvedSet = normalizeSolvedSlugs(solvedInput)
@@ -452,14 +538,25 @@ export function computeSeriesBadges(
     )
   }
 
-  const shouldIncludeLfcsMaster =
+  const shouldIncludeTrackMastery =
     options?.includeLfcsMaster ?? badges.length > 0
-  if (shouldIncludeLfcsMaster) {
-    badges.push(
-      computeLfcsMasterBadge(solvedSet, {
-        lfcsLabSlugs: options?.lfcsLabSlugs,
-      }),
-    )
+  if (shouldIncludeTrackMastery) {
+    const registeredTracks = options?.tracks ?? getAllTracks()
+    for (const track of registeredTracks) {
+      if (track.slug === "lfcs") {
+        badges.push(
+          computeLfcsMasterBadge(solvedSet, {
+            lfcsLabSlugs: options?.lfcsLabSlugs,
+          }),
+        )
+      } else {
+        badges.push(
+          computeTrackMasterBadge(track, solvedSet, {
+            availableSlugs: options?.availableSlugs,
+          }),
+        )
+      }
+    }
   }
 
   let earnedCount = 0

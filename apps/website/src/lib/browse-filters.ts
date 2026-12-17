@@ -94,7 +94,7 @@ export const BROWSE_RUNTIME_LABELS: Record<ProblemRuntime, string> = {
   "linux-container": "Ubuntu",
   "linux-systemd": "Linux VM",
   "docker-dind": "Docker",
-  "k8s-cluster": "Kubernetes",
+  "k8s-cluster": "K8s VM",
 }
 
 export const BROWSE_GRADING_LABELS: Record<GradingMode, string> = {

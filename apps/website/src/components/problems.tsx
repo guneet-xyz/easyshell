@@ -9,14 +9,15 @@ import {
 import Link from "next/link"
 
 import {
-  getRuntimeLabel,
   type BrowseDifficulty,
   type BrowseProblemItem,
 } from "@/lib/browse-filters"
 import { buildProblemHref } from "@/lib/problem-navigation"
+import { getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { FirstTryBadge } from "./first-try-badge"
+import { RuntimeBadge } from "./runtime-badge"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
 import { EasyTooltip } from "./ui/tooltip"
@@ -109,12 +110,16 @@ function ProblemRow({
   linkContext?: { series?: string | null; track?: string | null }
 }) {
   const primarySeriesName = info.seriesNames?.[0] ?? null
-  const isLfcs = Boolean(info.trackSlugs?.includes("lfcs"))
-  const isLfcsDedicated =
-    isLfcs && Boolean(info.seriesSlugs?.includes("lfcs-labs"))
+  const trackEntries = (info.trackSlugs ?? []).map((slug) => ({
+    slug,
+    code: getTrackBySlug(slug)?.code ?? slug.toUpperCase(),
+  }))
+  const dedicatedTrack =
+    trackEntries.find((track) =>
+      Boolean(info.seriesSlugs?.includes(`${track.slug}-labs`)),
+    ) ?? null
   const isLiveVerify = info.grading_mode === "live_verify"
-  const isUbuntu = info.runtime === "linux-container"
-  const isLinuxVm = info.runtime === "linux-systemd"
+  const showRuntimeBadge = info.runtime !== "alpine-shell"
 
   return (
     <Link
@@ -140,9 +145,9 @@ function ProblemRow({
 
           {/* Track / Series & Mode indicators */}
           <div className="flex flex-wrap items-center gap-1">
-            {isLfcsDedicated ? (
+            {dedicatedTrack ? (
               <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-semibold text-emerald-700 dark:text-emerald-300">
-                LFCS
+                {dedicatedTrack.code}
               </span>
             ) : (
               <>
@@ -151,11 +156,14 @@ function ProblemRow({
                     {primarySeriesName}
                   </span>
                 ) : null}
-                {isLfcs ? (
-                  <span className="hidden items-center rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-emerald-700 md:inline-flex dark:text-emerald-300">
-                    LFCS
+                {trackEntries.map((track) => (
+                  <span
+                    key={track.slug}
+                    className="hidden items-center rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-emerald-700 md:inline-flex dark:text-emerald-300"
+                  >
+                    {track.code}
                   </span>
-                ) : null}
+                ))}
               </>
             )}
 
@@ -165,14 +173,12 @@ function ProblemRow({
               </span>
             ) : null}
 
-            {isUbuntu ? (
-              <span className="hidden items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-amber-700 lg:inline-flex dark:text-amber-300">
-                {getRuntimeLabel(info.runtime)}
-              </span>
-            ) : isLinuxVm ? (
-              <span className="hidden items-center rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-purple-700 lg:inline-flex dark:text-purple-300">
-                {getRuntimeLabel(info.runtime)}
-              </span>
+            {showRuntimeBadge ? (
+              <RuntimeBadge
+                runtime={info.runtime}
+                size="xs"
+                className="hidden lg:inline-flex"
+              />
             ) : null}
           </div>
         </div>

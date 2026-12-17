@@ -19,7 +19,8 @@ export const dynamic = "force-dynamic"
 
 export const metadata: Metadata = {
   title: "Mock Exam Attempt",
-  description: "Timed LFCS mock exam workspace and weighted score report.",
+  description:
+    "Timed certification mock exam workspace and weighted score report.",
   robots: { index: false, follow: false },
 }
 

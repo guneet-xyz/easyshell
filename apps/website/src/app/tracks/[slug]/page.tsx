@@ -1,10 +1,7 @@
 import {
   ArrowLeft,
-  ArrowRight,
   Award,
   BookOpen,
-  CheckCircle2,
-  Circle,
   Clock,
   Info,
   Layers,
@@ -17,17 +14,11 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 
-import type {
-  GradingMode,
-  ProblemRuntime,
-  TerminalMode,
-} from "@easyshell/problems/schema"
-
-import { FirstTryBadge } from "@/components/first-try-badge"
 import { Footer } from "@/components/footer"
 import { Progress } from "@/components/ui/progress"
+import { getExamTemplatesByTrack } from "@/lib/exams"
 import { buildProblemHref } from "@/lib/problem-navigation"
-import { buildTrackMetadata, stripInlineMarkdown } from "@/lib/seo"
+import { buildTrackMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import { getProblemInfo, getProblems } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
@@ -35,18 +26,8 @@ import { computeTrackProgress, getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { DomainStudyNotes } from "./_components/domain-study-notes"
+import { LabRow, type LabMeta } from "./_components/lab-row"
 import { TrackViewTracker } from "./_components/track-view-tracker"
-
-interface LabMeta {
-  id: number
-  slug: string
-  title: string
-  description: string
-  difficulty: "easy" | "medium" | "hard"
-  runtime: ProblemRuntime
-  terminal_mode: TerminalMode
-  grading_mode: GradingMode
-}
 
 export async function generateMetadata({
   params,
@@ -114,6 +95,13 @@ export default async function TrackDetailPage({
   const nextLab = progress.nextProblem
     ? (labMap.get(progress.nextProblem) ?? null)
     : null
+  const hasMockExams = getExamTemplatesByTrack(track.slug).length > 0
+  const domainGridColsClass =
+    track.domains.length <= 3
+      ? "lg:grid-cols-3"
+      : track.domains.length === 4
+        ? "lg:grid-cols-4"
+        : "lg:grid-cols-5"
 
   return (
     <div className="flex min-h-full w-full flex-col">
@@ -227,14 +215,16 @@ export default async function TrackDetailPage({
                 </div>
               ) : null}
 
-              <Link
-                href="/exams"
-                prefetch={true}
-                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
-              >
-                <Timer className="size-4" />
-                Take {track.code} Mock Exam
-              </Link>
+              {hasMockExams ? (
+                <Link
+                  href="/exams"
+                  prefetch={true}
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+                >
+                  <Timer className="size-4" />
+                  Take {track.code} Mock Exam
+                </Link>
+              ) : null}
 
               {!submissionStats ? (
                 <p className="mt-3 text-center text-xs text-neutral-500 dark:text-neutral-400">
@@ -254,7 +244,10 @@ export default async function TrackDetailPage({
           {/* Quick-jump domain strip */}
           <nav
             aria-label="Exam domains"
-            className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5"
+            className={cn(
+              "mt-8 grid gap-2.5 sm:grid-cols-2",
+              domainGridColsClass,
+            )}
           >
             {track.domains.map((domain, idx) => {
               const dp = progress.domains[idx]
@@ -382,8 +375,8 @@ export default async function TrackDetailPage({
                       </div>
                       <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                         Use the Quick Study Notes above to review the official
-                        exam commands while Stage A interactive Ubuntu labs roll
-                        out.
+                        exam commands while interactive labs for this domain
+                        roll out.
                       </p>
                     </div>
                   )}
@@ -414,110 +407,5 @@ export default async function TrackDetailPage({
 
       <Footer className="mt-auto" />
     </div>
-  )
-}
-
-function LabRow({
-  lab,
-  trackSlug,
-  status,
-  firstTry = false,
-}: {
-  lab: LabMeta
-  trackSlug: string
-  status?: "solved" | "attempted"
-  firstTry?: boolean
-}) {
-  const isSolved = status === "solved"
-  const isAttempted = status === "attempted"
-
-  return (
-    <Link
-      href={buildProblemHref(lab.slug, { track: trackSlug })}
-      prefetch={true}
-      className="group flex flex-col justify-between gap-3 bg-white px-4 py-3.5 transition-colors hover:bg-neutral-50 sm:flex-row sm:items-center dark:bg-neutral-950/40 dark:hover:bg-neutral-900/70"
-    >
-      <div className="flex min-w-0 items-start gap-3 sm:items-center">
-        <div
-          className="mt-0.5 shrink-0 sm:mt-0"
-          aria-label={status ?? "Not started"}
-        >
-          {isSolved ? (
-            <CheckCircle2 className="size-5 text-emerald-500" />
-          ) : isAttempted ? (
-            <Circle className="size-5 text-amber-500" />
-          ) : (
-            <Circle className="size-5 text-neutral-300 dark:text-neutral-700" />
-          )}
-        </div>
-
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-geist-mono text-xs text-neutral-400 dark:text-neutral-500">
-              #{lab.id}
-            </span>
-            <span className="font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
-              {lab.title}
-            </span>
-            {isSolved && firstTry ? <FirstTryBadge size="xs" /> : null}
-          </div>
-          <p className="mt-0.5 line-clamp-1 text-xs text-neutral-500 dark:text-neutral-400">
-            {stripInlineMarkdown(lab.description)}
-          </p>
-        </div>
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
-        {/* Runtime / Mode Badges */}
-        {lab.runtime === "linux-container" ? (
-          <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
-            Ubuntu
-          </span>
-        ) : lab.runtime === "linux-systemd" ? (
-          <span className="rounded-md border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-purple-700 dark:text-purple-300">
-            Linux VM
-          </span>
-        ) : (
-          <span className="rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            Alpine
-          </span>
-        )}
-
-        {lab.grading_mode === "live_verify" ? (
-          <span className="rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-violet-700 dark:text-violet-300">
-            Live Verify
-          </span>
-        ) : null}
-
-        {lab.terminal_mode === "pty" ? (
-          <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-sky-700 dark:text-sky-300">
-            PTY
-          </span>
-        ) : (
-          <span className="rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            Shell
-          </span>
-        )}
-
-        {/* Difficulty Badge */}
-        <span
-          className={cn(
-            "rounded-md border px-2 py-0.5 font-geist-mono text-[11px] font-medium capitalize",
-            {
-              "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300":
-                lab.difficulty === "easy",
-              "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300":
-                lab.difficulty === "medium",
-              "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300":
-                lab.difficulty === "hard",
-            },
-          )}
-        >
-          {lab.difficulty}
-        </span>
-
-        <ArrowRight className="ml-1 hidden size-4 text-neutral-400 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-500 sm:block" />
-      </div>
-    </Link>
   )
 }

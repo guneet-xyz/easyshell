@@ -1,14 +1,20 @@
+import React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   assembleExamQuestions,
+  candidatePriorityTier,
   computeExamScore,
   computeQuestionPoints,
   formatCountdown,
   formatElapsedDuration,
   getAllExamTemplates,
   getExamTemplateBySlug,
+  getExamTemplatesByTrack,
+  resolveExamTemplateCatalog,
   type ExamProblemCandidate,
+  type ExamTemplate,
 } from "@/lib/exams"
 import { getTrackBySlug, type CertificationTrack } from "@/lib/tracks"
 
@@ -95,6 +101,25 @@ vi.mock("@/lib/server/wiki", () => ({
   getWikiMetadata: getWikiMetadataMock,
 }))
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}))
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string
+    children: React.ReactNode
+    className?: string
+  }) => React.createElement("a", { href, ...rest }, children),
+}))
+
+const { ExamTemplateCard } =
+  await import("@/app/exams/_components/exam-template-card")
+
 const {
   finishExamAttempt,
   getExamAttempt,
@@ -145,6 +170,230 @@ describe("exam templates", () => {
     expect(quick?.passingScore).toBe(67)
 
     expect(getExamTemplateBySlug("does-not-exist")).toBeUndefined()
+    expect(getExamTemplatesByTrack("lfcs").map((t) => t.slug)).toEqual([
+      "lfcs-full-mock",
+      "lfcs-quick-mock",
+    ])
+    expect(getExamTemplatesByTrack("ckad")).toEqual([])
+  })
+
+  it("prioritizes k8s-cluster alongside linux-systemd and linux-container in candidatePriorityTier()", () => {
+    expect(
+      candidatePriorityTier({
+        id: 201,
+        slug: "ckad-pod-probes",
+        runtime: "k8s-cluster",
+        grading_mode: "live_verify",
+      }),
+    ).toBe(0)
+    expect(
+      candidatePriorityTier({
+        id: 142,
+        slug: "systemd-broken-service",
+        runtime: "linux-systemd",
+        grading_mode: "live_verify",
+      }),
+    ).toBe(0)
+    expect(
+      candidatePriorityTier({
+        id: 104,
+        slug: "lfcs-fix-broken-nginx",
+        runtime: "linux-container",
+        grading_mode: "live_verify",
+      }),
+    ).toBe(0)
+    expect(
+      candidatePriorityTier({
+        id: 202,
+        slug: "ckad-script-check",
+        runtime: "k8s-cluster",
+        grading_mode: "script",
+      }),
+    ).toBe(1)
+    expect(
+      candidatePriorityTier({
+        id: 1,
+        slug: "say-hello",
+        runtime: "alpine-shell",
+        grading_mode: "script",
+      }),
+    ).toBe(2)
+  })
+
+  it("resolves multi-track /exams templates dynamically by template.trackSlug (LFCS 67% + CKAD 66%)", () => {
+    const lfcsTrack = getTrackBySlug("lfcs")!
+    const ckadTrack: CertificationTrack = {
+      slug: "ckad",
+      code: "CKAD",
+      title: "Certified Kubernetes Application Developer",
+      shortTitle: "CKAD Certification Track",
+      provider: "CNCF / Linux Foundation",
+      description: "Hands-on Kubernetes application developer exam prep.",
+      exam: {
+        duration: "2 hours",
+        format: "Performance-based (~15–20 tasks)",
+        passingScore: 66,
+        passingScoreLabel: "66% passing score",
+        domainCountLabel: "5 official domains",
+      },
+      domains: [
+        {
+          slug: "application-design-and-build",
+          name: "Application Design & Build",
+          weight: 20,
+          description: "Pods, images, jobs.",
+          keyConcepts: [{ command: "kubectl run", summary: "Create pods" }],
+          problemSlugs: ["ckad-pod-basics"],
+        },
+        {
+          slug: "application-deployment",
+          name: "Application Deployment",
+          weight: 20,
+          description: "Deployments and rollouts.",
+          keyConcepts: [
+            { command: "kubectl rollout", summary: "Manage rollouts" },
+          ],
+          problemSlugs: ["ckad-rollout-fix"],
+        },
+        {
+          slug: "application-observability",
+          name: "Observability & Maintenance",
+          weight: 15,
+          description: "Probes and logs.",
+          keyConcepts: [{ command: "kubectl logs", summary: "Inspect logs" }],
+          problemSlugs: ["ckad-probes"],
+        },
+        {
+          slug: "application-environment-config-security",
+          name: "Config & Security",
+          weight: 25,
+          description: "ConfigMaps, Secrets, RBAC.",
+          keyConcepts: [
+            { command: "kubectl create secret", summary: "Manage secrets" },
+          ],
+          problemSlugs: ["ckad-secret-mount"],
+        },
+        {
+          slug: "services-and-networking",
+          name: "Services & Networking",
+          weight: 20,
+          description: "Services, Ingress, NetworkPolicies.",
+          keyConcepts: [
+            { command: "kubectl expose", summary: "Expose workloads" },
+          ],
+          problemSlugs: ["ckad-network-policy"],
+        },
+      ],
+    }
+
+    const ckadTemplate: ExamTemplate = {
+      slug: "ckad-full-mock",
+      trackSlug: "ckad",
+      title: "CKAD Full Mock Exam",
+      shortTitle: "Full Mock Exam",
+      badge: "Full Simulation",
+      description: "2-hour CKAD simulation in live Kubernetes VMs.",
+      durationMinutes: 120,
+      durationSeconds: 7200,
+      questionCount: 15,
+      passingScore: 66,
+      domainQuestionTargets: {
+        "application-design-and-build": 3,
+        "application-deployment": 3,
+        "application-observability": 2,
+        "application-environment-config-security": 4,
+        "services-and-networking": 3,
+      },
+    }
+
+    const registry: Record<string, CertificationTrack> = {
+      lfcs: lfcsTrack,
+      ckad: ckadTrack,
+    }
+
+    const catalog = resolveExamTemplateCatalog(
+      [getExamTemplateBySlug("lfcs-full-mock")!, ckadTemplate],
+      [
+        "say-hello",
+        "systemd-broken-service",
+        "ckad-pod-basics",
+        "ckad-rollout-fix",
+        "ckad-probes",
+      ],
+      (slug) => registry[slug],
+    )
+
+    expect(catalog.resolvedTracks.map((t) => t.slug)).toEqual(["lfcs", "ckad"])
+    expect(catalog.totalAvailableLabs).toBe(5)
+
+    const [lfcsEntry, ckadEntry] = catalog.entries
+    expect(lfcsEntry).toMatchObject({
+      trackCode: "LFCS",
+      syllabusHref: "/tracks/lfcs",
+      syllabusLabel: "Study LFCS Syllabus",
+      availableLabCount: 2,
+    })
+    expect(ckadEntry).toMatchObject({
+      trackCode: "CKAD",
+      syllabusHref: "/tracks/ckad",
+      syllabusLabel: "Study CKAD Syllabus",
+      availableLabCount: 3,
+    })
+
+    const ckadHtml = renderToStaticMarkup(
+      React.createElement(ExamTemplateCard, {
+        entry: ckadEntry!,
+        isAuthenticated: false,
+      }),
+    )
+    expect(ckadHtml).toContain("CKAD")
+    expect(ckadHtml).toContain("66% pass")
+    expect(ckadHtml).toContain('href="/tracks/ckad"')
+    expect(ckadHtml).toContain("Study CKAD Syllabus")
+    expect(ckadHtml).toContain("CKAD Domain Weights")
+    expect(ckadHtml).toContain("Services &amp; Networking")
+    expect(ckadHtml).not.toContain("LFCS")
+
+    // Verify assembleExamQuestions prioritizes k8s-cluster live_verify labs (Tier 0)
+    const assembledCkad = assembleExamQuestions(
+      {
+        ...ckadTemplate,
+        questionCount: 1,
+        domainQuestionTargets: {
+          "application-design-and-build": 1,
+          "application-deployment": 0,
+          "application-observability": 0,
+          "application-environment-config-security": 0,
+          "services-and-networking": 0,
+        },
+      },
+      {
+        ...ckadTrack,
+        domains: [
+          {
+            ...ckadTrack.domains[0]!,
+            problemSlugs: ["ckad-script-fallback", "ckad-k8s-live"],
+          },
+          ...ckadTrack.domains.slice(1),
+        ],
+      },
+      [
+        {
+          id: 210,
+          slug: "ckad-script-fallback",
+          runtime: "alpine-shell",
+          grading_mode: "script",
+        },
+        {
+          id: 211,
+          slug: "ckad-k8s-live",
+          runtime: "k8s-cluster",
+          grading_mode: "live_verify",
+        },
+      ],
+      "ckad-priority-seed",
+    )
+    expect(assembledCkad.map((q) => q.problemSlug)).toEqual(["ckad-k8s-live"])
   })
 })
 

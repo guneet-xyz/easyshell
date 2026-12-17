@@ -92,7 +92,34 @@ describe("OG card descriptor builders", () => {
     expect(card.subtitle).not.toContain("`")
     expect(card.subtitle.length).toBeLessThanOrEqual(165)
     expect(card.subtitle.endsWith("…")).toBe(true)
+    expect(card.highlights).toContain("Interactive PTY Labs")
     expect(card.terminalStatus).toBe("RHCSA · LIVE")
+  })
+
+  it("builds a Kubernetes-tailored OG descriptor for CKAD tracks", () => {
+    const card = buildTrackOgDescriptor({
+      slug: "ckad",
+      code: "CKAD",
+      title: "Certified Kubernetes Application Developer",
+      provider: "CNCF",
+      description:
+        "Master pods, deployments, probes, ConfigMaps, and NetworkPolicies in live Kubernetes VMs.",
+      exam: {
+        duration: "2 hours",
+        passingScoreLabel: "66% passing score",
+        domainCountLabel: "5 official domains",
+      },
+    })
+
+    expect(card.routeBadge).toBe("easyshell.sh/tracks/ckad")
+    expect(card.eyebrow).toBe("CNCF · CKAD")
+    expect(card.highlights).toEqual([
+      "5 Official Domains",
+      "Live K8s VM Labs",
+      "66% Passing Score",
+    ])
+    expect(card.terminalCommand).toContain("kubectl")
+    expect(card.terminalStatus).toBe("CKAD · LIVE")
   })
 
   it("failure/fallback path: returns a generic certification descriptor when track is null", () => {

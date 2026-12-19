@@ -122,10 +122,11 @@ describe("HintsAccordion", () => {
     )
 
     expect(html).toContain("No hints used yet")
-    expect(html).toContain("Confirmation required before revealing")
+    expect(html).toContain("Reveal hints in order — confirmation required")
     expect(html).toContain("Hint #1")
     expect(html).toContain("Hint #2")
     expect(html).toContain("Locked")
+    expect(html).toContain("Unlock Hint #1 first")
     expect(html).toContain('aria-haspopup="dialog"')
     expect(html).not.toContain("SECRET HINT ONE CONTENT")
     expect(html).not.toContain("SECRET HINT TWO CONTENT")
@@ -145,7 +146,7 @@ describe("HintsAccordion", () => {
     )
 
     expect(html).toContain("1 of 2 hints viewed")
-    expect(html).toContain("Viewed hints toggle with one click")
+    expect(html).toContain("Reveal hints in order — confirmation required")
     expect(html).toContain("Viewed")
     expect(html).toContain("Locked")
     expect(html).not.toContain("SECRET HINT TWO CONTENT")

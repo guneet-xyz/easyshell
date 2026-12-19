@@ -13,6 +13,7 @@
     "cache:coordinator": "tsx ./scripts/cache-coordinator.ts",
     "cache:website": "tsx ./scripts/cache-website.ts",
     "changed": "tsx ./scripts/changed.ts",
+    "lint:verify": "tsx ./scripts/lint-verify.ts",
     "new": "tsx ./scripts/new.ts",
     "test": "tsx ./scripts/test.ts"
   },

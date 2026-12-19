@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "cache": "pnpm --filter @easyshell/problems run cache:website",
+    "check": "pnpm run cache && pnpm run format:check && pnpm run lint && pnpm test && SKIP_SUBMISSION_TESTS=1 pnpm --filter @easyshell/problems run test base",
     "db:migrate": "infisical run --env=dev -- pnpm exec drizzle-kit migrate",
     "dev:seed-runners": "infisical run --env=dev -- tsx scripts/dev-seed-runner.ts",
     "dev:website": "infisical run --env=dev -- pnpm --filter @easyshell/website run dev",
@@ -15,6 +16,7 @@
     "format:check": "prettier --check . && gofmt -l -s .",
     "format:write": "prettier --write . && gofmt -w -s .",
     "lint": "pnpm run lint:tsc && pnpm run lint:next",
+    "lint:go": "cd apps/entrypoint && { out=$(gofmt -l -s .); [ -z \"$out\" ] || { echo \"$out\"; exit 1; }; } && go vet ./... && go test -race ./...",
     "lint:next": "pnpm --filter @easyshell/website run lint",
     "lint:tsc": "pnpm exec tsc --noEmit",
     "test": "pnpm --filter @easyshell/coordinator --filter @easyshell/runner --filter @easyshell/logger --filter @easyshell/website run test",

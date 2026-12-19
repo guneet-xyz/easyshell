@@ -3,15 +3,22 @@
 This project uses a layered test strategy across three levels:
 
 ```
-Unit (Vitest, mocked deps)
+Unit (Vitest, mocked deps — 145+ spec files, 1,500+ unit tests)
   │
-  ├─ apps/coordinator/test/  — 13 spec files, 123 tests
-  ├─ apps/runner/test/       — 11 spec files, 106 tests
-  ├─ apps/website/test/      — 4 spec files, 16 tests
-  └─ packages/logger/test/   — 1 spec file, 4 tests
+  ├─ apps/coordinator/test/  — control plane, dispatcher, queue poller, watchdogs
+  ├─ apps/runner/test/       — Docker & Firecracker runtimes, PTY bridge, SQLite
+  ├─ apps/website/test/      — server actions, routes, auth, catalog, UI logic
+  └─ packages/logger/test/   — structured Pino logger
+
+Go Unit (apps/entrypoint — go test -race ./...)
+  └─ entrypoint, ptyserver, submission, vmagent (25+ tests)
 
 Integration (Vitest, real SQLite :memory:)
   └─ runner tests that use better-sqlite3 :memory: databases
+
+Problem Static & Contract Checks (packages/problems)
+  ├─ test base  — series, unique IDs/slugs, wiki pages, static verify.sh linter (lint-verify.ts)
+  └─ test <slug> — Docker submission / live_verify runs (or guest image contract checks for KVM runtimes)
 
 E2E (Vitest + Testcontainers, real Postgres + Docker)
   └─ apps/e2e/test/  — boots a real coordinator + runner + Postgres
@@ -19,14 +26,19 @@ E2E (Vitest + Testcontainers, real Postgres + Docker)
 
 ## Quick start
 
-| Command                                           | What it does                                               |
-| ------------------------------------------------- | ---------------------------------------------------------- |
-| `pnpm test`                                       | Run all unit tests across all workspace packages           |
-| `pnpm test:coverage`                              | Unit tests + coverage gate (coordinator ≥70%, runner ≥70%) |
-| `pnpm test:e2e`                                   | E2E suite, requires Docker                                 |
-| `pnpm --filter @easyshell/coordinator test:watch` | Watch mode for coordinator                                 |
+| Command                                                                   | What it does                                                                                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pnpm run check`                                                          | Unified pre-PR gate: `cache` → `format:check` → `lint` → `test` → `test base` (includes `lint-verify`) |
+| `pnpm test`                                                               | Run all Vitest unit tests across workspace packages (`coordinator`, `runner`, `logger`, `website`)     |
+| `pnpm test:coverage`                                                      | Unit tests + coverage gate (coordinator ≥70%, runner ≥70%)                                             |
+| `pnpm run lint:go`                                                        | Run `gofmt -l -s .`, `go vet ./...`, and `go test -race ./...` in `apps/entrypoint`                    |
+| `SKIP_SUBMISSION_TESTS=1 pnpm --filter @easyshell/problems run test base` | Validate series, unique IDs/slugs, wiki pages, and static `verify.sh` rules without Docker             |
+| `pnpm test:e2e`                                                           | E2E suite, requires Docker                                                                             |
+| `pnpm --filter @easyshell/coordinator test:watch`                         | Watch mode for coordinator                                                                             |
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, type checks, lint and formatting on every pull request, along with image smoke tests and the problem tests of changed problems (`pnpm --filter @easyshell/problems run test <problem>`, which needs Docker and the problem's images from `run build <problem>`). The e2e suite is not part of CI. See [docs/releases.md](docs/releases.md#ci).
+CI (`.github/workflows/ci.yml`) runs formatting (`prettier` + `gofmt`), types/lint (`cache:website`, `lint:tsc`, `lint:next`), Vitest unit tests, `golangci-lint` v2 on `apps/entrypoint`, workflow `actionlint`, multi-arch app image smoke tests, `test base` (including `lint-verify.ts`), and problem tests for changed problems (`pnpm --filter @easyshell/problems run test <problem>`).
+
+**KVM-only runtimes (`linux-systemd`, `k8s-cluster`):** Plain GitHub-hosted Docker runners do not have `/dev/kvm` for Firecracker microVMs. For these runtimes, `test <slug>` validates `config.ts`, `verify.sh` syntax and hardening rules (`lint-verify.ts`), and Docker image guest contracts (`/sbin/init`, `/.easyshell-ro`, `easyshell-vm-agent.service`, zero baked `/verify.sh`, plus `k3s`/`kubectl`/`helm`/`kustomize` and airgapped images for `k8s-cluster`). Full VM execution is tested on KVM-capable hosts. The E2E suite is not part of PR CI. See [docs/releases.md](docs/releases.md#ci).
 
 ## Unit test conventions
 
@@ -287,9 +299,9 @@ Excluded from gate: `apps/website`, `packages/logger`, `packages/db`, `packages/
 
 ## For AI Agents
 
-Rules for any AI agent (Claude, Sisyphus, Codex, or any future agent) working in this codebase:
+See [`AGENTS.md`](AGENTS.md) for the full contributor/agent guide. Core testing rules for any AI agent working in this codebase:
 
-1. **Run `pnpm test` before every commit.** Zero test failures is the gate. If you broke something, fix it before moving on.
+1. **Run `pnpm run check` before opening or updating a PR** (and `pnpm run lint:go` if you touched `apps/entrypoint`). Zero test failures is the gate. If you broke something, fix it before moving on.
 
 2. **Mirror `src/` layout in `test/`.** If you add `apps/coordinator/src/services/foo.ts`, you must also add `apps/coordinator/test/services/foo.spec.ts`. No exceptions.
 

@@ -26,6 +26,10 @@ export const VM_AGENT_HEADER_SIZE = 5
 export const VM_AGENT_MAX_FRAME_PAYLOAD_BYTES = 1024 * 1024 // 1 MiB
 export const VM_AGENT_STREAM_CHUNK_SIZE = 32 * 1024 // 32 KiB
 export const MAX_VSOCK_HANDSHAKE_LINE_BYTES = 256
+/** High-water mark for the bridged Firecracker PTY Duplex stream. */
+export const PTY_BRIDGE_HIGH_WATER_MARK_BYTES = 16 * 1024
+/** Hard cap on buffered outgoing bytes queued on the underlying PTY socket. */
+export const MAX_PTY_SOCKET_WRITE_BUFFER_BYTES = 1024 * 1024
 const MAX_PTY_CONTROL_LINE_BYTES = 256 * 1024
 const DEFAULT_CONNECT_TIMEOUT_MS = 5_000
 const DEFAULT_RPC_TIMEOUT_MS = 30_000
@@ -1084,18 +1088,49 @@ export class VmAgentClient {
   }
 }
 
-function createBridgedPtyAttachment(
+export interface BridgedPtyOptions {
+  /** Readable/writable highWaterMark for the bridged Duplex stream. */
+  highWaterMarkBytes?: number
+  /** Hard cap on queued outgoing bytes on the underlying vsock socket. */
+  maxSocketWriteBufferBytes?: number
+}
+
+export function createBridgedPtyAttachment(
   socket: net.Socket,
   decoder: FrameDecoder,
   trailingFrames: DecodedFrame[],
+  options: BridgedPtyOptions = {},
 ): PtyAttachment {
+  const highWaterMarkBytes =
+    options.highWaterMarkBytes ?? PTY_BRIDGE_HIGH_WATER_MARK_BYTES
+  const maxSocketWriteBufferBytes =
+    options.maxSocketWriteBufferBytes ?? MAX_PTY_SOCKET_WRITE_BUFFER_BYTES
+
   let closed = false
   let eofPushed = false
   let writeLineBuf = ""
+  let pendingWriteCallback: ((error?: Error | null) => void) | null = null
   const utf8Decoder = new StringDecoder("utf8")
 
+  const isSocketWriteBufferExceeded = (): boolean =>
+    socket.writableLength > maxSocketWriteBufferBytes
+
+  const onSocketDrain = (): void => {
+    settlePendingWrite()
+  }
+
+  const settlePendingWrite = (err?: Error | null): void => {
+    socket.off("drain", onSocketDrain)
+    const cb = pendingWriteCallback
+    if (!cb) return
+    pendingWriteCallback = null
+    cb(err)
+  }
+
   const sendInputBytes = (data: string): boolean => {
-    if (closed || socket.destroyed) return false
+    if (closed || socket.destroyed || isSocketWriteBufferExceeded()) {
+      return false
+    }
     const buf = Buffer.from(data, "utf8")
     if (buf.length === 0) return true
     let ok = true
@@ -1104,15 +1139,23 @@ function createBridgedPtyAttachment(
       offset < buf.length;
       offset += VM_AGENT_STREAM_CHUNK_SIZE
     ) {
-      if (closed || socket.destroyed) return false
+      if (closed || socket.destroyed || isSocketWriteBufferExceeded()) {
+        return false
+      }
       const end = Math.min(offset + VM_AGENT_STREAM_CHUNK_SIZE, buf.length)
-      ok = socket.write(encodeFrame(FrameType.STDIN, buf.subarray(offset, end)))
+      if (
+        !socket.write(encodeFrame(FrameType.STDIN, buf.subarray(offset, end)))
+      ) {
+        ok = false
+      }
     }
     return ok
   }
 
   const sendResize = (cols: number, rows: number): boolean => {
-    if (closed || socket.destroyed) return false
+    if (closed || socket.destroyed || isSocketWriteBufferExceeded()) {
+      return false
+    }
     return socket.write(
       encodeJsonFrame(FrameType.RESIZE, {
         cols: Math.trunc(cols),
@@ -1139,11 +1182,19 @@ function createBridgedPtyAttachment(
     socket.off("end", onSocketEnd)
     socket.off("close", onSocketClose)
     socket.off("error", onSocketError)
+    socket.off("drain", onSocketDrain)
   }
 
   const stream = new Duplex({
+    readableHighWaterMark: highWaterMarkBytes,
+    writableHighWaterMark: highWaterMarkBytes,
     read(): void {
-      if (!closed && !socket.destroyed && socket.isPaused()) {
+      if (
+        !closed &&
+        !socket.destroyed &&
+        typeof socket.isPaused === "function" &&
+        socket.isPaused()
+      ) {
         socket.resume()
       }
     },
@@ -1171,6 +1222,7 @@ function createBridgedPtyAttachment(
         return
       }
 
+      let backpressured = false
       let nlIdx = writeLineBuf.indexOf("\n")
       while (nlIdx !== -1) {
         const line = writeLineBuf.slice(0, nlIdx).trim()
@@ -1184,7 +1236,9 @@ function createBridgedPtyAttachment(
               rows?: unknown
             }
             if (parsed.type === "input" && typeof parsed.data === "string") {
-              sendInputBytes(parsed.data)
+              if (!sendInputBytes(parsed.data)) {
+                backpressured = true
+              }
             } else if (
               parsed.type === "resize" &&
               typeof parsed.cols === "number" &&
@@ -1192,20 +1246,51 @@ function createBridgedPtyAttachment(
               Number.isFinite(parsed.cols) &&
               Number.isFinite(parsed.rows)
             ) {
-              sendResize(parsed.cols, parsed.rows)
+              if (!sendResize(parsed.cols, parsed.rows)) {
+                backpressured = true
+              }
             }
           } catch {
             // Ignore malformed client control lines (matching ptyserver.go).
           }
         }
+        if (closed || socket.destroyed) {
+          callback()
+          return
+        }
+        if (isSocketWriteBufferExceeded()) {
+          closed = true
+          detachSocketListeners()
+          safeDestroySocket(socket)
+          callback(
+            new VmAgentProtocolError(
+              "pty_write_buffer_overflow",
+              "PTY socket write buffer exceeded maximum size",
+            ),
+          )
+          return
+        }
         nlIdx = writeLineBuf.indexOf("\n")
       }
+
+      if (closed || socket.destroyed) {
+        callback()
+        return
+      }
+
+      if (backpressured && !socket.writableEnded) {
+        pendingWriteCallback = callback
+        socket.once("drain", onSocketDrain)
+        return
+      }
+
       callback()
     },
     destroy(err, callback): void {
       closed = true
       detachSocketListeners()
       safeDestroySocket(socket)
+      settlePendingWrite(err)
       callback(err)
     },
   })
@@ -1258,23 +1343,27 @@ function createBridgedPtyAttachment(
           closed = true
           detachSocketListeners()
           safeDestroySocket(socket)
+          settlePendingWrite()
           if (!stream.writableEnded && !stream.destroyed) {
             stream.end()
           }
           return
         }
-        default:
+        default: {
           // Unexpected frame on PTY stream; terminate cleanly.
+          const protocolErr = new VmAgentProtocolError(
+            "unexpected_frame",
+            `unexpected PTY frame type 0x${frame.type.toString(16).padStart(2, "0")}`,
+          )
           closed = true
           detachSocketListeners()
           safeDestroySocket(socket)
-          stream.destroy(
-            new VmAgentProtocolError(
-              "unexpected_frame",
-              `unexpected PTY frame type 0x${frame.type.toString(16).padStart(2, "0")}`,
-            ),
-          )
+          settlePendingWrite(protocolErr)
+          if (!stream.destroyed) {
+            stream.destroy(protocolErr)
+          }
           return
+        }
       }
     }
   }
@@ -1289,7 +1378,10 @@ function createBridgedPtyAttachment(
       closed = true
       detachSocketListeners()
       safeDestroySocket(socket)
-      stream.destroy(error)
+      settlePendingWrite(error)
+      if (!stream.destroyed) {
+        stream.destroy(error)
+      }
       return
     }
     handleFrames(frames)
@@ -1302,6 +1394,9 @@ function createBridgedPtyAttachment(
 
   const onSocketClose = (): void => {
     if (closed) return
+    closed = true
+    detachSocketListeners()
+    settlePendingWrite()
     pushEof()
     if (!stream.destroyed) {
       stream.destroy()
@@ -1313,6 +1408,7 @@ function createBridgedPtyAttachment(
     closed = true
     detachSocketListeners()
     safeDestroySocket(socket)
+    settlePendingWrite(err)
     if (!stream.destroyed) {
       stream.destroy(err)
     }
@@ -1340,6 +1436,7 @@ function createBridgedPtyAttachment(
       closed = true
       detachSocketListeners()
       safeDestroySocket(socket)
+      settlePendingWrite()
       if (stream.listenerCount("error") === 0) {
         stream.on("error", onStreamErrorGuard)
       }

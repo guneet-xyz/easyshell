@@ -1,14 +1,18 @@
+import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  createBridgedPtyAttachment,
   encodeFrame,
   encodeJsonFrame,
   FrameDecoder,
   FrameType,
+  MAX_PTY_SOCKET_WRITE_BUFFER_BYTES,
   MAX_VSOCK_HANDSHAKE_LINE_BYTES,
+  PTY_BRIDGE_HIGH_WATER_MARK_BYTES,
   VM_AGENT_MAX_FRAME_PAYLOAD_BYTES,
   VmAgentClient,
   VmAgentProtocolError,
@@ -642,5 +646,266 @@ describe("firecracker/vm-agent-client RPCs over unix transport", () => {
     await expect(
       new VmAgentClient({ kind: "unix", socketPath: symlinkSock }).health(),
     ).rejects.toThrow()
+  })
+})
+
+class MockSlowPtySocket extends EventEmitter {
+  destroyed = false
+  writableEnded = false
+  writableLength = 0
+  backpressured = false
+  paused = false
+  writes: Buffer[] = []
+
+  write(chunk: Buffer | string): boolean {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    this.writes.push(buf)
+    if (this.backpressured) {
+      this.writableLength += buf.length
+      return false
+    }
+    return true
+  }
+
+  flush(): void {
+    this.backpressured = false
+    this.writableLength = 0
+    this.emit("drain")
+  }
+
+  pause(): this {
+    this.paused = true
+    return this
+  }
+
+  resume(): this {
+    this.paused = false
+    return this
+  }
+
+  isPaused(): boolean {
+    return this.paused
+  }
+
+  destroy(): this {
+    if (!this.destroyed) {
+      this.destroyed = true
+      this.emit("close", false)
+    }
+    return this
+  }
+}
+
+describe("firecracker/vm-agent-client PTY Duplex backpressure (#652)", () => {
+  it("defers _write callback until socket drain, exposes real writableLength backpressure, and leaves zero leaked drain listeners", async () => {
+    const mockSock = new MockSlowPtySocket()
+    mockSock.backpressured = true
+
+    const attachment = createBridgedPtyAttachment(
+      mockSock as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+      { highWaterMarkBytes: 1024, maxSocketWriteBufferBytes: 8192 },
+    )
+    expect(attachment.stream.writableHighWaterMark).toBe(1024)
+    expect(attachment.stream.readableHighWaterMark).toBe(1024)
+
+    const payload1 =
+      JSON.stringify({ type: "input", data: "a".repeat(1200) }) + "\n"
+    const payload2 =
+      JSON.stringify({ type: "input", data: "b".repeat(1200) }) + "\n"
+    const payload3 =
+      JSON.stringify({ type: "resize", cols: 100, rows: 30 }) + "\n"
+
+    const settled: string[] = []
+    let streamDrained = false
+    attachment.stream.once("drain", () => {
+      streamDrained = true
+    })
+
+    // First write exceeds highWaterMark (1024) while socket.write returns false:
+    // stream.write MUST return false, defer callback, and hold exactly 1 drain listener.
+    const ok1 = attachment.stream.write(payload1, (err) => {
+      settled.push(err ? `1:err:${err.message}` : "1:ok")
+    })
+    expect(ok1).toBe(false)
+    expect(attachment.stream.writableLength).toBeGreaterThanOrEqual(
+      Buffer.byteLength(payload1),
+    )
+    expect(mockSock.writes).toHaveLength(1)
+    expect(mockSock.listenerCount("drain")).toBe(1)
+    expect(settled).toEqual([])
+
+    // Subsequent writes MUST queue inside Duplex (NOT pushed directly to socket)
+    // while waiting for the first write to drain!
+    const ok2 = attachment.stream.write(payload2, (err) => {
+      settled.push(err ? `2:err:${err.message}` : "2:ok")
+    })
+    const ok3 = attachment.stream.write(payload3, (err) => {
+      settled.push(err ? `3:err:${err.message}` : "3:ok")
+    })
+    expect(ok2).toBe(false)
+    expect(ok3).toBe(false)
+    expect(mockSock.writes).toHaveLength(1)
+    expect(attachment.stream.writableLength).toBeGreaterThanOrEqual(
+      Buffer.byteLength(payload1) +
+        Buffer.byteLength(payload2) +
+        Buffer.byteLength(payload3),
+    )
+    expect(mockSock.listenerCount("drain")).toBe(1)
+
+    // Draining the socket flushes all queued writes, fires callbacks in order,
+    // emits Duplex 'drain', and leaves zero lingering 'drain' listeners.
+    mockSock.flush()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(settled).toEqual(["1:ok", "2:ok", "3:ok"])
+    expect(mockSock.writes).toHaveLength(3)
+    expect(attachment.stream.writableLength).toBe(0)
+    expect(streamDrained).toBe(true)
+    expect(mockSock.listenerCount("drain")).toBe(0)
+
+    attachment.close()
+    expect(mockSock.listenerCount("data")).toBe(0)
+    // safeDestroySocket intentionally installs a single teardown error guard.
+    expect(mockSock.listenerCount("error")).toBeLessThanOrEqual(1)
+    expect(mockSock.listenerCount("close")).toBe(0)
+    expect(mockSock.listenerCount("end")).toBe(0)
+    expect(mockSock.listenerCount("drain")).toBe(0)
+  })
+
+  it("fails fast with pty_write_buffer_overflow when socket.writableLength exceeds hard cap and blocks unbounded direct writes", async () => {
+    const mockSock = new MockSlowPtySocket()
+    mockSock.backpressured = true
+
+    const attachment = createBridgedPtyAttachment(
+      mockSock as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+      { highWaterMarkBytes: 512, maxSocketWriteBufferBytes: 1024 },
+    )
+
+    const errors: Error[] = []
+    attachment.stream.on("error", (err) => errors.push(err))
+
+    // Single write whose encoded STDIN frame pushes socket.writableLength > 1024.
+    const bigLine =
+      JSON.stringify({ type: "input", data: "x".repeat(1200) }) + "\n"
+    let writeCbErr: Error | null | undefined
+    attachment.stream.write(bigLine, (err) => {
+      writeCbErr = err
+    })
+
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(writeCbErr).toBeInstanceOf(VmAgentProtocolError)
+    expect((writeCbErr as VmAgentProtocolError).code).toBe(
+      "pty_write_buffer_overflow",
+    )
+    expect(errors).toHaveLength(1)
+    expect(mockSock.destroyed).toBe(true)
+    expect(mockSock.listenerCount("drain")).toBe(0)
+
+    // Direct writeInput/resize also enforce maxSocketWriteBufferBytes cap.
+    const sock2 = new MockSlowPtySocket()
+    sock2.backpressured = true
+    const att2 = createBridgedPtyAttachment(
+      sock2 as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+      { maxSocketWriteBufferBytes: 100 },
+    )
+    expect(att2.writeInput("y".repeat(120))).toBe(false)
+    const writesAtCap = sock2.writes.length
+    expect(att2.writeInput("more-data")).toBe(false)
+    expect(att2.resize(80, 24)).toBe(false)
+    expect(sock2.writes.length).toBe(writesAtCap)
+    att2.close()
+
+    expect(PTY_BRIDGE_HIGH_WATER_MARK_BYTES).toBe(16 * 1024)
+    expect(MAX_PTY_SOCKET_WRITE_BUFFER_BYTES).toBe(1024 * 1024)
+  })
+
+  it("settles pending _write callbacks without hanging or leaking listeners on close(), socket error, socket close, and EXIT frame", async () => {
+    // 1. attachment.close() while waiting on drain
+    const sock1 = new MockSlowPtySocket()
+    sock1.backpressured = true
+    const att1 = createBridgedPtyAttachment(
+      sock1 as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+    )
+    let cb1Called = false
+    att1.stream.write('{"type":"input","data":"a"}\n', () => {
+      cb1Called = true
+    })
+    expect(sock1.listenerCount("drain")).toBe(1)
+    att1.close()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(cb1Called).toBe(true)
+    expect(sock1.listenerCount("drain")).toBe(0)
+
+    // 2. socket 'error' while waiting on drain
+    const sock2 = new MockSlowPtySocket()
+    sock2.backpressured = true
+    const att2 = createBridgedPtyAttachment(
+      sock2 as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+    )
+    const errs2: Error[] = []
+    att2.stream.on("error", (e) => errs2.push(e))
+    let cb2Err: Error | null | undefined
+    att2.stream.write('{"type":"input","data":"b"}\n', (err) => {
+      cb2Err = err
+    })
+    expect(sock2.listenerCount("drain")).toBe(1)
+    sock2.emit("error", new Error("EPIPE"))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(cb2Err?.message).toBe("EPIPE")
+    expect(errs2.map((e) => e.message)).toEqual(["EPIPE"])
+    expect(sock2.listenerCount("drain")).toBe(0)
+
+    // 3. socket 'close' while waiting on drain
+    const sock3 = new MockSlowPtySocket()
+    sock3.backpressured = true
+    const att3 = createBridgedPtyAttachment(
+      sock3 as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+    )
+    let cb3Called = false
+    att3.stream.write('{"type":"input","data":"c"}\n', () => {
+      cb3Called = true
+    })
+    expect(sock3.listenerCount("drain")).toBe(1)
+    sock3.emit("close", false)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(cb3Called).toBe(true)
+    expect(sock3.listenerCount("drain")).toBe(0)
+
+    // 4. Guest EXIT frame arrives while waiting on drain
+    const sock4 = new MockSlowPtySocket()
+    sock4.backpressured = true
+    const att4 = createBridgedPtyAttachment(
+      sock4 as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+    )
+    let cb4Called = false
+    let closed4 = false
+    att4.stream.on("data", () => {})
+    att4.stream.on("close", () => {
+      closed4 = true
+    })
+    att4.stream.write('{"type":"input","data":"d"}\n', () => {
+      cb4Called = true
+    })
+    expect(sock4.listenerCount("drain")).toBe(1)
+    sock4.emit("data", encodeJsonFrame(FrameType.EXIT, { code: 0 }))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(cb4Called).toBe(true)
+    expect(closed4).toBe(true)
+    expect(sock4.listenerCount("drain")).toBe(0)
   })
 })

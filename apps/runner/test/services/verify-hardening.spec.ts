@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -31,6 +32,7 @@ vi.mock("../../src/docker/cli", () => ({
 }))
 
 const {
+  _resetTrustedShellCacheForTests,
   _resetTrustedShellWarningForTests,
   findTamperedSystemPaths,
   INTEGRITY_CHECK_FAILED_MESSAGE,
@@ -165,7 +167,134 @@ describe("services/verify-hardening", () => {
   })
 
   describe("prepareTrustedShellDir", () => {
-    it("stages a valid ELF binary atomically into WORKING_DIR/.easyshell-ro/busybox with mode 0555", () => {
+    it("stages a valid ELF binary atomically into WORKING_DIR/.easyshell-ro/busybox with mode 0555 without sync full-file reads", async () => {
+      const fakeElf = path.join(TEST_DIR, "busybox.static")
+      const payload = Buffer.concat([
+        Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01]),
+        Buffer.alloc(64 * 1024, 0x42),
+      ])
+      fs.writeFileSync(fakeElf, payload)
+      fs.chmodSync(fakeElf, 0o755)
+      envState.TRUSTED_SHELL_PATH = fakeElf
+
+      const workDir = path.join(TEST_DIR, "work")
+      const readFileSyncSpy = vi.spyOn(fs, "readFileSync")
+      const asyncReadFileSpy = vi.spyOn(fsp, "readFile")
+      const copyFileSpy = vi.spyOn(fsp, "copyFile")
+
+      try {
+        const mount = await prepareTrustedShellDir(workDir)
+
+        expect(mount).not.toBeNull()
+        expect(mount!.hostBinPath).toBe(
+          path.join(workDir, ".easyshell-ro", "busybox"),
+        )
+        expect(mount!.volumeMount).toBe(
+          `${path.join(workDir, ".easyshell-ro")}:${TRUSTED_SHELL_MOUNT_DIR}:ro`,
+        )
+        expect(fs.statSync(mount!.hostBinPath).mode & 0o777).toBe(0o555)
+        expect(readFileSyncSpy).not.toHaveBeenCalled()
+        expect(copyFileSpy).toHaveBeenCalledTimes(1)
+
+        // Repeated calls reuse the memoized mount via lightweight metadata checks:
+        // zero synchronous reads, zero async full-file reads, zero recopies.
+        asyncReadFileSpy.mockClear()
+        copyFileSpy.mockClear()
+        const mount2 = await prepareTrustedShellDir(workDir)
+        const mount3 = await prepareTrustedShellDir(workDir)
+        expect(mount2?.volumeMount).toBe(mount!.volumeMount)
+        expect(mount3?.volumeMount).toBe(mount!.volumeMount)
+        expect(readFileSyncSpy).not.toHaveBeenCalled()
+        expect(asyncReadFileSpy).not.toHaveBeenCalled()
+        expect(copyFileSpy).not.toHaveBeenCalled()
+      } finally {
+        readFileSyncSpy.mockRestore()
+        asyncReadFileSpy.mockRestore()
+        copyFileSpy.mockRestore()
+      }
+
+      expect(
+        fs
+          .readFileSync(path.join(workDir, ".easyshell-ro", "busybox"))
+          .equals(payload),
+      ).toBe(true)
+    })
+
+    it("re-stages automatically when the staged binary is deleted, tampered with, or has drifted permissions", async () => {
+      const fakeElf = path.join(TEST_DIR, "busybox.static")
+      const original = Buffer.from([
+        0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xaa, 0xbb,
+      ])
+      fs.writeFileSync(fakeElf, original)
+      fs.chmodSync(fakeElf, 0o755)
+      envState.TRUSTED_SHELL_PATH = fakeElf
+
+      const workDir = path.join(TEST_DIR, "work-drift")
+      const mount1 = await prepareTrustedShellDir(workDir)
+      expect(mount1).not.toBeNull()
+
+      // 1. Deleted staged binary -> detected and re-staged atomically.
+      fs.unlinkSync(mount1!.hostBinPath)
+      const mountAfterDelete = await prepareTrustedShellDir(workDir)
+      expect(mountAfterDelete).not.toBeNull()
+      expect(
+        fs.readFileSync(mountAfterDelete!.hostBinPath).equals(original),
+      ).toBe(true)
+      expect(fs.statSync(mountAfterDelete!.hostBinPath).mode & 0o777).toBe(
+        0o555,
+      )
+
+      // 2. Mode drift -> detected immediately and restored to 0555.
+      fs.chmodSync(mount1!.hostBinPath, 0o644)
+      const mountAfterChmod = await prepareTrustedShellDir(workDir)
+      expect(mountAfterChmod).not.toBeNull()
+      expect(fs.statSync(mountAfterChmod!.hostBinPath).mode & 0o777).toBe(0o555)
+
+      // 3. Same-size in-place content tamper after Linux coarse fs tick (~4ms) ->
+      // detected via mtimeNs/ctimeNs drift and atomically restored.
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      fs.chmodSync(mount1!.hostBinPath, 0o644)
+      fs.writeFileSync(
+        mount1!.hostBinPath,
+        Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xde, 0xad]),
+      )
+      fs.chmodSync(mount1!.hostBinPath, 0o555)
+      const mountAfterTamper = await prepareTrustedShellDir(workDir)
+      expect(mountAfterTamper).not.toBeNull()
+      expect(
+        fs.readFileSync(mountAfterTamper!.hostBinPath).equals(original),
+      ).toBe(true)
+      expect(fs.statSync(mountAfterTamper!.hostBinPath).mode & 0o777).toBe(
+        0o555,
+      )
+
+      // 4. Cold-start (empty cache) against a pre-existing tampered staged file of identical size.
+      fs.chmodSync(mount1!.hostBinPath, 0o644)
+      fs.writeFileSync(
+        mount1!.hostBinPath,
+        Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xfe, 0xed]),
+      )
+      fs.chmodSync(mount1!.hostBinPath, 0o555)
+      _resetTrustedShellCacheForTests()
+      const mountColdStart = await prepareTrustedShellDir(workDir)
+      expect(mountColdStart).not.toBeNull()
+      expect(
+        fs.readFileSync(mountColdStart!.hostBinPath).equals(original),
+      ).toBe(true)
+
+      // 5. Host source binary updated -> detected and re-staged.
+      const updated = Buffer.from([
+        0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xcc, 0xdd, 0xee,
+      ])
+      fs.writeFileSync(fakeElf, updated)
+      const mountAfterSourceUpdate = await prepareTrustedShellDir(workDir)
+      expect(mountAfterSourceUpdate).not.toBeNull()
+      expect(
+        fs.readFileSync(mountAfterSourceUpdate!.hostBinPath).equals(updated),
+      ).toBe(true)
+    })
+
+    it("deduplicates concurrent cold-start staging calls for the same workingDir", async () => {
       const fakeElf = path.join(TEST_DIR, "busybox.static")
       fs.writeFileSync(
         fakeElf,
@@ -174,27 +303,22 @@ describe("services/verify-hardening", () => {
       fs.chmodSync(fakeElf, 0o755)
       envState.TRUSTED_SHELL_PATH = fakeElf
 
-      const workDir = path.join(TEST_DIR, "work")
-      const mount = prepareTrustedShellDir(workDir)
-
-      expect(mount).not.toBeNull()
-      expect(mount!.hostBinPath).toBe(
-        path.join(workDir, ".easyshell-ro", "busybox"),
-      )
-      expect(mount!.volumeMount).toBe(
-        `${path.join(workDir, ".easyshell-ro")}:${TRUSTED_SHELL_MOUNT_DIR}:ro`,
-      )
-      expect(fs.statSync(mount!.hostBinPath).mode & 0o777).toBe(0o555)
-      expect(
-        fs.readFileSync(mount!.hostBinPath).equals(fs.readFileSync(fakeElf)),
-      ).toBe(true)
-
-      // Calling a second time reuses identical binary cleanly.
-      const mount2 = prepareTrustedShellDir(workDir)
-      expect(mount2?.volumeMount).toBe(mount!.volumeMount)
+      const workDir = path.join(TEST_DIR, "work-concurrent")
+      const copyFileSpy = vi.spyOn(fsp, "copyFile")
+      try {
+        const mounts = await Promise.all([
+          prepareTrustedShellDir(workDir),
+          prepareTrustedShellDir(workDir),
+          prepareTrustedShellDir(workDir),
+        ])
+        expect(mounts.every((m) => m !== null)).toBe(true)
+        expect(copyFileSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        copyFileSpy.mockRestore()
+      }
     })
 
-    it("rejects non-ELF files (e.g. shell scripts) and returns null when unavailable", () => {
+    it("rejects non-ELF files (e.g. shell scripts) and returns null when unavailable", async () => {
       const script = path.join(TEST_DIR, "not-elf.sh")
       fs.writeFileSync(script, "#!/bin/sh\necho hi\n")
       fs.chmodSync(script, 0o755)
@@ -202,7 +326,9 @@ describe("services/verify-hardening", () => {
 
       // Only passes if /bin/busybox.static is also absent on this host.
       if (!fs.existsSync("/bin/busybox.static")) {
-        expect(prepareTrustedShellDir(path.join(TEST_DIR, "w2"))).toBeNull()
+        expect(
+          await prepareTrustedShellDir(path.join(TEST_DIR, "w2")),
+        ).toBeNull()
       }
     })
   })

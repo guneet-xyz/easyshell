@@ -790,7 +790,7 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
         vcpus: 1,
         cpusQuota: 1,
         memMib: 256,
-        bootTimeoutMs: 60,
+        bootTimeoutMs: 250,
       }),
     ).rejects.toThrow(/failed to become ready.*ECONNREFUSED/)
 

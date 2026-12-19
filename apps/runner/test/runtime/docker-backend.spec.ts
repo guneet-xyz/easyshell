@@ -161,7 +161,7 @@ beforeEach(() => {
     rawBody: "{}",
     httpStatus: 200,
   })
-  verifyHardeningMocks.prepareTrustedShellDir.mockReturnValue(null)
+  verifyHardeningMocks.prepareTrustedShellDir.mockResolvedValue(null)
   verifyHardeningMocks.runHardenedVerifyScript.mockResolvedValue({
     status: "exec_result",
     execResult: { stdout: "", stderr: "", exitCode: 0 },
@@ -242,7 +242,7 @@ describe("runtime/DockerBackend", () => {
   describe("startInstance", () => {
     it("starts a submission container with :ro input.sh and optional trusted shell mount", async () => {
       const workDir = makeTempDir("docker-be-sub")
-      verifyHardeningMocks.prepareTrustedShellDir.mockReturnValueOnce({
+      verifyHardeningMocks.prepareTrustedShellDir.mockResolvedValueOnce({
         hostDir: `${workDir}/.easyshell-ro`,
         hostBinPath: `${workDir}/.easyshell-ro/busybox`,
         volumeMount: `${workDir}/.easyshell-ro:/.easyshell-ro:ro`,

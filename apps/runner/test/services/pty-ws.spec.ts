@@ -14,6 +14,10 @@ import {
   type PtyAttachment,
   type RuntimeBackend,
 } from "../../src/runtime"
+import {
+  createBridgedPtyAttachment,
+  FrameDecoder,
+} from "../../src/runtime/firecracker/vm-agent-client"
 
 // ── Mocks MUST be registered before importing the SUT ────────────────────────
 const { envState, dbHolder, loggerSpies } = vi.hoisted(() => ({
@@ -146,6 +150,8 @@ class MockPtySocket extends EventEmitter {
     this.paused = false
     return this
   })
+
+  isPaused = vi.fn(() => this.paused)
 
   write = vi.fn((data: string | Buffer) => {
     const str = typeof data === "string" ? data : data.toString("utf8")
@@ -650,6 +656,67 @@ describe("services/pty-ws bridgePtyStreams", () => {
       false,
     )
     expect(ptyConn.destroyed).toBe(true)
+    expect(ws.closedWith).toEqual({
+      code: 1011,
+      reason: "PTY input backpressure overflow",
+    })
+  })
+
+  it("enforces WS pause/resume and maxPtyWriteBufferBytes overflow end-to-end with Firecracker PTY Duplex bridge (#652)", async () => {
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/v.sock")
+    const ws = new MockWebSocket()
+    const rawSocket = new MockPtySocket()
+    rawSocket.writeReturnValue = false
+
+    const attachment = createBridgedPtyAttachment(
+      rawSocket as unknown as net.Socket,
+      new FrameDecoder(),
+      [],
+      { highWaterMarkBytes: 256, maxSocketWriteBufferBytes: 8_192 },
+    )
+
+    bridgePtyStreams(
+      ws as unknown as WebSocket,
+      attachment.stream,
+      containerName,
+      {
+        onCleanup: () => attachment.close(),
+        limits: { maxPtyWriteBufferBytes: 1_024 },
+      },
+    )
+
+    // First 300-byte input frame crosses highWaterMark (256) while rawSocket.write() === false:
+    // bridgePtyStreams MUST pause the WebSocket and keep rawSocket writes bounded!
+    ws.emit(
+      "message",
+      Buffer.from(JSON.stringify({ type: "input", data: "a".repeat(300) })),
+      false,
+    )
+    expect(ws.pause).toHaveBeenCalledTimes(1)
+    expect(ws.paused).toBe(true)
+    expect(rawSocket.written).toHaveLength(1)
+
+    // Draining rawSocket resumes the WebSocket cleanly.
+    rawSocket.writeReturnValue = true
+    rawSocket.emit("drain")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(ws.resume).toHaveBeenCalledTimes(1)
+    expect(ws.paused).toBe(false)
+
+    // Stall rawSocket again and flood frames beyond maxPtyWriteBufferBytes (1,024):
+    // must terminate with 1011 and tear down cleanly without pushing unbounded writes to rawSocket.
+    rawSocket.writeReturnValue = false
+    for (let i = 0; i < 6; i++) {
+      ws.emit(
+        "message",
+        Buffer.from(JSON.stringify({ type: "input", data: "x".repeat(300) })),
+        false,
+      )
+    }
+
+    expect(attachment.stream.destroyed).toBe(true)
+    expect(rawSocket.destroyed).toBe(true)
+    expect(rawSocket.written.length).toBeLessThanOrEqual(2)
     expect(ws.closedWith).toEqual({
       code: 1011,
       reason: "PTY input backpressure overflow",

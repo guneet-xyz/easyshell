@@ -279,7 +279,7 @@ export class DockerBackend implements RuntimeBackend {
   }
 
   async init(): Promise<void> {
-    prepareTrustedShellDir(this.getWorkingDir())
+    await prepareTrustedShellDir(this.getWorkingDir())
   }
 
   async checkHealth(opts?: HealthCheckOptions): Promise<void> {
@@ -416,7 +416,7 @@ export class DockerBackend implements RuntimeBackend {
   async startInstance(
     params: StartInstanceParams,
   ): Promise<StartInstanceResult> {
-    const trustedShellMount = prepareTrustedShellDir(this.getWorkingDir())
+    const trustedShellMount = await prepareTrustedShellDir(this.getWorkingDir())
 
     if (params.mode === "submission") {
       const extraVolumes = [`${params.inputPath}:/input.sh:ro`]

@@ -28,6 +28,7 @@
 // ==========================================
 
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
 
 import { createLogger } from "@easyshell/logger"
@@ -122,17 +123,76 @@ export interface TrustedShellMount {
   volumeMount: string
 }
 
+interface FileFingerprint {
+  dev: bigint
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+  mode: bigint
+}
+
+interface CachedTrustedShell {
+  configuredPath: string | undefined
+  sourcePath: string
+  src: FileFingerprint
+  dst: FileFingerprint
+  mount: TrustedShellMount
+}
+
+const MAX_STAGED_SHELL_CACHE_ENTRIES = 32
+const stagedShellCache = new Map<string, CachedTrustedShell>()
+const inFlightPrepares = new Map<string, Promise<TrustedShellMount | null>>()
 let missingShellWarned = false
 
-function isElfExecutableFile(filePath: string): boolean {
+function toFingerprint(stat: {
+  dev: bigint
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+  mode: bigint
+}): FileFingerprint {
+  return {
+    dev: stat.dev,
+    ino: stat.ino,
+    size: stat.size,
+    mtimeNs: stat.mtimeNs,
+    ctimeNs: stat.ctimeNs,
+    mode: stat.mode,
+  }
+}
+
+function fingerprintMatches(
+  stat: {
+    dev: bigint
+    ino: bigint
+    size: bigint
+    mtimeNs: bigint
+    ctimeNs: bigint
+    mode: bigint
+  },
+  expected: FileFingerprint,
+): boolean {
+  return (
+    stat.dev === expected.dev &&
+    stat.ino === expected.ino &&
+    stat.size === expected.size &&
+    stat.mtimeNs === expected.mtimeNs &&
+    stat.ctimeNs === expected.ctimeNs &&
+    stat.mode === expected.mode
+  )
+}
+
+async function isElfExecutableFile(filePath: string): Promise<boolean> {
   try {
-    const stat = fs.statSync(filePath)
+    const stat = await fsp.stat(filePath)
     if (!stat.isFile() || stat.size < 4) return false
-    fs.accessSync(filePath, fs.constants.R_OK | fs.constants.X_OK)
-    const fd = fs.openSync(filePath, "r")
+    await fsp.access(filePath, fsp.constants.R_OK | fsp.constants.X_OK)
+    const handle = await fsp.open(filePath, "r")
     try {
       const magic = Buffer.alloc(4)
-      const bytesRead = fs.readSync(fd, magic, 0, 4, 0)
+      const { bytesRead } = await handle.read(magic, 0, 4, 0)
       return (
         bytesRead === 4 &&
         magic[0] === 0x7f &&
@@ -141,47 +201,86 @@ function isElfExecutableFile(filePath: string): boolean {
         magic[3] === 0x46 // F
       )
     } finally {
-      fs.closeSync(fd)
+      await handle.close()
     }
   } catch {
     return false
   }
 }
 
-function resolveHostStaticShellSource(): string | null {
+async function resolveHostStaticShellSource(): Promise<string | null> {
   const candidates = [
     ...(env.TRUSTED_SHELL_PATH ? [env.TRUSTED_SHELL_PATH] : []),
     DEFAULT_STATIC_BUSYBOX_PATH,
   ]
   for (const candidate of candidates) {
-    if (isElfExecutableFile(candidate)) {
+    if (await isElfExecutableFile(candidate)) {
       return candidate
     }
   }
   return null
 }
 
-/**
- * Stages the host's statically-linked BusyBox binary under
- * `{workingDir}/.easyshell-ro/busybox` (so it is visible to both local and
- * DinD Docker daemons sharing `WORKING_DIR`) and returns the `:ro` bind-mount
- * specification. Returns `null` when no static binary is installed on the host.
- */
-export function prepareTrustedShellDir(
-  workingDir: string,
-): TrustedShellMount | null {
-  const sourcePath = resolveHostStaticShellSource()
-  if (!sourcePath) {
-    if (!missingShellWarned) {
-      missingShellWarned = true
-      log.warn(
-        {
-          configured_path: env.TRUSTED_SHELL_PATH ?? null,
-          default_path: DEFAULT_STATIC_BUSYBOX_PATH,
-        },
-        "verify-hardening.trusted-shell-unavailable",
-      )
+function warnMissingTrustedShellOnce(configuredPath: string | undefined): void {
+  if (!missingShellWarned) {
+    missingShellWarned = true
+    log.warn(
+      {
+        configured_path: configuredPath ?? null,
+        default_path: DEFAULT_STATIC_BUSYBOX_PATH,
+      },
+      "verify-hardening.trusted-shell-unavailable",
+    )
+  }
+}
+
+function hasCandidateSourceFile(configuredPath: string | undefined): boolean {
+  const candidates = [
+    ...(configuredPath ? [configuredPath] : []),
+    DEFAULT_STATIC_BUSYBOX_PATH,
+  ]
+  for (const candidate of candidates) {
+    try {
+      const stat = fs.statSync(candidate)
+      if (stat.isFile() && stat.size >= 4) {
+        return true
+      }
+    } catch {
+      // Candidate absent or inaccessible; try next.
     }
+  }
+  return false
+}
+
+function isCachedTrustedShellValidSync(cached: CachedTrustedShell): boolean {
+  if (cached.configuredPath !== env.TRUSTED_SHELL_PATH) {
+    return false
+  }
+  try {
+    const srcStat = fs.statSync(cached.sourcePath, { bigint: true })
+    const dirStat = fs.statSync(cached.mount.hostDir, { bigint: true })
+    const dstStat = fs.statSync(cached.mount.hostBinPath, { bigint: true })
+    return (
+      srcStat.isFile() &&
+      fingerprintMatches(srcStat, cached.src) &&
+      dirStat.isDirectory() &&
+      (Number(dirStat.mode) & 0o777) === 0o755 &&
+      dstStat.isFile() &&
+      (Number(dstStat.mode) & 0o777) === 0o555 &&
+      fingerprintMatches(dstStat, cached.dst)
+    )
+  } catch {
+    return false
+  }
+}
+
+async function stageTrustedShellDir(
+  workingDir: string,
+  configuredPath: string | undefined,
+): Promise<TrustedShellMount | null> {
+  const sourcePath = await resolveHostStaticShellSource()
+  if (!sourcePath) {
+    warnMissingTrustedShellOnce(configuredPath)
     return null
   }
 
@@ -189,18 +288,22 @@ export function prepareTrustedShellDir(
   const hostBinPath = path.join(hostDir, STAGED_SHELL_BIN_NAME)
 
   try {
-    fs.mkdirSync(hostDir, { recursive: true })
-    fs.chmodSync(hostDir, 0o755)
+    await fsp.mkdir(hostDir, { recursive: true })
+    await fsp.chmod(hostDir, 0o755)
 
-    const srcStat = fs.statSync(sourcePath)
+    const srcStat = await fsp.stat(sourcePath, { bigint: true })
     let needsCopy = true
+    let existingDstMode: number | null = null
     try {
-      const dstStat = fs.statSync(hostBinPath)
+      const dstStat = await fsp.stat(hostBinPath, { bigint: true })
       if (dstStat.isFile() && dstStat.size === srcStat.size) {
-        const srcBuf = fs.readFileSync(sourcePath)
-        const dstBuf = fs.readFileSync(hostBinPath)
+        const [srcBuf, dstBuf] = await Promise.all([
+          fsp.readFile(sourcePath),
+          fsp.readFile(hostBinPath),
+        ])
         if (srcBuf.equals(dstBuf)) {
           needsCopy = false
+          existingDstMode = Number(dstStat.mode) & 0o777
         }
       }
     } catch {
@@ -209,19 +312,49 @@ export function prepareTrustedShellDir(
 
     if (needsCopy) {
       const tmpPath = `${hostBinPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      fs.copyFileSync(sourcePath, tmpPath)
-      fs.chmodSync(tmpPath, 0o555)
-      fs.renameSync(tmpPath, hostBinPath)
-    } else {
-      fs.chmodSync(hostBinPath, 0o555)
+      try {
+        await fsp.copyFile(sourcePath, tmpPath)
+        await fsp.chmod(tmpPath, 0o555)
+        await fsp.rename(tmpPath, hostBinPath)
+      } catch (stageErr: unknown) {
+        await fsp.unlink(tmpPath).catch(() => undefined)
+        throw stageErr
+      }
+    } else if (existingDstMode !== 0o555) {
+      await fsp.chmod(hostBinPath, 0o555)
     }
 
-    return {
+    const [finalSrcStat, finalDstStat] = await Promise.all([
+      fsp.stat(sourcePath, { bigint: true }),
+      fsp.stat(hostBinPath, { bigint: true }),
+    ])
+
+    const mount: TrustedShellMount = {
       hostDir,
       hostBinPath,
       volumeMount: `${hostDir}:${TRUSTED_SHELL_MOUNT_DIR}:ro`,
     }
+
+    if (
+      !stagedShellCache.has(workingDir) &&
+      stagedShellCache.size >= MAX_STAGED_SHELL_CACHE_ENTRIES
+    ) {
+      const oldestKey = stagedShellCache.keys().next().value
+      if (oldestKey !== undefined) {
+        stagedShellCache.delete(oldestKey)
+      }
+    }
+    stagedShellCache.set(workingDir, {
+      configuredPath,
+      sourcePath,
+      src: toFingerprint(finalSrcStat),
+      dst: toFingerprint(finalDstStat),
+      mount,
+    })
+
+    return mount
   } catch (err: unknown) {
+    stagedShellCache.delete(workingDir)
     log.warn(
       {
         source_path: sourcePath,
@@ -234,9 +367,60 @@ export function prepareTrustedShellDir(
   }
 }
 
-/** Reset warning gate for unit tests. */
+/**
+ * Stages the host's statically-linked BusyBox binary under
+ * `{workingDir}/.easyshell-ro/busybox` (so it is visible to both local and
+ * DinD Docker daemons sharing `WORKING_DIR`) and returns the `:ro` bind-mount
+ * specification. Returns `null` when no static binary is installed on the host.
+ *
+ * Uses async `fs.promises` I/O and lightweight stat-validated memoization so
+ * repeated container starts never block the event loop with full-file binary
+ * reads while automatically re-staging if the staged or source binary drifts.
+ */
+export async function prepareTrustedShellDir(
+  workingDir: string,
+): Promise<TrustedShellMount | null> {
+  const cached = stagedShellCache.get(workingDir)
+  if (cached) {
+    if (isCachedTrustedShellValidSync(cached)) {
+      return cached.mount
+    }
+    stagedShellCache.delete(workingDir)
+  }
+
+  const configuredPath = env.TRUSTED_SHELL_PATH
+  if (!hasCandidateSourceFile(configuredPath)) {
+    warnMissingTrustedShellOnce(configuredPath)
+    return null
+  }
+
+  const inFlightKey = `${workingDir}\0${configuredPath ?? ""}`
+  const existing = inFlightPrepares.get(inFlightKey)
+  if (existing) {
+    return existing
+  }
+
+  const pending = stageTrustedShellDir(workingDir, configuredPath).finally(
+    () => {
+      if (inFlightPrepares.get(inFlightKey) === pending) {
+        inFlightPrepares.delete(inFlightKey)
+      }
+    },
+  )
+  inFlightPrepares.set(inFlightKey, pending)
+  return pending
+}
+
+/** Reset staged-shell cache for unit tests. */
+export function _resetTrustedShellCacheForTests(): void {
+  stagedShellCache.clear()
+  inFlightPrepares.clear()
+}
+
+/** Reset warning gate and staged-shell cache for unit tests. */
 export function _resetTrustedShellWarningForTests(): void {
   missingShellWarned = false
+  _resetTrustedShellCacheForTests()
 }
 
 function normalizeDiffPath(rawPath: string): string {

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.20.0](https://github.com/guneet-xyz/easyshell/compare/v0.19.0...v0.20.0) (2026-12-19)
+
+
+### Features
+
+* **runner:** add per-runtime concurrency caps and guardrailed stress-test harness ([#666](https://github.com/guneet-xyz/easyshell/issues/666)) ([52c301b](https://github.com/guneet-xyz/easyshell/commit/52c301b9da901077072efec45888ae5d0f5e74a5))
+* **website:** enforce sequential hint unlocking while keeping solved auto-unlock ([#662](https://github.com/guneet-xyz/easyshell/issues/662)) ([170a397](https://github.com/guneet-xyz/easyshell/commit/170a397b54073fdcb58b7ca48dd26d53592e7738))
+
+
+### Bug Fixes
+
+* **deps:** remediate pnpm-lock.yaml dependency vulnerabilities ([#658](https://github.com/guneet-xyz/easyshell/issues/658)) ([b9d1987](https://github.com/guneet-xyz/easyshell/commit/b9d198733c64ac1dc553b52e2f00aef0471d7305)), closes [#625](https://github.com/guneet-xyz/easyshell/issues/625)
+* **entrypoint:** enforce VMADDR_CID_HOST peer check on AF_VSOCK and prevent setsid descendant hangs ([#656](https://github.com/guneet-xyz/easyshell/issues/656)) ([6525d94](https://github.com/guneet-xyz/easyshell/commit/6525d947fc7e4d843e7efc3d6b376e22c1d7ebff))
+
+
+### Performance Improvements
+
+* **runner:** avoid sync busybox reads on container start and enforce Firecracker PTY backpressure ([#659](https://github.com/guneet-xyz/easyshell/issues/659)) ([e2518c3](https://github.com/guneet-xyz/easyshell/commit/e2518c3d0838f95c7e7fd00ce48de9b229f125d5))
+* **website:** cache compiled server-side MDX across getWikiConcept, editorials, and /wiki/[slug] SSR ([#657](https://github.com/guneet-xyz/easyshell/issues/657)) ([05bb28c](https://github.com/guneet-xyz/easyshell/commit/05bb28c983fd68c874ad954db40ba91c8370ffcf))
+
 ## [0.19.0](https://github.com/guneet-xyz/easyshell/compare/v0.18.0...v0.19.0) (2026-12-17)
 
 

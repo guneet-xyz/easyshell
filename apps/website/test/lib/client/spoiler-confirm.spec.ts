@@ -26,6 +26,7 @@ const {
   formatHintsUsedBadge,
   formatHintsViewedSummary,
   getEditorialStorageKey,
+  getHintPrerequisite,
   mergeServerRevealedHints,
   parseHintIndex,
   readEditorialConfirmed,
@@ -105,7 +106,7 @@ describe("Hint reveal confirmation gate", () => {
   })
 
   it("cancelling or dismissing confirmation leaves hint closed and unrevealed", () => {
-    const prompted = requestHintToggle(createHintRevealState([]), "2").state
+    const prompted = requestHintToggle(createHintRevealState([]), "1").state
     const cancelled = cancelHintReveal(prompted)
 
     expect(cancelled.pendingHint).toBeNull()
@@ -116,18 +117,95 @@ describe("Hint reveal confirmation gate", () => {
   })
 
   it("confirming marks the hint as revealed, expands it, and clears pendingHint", () => {
-    const prompted = requestHintToggle(createHintRevealState([]), "2").state
+    const prompted = requestHintToggle(createHintRevealState([]), "1").state
     const { state: confirmed, revealedHintIndex } = confirmHintReveal(prompted)
 
-    expect(revealedHintIndex).toBe(2)
+    expect(revealedHintIndex).toBe(1)
     expect(confirmed.pendingHint).toBeNull()
-    expect(confirmed.openHint).toBe("2")
-    expect(confirmed.revealedHints.has(2)).toBe(true)
+    expect(confirmed.openHint).toBe("1")
+    expect(confirmed.revealedHints.has(1)).toBe(true)
 
     // Confirming when nothing is pending is a safe no-op
     const noop = confirmHintReveal(confirmed)
     expect(noop.revealedHintIndex).toBeNull()
     expect(noop.state).toBe(confirmed)
+  })
+
+  it("enforces sequential unlocking (Hint #1 -> Hint #2 -> Hint #3) on unsolved problems", () => {
+    const initial = createHintRevealState([])
+
+    // Hint #2 and Hint #3 are blocked on Hint #1
+    expect(getHintPrerequisite(1, initial.revealedHints)).toBeNull()
+    expect(getHintPrerequisite(2, initial.revealedHints)).toBe(1)
+    expect(getHintPrerequisite(3, initial.revealedHints)).toBe(1)
+
+    const blocked2 = requestHintToggle(initial, "2")
+    expect(blocked2.action).toBe("blocked-prerequisite")
+    expect(blocked2.hintIndex).toBe(2)
+    expect(blocked2.requiredHint).toBe(1)
+    expect(blocked2.state).toBe(initial)
+    expect(blocked2.state.openHint).toBe("")
+    expect(blocked2.state.pendingHint).toBeNull()
+
+    const blocked3 = requestHintToggle(initial, "3")
+    expect(blocked3.action).toBe("blocked-prerequisite")
+    expect(blocked3.hintIndex).toBe(3)
+    expect(blocked3.requiredHint).toBe(1)
+    expect(blocked3.state).toBe(initial)
+
+    // Reveal Hint #1 -> Hint #2 unlocks for confirmation, Hint #3 now requires Hint #2
+    const prompt1 = requestHintToggle(initial, "1")
+    expect(prompt1.action).toBe("prompt-confirm")
+    const afterHint1 = confirmHintReveal(prompt1.state).state
+
+    expect(getHintPrerequisite(2, afterHint1.revealedHints)).toBeNull()
+    expect(getHintPrerequisite(3, afterHint1.revealedHints)).toBe(2)
+
+    const blocked3After1 = requestHintToggle(afterHint1, "3")
+    expect(blocked3After1.action).toBe("blocked-prerequisite")
+    expect(blocked3After1.hintIndex).toBe(3)
+    expect(blocked3After1.requiredHint).toBe(2)
+    expect(blocked3After1.state).toBe(afterHint1)
+
+    const prompt2 = requestHintToggle(afterHint1, "2")
+    expect(prompt2.action).toBe("prompt-confirm")
+    expect(prompt2.hintIndex).toBe(2)
+    expect(prompt2.requiredHint).toBeNull()
+    expect(prompt2.state.pendingHint).toBe(2)
+
+    // Confirm Hint #2 -> Hint #3 unlocks for confirmation
+    const afterHint2 = confirmHintReveal(prompt2.state).state
+    expect(getHintPrerequisite(3, afterHint2.revealedHints)).toBeNull()
+
+    const prompt3 = requestHintToggle(afterHint2, "3")
+    expect(prompt3.action).toBe("prompt-confirm")
+    expect(prompt3.hintIndex).toBe(3)
+    expect(prompt3.requiredHint).toBeNull()
+    expect(prompt3.state.pendingHint).toBe(3)
+  })
+
+  it("keeps legacy out-of-order revealed hints viewable without locking users out", () => {
+    const legacy = createHintRevealState([3])
+
+    expect(getHintPrerequisite(3, legacy.revealedHints)).toBeNull()
+    expect(getHintPrerequisite(1, legacy.revealedHints)).toBeNull()
+    expect(getHintPrerequisite(2, legacy.revealedHints)).toBe(1)
+
+    // Already-revealed Hint #3 still opens with one click
+    const openLegacy3 = requestHintToggle(legacy, "3")
+    expect(openLegacy3.action).toBe("open-revealed")
+    expect(openLegacy3.hintIndex).toBe(3)
+    expect(openLegacy3.state.openHint).toBe("3")
+
+    // Unrevealed Hint #2 still requires Hint #1 first
+    const blocked2 = requestHintToggle(legacy, "2")
+    expect(blocked2.action).toBe("blocked-prerequisite")
+    expect(blocked2.requiredHint).toBe(1)
+
+    // Hint #1 is still available to confirm
+    const prompt1 = requestHintToggle(legacy, "1")
+    expect(prompt1.action).toBe("prompt-confirm")
+    expect(prompt1.hintIndex).toBe(1)
   })
 
   it("allows single-click expand and collapse for already-revealed hints without confirmation", () => {
@@ -174,13 +252,21 @@ describe("Hint reveal confirmation gate", () => {
     expect(Array.from(merged.revealedHints)).toEqual([1, 2])
   })
 
-  it("opens unrevealed hints directly without confirmation when isSolved is true", () => {
+  it("opens all unrevealed hints directly without confirmation or prerequisite blocking when isSolved is true", () => {
     const initial = createHintRevealState([])
-    const opened = requestHintToggle(initial, "2", { isSolved: true })
+    expect(
+      getHintPrerequisite(2, initial.revealedHints, { isSolved: true }),
+    ).toBeNull()
+    expect(
+      getHintPrerequisite(3, initial.revealedHints, { isSolved: true }),
+    ).toBeNull()
+
+    const opened = requestHintToggle(initial, "3", { isSolved: true })
 
     expect(opened.action).toBe("open-revealed")
-    expect(opened.hintIndex).toBe(2)
-    expect(opened.state.openHint).toBe("2")
+    expect(opened.hintIndex).toBe(3)
+    expect(opened.requiredHint).toBeNull()
+    expect(opened.state.openHint).toBe("3")
     expect(opened.state.pendingHint).toBeNull()
     // Does not falsely mark hints as used during the solve
     expect(opened.state.revealedHints.size).toBe(0)

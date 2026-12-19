@@ -1,5 +1,7 @@
 "use server"
 
+import { and, eq, gte, lt } from "drizzle-orm"
+
 import { userHintReveals } from "@easyshell/db/schema"
 
 import { db } from "@/db"
@@ -29,6 +31,31 @@ export async function recordHintReveal({
   const slug = await getProblemSlugFromId(problemId)
   const hintCount = await getProblemHintCount(slug)
   if (hintIndex > hintCount) return { recorded: false }
+
+  if (hintIndex > 1) {
+    const priorHints = await db
+      .select({ hintIndex: userHintReveals.hintIndex })
+      .from(userHintReveals)
+      .where(
+        and(
+          eq(userHintReveals.userId, userId),
+          eq(userHintReveals.problemId, problemId),
+          gte(userHintReveals.hintIndex, 1),
+          lt(userHintReveals.hintIndex, hintIndex),
+        ),
+      )
+
+    const distinctPrior = new Set(
+      priorHints
+        .map((row) => row.hintIndex)
+        .filter(
+          (index) => Number.isInteger(index) && index >= 1 && index < hintIndex,
+        ),
+    )
+    if (distinctPrior.size < hintIndex - 1) {
+      return { recorded: false }
+    }
+  }
 
   await db
     .insert(userHintReveals)

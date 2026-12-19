@@ -31,12 +31,14 @@ import {
   createHintRevealState,
   executeHintRevealSideEffects,
   formatHintsViewedSummary,
+  getHintPrerequisite,
   mergeServerRevealedHints,
   requestHintToggle,
   type HintRevealState,
 } from "@/lib/client/spoiler-confirm"
 import { trackEvent } from "@/lib/client/telemetry"
 import { recordHintReveal } from "@/lib/server/actions/record-hint-reveal"
+import { cn } from "@/lib/utils"
 
 export function HintsAccordion({
   problemId,
@@ -83,7 +85,9 @@ export function HintsAccordion({
     const result = requestHintToggle(effectiveState, value, {
       isSolved: effectiveIsSolved,
     })
-    if (result.action === "noop") return
+    if (result.action === "noop" || result.action === "blocked-prerequisite") {
+      return
+    }
     if (result.action === "prompt-confirm") {
       lastPendingHintRef.current = result.hintIndex
     }
@@ -112,11 +116,14 @@ export function HintsAccordion({
   }
 
   const viewedCount = effectiveState.revealedHints.size
+  const allHintsViewed =
+    hints.length > 0 &&
+    hints.every(({ hint }) => effectiveState.revealedHints.has(hint))
   const pendingHint = effectiveIsSolved ? null : effectiveState.pendingHint
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-400 gruvbox:text-neutral-300">
         {effectiveIsSolved ? (
           <span
             data-testid="hints-unlocked-pill"
@@ -134,19 +141,19 @@ export function HintsAccordion({
               />
             ) : (
               <PiLockSimpleDuotone
-                className="size-4 shrink-0 text-neutral-400 dark:text-neutral-500"
+                className="size-4 shrink-0 text-neutral-500 dark:text-neutral-400"
                 aria-hidden="true"
               />
             )}
             <span>{formatHintsViewedSummary(viewedCount, hints.length)}</span>
           </span>
         )}
-        <span className="text-neutral-500 dark:text-neutral-400">
+        <span className="text-neutral-600 dark:text-neutral-400 gruvbox:text-neutral-300">
           {effectiveIsSolved
             ? "Solved — click any hint to view"
-            : viewedCount > 0
+            : allHintsViewed
               ? "Viewed hints toggle with one click"
-              : "Confirmation required before revealing"}
+              : "Reveal hints in order — confirmation required"}
         </span>
       </div>
 
@@ -160,20 +167,40 @@ export function HintsAccordion({
         {hints.map(({ hint, node }) => {
           const isRevealed = effectiveState.revealedHints.has(hint)
           const isUnlocked = effectiveIsSolved || isRevealed
+          const requiredHint = getHintPrerequisite(
+            hint,
+            effectiveState.revealedHints,
+            { isSolved: effectiveIsSolved },
+          )
+          const isPrerequisiteLocked = !isUnlocked && requiredHint !== null
           return (
             <AccordionItem
               value={`${hint}`}
               key={hint}
-              className="border-top-0 rounded-lg border border-neutral-200 bg-neutral-100 shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+              disabled={isPrerequisiteLocked}
+              className={cn(
+                "border-top-0 rounded-lg border shadow-sm",
+                isPrerequisiteLocked
+                  ? "border-neutral-200/80 bg-neutral-100/70 shadow-none dark:border-neutral-800/80 dark:bg-neutral-900/60 gruvbox:border-neutral-700/80"
+                  : "border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 gruvbox:border-neutral-700",
+              )}
             >
               <AccordionTrigger
                 ref={(el) => {
                   triggerRefs.current.set(hint, el)
                 }}
-                aria-haspopup={isUnlocked ? undefined : "dialog"}
-                className="text-md rounded-lg border border-neutral-200/80 bg-white px-4 py-2.5 font-semibold shadow-sm transition-colors hover:bg-neutral-50 hover:no-underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
+                disabled={isPrerequisiteLocked}
+                aria-haspopup={
+                  isUnlocked || isPrerequisiteLocked ? undefined : "dialog"
+                }
+                className={cn(
+                  "text-md rounded-lg border px-4 py-2.5 font-semibold transition-colors hover:no-underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
+                  isPrerequisiteLocked
+                    ? "cursor-not-allowed border-dashed border-neutral-300/90 bg-neutral-50 text-neutral-600 shadow-none hover:bg-neutral-50 dark:border-neutral-700/80 dark:bg-neutral-900/80 dark:text-neutral-400 dark:hover:bg-neutral-900/80 gruvbox:border-neutral-700 gruvbox:bg-neutral-900/90 gruvbox:text-neutral-300 [&>svg]:opacity-40"
+                    : "border-neutral-200/80 bg-white shadow-sm hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900 gruvbox:border-neutral-700/80",
+                )}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2">
                   {isRevealed ? (
                     <PiLightbulbDuotone
                       className="size-4 shrink-0 text-amber-500"
@@ -186,7 +213,7 @@ export function HintsAccordion({
                     />
                   ) : (
                     <PiLockSimpleDuotone
-                      className="size-4 shrink-0 text-neutral-400 dark:text-neutral-500"
+                      className="size-4 shrink-0 text-neutral-500 dark:text-neutral-400"
                       aria-hidden="true"
                     />
                   )}
@@ -199,8 +226,12 @@ export function HintsAccordion({
                     <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
                       Unlocked
                     </span>
+                  ) : isPrerequisiteLocked ? (
+                    <span className="rounded-full border border-neutral-300/90 bg-neutral-200/70 px-2 py-0.5 text-xs font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 gruvbox:border-neutral-700 gruvbox:bg-neutral-800 gruvbox:text-neutral-200">
+                      {`Unlock Hint #${requiredHint} first`}
+                    </span>
                   ) : (
-                    <span className="rounded-full bg-neutral-200/80 px-2 py-0.5 text-xs font-normal text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                    <span className="rounded-full bg-neutral-200/80 px-2 py-0.5 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                       Locked
                     </span>
                   )}

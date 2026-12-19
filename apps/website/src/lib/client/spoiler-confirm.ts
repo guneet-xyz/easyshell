@@ -5,13 +5,31 @@ export type HintRevealState = {
 }
 
 export type HintToggleAction =
-  "collapse" | "open-revealed" | "prompt-confirm" | "noop"
+  | "collapse"
+  | "open-revealed"
+  | "prompt-confirm"
+  | "blocked-prerequisite"
+  | "noop"
 
-export type HintToggleResult = {
-  state: HintRevealState
-  action: HintToggleAction
-  hintIndex: number | null
-}
+export type HintToggleResult =
+  | {
+      state: HintRevealState
+      action: "collapse" | "noop"
+      hintIndex: null
+      requiredHint: null
+    }
+  | {
+      state: HintRevealState
+      action: "open-revealed" | "prompt-confirm"
+      hintIndex: number
+      requiredHint: null
+    }
+  | {
+      state: HintRevealState
+      action: "blocked-prerequisite"
+      hintIndex: number
+      requiredHint: number
+    }
 
 export type EditorialConfirmState = {
   isSolved: boolean
@@ -75,6 +93,24 @@ export function mergeServerRevealedHints(
   }
 }
 
+export function getHintPrerequisite(
+  hintIndex: number,
+  revealedHints: ReadonlySet<number>,
+  options?: { isSolved?: boolean },
+): number | null {
+  if (options?.isSolved) return null
+  if (!Number.isSafeInteger(hintIndex) || hintIndex <= 1) return null
+  if (revealedHints.has(hintIndex)) return null
+
+  for (let i = 1; i < hintIndex; i += 1) {
+    if (!revealedHints.has(i)) {
+      return i
+    }
+  }
+
+  return null
+}
+
 export function requestHintToggle(
   state: HintRevealState,
   nextValue: string,
@@ -89,6 +125,7 @@ export function requestHintToggle(
       },
       action: "collapse",
       hintIndex: null,
+      requiredHint: null,
     }
   }
 
@@ -98,6 +135,7 @@ export function requestHintToggle(
       state,
       action: "noop",
       hintIndex: null,
+      requiredHint: null,
     }
   }
 
@@ -110,6 +148,21 @@ export function requestHintToggle(
       },
       action: "open-revealed",
       hintIndex,
+      requiredHint: null,
+    }
+  }
+
+  const requiredHint = getHintPrerequisite(
+    hintIndex,
+    state.revealedHints,
+    options,
+  )
+  if (requiredHint !== null) {
+    return {
+      state,
+      action: "blocked-prerequisite",
+      hintIndex,
+      requiredHint,
     }
   }
 
@@ -122,6 +175,7 @@ export function requestHintToggle(
     },
     action: "prompt-confirm",
     hintIndex,
+    requiredHint: null,
   }
 }
 

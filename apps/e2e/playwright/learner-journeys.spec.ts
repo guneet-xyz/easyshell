@@ -1,0 +1,252 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { test as base, expect, type Page } from "@playwright/test"
+
+const BROWSER_STATE_PATH = path.join(
+  os.tmpdir(),
+  "easyshell-e2e-browser-state.json",
+)
+
+type BrowserState = {
+  websiteUrl: string
+  coordinatorUrl: string
+  databaseUrl: string
+}
+
+function readBrowserState(): BrowserState {
+  const raw = fs.readFileSync(BROWSER_STATE_PATH, "utf8")
+  return JSON.parse(raw) as BrowserState
+}
+
+const test = base.extend<{
+  websiteUrl: string
+  errors: { pageErrors: string[]; consoleErrors: string[] }
+}>({
+  websiteUrl: async ({}, use) => {
+    await use(readBrowserState().websiteUrl)
+  },
+  errors: async ({ page }, use) => {
+    const pageErrors: string[] = []
+    const consoleErrors: string[] = []
+    const onPageError = (err: Error) => {
+      pageErrors.push(err.stack ?? err.message)
+    }
+    const onConsole = (msg: { type: () => string; text: () => string }) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text())
+      }
+    }
+    page.on("pageerror", onPageError)
+    page.on("console", onConsole)
+    await use({ pageErrors, consoleErrors })
+    page.off("pageerror", onPageError)
+    page.off("console", onConsole)
+  },
+})
+
+async function gotoExpect200(page: Page, url: string): Promise<void> {
+  const res = await page.goto(url, { waitUntil: "load" })
+  expect(res, `Expected HTTP response for ${url}`).not.toBeNull()
+  expect(res?.status(), `Expected HTTP 200 for ${url}`).toBe(200)
+}
+
+test.describe("easyshell browser E2E — learner journeys", () => {
+  test("landing, browse search/filter, LFCS/CKAD tracks, and exams render cleanly with zero errors", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    // 1. Landing page (/)
+    await gotoExpect200(page, `${websiteUrl}/`)
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+
+    // 2. Browse (/browse) + client search filter interactivity
+    await gotoExpect200(page, `${websiteUrl}/browse`)
+    const problemsRegion = page.getByRole("region", { name: "Problems" })
+    const searchInput = problemsRegion.getByRole("searchbox", {
+      name: "Search problems",
+    })
+    const clearSearchButton = problemsRegion.getByRole("button", {
+      name: "Clear search",
+    })
+    await expect(searchInput).toBeVisible()
+    await expect(async () => {
+      await searchInput.fill("say-hello")
+      await expect(clearSearchButton).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 10_000 })
+    await expect(
+      problemsRegion.getByRole("link", { name: /Say Hello to the Shell/i }),
+    ).toBeVisible()
+    await expect(
+      problemsRegion.getByRole("link", { name: /Read a File/i }),
+    ).toBeHidden()
+
+    // Clear search and verify filter resets cleanly.
+    await clearSearchButton.click()
+    await expect(searchInput).toHaveValue("")
+    await expect(
+      problemsRegion.getByRole("link", { name: /Read a File/i }),
+    ).toBeVisible()
+
+    // 3. LFCS Track (/tracks/lfcs)
+    await gotoExpect200(page, `${websiteUrl}/tracks/lfcs`)
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(
+      /LFCS|Linux/i,
+    )
+
+    // 4. CKAD Track (/tracks/ckad)
+    await gotoExpect200(page, `${websiteUrl}/tracks/ckad`)
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(
+      /CKAD|Kubernetes/i,
+    )
+
+    // 5. Mock Exams (/exams)
+    await gotoExpect200(page, `${websiteUrl}/exams`)
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("wiki index search and editorial spoiler gate unblur/inert workflow", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    // 1. Wiki index (/wiki) — study guides & walkthrough search filter
+    await gotoExpect200(page, `${websiteUrl}/wiki`)
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Wiki & Study Guides/i }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole("heading", { level: 2, name: /Featured Study Guides/i }),
+    ).toBeVisible()
+
+    const walkthroughSearch = page.getByRole("textbox", {
+      name: "Search solution walkthroughs",
+    })
+    const clearWalkthroughSearch = page.getByRole("button", {
+      name: "Clear walkthrough search",
+    })
+    await expect(walkthroughSearch).toBeVisible()
+    await expect(async () => {
+      await walkthroughSearch.fill("sre-nginx-502-bad-upstream")
+      await expect(clearWalkthroughSearch).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 10_000 })
+    const walkthroughLink = page
+      .locator('a[href="/wiki/sre-nginx-502-bad-upstream"]')
+      .first()
+    await expect(walkthroughLink).toBeVisible()
+
+    // 2. Standalone editorial SSR page with spoiler gate (/wiki/sre-nginx-502-bad-upstream)
+    await gotoExpect200(page, `${websiteUrl}/wiki/sre-nginx-502-bad-upstream`)
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+
+    const confirmCard = page.getByTestId("wiki-editorial-confirm-card")
+    const editorialContent = page.getByTestId("wiki-editorial-content")
+    await expect(confirmCard).toBeVisible()
+    await expect(editorialContent).toHaveAttribute("data-locked", "true")
+    await expect
+      .poll(() =>
+        editorialContent.evaluate((el) => (el as HTMLElement).inert === true),
+      )
+      .toBe(true)
+
+    // Click "Show Editorial" -> preview unblurs, inert clears, solution & Copy button appear.
+    await page.getByTestId("wiki-show-editorial-btn").click()
+    await expect(confirmCard).toBeHidden()
+    await expect(page.getByTestId("wiki-editorial-unlocked-bar")).toBeVisible()
+    await expect(editorialContent).toHaveAttribute("data-locked", "false")
+    await expect
+      .poll(() =>
+        editorialContent.evaluate((el) => (el as HTMLElement).inert === false),
+      )
+      .toBe(true)
+    await expect(editorialContent).toContainText("nginx -s reload")
+    await expect(
+      editorialContent
+        .getByRole("button", { name: "Copy code to clipboard" })
+        .first(),
+    ).toBeVisible()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("problem workspace (say-hello): Description/Editorial tabs, inline spoiler shield, and Hints confirmation modal", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    await gotoExpect200(page, `${websiteUrl}/problems/say-hello`)
+
+    const descTab = page.getByTestId("left-tab-description")
+    const editorialTab = page.getByTestId("left-tab-editorial")
+    await expect(descTab).toBeVisible()
+    await expect(editorialTab).toBeVisible()
+
+    // 1. Switch to Editorial tab -> inline spoiler shield -> Reveal Editorial loads solution.
+    await editorialTab.click()
+    const spoilerShield = page.getByTestId("editorial-spoiler-shield")
+    await expect(spoilerShield).toBeVisible()
+    await spoilerShield
+      .getByRole("button", { name: "Reveal Editorial" })
+      .click()
+
+    await expect(spoilerShield).toBeHidden()
+    await expect(page.getByTestId("editorial-unlocked-pill")).toBeVisible()
+    await expect(page.getByText('echo "Hello, World!"')).toBeVisible()
+
+    // 2. Switch back to Description tab -> interact with Hints accordion confirmation modal.
+    await descTab.click()
+    const hint1Trigger = page.getByRole("button", { name: /^Hint #1\b/i })
+    const hint2Trigger = page.getByRole("button", { name: /^Hint #2\b/i })
+    await expect(hint1Trigger).toBeVisible()
+    await expect(hint2Trigger).toBeDisabled()
+
+    // Open modal -> Cancel closes dialog and restores focus to Hint #1 trigger.
+    await hint1Trigger.click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toBeVisible()
+    await expect(
+      dialog.getByRole("heading", { name: "Reveal Hint #1?" }),
+    ).toBeVisible()
+
+    await dialog.getByRole("button", { name: "Cancel" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(hint1Trigger).toBeFocused()
+    await expect(hint1Trigger).toContainText("Locked")
+
+    // Re-open modal -> Confirm reveals Hint #1 and sequentially unlocks Hint #2.
+    await hint1Trigger.click()
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole("button", { name: "Reveal Hint #1" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(hint1Trigger).toContainText("Viewed")
+    await expect(hint2Trigger).toBeEnabled()
+    await expect(page.getByText(/echo/i).first()).toBeVisible()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("admin auth gate redirects unauthenticated visitors from /admin/runners to /login?callback=%2Fadmin%2Frunners", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    await page.goto(`${websiteUrl}/admin/runners`, {
+      waitUntil: "domcontentloaded",
+    })
+    await page.waitForURL((url) => url.pathname === "/login")
+
+    const finalUrl = new URL(page.url())
+    expect(finalUrl.pathname).toBe("/login")
+    expect(finalUrl.searchParams.get("callback")).toBe("/admin/runners")
+    expect(page.url()).toContain("/login?callback=%2Fadmin%2Frunners")
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+})

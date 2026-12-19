@@ -13,6 +13,9 @@ import (
 // VsockCIDAny mirrors Linux VMADDR_CID_ANY (0xFFFFFFFF) in a portable constant.
 const VsockCIDAny uint32 = 0xFFFFFFFF
 
+// VsockCIDHost mirrors Linux VMADDR_CID_HOST (2) in a portable constant.
+const VsockCIDHost uint32 = 2
+
 // ErrVsockUnsupported is returned on non-Linux platforms when attempting to
 // bind an AF_VSOCK listener.
 var ErrVsockUnsupported = errors.New("AF_VSOCK is only supported on Linux")

@@ -137,6 +137,19 @@ func killProcessGroup(pgid int, sig syscall.Signal) {
 	_ = unix.Kill(-pgid, sig)
 }
 
+// killProcessTree signals rootPID, its process group, and any still-attached
+// descendants discovered via /proc (including setsid children whose ppid still
+// links to rootPID). Must only be called while rootPID has not yet been reaped.
+func killProcessTree(rootPID int, sig syscall.Signal) {
+	if rootPID <= 0 {
+		return
+	}
+	descendants := findDescendantEntries(rootPID)
+	_ = unix.Kill(-rootPID, sig)
+	_ = unix.Kill(rootPID, sig)
+	signalDescendants(descendants, rootPID, sig)
+}
+
 // killPTYSession terminates the PTY's leader process group AND any job-control
 // child process groups belonging to the same session (sid).
 func killPTYSession(ptmx *os.File, sid int, sig syscall.Signal) {
@@ -168,12 +181,49 @@ func killPTYSession(ptmx *os.File, sid int, sig syscall.Signal) {
 	}
 }
 
-func findSessionPIDs(targetSID int) []int {
+// killPTYSessionTree terminates the PTY session AND any still-attached
+// descendants discovered via /proc (such as setsid children before the leader
+// exits). Must only be called while sid (the leader PID) has not been reaped.
+func killPTYSessionTree(ptmx *os.File, sid int, sig syscall.Signal) {
+	if sid <= 0 {
+		return
+	}
+	descendants := findDescendantEntries(sid)
+	killPTYSession(ptmx, sid, sig)
+	_ = unix.Kill(sid, sig)
+	signalDescendants(descendants, sid, sig)
+}
+
+func signalDescendants(descendants []procEntry, rootPID int, sig syscall.Signal) {
+	if len(descendants) == 0 {
+		return
+	}
+	selfPID := os.Getpid()
+	selfPgrp := unix.Getpgrp()
+	for _, d := range descendants {
+		if d.pid <= 1 || d.pid == selfPID || d.pid == rootPID {
+			continue
+		}
+		if d.pgrp > 1 && d.pgrp != selfPgrp && d.pgrp != rootPID {
+			_ = unix.Kill(-d.pgrp, sig)
+		}
+		_ = unix.Kill(d.pid, sig)
+	}
+}
+
+type procEntry struct {
+	pid  int
+	ppid int
+	pgrp int
+	sid  int
+}
+
+func readProcTable() []procEntry {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
-	var pids []int
+	procs := make([]procEntry, 0, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -197,11 +247,63 @@ func findSessionPIDs(targetSID int) []int {
 		if len(fields) < 4 {
 			continue
 		}
-		if sid, err := strconv.Atoi(fields[3]); err == nil && sid == targetSID {
-			pids = append(pids, pid)
+		ppid, err1 := strconv.Atoi(fields[1])
+		pgrp, err2 := strconv.Atoi(fields[2])
+		sid, err3 := strconv.Atoi(fields[3])
+		if err1 != nil || err2 != nil || err3 != nil {
+			continue
+		}
+		procs = append(procs, procEntry{
+			pid:  pid,
+			ppid: ppid,
+			pgrp: pgrp,
+			sid:  sid,
+		})
+	}
+	return procs
+}
+
+func findSessionPIDs(targetSID int) []int {
+	if targetSID <= 0 {
+		return nil
+	}
+	selfPID := os.Getpid()
+	var pids []int
+	for _, p := range readProcTable() {
+		if p.pid != selfPID && p.sid == targetSID {
+			pids = append(pids, p.pid)
 		}
 	}
 	return pids
+}
+
+func findDescendantEntries(rootPID int) []procEntry {
+	if rootPID <= 0 {
+		return nil
+	}
+	procs := readProcTable()
+	children := make(map[int][]procEntry, len(procs))
+	for _, p := range procs {
+		children[p.ppid] = append(children[p.ppid], p)
+	}
+
+	selfPID := os.Getpid()
+	seen := map[int]struct{}{rootPID: {}, selfPID: {}}
+	queue := []int{rootPID}
+	var descendants []procEntry
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, child := range children[cur] {
+			if _, ok := seen[child.pid]; ok {
+				continue
+			}
+			seen[child.pid] = struct{}{}
+			descendants = append(descendants, child)
+			queue = append(queue, child.pid)
+		}
+	}
+	return descendants
 }
 
 func extractExitStatus(waitErr error) (int, string) {

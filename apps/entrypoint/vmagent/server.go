@@ -24,6 +24,7 @@ const (
 	defaultMaxOutputBytes    = 1024 * 1024 // 1 MiB
 	defaultMaxOutputBytesCap = 1024 * 1024 // 1 MiB
 	defaultKillGracePeriod   = 500 * time.Millisecond
+	defaultPipeDrainGrace    = 100 * time.Millisecond
 	systemdCheckTimeout      = 2 * time.Second
 )
 
@@ -77,6 +78,13 @@ type Config struct {
 	// Defaults to 500ms.
 	KillGracePeriod time.Duration
 
+	// PipeDrainGrace is the maximum duration to continue draining stdout/stderr
+	// pipes or PTY master output after the direct child process has exited
+	// before force-closing the read ends. This bounds post-exit drain when a
+	// setsid descendant still holds inherited descriptors open.
+	// Defaults to 100ms.
+	PipeDrainGrace time.Duration
+
 	// SystemdStateFunc overrides systemd readiness probing for deterministic tests.
 	// When booted is false, systemd_state is omitted and ready is true.
 	SystemdStateFunc func(ctx context.Context) (state string, booted bool)
@@ -114,6 +122,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.KillGracePeriod <= 0 {
 		c.KillGracePeriod = defaultKillGracePeriod
+	}
+	if c.PipeDrainGrace <= 0 {
+		c.PipeDrainGrace = defaultPipeDrainGrace
 	}
 	if c.SystemdStateFunc == nil {
 		c.SystemdStateFunc = detectSystemdState
@@ -191,8 +202,27 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 	return serveErr
 }
 
+// isAllowedRemoteAddr enforces the host-only AF_VSOCK peer invariant as
+// defense-in-depth at the RPC handler boundary (in addition to
+// vsockListener.Accept). Non-vsock transports (e.g. Unix sockets for tests)
+// are unaffected.
+func isAllowedRemoteAddr(addr net.Addr) bool {
+	switch a := addr.(type) {
+	case VsockAddr:
+		return a.CID == VsockCIDHost
+	case *VsockAddr:
+		return a != nil && a.CID == VsockCIDHost
+	default:
+		return true
+	}
+}
+
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	defer func() { _ = conn.Close() }()
+
+	if !isAllowedRemoteAddr(conn.RemoteAddr()) {
+		return
+	}
 
 	fw := newFrameWriter(conn)
 
@@ -445,8 +475,35 @@ func (s *Server) handlePTY(ctx context.Context, conn net.Conn, fw *frameWriter, 
 		waitErr = s.terminatePTYSession(ptmx, pgid, waitCh, closePtmx)
 	}
 
-	// Wait for PTY output reader to finish draining buffered output before EXIT.
-	<-ptyReadDone
+	// Wait for PTY output reader to finish draining buffered output before EXIT,
+	// bounded by PipeDrainGrace so a setsid descendant keeping the slave PTY
+	// open cannot block RPC completion or graceful shutdown indefinitely (#618).
+	if aborted {
+		_ = conn.SetWriteDeadline(time.Now())
+		closePtmx()
+		<-ptyReadDone
+	} else {
+		drainTimer := time.NewTimer(s.cfg.PipeDrainGrace)
+		select {
+		case <-ptyReadDone:
+			drainTimer.Stop()
+		case <-drainTimer.C:
+			closePtmx()
+			<-ptyReadDone
+		case <-clientDisconnected:
+			drainTimer.Stop()
+			aborted = true
+			_ = conn.SetWriteDeadline(time.Now())
+			closePtmx()
+			<-ptyReadDone
+		case <-ctx.Done():
+			drainTimer.Stop()
+			aborted = true
+			_ = conn.SetWriteDeadline(time.Now())
+			closePtmx()
+			<-ptyReadDone
+		}
+	}
 	closePtmx()
 
 	if !aborted {
@@ -462,12 +519,12 @@ func (s *Server) handlePTY(ctx context.Context, conn net.Conn, fw *frameWriter, 
 }
 
 // terminatePTYSession sends SIGTERM to the entire PTY session (leader pgrp,
-// foreground pgrp, and any job-control descendants), waits up to KillGracePeriod
-// for waitCh, and escalates to SIGKILL if still alive.
+// foreground pgrp, job-control descendants, and still-attached child trees),
+// waits up to KillGracePeriod for waitCh, and escalates to SIGKILL if still alive.
 func (s *Server) terminatePTYSession(ptmx *os.File, sid int, waitCh <-chan error, closePtmx func()) error {
-	killPTYSession(ptmx, sid, syscall.SIGTERM)
+	killPTYSessionTree(ptmx, sid, syscall.SIGTERM)
 	if waitCh == nil {
-		killPTYSession(ptmx, sid, syscall.SIGKILL)
+		killPTYSessionTree(ptmx, sid, syscall.SIGKILL)
 		closePtmx()
 		return nil
 	}
@@ -481,7 +538,7 @@ func (s *Server) terminatePTYSession(ptmx *os.File, sid int, waitCh <-chan error
 		closePtmx()
 		return err
 	case <-timer.C:
-		killPTYSession(ptmx, sid, syscall.SIGKILL)
+		killPTYSessionTree(ptmx, sid, syscall.SIGKILL)
 		closePtmx()
 		return <-waitCh
 	}
@@ -680,10 +737,25 @@ func (s *Server) runCommand(ctx context.Context, conn net.Conn, fw *frameWriter,
 		}()
 	}
 
+	var (
+		closeStdoutOnce sync.Once
+		closeStderrOnce sync.Once
+	)
+	closeStdoutR := func() {
+		closeStdoutOnce.Do(func() {
+			_ = stdoutR.Close()
+		})
+	}
+	closeStderrR := func() {
+		closeStderrOnce.Do(func() {
+			_ = stderrR.Close()
+		})
+	}
+
 	var ioWG sync.WaitGroup
-	streamPipe := func(r *os.File, ft FrameType) {
+	streamPipe := func(r *os.File, closeR func(), ft FrameType) {
 		defer ioWG.Done()
-		defer func() { _ = r.Close() }()
+		defer closeR()
 		buf := make([]byte, StreamChunkSize)
 		for {
 			n, readErr := r.Read(buf)
@@ -706,8 +778,8 @@ func (s *Server) runCommand(ctx context.Context, conn net.Conn, fw *frameWriter,
 	}
 
 	ioWG.Add(2)
-	go streamPipe(stdoutR, FrameStdout)
-	go streamPipe(stderrR, FrameStderr)
+	go streamPipe(stdoutR, closeStdoutR, FrameStdout)
+	go streamPipe(stderrR, closeStderrR, FrameStderr)
 
 	waitCh := make(chan error, 1)
 	go func() {
@@ -729,24 +801,64 @@ func (s *Server) runCommand(ctx context.Context, conn net.Conn, fw *frameWriter,
 		killProcessGroup(pgid, syscall.SIGKILL)
 	case <-timer.C:
 		timedOut = true
-		killProcessGroup(pgid, syscall.SIGKILL)
+		killProcessTree(pgid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	case <-truncatedCh:
-		killProcessGroup(pgid, syscall.SIGKILL)
+		killProcessTree(pgid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	case <-clientDisconnected:
 		aborted = true
-		killProcessGroup(pgid, syscall.SIGKILL)
+		killProcessTree(pgid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	case <-ctx.Done():
 		aborted = true
-		killProcessGroup(pgid, syscall.SIGKILL)
+		killProcessTree(pgid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	}
 
-	// Ensure all stdout/stderr bytes emitted prior to termination are written before EXIT.
-	ioWG.Wait()
 	closeStdin()
+
+	// Wait for stdout/stderr readers to drain buffered output prior to EXIT,
+	// bounded by PipeDrainGrace so a setsid descendant holding inherited pipe
+	// write ends open cannot hang the RPC or server shutdown indefinitely (#618).
+	ioDone := make(chan struct{})
+	go func() {
+		ioWG.Wait()
+		close(ioDone)
+	}()
+
+	if aborted {
+		_ = conn.SetWriteDeadline(time.Now())
+		closeStdoutR()
+		closeStderrR()
+		<-ioDone
+	} else {
+		drainTimer := time.NewTimer(s.cfg.PipeDrainGrace)
+		select {
+		case <-ioDone:
+			drainTimer.Stop()
+		case <-drainTimer.C:
+			closeStdoutR()
+			closeStderrR()
+			<-ioDone
+		case <-clientDisconnected:
+			drainTimer.Stop()
+			aborted = true
+			_ = conn.SetWriteDeadline(time.Now())
+			closeStdoutR()
+			closeStderrR()
+			<-ioDone
+		case <-ctx.Done():
+			drainTimer.Stop()
+			aborted = true
+			_ = conn.SetWriteDeadline(time.Now())
+			closeStdoutR()
+			closeStderrR()
+			<-ioDone
+		}
+	}
+	closeStdoutR()
+	closeStderrR()
 
 	if !aborted {
 		code, sigName := extractExitStatus(waitErr)

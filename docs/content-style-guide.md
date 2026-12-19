@@ -106,7 +106,6 @@ Keep editorials concise (**~150–300 words**), always using this uniform 4-sect
 ```bash
 # Clean, tested, reproducible commands matching config.ts tests
 ```
-````
 
 ## Step-by-Step Breakdown
 
@@ -115,8 +114,7 @@ Keep editorials concise (**~150–300 words**), always using this uniform 4-sect
 ## Common Pitfalls
 
 - 2–3 concrete mistakes learners hit (and why grading rejects them).
-
-```
+````
 
 ---
 
@@ -129,4 +127,3 @@ Domain study guides (`lfcs-guide-*.mdx`, `ckad-guide-*.mdx`) follow a scannable 
 3. **`## High-Frequency Command Cheat Sheet`** — Compact Markdown tables or annotated code blocks of high-signal exam commands.
 4. **`## Common Exam Traps`** — Short list of subtle gotchas (e.g., `daemon-reload`, `imagePullPolicy: Never`, `envFrom` reload semantics).
 5. **`## Practice Labs`** — Direct `<ProblemLink slug="..." />` references to matching hands-on labs.
-```

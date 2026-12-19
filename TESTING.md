@@ -3,15 +3,15 @@
 This project uses a layered test strategy across three levels:
 
 ```
-Unit (Vitest, mocked deps — 147 spec files, 1,531 tests)
+Unit (Vitest, mocked deps — 145+ spec files, 1,500+ unit tests)
   │
-  ├─ apps/coordinator/test/  — 19 spec files, 279 tests
-  ├─ apps/runner/test/       — 31 spec files, 431 tests
-  ├─ apps/website/test/      — 96 spec files, 817 tests
-  └─ packages/logger/test/   — 1 spec file, 4 tests
+  ├─ apps/coordinator/test/  — control plane, dispatcher, queue poller, watchdogs
+  ├─ apps/runner/test/       — Docker & Firecracker runtimes, PTY bridge, SQLite
+  ├─ apps/website/test/      — server actions, routes, auth, catalog, UI logic
+  └─ packages/logger/test/   — structured Pino logger
 
 Go Unit (apps/entrypoint — go test -race ./...)
-  └─ entrypoint, ptyserver, submission, vmagent — 28 tests
+  └─ entrypoint, ptyserver, submission, vmagent (25+ tests)
 
 Integration (Vitest, real SQLite :memory:)
   └─ runner tests that use better-sqlite3 :memory: databases

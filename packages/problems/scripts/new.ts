@@ -234,7 +234,7 @@ const SLUG = "${opts.slug}"
 const config: ProblemConfig = {
   id: ${id},
   slug: SLUG,
-  title: "${opts.title}",
+  title: ${JSON.stringify(opts.title)},
   description: "${defaults.description}",
   difficulty: "${opts.difficulty}",
   runtime: "${opts.runtime}",
@@ -274,7 +274,7 @@ const SLUG = "${opts.slug}"
 const config: ProblemConfig = {
   id: ${id},
   slug: SLUG,
-  title: "${opts.title}",
+  title: ${JSON.stringify(opts.title)},
   description: "${defaults.description}",
   difficulty: "${opts.difficulty}",
   runtime: "${opts.runtime}",

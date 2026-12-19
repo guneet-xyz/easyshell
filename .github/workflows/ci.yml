@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  NODE_VERSION: 22.14.0
+  NODE_VERSION: 22.24.0
 
 jobs:
   format:
@@ -99,6 +99,12 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/entrypoint/go.mod
+          cache: true
+          cache-dependency-path: apps/entrypoint/go.sum
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Set up Node.js
@@ -112,7 +118,7 @@ jobs:
         run: pnpm test
 
   entrypoint:
-    name: Entrypoint lint
+    name: Entrypoint lint and test
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -121,16 +127,52 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      # Go 1.27+ truncates t.TempDir() subtest names to 64 bytes so Unix socket
+      # paths in vmagent/server_test.go stay within Linux's 108-byte sun_path
+      # limit while still enforcing apps/entrypoint/go.mod's `go 1.23.6` rules.
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: apps/entrypoint/go.mod
-          cache: false
+          go-version: "1.27"
+          cache: true
+          cache-dependency-path: apps/entrypoint/go.sum
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           working-directory: apps/entrypoint
+      - name: Run Go tests
+        working-directory: apps/entrypoint
+        run: go test -race -count=1 ./...
+
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # Run as uid 0 (matching apps/runner/Dockerfile in production) so the
+      # runner can connect() to root-owned pty.sock created by container
+      # /entrypoint inside the bind-mounted session directory.
+      - name: Run full-stack Coordinator + Runner + Docker + PTY E2E tests
+        run: sudo -E env "PATH=$PATH" pnpm --filter @easyshell/e2e test
+      - name: Install Playwright Chromium
+        run: pnpm --filter @easyshell/e2e exec playwright install --with-deps chromium
+      - name: Run Playwright browser E2E tests
+        run: pnpm --filter @easyshell/e2e run test:browser
 
   workflows:
     name: Workflow lint
@@ -277,6 +319,7 @@ jobs:
         lint,
         unit-tests,
         entrypoint,
+        e2e,
         workflows,
         app-images,
         problems-plan,

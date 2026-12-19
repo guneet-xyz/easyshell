@@ -1,6 +1,66 @@
 import { createEnv } from "@t3-oss/env-core"
 import { z } from "zod"
 
+import {
+  PROBLEM_RUNTIMES,
+  ProblemRuntimeSchema,
+  type ProblemRuntime,
+} from "@easyshell/problems/schema"
+
+export type RuntimeConcurrencyCaps = Partial<Record<ProblemRuntime, number>>
+
+/**
+ * Parses `RUNNER_RUNTIME_SESSION_CAPS` / `RUNNER_RUNTIME_SUBMISSION_CAPS` into
+ * a strict per-runtime positive-integer concurrency cap map.
+ *
+ * Accepts:
+ * - JSON object mapping valid `ProblemRuntime` keys to positive integers:
+ *   `'{"k8s-cluster": 6, "linux-systemd": 12}'`
+ * - Empty / whitespace-only string → `{}`
+ *
+ * Rejects invalid JSON, non-object values, unknown runtime keys, and
+ * non-positive or non-integer cap values.
+ */
+export function parseRuntimeCapsEnv(
+  raw: string,
+  envName = "RUNNER_RUNTIME_SESSION_CAPS",
+): RuntimeConcurrencyCaps {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return {}
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    throw new Error(`${envName} must be valid JSON object: ${detail}`)
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${envName} JSON must be a plain object`)
+  }
+
+  const caps: RuntimeConcurrencyCaps = {}
+  for (const [key, value] of Object.entries(
+    parsed as Record<string, unknown>,
+  )) {
+    const runtimeKey = key.trim()
+    const runtimeResult = ProblemRuntimeSchema.safeParse(runtimeKey)
+    if (!runtimeResult.success) {
+      throw new Error(
+        `${envName} has unknown runtime "${key}" (expected one of: ${PROBLEM_RUNTIMES.join(", ")})`,
+      )
+    }
+    if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+      throw new Error(
+        `${envName} cap for "${runtimeResult.data}" must be a positive integer`,
+      )
+    }
+    caps[runtimeResult.data] = value
+  }
+  return caps
+}
+
 /**
  * Parses `RUNNER_LABELS` into a flat `Record<string, string>`.
  *
@@ -208,6 +268,34 @@ export const env = createEnv({
     WORKING_DIR: z.string().default("/tmp/easyshell"),
     SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),
     SESSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(64),
+    RUNNER_RUNTIME_SESSION_CAPS: z
+      .string()
+      .default("{}")
+      .transform((s, ctx) => {
+        try {
+          return parseRuntimeCapsEnv(s, "RUNNER_RUNTIME_SESSION_CAPS")
+        } catch (err) {
+          ctx.addIssue({
+            code: "custom",
+            message: err instanceof Error ? err.message : String(err),
+          })
+          return z.NEVER
+        }
+      }),
+    RUNNER_RUNTIME_SUBMISSION_CAPS: z
+      .string()
+      .default("{}")
+      .transform((s, ctx) => {
+        try {
+          return parseRuntimeCapsEnv(s, "RUNNER_RUNTIME_SUBMISSION_CAPS")
+        } catch (err) {
+          ctx.addIssue({
+            code: "custom",
+            message: err instanceof Error ? err.message : String(err),
+          })
+          return z.NEVER
+        }
+      }),
     SESSION_IDLE_TIMEOUT_MS: z.coerce
       .number()
       .int()

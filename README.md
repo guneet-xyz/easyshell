@@ -256,6 +256,8 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 | `WORKING_DIR`                      | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                                     |
 | `SUBMISSION_MAX_CONCURRENCY`       | No       | Max concurrent submission containers (default: `4`)                                                                        |
 | `SESSION_MAX_CONCURRENCY`          | No       | Max concurrent terminal session containers (default: `64`)                                                                 |
+| `RUNNER_RUNTIME_SESSION_CAPS`      | No       | Optional JSON map of per-runtime session concurrency caps, e.g. `'{"k8s-cluster": 6}'` (default: `{}`)                     |
+| `RUNNER_RUNTIME_SUBMISSION_CAPS`   | No       | Optional JSON map of per-runtime submission concurrency caps, e.g. `'{"k8s-cluster": 2}'` (default: `{}`)                  |
 | `SESSION_IDLE_TIMEOUT_MS`          | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                                          |
 | `RUNNER_DB_PATH`                   | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                                      |
 | `STARTUP_PROBE_TIMEOUT_MS`         | No       | Bounded startup probe window in ms for Docker daemon and Coordinator retries before failing fast (`15000`)                 |

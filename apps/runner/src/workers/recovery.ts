@@ -176,7 +176,7 @@ export async function runRecovery(
           db.prepare(
             "UPDATE container SET docker_state='running' WHERE container_name=?",
           ).run(row.container_name)
-          incrementSession()
+          incrementSession(row.runtime, row.container_name)
           continue
         }
 

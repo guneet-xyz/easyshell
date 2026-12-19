@@ -65,6 +65,8 @@ const {
   capState: {
     sessionUsed: 0,
     sessionMax: 64,
+    runtimeUsed: {} as Record<string, number>,
+    runtimeCaps: {} as Record<string, number>,
   },
   sidecarVerifyMock: vi.fn(),
 }))
@@ -160,17 +162,33 @@ vi.mock("../../src/services/capacity", () => ({
     submission_used: 0,
     submission_max: 4,
   }),
+  getRuntimeSessionCap: (runtime?: string | null) =>
+    capState.runtimeCaps[runtime ?? "alpine-shell"],
+  getRuntimeSessionUsed: (runtime?: string | null) =>
+    capState.runtimeUsed[runtime ?? "alpine-shell"] ?? 0,
   incrementSubmission: vi.fn(),
   decrementSubmission: vi.fn(),
-  incrementSession: vi.fn(() => {
+  incrementSession: vi.fn((runtime?: string | null) => {
+    const rt = runtime ?? "alpine-shell"
     capState.sessionUsed++
+    capState.runtimeUsed[rt] = (capState.runtimeUsed[rt] ?? 0) + 1
   }),
-  tryReserveSession: vi.fn(() => {
+  tryReserveSession: vi.fn((runtime?: string | null) => {
+    const rt = runtime ?? "alpine-shell"
     if (capState.sessionUsed >= capState.sessionMax) return false
+    const rtCap = capState.runtimeCaps[rt]
+    const rtUsed = capState.runtimeUsed[rt] ?? 0
+    if (rtCap !== undefined && rtUsed >= rtCap) return false
     capState.sessionUsed++
+    capState.runtimeUsed[rt] = rtUsed + 1
     return true
   }),
-  decrementSession: vi.fn(() => {
+  decrementSession: vi.fn((runtime?: string | null) => {
+    const rt = runtime ?? "alpine-shell"
+    const rtUsed = capState.runtimeUsed[rt] ?? 0
+    if (rtUsed > 0) {
+      capState.runtimeUsed[rt] = rtUsed - 1
+    }
     capState.sessionUsed = Math.max(0, capState.sessionUsed - 1)
   }),
 }))
@@ -279,6 +297,8 @@ describe("routers/terminal-sessions", () => {
     httpRequestMock.mockReset()
     capState.sessionUsed = 0
     capState.sessionMax = 64
+    capState.runtimeUsed = {}
+    capState.runtimeCaps = {}
     dbHolder.db = makeMemDb()
     fs.mkdirSync(TEST_WORKING_DIR, { recursive: true })
   })
@@ -527,6 +547,68 @@ describe("routers/terminal-sessions", () => {
       resolveRun({ stdout: "ok\n", stderr: "", exitCode: 0 })
       await expect(first).resolves.toEqual({ ok: true })
       expect(capState.sessionUsed).toBe(1)
+    })
+
+    it("enforces per-runtime session cap with TOO_MANY_REQUESTS without blocking other runtimes", async () => {
+      capState.sessionMax = 12
+      capState.runtimeCaps = { "linux-container": 1 }
+      dockerState.run.mockResolvedValue({
+        stdout: "container-id\n",
+        stderr: "",
+        exitCode: 0,
+      })
+
+      const caller = terminalSessionsRouter.createCaller({
+        actor: "coordinator",
+      })
+
+      // 1st linux-container session succeeds.
+      await expect(
+        caller.create({
+          container_name: "easyshell-lc-1",
+          image: "easyshell-foo",
+          runtime: "linux-container",
+        }),
+      ).resolves.toEqual({ ok: true })
+      expect(capState.sessionUsed).toBe(1)
+      expect(capState.runtimeUsed["linux-container"]).toBe(1)
+
+      // 2nd linux-container session hits per-runtime cap cleanly.
+      await expect(
+        caller.create({
+          container_name: "easyshell-lc-2",
+          image: "easyshell-foo",
+          runtime: "linux-container",
+        }),
+      ).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        message: 'runner at session capacity for runtime "linux-container"',
+      })
+
+      // Meanwhile, alpine-shell sessions remain completely unblocked!
+      await expect(
+        caller.create({
+          container_name: "easyshell-alp-1",
+          image: "easyshell-foo",
+          runtime: "alpine-shell",
+        }),
+      ).resolves.toEqual({ ok: true })
+      expect(capState.sessionUsed).toBe(2)
+      expect(capState.runtimeUsed["alpine-shell"]).toBe(1)
+
+      // Killing the linux-container session frees its per-runtime slot.
+      dockerState.kill.mockResolvedValue({ ok: true })
+      await caller.kill({ container_name: "easyshell-lc-1" })
+      expect(capState.runtimeUsed["linux-container"]).toBe(0)
+      expect(capState.sessionUsed).toBe(1)
+
+      await expect(
+        caller.create({
+          container_name: "easyshell-lc-2",
+          image: "easyshell-foo",
+          runtime: "linux-container",
+        }),
+      ).resolves.toEqual({ ok: true })
     })
 
     // Behavior update (#612): unregistered runtimes (e.g. `linux-systemd` on a

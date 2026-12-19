@@ -53,7 +53,11 @@ const {
       networkRm: vi.fn(),
     },
     dbHolder: { db: null as Database.Database | null },
-    capacityState: { submission_used: 0 },
+    capacityState: {
+      submission_used: 0,
+      runtimeUsed: {} as Record<string, number>,
+      runtimeCaps: {} as Record<string, number>,
+    },
     sidecarVerifyMock: vi.fn(),
     snapshotHomeMock: vi.fn(),
   }
@@ -150,10 +154,31 @@ vi.mock("../../src/services/capacity", () => ({
     submission_used: capacityState.submission_used,
     submission_max: 4,
   }),
-  incrementSubmission: vi.fn(() => {
+  getRuntimeSubmissionCap: (runtime?: string | null) =>
+    capacityState.runtimeCaps[runtime ?? "alpine-shell"],
+  getRuntimeSubmissionUsed: (runtime?: string | null) =>
+    capacityState.runtimeUsed[runtime ?? "alpine-shell"] ?? 0,
+  tryReserveSubmission: vi.fn((runtime?: string | null) => {
+    const rt = runtime ?? "alpine-shell"
+    if (capacityState.submission_used >= 4) return false
+    const rtCap = capacityState.runtimeCaps[rt]
+    const rtUsed = capacityState.runtimeUsed[rt] ?? 0
+    if (rtCap !== undefined && rtUsed >= rtCap) return false
     capacityState.submission_used++
+    capacityState.runtimeUsed[rt] = rtUsed + 1
+    return true
   }),
-  decrementSubmission: vi.fn(() => {
+  incrementSubmission: vi.fn((runtime?: string | null) => {
+    const rt = runtime ?? "alpine-shell"
+    capacityState.submission_used++
+    capacityState.runtimeUsed[rt] = (capacityState.runtimeUsed[rt] ?? 0) + 1
+  }),
+  decrementSubmission: vi.fn((runtime?: string | null) => {
+    const rt = runtime ?? "alpine-shell"
+    const rtUsed = capacityState.runtimeUsed[rt] ?? 0
+    if (rtUsed > 0) {
+      capacityState.runtimeUsed[rt] = rtUsed - 1
+    }
     capacityState.submission_used = Math.max(
       0,
       capacityState.submission_used - 1,
@@ -301,6 +326,8 @@ describe("routers/jobs", () => {
     sidecarVerifyMock.mockReset()
     snapshotHomeMock.mockReset().mockResolvedValue({ status: "ok", fs: {} })
     capacityState.submission_used = 0
+    capacityState.runtimeUsed = {}
+    capacityState.runtimeCaps = {}
     dbHolder.db = makeMemDb()
     fs.mkdirSync(TEST_WORKING_DIR, { recursive: true })
   })
@@ -332,6 +359,50 @@ describe("routers/jobs", () => {
         .get("capped")
       expect(row).toBeUndefined()
       expect(dockerState.run).not.toHaveBeenCalled()
+    })
+
+    it("enforces per-runtime submission cap without blocking other runtimes", async () => {
+      capacityState.runtimeCaps = { "linux-container": 1 }
+      let releaseFirst!: () => void
+      const firstBlocked = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      dockerState.run.mockImplementation(
+        async (args: { containerName?: string }) => {
+          if (args.containerName === "cnt-lc-1") {
+            await firstBlocked
+          }
+          return { stdout: "", stderr: "", exitCode: 0 }
+        },
+      )
+      mockHappyExec()
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      // 1st linux-container submission succeeds and occupies the single slot.
+      const first = await caller.accept(
+        buildInput({ job_id: "lc-1", runtime: "linux-container" }),
+      )
+      expect(first).toEqual({ status: "accepted" })
+      expect(capacityState.runtimeUsed["linux-container"]).toBe(1)
+
+      // 2nd linux-container submission is rejected at per-runtime cap.
+      const second = await caller.accept(
+        buildInput({ job_id: "lc-2", runtime: "linux-container" }),
+      )
+      expect(second).toEqual({ status: "at_capacity" })
+
+      // Meanwhile, alpine-shell submission is still accepted!
+      const alpine = await caller.accept(
+        buildInput({ job_id: "alp-1", runtime: "alpine-shell" }),
+      )
+      expect(alpine).toEqual({ status: "accepted" })
+
+      releaseFirst()
+      await vi.waitFor(() => {
+        expect(capacityState.submission_used).toBe(0)
+        expect(capacityState.runtimeUsed["linux-container"]).toBe(0)
+        expect(capacityState.runtimeUsed["alpine-shell"]).toBe(0)
+      })
     })
 
     it("inserts accepted_job + container rows and returns 'accepted'", async () => {

@@ -41,6 +41,8 @@ vi.mock("../../src/env", () => ({
     RUNNER_DB_PATH: ":memory:",
     SUBMISSION_MAX_CONCURRENCY: 4,
     SESSION_MAX_CONCURRENCY: 64,
+    RUNNER_RUNTIME_SESSION_CAPS: {} as Record<string, number>,
+    RUNNER_RUNTIME_SUBMISSION_CAPS: {} as Record<string, number>,
     LOG_LEVEL: "silent",
     NODE_ENV: "test",
     RUNNER_LABELS: {},
@@ -267,6 +269,103 @@ describe("workers/recovery", () => {
       .db!.prepare("SELECT docker_state FROM container WHERE container_name=?")
       .get("easyshell-sess-1") as { docker_state: string }
     expect(container.docker_state).toBe("running")
+  })
+
+  it("restores per-runtime active session counts across restarts and releases them cleanly on endSession", async () => {
+    const { getCapacity, getRuntimeSessionUsed, tryReserveSession } =
+      await import("../../src/services/capacity")
+    const { endSession } = await import("../../src/services/session-lifecycle")
+    const { env } = await import("../../src/env")
+
+    const beforeGlobal = getCapacity().session_used
+    const beforeLc = getRuntimeSessionUsed("linux-container")
+    const beforeAlpine = getRuntimeSessionUsed("alpine-shell")
+    const now = Date.now()
+
+    dbHolder
+      .db!.prepare(
+        `INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at, runtime)
+         VALUES (?,?,?,?,?,?,?)`,
+      )
+      .run(
+        "sess-lc-rec",
+        "easyshell-sess-lc-rec",
+        "easyshell-foo",
+        "session",
+        "running",
+        now,
+        "linux-container",
+      )
+    dbHolder
+      .db!.prepare(
+        `INSERT INTO container (container_name, job_id, docker_state, working_dir, created_at)
+         VALUES (?,?,?,?,?)`,
+      )
+      .run("easyshell-sess-lc-rec", "sess-lc-rec", "running", "/tmp", now)
+
+    dbHolder
+      .db!.prepare(
+        `INSERT INTO accepted_job (job_id, container_name, image, mode, status, accepted_at, runtime)
+         VALUES (?,?,?,?,?,?,?)`,
+      )
+      .run(
+        "sess-alp-rec",
+        "easyshell-sess-alp-rec",
+        "easyshell-foo",
+        "session",
+        "running",
+        now,
+        null,
+      )
+    dbHolder
+      .db!.prepare(
+        `INSERT INTO container (container_name, job_id, docker_state, working_dir, created_at)
+         VALUES (?,?,?,?,?)`,
+      )
+      .run("easyshell-sess-alp-rec", "sess-alp-rec", "running", "/tmp", now)
+
+    dockerState.inspect.mockResolvedValue({ exists: true, running: true })
+
+    await runRecovery()
+
+    expect(getCapacity().session_used).toBe(beforeGlobal + 2)
+    expect(getRuntimeSessionUsed("linux-container")).toBe(beforeLc + 1)
+    expect(getRuntimeSessionUsed("alpine-shell")).toBe(beforeAlpine + 1)
+
+    // Configure a cap equal to the recovered linux-container count and verify
+    // new linux-container reservations are blocked while alpine-shell succeeds.
+    const runtimeCaps = env.RUNNER_RUNTIME_SESSION_CAPS as Record<
+      string,
+      number
+    >
+    runtimeCaps["linux-container"] = beforeLc + 1
+    try {
+      expect(tryReserveSession("linux-container", "new-lc")).toBe(false)
+      expect(tryReserveSession("alpine-shell", "new-alp")).toBe(true)
+
+      // Ending the recovered linux-container session frees its slot cleanly.
+      endSession(
+        dbHolder.db!,
+        "easyshell-sess-lc-rec",
+        "cancelled",
+        "cancelled",
+      )
+      expect(getRuntimeSessionUsed("linux-container")).toBe(beforeLc)
+      expect(tryReserveSession("linux-container", "new-lc")).toBe(true)
+
+      // Clean up test slots so subsequent tests stay isolated.
+      endSession(
+        dbHolder.db!,
+        "easyshell-sess-alp-rec",
+        "cancelled",
+        "cancelled",
+      )
+      const { decrementSession } = await import("../../src/services/capacity")
+      decrementSession("alpine-shell", "new-alp")
+      decrementSession("linux-container", "new-lc")
+    } finally {
+      delete runtimeCaps["linux-container"]
+    }
   })
 
   it("leaves already-running session rows unchanged when container is still up", async () => {

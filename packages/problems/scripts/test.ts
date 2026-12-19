@@ -45,6 +45,7 @@ import {
   RunParallelStuff,
   Task,
 } from "./_utils"
+import { lintAllVerifyScripts } from "./lint-verify"
 
 type Test = {
   name: string
@@ -177,15 +178,15 @@ async function base_tests(): Promise<Array<Test>> {
             return "duplicate series slugs"
           }
 
-          const problems = await getProblems()
+          const allProblems = new Set(await getProblems())
           for (const series of SeriesList) {
-            const problems = series.sections.map((s) => s.problems).flat()
-            if (new Set(problems).size !== problems.length) {
+            const seriesProblems = series.sections.map((s) => s.problems).flat()
+            if (new Set(seriesProblems).size !== seriesProblems.length) {
               return `(series: ${series.slug}) duplicate problem slugs`
             }
 
-            for (const problemSlug of problems) {
-              if (!problems.includes(problemSlug))
+            for (const problemSlug of seriesProblems) {
+              if (!allProblems.has(problemSlug))
                 return `(series: ${series.slug}) problem slug ${problemSlug} not found`
             }
           }
@@ -233,6 +234,15 @@ async function base_tests(): Promise<Array<Test>> {
                 ([id, problems]) => `${id}: ${Array.from(problems).join(", ")}`,
               )
               .join("; ")}`
+          }
+        },
+      },
+      {
+        name: "lint verify.sh scripts",
+        callable: async () => {
+          const summary = await lintAllVerifyScripts()
+          if (summary.errors.length > 0) {
+            return summary.errors.join("\n")
           }
         },
       },

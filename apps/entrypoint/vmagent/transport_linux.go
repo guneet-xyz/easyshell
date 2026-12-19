@@ -70,57 +70,84 @@ func listenVsock(cid, port uint32) (net.Listener, error) {
 	}, nil
 }
 
+// parseAllowedVsockPeer validates that sa is a Linux AF_VSOCK peer address
+// originating from the hypervisor host (VMADDR_CID_HOST == 2). Rejecting all
+// other CIDs (including VMADDR_CID_LOCAL == 1, guest self CID, and
+// VMADDR_CID_ANY) prevents unprivileged guest processes from connecting to the
+// root-privileged vm-agent over vsock loopback.
+func parseAllowedVsockPeer(sa unix.Sockaddr) (VsockAddr, bool) {
+	svm, ok := sa.(*unix.SockaddrVM)
+	if !ok || svm == nil || svm.CID != unix.VMADDR_CID_HOST {
+		return VsockAddr{}, false
+	}
+	return VsockAddr{CID: svm.CID, Port: svm.Port}, true
+}
+
+// isAllowedVsockPeer reports whether sa is an allowed host AF_VSOCK peer
+// (CID == VMADDR_CID_HOST).
+func isAllowedVsockPeer(sa unix.Sockaddr) bool {
+	_, ok := parseAllowedVsockPeer(sa)
+	return ok
+}
+
 func (l *vsockListener) Accept() (net.Conn, error) {
-	var (
-		nfd       int
-		peerSA    unix.Sockaddr
-		acceptErr error
-	)
+	for {
+		var (
+			nfd       int
+			peerSA    unix.Sockaddr
+			acceptErr error
+		)
 
-	err := l.rawConn.Read(func(fd uintptr) bool {
-		for {
-			nfd, peerSA, acceptErr = unix.Accept4(int(fd), unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC)
-			if errors.Is(acceptErr, unix.EINTR) ||
-				errors.Is(acceptErr, unix.ECONNABORTED) ||
-				errors.Is(acceptErr, unix.ECONNRESET) ||
-				errors.Is(acceptErr, unix.EPROTO) {
-				continue
+		err := l.rawConn.Read(func(fd uintptr) bool {
+			for {
+				nfd, peerSA, acceptErr = unix.Accept4(int(fd), unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC)
+				if errors.Is(acceptErr, unix.EINTR) ||
+					errors.Is(acceptErr, unix.ECONNABORTED) ||
+					errors.Is(acceptErr, unix.ECONNRESET) ||
+					errors.Is(acceptErr, unix.EPROTO) {
+					continue
+				}
+				if errors.Is(acceptErr, unix.EAGAIN) || errors.Is(acceptErr, unix.EWOULDBLOCK) {
+					return false
+				}
+				return true
 			}
-			if errors.Is(acceptErr, unix.EAGAIN) || errors.Is(acceptErr, unix.EWOULDBLOCK) {
-				return false
+		})
+		if err != nil {
+			if errors.Is(err, os.ErrClosed) {
+				return nil, net.ErrClosed
 			}
-			return true
+			return nil, err
 		}
-	})
-	if err != nil {
-		if errors.Is(err, os.ErrClosed) {
-			return nil, net.ErrClosed
+		if acceptErr != nil {
+			if errors.Is(acceptErr, unix.EINVAL) || errors.Is(acceptErr, unix.EBADF) {
+				return nil, net.ErrClosed
+			}
+			return nil, acceptErr
 		}
-		return nil, err
-	}
-	if acceptErr != nil {
-		if errors.Is(acceptErr, unix.EINVAL) || errors.Is(acceptErr, unix.EBADF) {
-			return nil, net.ErrClosed
+
+		// Security invariant (#617): accept only connections from the hypervisor
+		// host (VMADDR_CID_HOST == 2). Immediately close and ignore any non-host
+		// peer (e.g. VMADDR_CID_LOCAL loopback from inside the guest) and keep
+		// accepting so ServeListener never crashes or stalls.
+		remote, ok := parseAllowedVsockPeer(peerSA)
+		if !ok {
+			_ = unix.Close(nfd)
+			continue
 		}
-		return nil, acceptErr
-	}
 
-	remote := VsockAddr{}
-	if svm, ok := peerSA.(*unix.SockaddrVM); ok {
-		remote = VsockAddr{CID: svm.CID, Port: svm.Port}
-	}
+		cf := os.NewFile(uintptr(nfd), fmt.Sprintf("vsock-conn-%d-%d", remote.CID, remote.Port))
+		if cf == nil {
+			_ = unix.Close(nfd)
+			return nil, errors.New("os.NewFile returned nil for accepted vsock fd")
+		}
 
-	cf := os.NewFile(uintptr(nfd), fmt.Sprintf("vsock-conn-%d-%d", remote.CID, remote.Port))
-	if cf == nil {
-		_ = unix.Close(nfd)
-		return nil, errors.New("os.NewFile returned nil for accepted vsock fd")
+		return &vsockConn{
+			file:       cf,
+			localAddr:  l.addr,
+			remoteAddr: remote,
+		}, nil
 	}
-
-	return &vsockConn{
-		file:       cf,
-		localAddr:  l.addr,
-		remoteAddr: remote,
-	}, nil
 }
 
 func (l *vsockListener) Close() error {

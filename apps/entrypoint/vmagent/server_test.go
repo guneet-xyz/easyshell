@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -891,4 +892,418 @@ func TestPTYRPC_ConcurrentResizeAndTeardown(t *testing.T) {
 		wg.Wait()
 		waitForProcessGone(t, ptySess.PID, 2*time.Second)
 	}
+}
+
+func readAndCleanupPIDFile(t *testing.T, pidFile string) int {
+	t.Helper()
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("read pidfile %s: %v", pidFile, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("invalid pid in %s: %q (err=%v)", pidFile, string(raw), err)
+	}
+	t.Cleanup(func() {
+		_ = unix.Kill(-pid, unix.SIGKILL)
+		_ = unix.Kill(pid, unix.SIGKILL)
+	})
+	return pid
+}
+
+func TestExecRPC_SetsidDescendantDoesNotHang(t *testing.T) {
+	setsidPath, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatalf("setsid binary required for regression test: %v", err)
+	}
+
+	t.Run("normal_exit_with_setsid_holding_stdout_stderr", func(t *testing.T) {
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "setsid.pid")
+
+		client, cancel, errCh := startTestServer(t, Config{
+			PipeDrainGrace: 80 * time.Millisecond,
+		})
+		defer func() {
+			cancel()
+			select {
+			case serveErr := <-errCh:
+				if serveErr != nil {
+					t.Errorf("Serve returned error: %v", serveErr)
+				}
+			case <-time.After(1 * time.Second):
+				t.Errorf("Serve hung during shutdown after setsid exec")
+			}
+		}()
+
+		script := `
+echo BEFORE_SETSID
+echo ERR_BEFORE >&2
+"$1" /bin/sh -c 'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; exec /bin/sleep 30' _ "$2" &
+while [ ! -s "$2" ]; do :; done
+echo AFTER_SETSID
+`
+		start := time.Now()
+		res, err := client.Exec(Request{
+			Command:    "/bin/sh",
+			Args:       []string{"-c", script, "_", setsidPath, pidFile},
+			Cwd:        workDir,
+			TimeoutMs:  10000,
+			CloseStdin: true,
+		}, nil)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("Exec failed: %v", err)
+		}
+
+		setsidPID := readAndCleanupPIDFile(t, pidFile)
+
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("Exec took %v with setsid descendant holding stdout/stderr open (want < 1.5s)", elapsed)
+		}
+		if res.ExitCode != 0 || res.TimedOut || res.Truncated {
+			t.Fatalf("unexpected ExecResult: code=%d timedOut=%v truncated=%v", res.ExitCode, res.TimedOut, res.Truncated)
+		}
+		if !strings.Contains(string(res.Stdout), "BEFORE_SETSID") || !strings.Contains(string(res.Stdout), "AFTER_SETSID") {
+			t.Fatalf("expected stdout markers, got %q", string(res.Stdout))
+		}
+		if !strings.Contains(string(res.Stderr), "ERR_BEFORE") {
+			t.Fatalf("expected stderr marker, got %q", string(res.Stderr))
+		}
+		// Prove the setsid descendant was genuinely still alive (and holding the
+		// inherited pipe write ends open) when Exec returned.
+		if killErr := unix.Kill(setsidPID, 0); killErr != nil {
+			t.Fatalf("expected setsid descendant %d to still be alive (proving bounded drain, not EOF), got %v", setsidPID, killErr)
+		}
+	})
+
+	t.Run("timeout_with_setsid_descendant", func(t *testing.T) {
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "setsid-timeout.pid")
+
+		client, cancel, errCh := startTestServer(t, Config{
+			PipeDrainGrace: 80 * time.Millisecond,
+		})
+		defer func() {
+			cancel()
+			select {
+			case serveErr := <-errCh:
+				if serveErr != nil {
+					t.Errorf("Serve returned error: %v", serveErr)
+				}
+			case <-time.After(1 * time.Second):
+				t.Errorf("Serve hung during shutdown after setsid timeout")
+			}
+		}()
+
+		script := `
+echo BEFORE_TIMEOUT
+"$1" /bin/sh -c 'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; exec /bin/sleep 30' _ "$2" &
+while [ ! -s "$2" ]; do :; done
+exec /bin/sleep 30
+`
+		start := time.Now()
+		res, err := client.Exec(Request{
+			Command:    "/bin/sh",
+			Args:       []string{"-c", script, "_", setsidPath, pidFile},
+			Cwd:        workDir,
+			TimeoutMs:  200,
+			CloseStdin: true,
+		}, nil)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("Exec timeout test failed: %v", err)
+		}
+
+		_ = readAndCleanupPIDFile(t, pidFile)
+
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("timed-out Exec took %v with setsid descendant (want < 1.5s)", elapsed)
+		}
+		if !res.TimedOut {
+			t.Fatalf("expected timed_out=true, got %+v", res)
+		}
+		if res.Signal != "SIGKILL" {
+			t.Fatalf("expected signal=SIGKILL, got %q (code=%d)", res.Signal, res.ExitCode)
+		}
+		if !strings.Contains(string(res.Stdout), "BEFORE_TIMEOUT") {
+			t.Fatalf("expected BEFORE_TIMEOUT in stdout, got %q", string(res.Stdout))
+		}
+		waitForProcessGone(t, res.PID, 2*time.Second)
+	})
+
+	t.Run("timeout_with_double_forked_setsid_descendant", func(t *testing.T) {
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "setsid-doublefork.pid")
+
+		client, cancel, errCh := startTestServer(t, Config{
+			PipeDrainGrace: 80 * time.Millisecond,
+		})
+		defer func() {
+			cancel()
+			select {
+			case serveErr := <-errCh:
+				if serveErr != nil {
+					t.Errorf("Serve returned error: %v", serveErr)
+				}
+			case <-time.After(1 * time.Second):
+				t.Errorf("Serve hung during shutdown after double-fork setsid timeout")
+			}
+		}()
+
+		// Subshell forks setsid and exits immediately, reparenting setsid to PID 1
+		// while it continues holding stdout/stderr open.
+		script := `
+echo DOUBLE_FORK
+("$1" /bin/sh -c 'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; exec /bin/sleep 30' _ "$2" &)
+while [ ! -s "$2" ]; do :; done
+exec /bin/sleep 30
+`
+		start := time.Now()
+		res, err := client.Exec(Request{
+			Command:    "/bin/sh",
+			Args:       []string{"-c", script, "_", setsidPath, pidFile},
+			Cwd:        workDir,
+			TimeoutMs:  200,
+			CloseStdin: true,
+		}, nil)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("Exec double-fork timeout test failed: %v", err)
+		}
+
+		_ = readAndCleanupPIDFile(t, pidFile)
+
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("double-fork timed-out Exec took %v (want < 1.5s)", elapsed)
+		}
+		if !res.TimedOut {
+			t.Fatalf("expected timed_out=true, got %+v", res)
+		}
+		if !strings.Contains(string(res.Stdout), "DOUBLE_FORK") {
+			t.Fatalf("expected DOUBLE_FORK in stdout, got %q", string(res.Stdout))
+		}
+		waitForProcessGone(t, res.PID, 2*time.Second)
+	})
+
+	t.Run("verify_with_setsid_descendant", func(t *testing.T) {
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "setsid-verify.pid")
+
+		client, cancel, errCh := startTestServer(t, Config{
+			VerifyShell:     "/bin/sh",
+			VerifyShellArgs: []string{"-s"},
+			PipeDrainGrace:  80 * time.Millisecond,
+		})
+		defer func() {
+			cancel()
+			select {
+			case serveErr := <-errCh:
+				if serveErr != nil {
+					t.Errorf("Serve returned error: %v", serveErr)
+				}
+			case <-time.After(1 * time.Second):
+				t.Errorf("Serve hung during shutdown after setsid verify")
+			}
+		}()
+
+		verifyScript := fmt.Sprintf(`
+%q /bin/sh -c 'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; exec /bin/sleep 30' _ %q &
+while [ ! -s %q ]; do :; done
+printf '{"passed":true}\n'
+`, setsidPath, pidFile, pidFile)
+
+		start := time.Now()
+		res, err := client.Verify(Request{
+			Cwd:       workDir,
+			TimeoutMs: 10000,
+		}, []byte(verifyScript))
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("Verify failed: %v", err)
+		}
+
+		_ = readAndCleanupPIDFile(t, pidFile)
+
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("Verify took %v with setsid descendant (want < 1.5s)", elapsed)
+		}
+		if res.ExitCode != 0 {
+			t.Fatalf("Verify exit code = %d, want 0 (stderr=%q)", res.ExitCode, string(res.Stderr))
+		}
+		if strings.TrimSpace(string(res.Stdout)) != `{"passed":true}` {
+			t.Fatalf("Verify stdout = %q, want %q", string(res.Stdout), `{"passed":true}`)
+		}
+	})
+}
+
+func TestPTYRPC_SetsidDescendantDoesNotHang(t *testing.T) {
+	setsidPath, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatalf("setsid binary required for regression test: %v", err)
+	}
+
+	t.Run("shell_exit_with_setsid_holding_slave_pty", func(t *testing.T) {
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "pty-setsid.pid")
+
+		client, cancel, errCh := startTestServer(t, Config{
+			PipeDrainGrace: 80 * time.Millisecond,
+		})
+
+		ptySess, err := client.OpenPTY(Request{
+			Shell: "/bin/sh",
+			Cwd:   workDir,
+			Env: []string{
+				"SETSID_BIN=" + setsidPath,
+				"PIDFILE=" + pidFile,
+			},
+		})
+		if err != nil {
+			cancel()
+			t.Fatalf("OpenPTY failed: %v", err)
+		}
+		defer func() { _ = ptySess.Close() }()
+
+		cmdLine := `"$SETSID_BIN" /bin/sh -c 'echo $$ > "$PIDFILE.tmp" && mv "$PIDFILE.tmp" "$PIDFILE"; exec /bin/sleep 30' & while [ ! -s "$PIDFILE" ]; do :; done; printf 'PTY_%s\n' 'SETSID_EXITING'; exit 9` + "\n"
+		start := time.Now()
+		if err := ptySess.WriteInput([]byte(cmdLine)); err != nil {
+			cancel()
+			t.Fatalf("WriteInput failed: %v", err)
+		}
+
+		frames := make(chan Frame, 128)
+		go func() {
+			defer close(frames)
+			for {
+				f, readErr := ptySess.ReadFrame()
+				if readErr != nil {
+					return
+				}
+				frames <- f
+			}
+		}()
+
+		var out strings.Builder
+		var exitPayload *ExitPayload
+		deadline := time.NewTimer(1500 * time.Millisecond)
+		defer deadline.Stop()
+
+	loop:
+		for {
+			select {
+			case f, ok := <-frames:
+				if !ok {
+					t.Fatalf("PTY stream closed before EXIT frame; output=%q", out.String())
+				}
+				switch f.Type {
+				case FrameStdout:
+					out.Write(f.Payload)
+				case FrameExit:
+					var ep ExitPayload
+					if err := json.Unmarshal(f.Payload, &ep); err != nil {
+						t.Fatalf("unmarshal EXIT: %v", err)
+					}
+					exitPayload = &ep
+					break loop
+				}
+			case <-deadline.C:
+				t.Fatalf("timed out waiting for PTY EXIT frame with setsid descendant; output=%q", out.String())
+			}
+		}
+		elapsed := time.Since(start)
+
+		setsidPID := readAndCleanupPIDFile(t, pidFile)
+
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("PTY exit took %v with setsid descendant (want < 1.5s)", elapsed)
+		}
+		if exitPayload == nil || exitPayload.Code != 9 {
+			t.Fatalf("EXIT payload = %+v, want code=9", exitPayload)
+		}
+		if !strings.Contains(out.String(), "PTY_SETSID_EXITING") {
+			t.Fatalf("expected PTY_SETSID_EXITING in output, got %q", out.String())
+		}
+		// Prove the setsid grandchild was genuinely still alive (holding the slave
+		// PTY fd open) when EXIT arrived.
+		if killErr := unix.Kill(setsidPID, 0); killErr != nil {
+			t.Fatalf("expected setsid descendant %d to still be alive, got %v", setsidPID, killErr)
+		}
+
+		// Graceful shutdown must complete promptly without deadlocking on s.wg.Wait().
+		cancel()
+		select {
+		case serveErr := <-errCh:
+			if serveErr != nil {
+				t.Fatalf("Serve returned error on shutdown: %v", serveErr)
+			}
+		case <-time.After(1 * time.Second):
+			t.Fatal("Serve deadlocked on shutdown after PTY with setsid descendant")
+		}
+	})
+
+	t.Run("disconnect_and_shutdown_with_setsid_holding_slave_pty", func(t *testing.T) {
+		workDir := t.TempDir()
+		pidFile := filepath.Join(workDir, "pty-setsid-disc.pid")
+
+		client, cancel, errCh := startTestServer(t, Config{
+			KillGracePeriod: 100 * time.Millisecond,
+			PipeDrainGrace:  80 * time.Millisecond,
+		})
+
+		ptySess, err := client.OpenPTY(Request{
+			Shell: "/bin/sh",
+			Cwd:   workDir,
+			Env: []string{
+				"SETSID_BIN=" + setsidPath,
+				"PIDFILE=" + pidFile,
+			},
+		})
+		if err != nil {
+			cancel()
+			t.Fatalf("OpenPTY failed: %v", err)
+		}
+
+		// Spawn a double-forked setsid descendant so it escapes PPID and SID,
+		// keeping the slave PTY open even after disconnect.
+		cmdLine := `("$SETSID_BIN" /bin/sh -c 'echo $$ > "$PIDFILE.tmp" && mv "$PIDFILE.tmp" "$PIDFILE"; exec /bin/sleep 30' &); while [ ! -s "$PIDFILE" ]; do :; done; printf 'READY_%s\n' 'TO_DISCONNECT'` + "\n"
+		if err := ptySess.WriteInput([]byte(cmdLine)); err != nil {
+			cancel()
+			t.Fatalf("WriteInput failed: %v", err)
+		}
+
+		var out strings.Builder
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && !strings.Contains(out.String(), "READY_TO_DISCONNECT") {
+			_ = ptySess.Conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+			f, readErr := ptySess.ReadFrame()
+			if readErr != nil {
+				cancel()
+				t.Fatalf("ReadFrame failed before READY_TO_DISCONNECT: %v; output=%q", readErr, out.String())
+			}
+			if f.Type == FrameStdout {
+				out.Write(f.Payload)
+			}
+		}
+		if !strings.Contains(out.String(), "READY_TO_DISCONNECT") {
+			cancel()
+			t.Fatalf("did not see READY_TO_DISCONNECT; output=%q", out.String())
+		}
+
+		_ = readAndCleanupPIDFile(t, pidFile)
+
+		// Disconnect client and cancel server; neither may hang.
+		_ = ptySess.Close()
+		waitForProcessGone(t, ptySess.PID, 2*time.Second)
+
+		cancel()
+		select {
+		case serveErr := <-errCh:
+			if serveErr != nil {
+				t.Fatalf("Serve returned error on shutdown: %v", serveErr)
+			}
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("Serve deadlocked on shutdown after PTY disconnect with setsid descendant")
+		}
+	})
 }

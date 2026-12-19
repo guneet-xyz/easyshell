@@ -23,7 +23,11 @@ func resizePTY(_ *os.File, _, _ uint16) error {
 
 func killProcessGroup(_ int, _ syscall.Signal) {}
 
+func killProcessTree(_ int, _ syscall.Signal) {}
+
 func killPTYSession(_ *os.File, _ int, _ syscall.Signal) {}
+
+func killPTYSessionTree(_ *os.File, _ int, _ syscall.Signal) {}
 
 func extractExitStatus(waitErr error) (int, string) {
 	if waitErr == nil {

@@ -1,6 +1,7 @@
 package vmagent
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,5 +83,32 @@ func TestListenUnixRefusesRegularFile(t *testing.T) {
 	content, err := os.ReadFile(regularFile)
 	if err != nil || string(content) != "keep" {
 		t.Fatalf("regular file was modified or removed: content=%q err=%v", content, err)
+	}
+}
+
+func TestIsAllowedRemoteAddr(t *testing.T) {
+	var typedNil *VsockAddr
+
+	tests := []struct {
+		name string
+		addr net.Addr
+		want bool
+	}{
+		{"vsock_host_value", VsockAddr{CID: VsockCIDHost, Port: 12345}, true},
+		{"vsock_host_ptr", &VsockAddr{CID: VsockCIDHost, Port: 12345}, true},
+		{"vsock_local_rejected", VsockAddr{CID: 1, Port: 12345}, false},
+		{"vsock_guest_rejected", VsockAddr{CID: 3, Port: 12345}, false},
+		{"vsock_any_rejected", VsockAddr{CID: VsockCIDAny, Port: 12345}, false},
+		{"vsock_nil_ptr_rejected", typedNil, false},
+		{"unix_addr_allowed", &net.UnixAddr{Name: "/tmp/test.sock", Net: "unix"}, true},
+		{"nil_addr_allowed", nil, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isAllowedRemoteAddr(tc.addr); got != tc.want {
+				t.Fatalf("isAllowedRemoteAddr(%T %#v) = %v, want %v", tc.addr, tc.addr, got, tc.want)
+			}
+		})
 	}
 }

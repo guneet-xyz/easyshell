@@ -100,3 +100,61 @@ describe("runner env — RUNNER_LABELS & RUNNER_PRIORITY parsing", () => {
     )
   })
 })
+
+describe("runner env — RUNNER_RUNTIME_SESSION_CAPS & RUNNER_RUNTIME_SUBMISSION_CAPS parsing", () => {
+  it("defaults both runtime cap maps to {} when omitted, empty, or whitespace", async () => {
+    const { env } = await import("../src/env")
+    expect(env.RUNNER_RUNTIME_SESSION_CAPS).toEqual({})
+    expect(env.RUNNER_RUNTIME_SUBMISSION_CAPS).toEqual({})
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_RUNTIME_SESSION_CAPS", "")
+    vi.stubEnv("RUNNER_RUNTIME_SUBMISSION_CAPS", "   ")
+    const { env: blankEnv } = await import("../src/env")
+    expect(blankEnv.RUNNER_RUNTIME_SESSION_CAPS).toEqual({})
+    expect(blankEnv.RUNNER_RUNTIME_SUBMISSION_CAPS).toEqual({})
+  })
+
+  it("parses valid JSON per-runtime positive integer caps", async () => {
+    vi.stubEnv(
+      "RUNNER_RUNTIME_SESSION_CAPS",
+      '{"k8s-cluster": 6, "linux-systemd": 12}',
+    )
+    vi.stubEnv("RUNNER_RUNTIME_SUBMISSION_CAPS", '{"k8s-cluster": 2}')
+    const { env } = await import("../src/env")
+    expect(env.RUNNER_RUNTIME_SESSION_CAPS).toEqual({
+      "k8s-cluster": 6,
+      "linux-systemd": 12,
+    })
+    expect(env.RUNNER_RUNTIME_SUBMISSION_CAPS).toEqual({
+      "k8s-cluster": 2,
+    })
+  })
+
+  it("rejects zero, negative, float, string, non-object, malformed JSON, and unknown runtime keys", async () => {
+    const invalidCases = [
+      '{"k8s-cluster": 0}',
+      '{"k8s-cluster": -3}',
+      '{"k8s-cluster": 2.5}',
+      '{"k8s-cluster": "6"}',
+      '{"k8s-cluster": true}',
+      '{"unknown-runtime": 4}',
+      "[1, 2, 3]",
+      "null",
+      "not-json",
+    ]
+    for (const raw of invalidCases) {
+      vi.resetModules()
+      vi.stubEnv("RUNNER_RUNTIME_SESSION_CAPS", raw)
+      await expect(import("../src/env")).rejects.toThrow(
+        /Invalid environment variables/,
+      )
+    }
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_RUNTIME_SUBMISSION_CAPS", '{"k8s-cluster": 0}')
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+  })
+})

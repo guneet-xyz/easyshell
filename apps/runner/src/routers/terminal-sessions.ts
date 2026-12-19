@@ -62,6 +62,8 @@ import {
 import {
   decrementSession,
   getCapacity,
+  getRuntimeSessionCap,
+  getRuntimeSessionUsed,
   tryReserveSession,
 } from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
@@ -214,19 +216,34 @@ export function createTerminalSessionsRouter(
             }
           }
 
-          if (!tryReserveSession()) {
+          if (!tryReserveSession(input.runtime, input.container_name)) {
             const capacity = getCapacity()
+            const runtimeUsed = getRuntimeSessionUsed(input.runtime)
+            const runtimeMax = getRuntimeSessionCap(input.runtime)
+            const perRuntimeExhausted =
+              capacity.session_used < capacity.session_max &&
+              runtimeMax !== undefined &&
+              runtimeUsed >= runtimeMax
             log.warn(
               {
                 container_name: input.container_name,
+                runtime: input.runtime ?? "alpine-shell",
                 used: capacity.session_used,
                 max: capacity.session_max,
+                ...(runtimeMax !== undefined
+                  ? { runtime_used: runtimeUsed, runtime_max: runtimeMax }
+                  : {}),
+                reason: perRuntimeExhausted
+                  ? "runtime_capacity_exceeded"
+                  : "capacity_exceeded",
               },
               "terminal-session.at-capacity",
             )
             throw new TRPCError({
               code: "TOO_MANY_REQUESTS",
-              message: "runner at session capacity",
+              message: perRuntimeExhausted
+                ? `runner at session capacity for runtime "${input.runtime ?? "alpine-shell"}"`
+                : "runner at session capacity",
             })
           }
 
@@ -546,7 +563,7 @@ export function createTerminalSessionsRouter(
             return { ok: true }
           } finally {
             if (slotHeld) {
-              decrementSession()
+              decrementSession(input.runtime, input.container_name)
             }
             clearInFlight(jobId)
           }

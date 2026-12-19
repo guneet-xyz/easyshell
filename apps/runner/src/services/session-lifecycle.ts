@@ -51,6 +51,8 @@ export function endSession(
     jobMeta?.network_name ?? null,
     jobMeta?.runtime ?? null,
   )
-  if (changed > 0 && previous?.docker_state === "running") decrementSession()
+  if (changed > 0 && previous?.docker_state === "running") {
+    decrementSession(jobMeta?.runtime, containerName)
+  }
   return changed > 0
 }

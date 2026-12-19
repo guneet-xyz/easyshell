@@ -65,7 +65,9 @@ import {
 import {
   decrementSubmission,
   getCapacity,
-  incrementSubmission,
+  getRuntimeSubmissionCap,
+  getRuntimeSubmissionUsed,
+  tryReserveSubmission,
 } from "../services/capacity"
 import { clearInFlight, markInFlight } from "../services/in-flight"
 import { parseLiveVerifyOutput } from "../services/live-verify"
@@ -721,7 +723,7 @@ function runSubmissionJob(params: {
       }
       clearInFlight(jobId)
       // Decrement exactly once, after the runtime lifecycle is fully done.
-      decrementSubmission()
+      decrementSubmission(runtime, jobId)
       // Enqueue cleanup for the cleanup worker as belt-and-suspenders GC.
       db.prepare(
         `INSERT OR IGNORE INTO cleanup_pending
@@ -826,22 +828,30 @@ export function createJobsRouter(
             }
           }
 
-          // 2. Capacity gate — only submission mode is implemented in T19.
-          //    Session mode (T20) will get its own counter.
-          const submissionUsed = getCapacity().submission_used
-          if (
-            input.mode === "submission" &&
-            submissionUsed >= env.SUBMISSION_MAX_CONCURRENCY
-          ) {
-            log.warn(
-              {
-                job_id: input.job_id,
-                used: submissionUsed,
-                max: env.SUBMISSION_MAX_CONCURRENCY,
-              },
-              "job.accept.at-capacity",
-            )
-            return { status: "at_capacity" }
+          // 2. Atomic capacity gate — checks both global SUBMISSION_MAX_CONCURRENCY
+          //    and optional per-runtime RUNNER_RUNTIME_SUBMISSION_CAPS before
+          //    touching SQLite so concurrent accepts cannot squeak past either cap.
+          let slotReserved = false
+          if (input.mode === "submission") {
+            if (!tryReserveSubmission(input.runtime, input.job_id)) {
+              const capacity = getCapacity()
+              const runtimeUsed = getRuntimeSubmissionUsed(input.runtime)
+              const runtimeMax = getRuntimeSubmissionCap(input.runtime)
+              log.warn(
+                {
+                  job_id: input.job_id,
+                  runtime: input.runtime ?? "alpine-shell",
+                  used: capacity.submission_used,
+                  max: capacity.submission_max,
+                  ...(runtimeMax !== undefined
+                    ? { runtime_used: runtimeUsed, runtime_max: runtimeMax }
+                    : {}),
+                },
+                "job.accept.at-capacity",
+              )
+              return { status: "at_capacity" }
+            }
+            slotReserved = true
           }
 
           // 3. Insert the accepted_job + container rows in a single transaction
@@ -857,40 +867,46 @@ export function createJobsRouter(
             : null
           const networkName = validatedSidecar ? managedNetworkName() : null
 
-          db.transaction(() => {
-            db.prepare(
-              `INSERT INTO accepted_job
-                (job_id, container_name, image, mode, input, status, accepted_at, sidecar_name, network_name, runtime)
-                VALUES (?,?,?,?,?,?,?,?,?,?)`,
-            ).run(
-              input.job_id,
-              input.container_name,
-              input.image,
-              input.mode,
-              input.input ?? null,
-              "accepted",
-              now,
-              sidecarName,
-              networkName,
-              input.runtime ?? null,
-            )
-            db.prepare(
-              `INSERT INTO container
-                (container_name, job_id, docker_state, working_dir, created_at)
-                VALUES (?,?,?,?,?)`,
-            ).run(
-              input.container_name,
-              input.job_id,
-              "starting",
-              workingDir,
-              now,
-            )
-          })()
+          try {
+            db.transaction(() => {
+              db.prepare(
+                `INSERT INTO accepted_job
+                  (job_id, container_name, image, mode, input, status, accepted_at, sidecar_name, network_name, runtime)
+                  VALUES (?,?,?,?,?,?,?,?,?,?)`,
+              ).run(
+                input.job_id,
+                input.container_name,
+                input.image,
+                input.mode,
+                input.input ?? null,
+                "accepted",
+                now,
+                sidecarName,
+                networkName,
+                input.runtime ?? null,
+              )
+              db.prepare(
+                `INSERT INTO container
+                  (container_name, job_id, docker_state, working_dir, created_at)
+                  VALUES (?,?,?,?,?)`,
+              ).run(
+                input.container_name,
+                input.job_id,
+                "starting",
+                workingDir,
+                now,
+              )
+            })()
+          } catch (err) {
+            if (slotReserved) {
+              decrementSubmission(input.runtime, input.job_id)
+            }
+            throw err
+          }
 
-          // 4. Spawn the background runner. Increment BEFORE spawning so two
-          //    parallel accepts can't both pass the capacity gate.
+          // 4. Spawn the background runner (slot ownership transfers to
+          //    runSubmissionJob's `finally` block).
           if (input.mode === "submission") {
-            incrementSubmission()
             runSubmissionJob({
               backend,
               jobId: input.job_id,

@@ -1,3 +1,5 @@
+import React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ── Mocks MUST be registered before importing the SUT ────────────────────────
@@ -13,10 +15,12 @@ vi.mock("@/env", () => ({ env: envState }))
 
 // ── Import the SUT after mocks are registered ────────────────────────────────
 
-const { serializeMdx } = await import("@/lib/server/mdx")
+const { clearMdxCache, renderServerMdx, serializeMdx } =
+  await import("@/lib/server/mdx")
 
 beforeEach(() => {
   vi.clearAllMocks()
+  clearMdxCache()
 })
 
 describe("serializeMdx", () => {
@@ -163,6 +167,57 @@ describe("serializeMdx", () => {
 
   it("failure path: rejects non-string input with a TypeError", async () => {
     await expect(serializeMdx(null as unknown as string)).rejects.toThrow(
+      TypeError,
+    )
+  })
+})
+
+describe("renderServerMdx", () => {
+  it("renders syntax-highlighted SSR HTML with custom components and reuses the cached component function", async () => {
+    const source = [
+      "# Guide Heading",
+      "",
+      "```bash",
+      'echo "hello"',
+      "```",
+    ].join("\n")
+
+    const first = await renderServerMdx(source, {
+      h1: ({ children }) =>
+        React.createElement("h2", { className: "custom-h1-a" }, children),
+    })
+    const second = await renderServerMdx(source, {
+      h1: ({ children }) =>
+        React.createElement("h2", { className: "custom-h1-b" }, children),
+    })
+
+    expect(second.type).toBe(first.type)
+
+    const htmlA = renderToStaticMarkup(first)
+    const htmlB = renderToStaticMarkup(second)
+    expect(htmlA).toContain('<h2 class="custom-h1-a">Guide Heading</h2>')
+    expect(htmlB).toContain('<h2 class="custom-h1-b">Guide Heading</h2>')
+    expect(htmlA).toContain("hljs language-bash")
+    expect(htmlA).toContain("hljs-built_in")
+    expect(htmlA).toContain("hljs-string")
+  })
+
+  it("preserves blockJS and blockDangerousJS guards by stripping JS expressions", async () => {
+    const source = "Safe text {1 + 1} and {process.env.NODE_ENV}."
+
+    const element = await renderServerMdx(source)
+    const html = renderToStaticMarkup(element)
+
+    expect(html).toContain("Safe text")
+    expect(html).not.toContain("2")
+    expect(html).not.toContain("test")
+  })
+
+  it("failure path: rejects malformed MDX and non-string input cleanly", async () => {
+    await expect(
+      renderServerMdx("# Broken\n\n<UnclosedComponent prop="),
+    ).rejects.toThrow()
+    await expect(renderServerMdx(null as unknown as string)).rejects.toThrow(
       TypeError,
     )
   })

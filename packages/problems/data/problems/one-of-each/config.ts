@@ -28,6 +28,7 @@ const config: ProblemConfig = {
   title: "One of Each",
   description: `Everyone RSVP'd three times. Grandma RSVP'd nine. The caterer is not amused. 🎉`,
   difficulty: "easy",
+  retired: true,
   tags: ["text-processing"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),

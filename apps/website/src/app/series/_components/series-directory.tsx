@@ -3,6 +3,7 @@
 import {
   ArrowRight,
   ArrowUpDown,
+  Award,
   Box,
   CheckCircle2,
   FolderOpen,
@@ -37,9 +38,16 @@ import {
 } from "@/lib/series-badges"
 import { cn } from "@/lib/utils"
 
+export interface SeriesTrackPill {
+  slug: string
+  code: string
+  shortTitle: string
+}
+
 interface SeriesDirectoryProps {
   items: Array<SeriesDirectoryItem>
   hasSession: boolean
+  tracksBySeriesSlug?: Readonly<Record<string, ReadonlyArray<SeriesTrackPill>>>
 }
 
 const LEVEL_ORDER: ReadonlyArray<SeriesLevel> = [
@@ -63,7 +71,11 @@ function levelBadgeClasses(level: SeriesLevel): string {
   }
 }
 
-export function SeriesDirectory({ items, hasSession }: SeriesDirectoryProps) {
+export function SeriesDirectory({
+  items,
+  hasSession,
+  tracksBySeriesSlug = {},
+}: SeriesDirectoryProps) {
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState<SeriesStatusFilter>("all")
   const [level, setLevel] = useState<SeriesLevelFilter>("all")
@@ -300,6 +312,7 @@ export function SeriesDirectory({ items, hasSession }: SeriesDirectoryProps) {
               key={item.slug}
               item={item}
               hasSession={hasSession}
+              tracks={tracksBySeriesSlug[item.slug] ?? []}
             />
           ))}
         </div>
@@ -335,9 +348,11 @@ export function SeriesDirectory({ items, hasSession }: SeriesDirectoryProps) {
 function SeriesDirectoryCard({
   item,
   hasSession,
+  tracks,
 }: {
   item: SeriesDirectoryItem
   hasSession: boolean
+  tracks: ReadonlyArray<SeriesTrackPill>
 }) {
   const { progress } = item
   const { difficulties } = progress
@@ -487,6 +502,24 @@ function SeriesDirectoryCard({
                 {item.sectionCount === 1 ? "section" : "sections"}
               </span>
             </div>
+          </div>
+        ) : null}
+
+        {/* Certification track pills (many-to-many Series <-> Tracks) */}
+        {tracks.length > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {tracks.map((track) => (
+              <Link
+                key={track.slug}
+                href={`/tracks/${track.slug}`}
+                prefetch={true}
+                title={`Part of ${track.shortTitle}`}
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+              >
+                <Award className="size-3" aria-hidden="true" />
+                {track.code} Track
+              </Link>
+            ))}
           </div>
         ) : null}
 

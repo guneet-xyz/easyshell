@@ -31,6 +31,7 @@ const config: ProblemConfig = {
   title: "Remove That File",
   description: `A single file is standing in the way—time to delete it and clear the clutter! 🗑️`,
   difficulty: "easy",
+  retired: true,
   tags: ["files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),

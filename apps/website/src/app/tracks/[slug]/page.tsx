@@ -22,6 +22,7 @@ import { buildTrackMetadata } from "@/lib/seo"
 import { auth } from "@/lib/server/auth"
 import { getProblemInfo, getProblems } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
+import { getAllSeries } from "@/lib/server/series"
 import { computeTrackProgress, getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
@@ -53,10 +54,13 @@ export default async function TrackDetailPage({
   const session = await auth()
   const userId = session?.user.id
 
-  const [availableProblems, submissionStats] = await Promise.all([
+  const [availableProblems, allSeries, submissionStats] = await Promise.all([
     getProblems(),
+    getAllSeries(),
     userId ? getUserSubmissionStats(userId) : Promise.resolve(null),
   ])
+
+  const seriesBySlug = new Map(allSeries.map((item) => [item.slug, item]))
 
   const solvedSlugs = submissionStats
     ? Object.entries(submissionStats.problems)
@@ -283,6 +287,11 @@ export default async function TrackDetailPage({
             const availableLabs = (domainProgress?.availableSlugs ?? [])
               .map((problemSlug) => labMap.get(problemSlug))
               .filter((lab): lab is LabMeta => lab !== undefined)
+            const domainSeries = domain.seriesSlugs
+              .map((seriesSlug) => seriesBySlug.get(seriesSlug))
+              .filter(
+                (item): item is NonNullable<typeof item> => item !== undefined,
+              )
 
             return (
               <section
@@ -308,6 +317,27 @@ export default async function TrackDetailPage({
                       <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
                         {domain.description}
                       </p>
+                      {domainSeries.length > 0 ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          <span className="font-geist-mono text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                            Series:
+                          </span>
+                          {domainSeries.map((series) => (
+                            <Link
+                              key={series.slug}
+                              href={`/series/${series.slug}`}
+                              prefetch={true}
+                              className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/10 hover:text-emerald-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:border-emerald-500/50 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+                            >
+                              <Layers
+                                className="size-3 text-emerald-600 dark:text-emerald-400"
+                                aria-hidden="true"
+                              />
+                              {series.name}
+                            </Link>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="flex shrink-0 flex-col sm:w-48 sm:items-end">

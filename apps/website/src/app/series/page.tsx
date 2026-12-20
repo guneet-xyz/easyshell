@@ -15,6 +15,7 @@ import { auth } from "@/lib/server/auth"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
+import { getTracksForSeries } from "@/lib/tracks"
 
 import { SeriesDirectory } from "./_components/series-directory"
 
@@ -55,6 +56,20 @@ export default async function SeriesPage() {
     items,
     submissionStats?.problems ?? null,
   )
+  const tracksBySeriesSlug: Record<
+    string,
+    Array<{ slug: string; code: string; shortTitle: string }>
+  > = {}
+  for (const series of allSeries) {
+    const matchingTracks = getTracksForSeries(series.slug)
+    if (matchingTracks.length > 0) {
+      tracksBySeriesSlug[series.slug] = matchingTracks.map((track) => ({
+        slug: track.slug,
+        code: track.code,
+        shortTitle: track.shortTitle,
+      }))
+    }
+  }
   const hasSession = submissionStats !== null
 
   return (
@@ -158,7 +173,11 @@ export default async function SeriesPage() {
 
       {/* Main Directory */}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:py-12">
-        <SeriesDirectory items={items} hasSession={hasSession} />
+        <SeriesDirectory
+          items={items}
+          hasSession={hasSession}
+          tracksBySeriesSlug={tracksBySeriesSlug}
+        />
       </main>
 
       <Footer className="mt-auto" />

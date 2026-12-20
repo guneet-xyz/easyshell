@@ -31,6 +31,7 @@ const config: ProblemConfig = {
   title: "Count Words",
   description: `Count the number of words in a file.`,
   difficulty: "easy",
+  retired: true,
   tags: ["text-processing"],
   testcases: [
     await testcaseConfig({

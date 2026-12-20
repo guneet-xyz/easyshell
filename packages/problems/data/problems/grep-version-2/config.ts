@@ -39,6 +39,7 @@ const config: ProblemConfig = {
   title: "Grep Version 2",
   description: "Extract version number from your project",
   difficulty: "hard",
+  retired: true,
   tags: ["regex", "files", "text-processing"],
   testcases: [
     await testcaseConfig({

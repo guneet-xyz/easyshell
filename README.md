@@ -33,11 +33,11 @@
 | `/`                                  | Landing page with interactive terminal preview and featured tracks                                                                                                                                                 |
 | `/browse`                            | Personalized Progress Hub (or Starter Hub), Up Next recommendations, Daily Challenge card, and URL-synced search, Status, Difficulty, 26-tag, Series, Track, Runtime, and Grading filters, sorting, and pagination |
 | `/problems/[problemSlug]`            | Problem workspace with live PTY terminal, Reset Sandbox, context-aware Previous/Next navigation, spoiler-guarded hints, submission history, and live environment evaluation                                        |
-| `/series`, `/series/[slug]`          | Directory of all 13 curated problem series with section progress and quick-jump navigation                                                                                                                         |
+| `/series`, `/series/[slug]`          | Directory of all 19 curated topic series (composed many-to-many into Certification Tracks) with section progress and quick-jump navigation                                                                         |
 | `/tracks`, `/tracks/[slug]`          | Weighted 5-domain **LFCS** (`20/10/25/25/20`, 67% pass) and **CKAD** (`20/20/15/25/20`, 66% pass) certification syllabus trackers                                                                                  |
 | `/exams`, `/exams/[attemptId]`       | Free Timed Mock Exams: **LFCS** (`120m` 15-task Full / `45m` 6-task Quick, 67% pass) and **CKAD** (`120m` 10-task Full / `45m` 5-task Quick, 66% pass), with domain-weighted score reports                         |
 | `/daily`                             | Rotating UTC Daily Challenge, streak tracker, recent 5-day archive, and shareable results                                                                                                                          |
-| `/wiki`, `/wiki/[slug]`              | 179 problem editorials and 10 domain study guides (5 LFCS + 5 CKAD)                                                                                                                                                |
+| `/wiki`, `/wiki/[slug]`              | 155 active problem editorials and 10 domain study guides (5 LFCS + 5 CKAD)                                                                                                                                         |
 | `/profile/[username]`, `/settings`   | Public learner profile (activity heatmap, difficulty breakdown, tracks/series progress, exam summary, recent submissions) and profile, theme, terminal font, and prompt settings                                   |
 | `/admin/runners`, `/admin/telemetry` | Admin consoles for runner provisioning, runtime label management, instant-cutover token rotation/revocation, and 7d/30d activation funnel, feature, & lab-friction telemetry                                       |
 
@@ -47,15 +47,15 @@
 
 All problems, series, and wiki content live in [`packages/problems/`](packages/problems/README.md):
 
-- **179 problems** (71 Easy, 81 Medium, 27 Hard):
-  - **89 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`script` grading)
-  - **44 Stage-A LFCS `linux-container` labs** — unprivileged Ubuntu 24.04 containers (`live_verify` grading)
+- **155 active problems** (59 Easy, 75 Medium, 21 Hard; plus 24 soft-retired legacy labs preserved for historical submission lookups):
+  - **70 core `alpine-shell` problems** — BusyBox `sh` on Alpine 3.21 (`script` grading)
+  - **39 Linux Systems `linux-container` labs** — unprivileged Ubuntu 24.04 containers (`live_verify` grading)
   - **8 Production SRE Incidents `linux-container` labs** — Ubuntu 24.04 incident triage labs (`live_verify` grading, including 5 isolated multi-service sidecar labs)
-  - **28 Stage-B `linux-systemd` Firecracker KVM microVM labs** — Ubuntu 24.04 with real PID 1 `systemd` (`live_verify` grading over vsock: 8 systemd operations labs, 8 LFCS Storage/LVM/XFS/ext4 labs, 6 LFCS Networking/Firewall/NAT/Netplan/tcpdump/Chrony labs, and 6 LFCS Kernel/Journald/`at`/Podman+Quadlet labs; see `scripts/build-vm-agent-disk.sh` and [`docs/protocol/vm-agent.md`](docs/protocol/vm-agent.md))
-  - **10 CKAD `k8s-cluster` Firecracker KVM microVM labs** — 100% airgapped single-node `k3s` clusters (`live_verify` grading over vsock, covering all 5 official CNCF CKAD domains: multi-container Pods, CronJobs & PVCs, Deployment rollouts/rollbacks, offline Helm v4 charts, probes & multi-container logs, ConfigMaps/Secrets, RBAC & securityContexts, Services & Endpoints, and live `kube-router` NetworkPolicies)
-- **13 series** (`packages/problems/data/series.ts`): _Shell Basics_, _File Management_, _Parsing_, _Text Surgery_, _Data Wrangling_, _Secrets & Ciphers_, _Archive Janitor_, _Log Detective_, _Talking to Servers_, _LFCS Hands-On Labs_, _Production SRE Incidents_, _Systemd & Linux VM Operations_, and _CKAD Kubernetes Labs_.
+  - **28 `linux-systemd` Firecracker KVM microVM labs** — Ubuntu 24.04 with real PID 1 `systemd` (`live_verify` grading over vsock: 8 systemd operations labs, 8 Linux Storage/LVM/XFS/ext4 labs, 6 Linux Networking/Firewall/NAT/Netplan/tcpdump/Chrony labs, and 6 Linux Kernel/Journald/`at`/Podman+Quadlet labs; see `scripts/build-vm-agent-disk.sh` and [`docs/protocol/vm-agent.md`](docs/protocol/vm-agent.md))
+  - **10 Kubernetes `k8s-cluster` Firecracker KVM microVM labs** (ready for +15 `k8s-*` labs!) — 100% airgapped single-node `k3s` clusters (`live_verify` grading over vsock, covering all 5 official CNCF CKAD domains: multi-container Pods, CronJobs & PVCs, Deployment rollouts/rollbacks, offline Helm v4 charts, probes & multi-container logs, ConfigMaps/Secrets, RBAC & securityContexts, Services & Endpoints, and live `kube-router` NetworkPolicies)
+- **19 topic series** (`packages/problems/data/series.ts`, composed many-to-many into Certification Tracks): _Shell Basics_, _File Management_, _Text Surgery_, _Data Wrangling_, _Log Detective_, _Talking to Servers_, _Archive Janitor_, _Secrets & Integrity_, _Linux Essential Tools_, _Linux Users & Permissions_, _Linux Systemd & Operations_, _Linux Networking & Firewalls_, _Linux Storage & LVM_, _Production SRE Incidents_, _Kubernetes Workloads & Storage_, _Kubernetes Deployments & Packaging_, _Kubernetes Observability & Debugging_, _Kubernetes Config & Security_, and _Kubernetes Services & Networking_.
 - **26 canonical tags** (`packages/problems/schema.ts`, 1–4 tags per problem): `shell-basics`, `scripting`, `files`, `text-processing`, `regex`, `json`, `csv`, `logs`, `archives`, `encoding`, `http`, `networking`, `storage`, `permissions`, `users`, `processes`, `services`, `scheduling`, `operations`, `security`, `troubleshooting`, `git`, `lfcs`, `ckad`, `kubernetes`, `helm`.
-- **189 Wiki pages** (`packages/problems/data/wiki/`): 179 problem editorials plus **10 domain study guides** (5 LFCS + 5 CKAD).
+- **165 active Wiki pages** (`packages/problems/data/wiki/`): 155 active problem editorials plus **10 domain study guides** (5 LFCS + 5 CKAD).
 
 ### Problem Layout
 
@@ -107,12 +107,12 @@ flowchart LR
 
 #### Packages (`packages/`)
 
-| Package             | Role                                                                                                |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities |
-| `packages/problems` | 179 problems, 13 series, 189 wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
-| `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                 |
-| `packages/utils`    | Shared build and process execution helpers (`@easyshell/utils`)                                     |
+| Package             | Role                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities                                            |
+| `packages/problems` | 155 active problems (plus 24 soft-retired), 19 topic series, 165 active wiki pages, Zod config schemas, and Docker image build/test/cache CLIs |
+| `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                                                            |
+| `packages/utils`    | Shared build and process execution helpers (`@easyshell/utils`)                                                                                |
 
 For protocol details, failure handling, and multi-runtime pool configuration (`alpine-shell`, `linux-container`, `linux-systemd`, `docker-dind`, `k8s-cluster`), see [`docs/protocol/coordinator-runner.md`](docs/protocol/coordinator-runner.md) and [`docs/multi-runtime-runners.md`](docs/multi-runtime-runners.md).
 

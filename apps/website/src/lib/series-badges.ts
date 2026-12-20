@@ -3,12 +3,7 @@ import {
   type ProblemSolveStatus,
   type SeriesDefinition,
 } from "@/lib/series"
-import {
-  getAllTracks,
-  getTrackBySlug,
-  LFCS_STAGE_B_VM_SLUGS,
-  type CertificationTrack,
-} from "@/lib/tracks"
+import { getAllTracks, type CertificationTrack } from "@/lib/tracks"
 
 export type BadgeIconName =
   | "terminal"
@@ -24,6 +19,15 @@ export type BadgeIconName =
   | "flame"
   | "cpu"
   | "layers"
+  | "wrench"
+  | "users"
+  | "network"
+  | "hard-drive"
+  | "box"
+  | "package"
+  | "activity"
+  | "lock"
+  | "waypoints"
   | "award"
   | "zap"
   | "crosshair"
@@ -82,11 +86,13 @@ export type SolvedSlugsInput =
   | null
   | undefined
 
-export const LFCS_STAGE_A_MASTER_BADGE_ID = "lfcs-stage-a-master"
+export const LFCS_TRACK_MASTER_BADGE_ID = "lfcs-track-master"
+export const CKAD_TRACK_MASTER_BADGE_ID = "ckad-track-master"
 
 export const SERIES_BADGE_DEFINITIONS: Readonly<
   Record<string, SeriesBadgeDefinition>
 > = {
+  // ── Shell & CLI (8) ───────────────────────────────────────────────────────
   "shell-basics": {
     id: "shell-basics",
     slug: "shell-basics",
@@ -113,19 +119,6 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     accent: "sky",
     href: "/series/file-management",
   },
-  parsing: {
-    id: "parsing",
-    slug: "parsing",
-    kind: "series",
-    tier: "series",
-    title: "Stream Parser",
-    shortTitle: "Stream Parser",
-    description:
-      "Extracted structured data from raw JSON payloads and regular expressions.",
-    icon: "braces",
-    accent: "cyan",
-    href: "/series/parsing",
-  },
   "text-surgery": {
     id: "text-surgery",
     slug: "text-surgery",
@@ -147,36 +140,10 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     title: "Data Wrangler",
     shortTitle: "Data Wrangler",
     description:
-      "Reshaped, joined, and converted JSON, CSV, and config files cleanly.",
+      "Extracted patterns with grep and reshaped JSON, CSV, and config files cleanly.",
     icon: "database",
     accent: "blue",
     href: "/series/data-wrangling",
-  },
-  "secrets-and-ciphers": {
-    id: "secrets-and-ciphers",
-    slug: "secrets-and-ciphers",
-    kind: "series",
-    tier: "series",
-    title: "Cipher Breaker",
-    shortTitle: "Cipher Breaker",
-    description:
-      "Decoded encodings, cracked layered ciphers, and verified file integrity.",
-    icon: "key-round",
-    accent: "purple",
-    href: "/series/secrets-and-ciphers",
-  },
-  "archive-janitor": {
-    id: "archive-janitor",
-    slug: "archive-janitor",
-    kind: "series",
-    tier: "series",
-    title: "Archive Janitor",
-    shortTitle: "Archive Janitor",
-    description:
-      "Unpacked nested archives and reclaimed disk space from server clutter.",
-    icon: "archive",
-    accent: "amber",
-    href: "/series/archive-janitor",
   },
   "log-detective": {
     id: "log-detective",
@@ -204,18 +171,98 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     accent: "teal",
     href: "/series/talking-to-servers",
   },
-  "lfcs-labs": {
-    id: "lfcs-labs",
-    slug: "lfcs-labs",
+  "archive-janitor": {
+    id: "archive-janitor",
+    slug: "archive-janitor",
     kind: "series",
     tier: "series",
-    title: "LFCS Lab Finisher",
-    shortTitle: "LFCS Finisher",
+    title: "Archive Janitor",
+    shortTitle: "Archive Janitor",
     description:
-      "Completed every hands-on Ubuntu container lab in the LFCS series.",
-    icon: "shield-check",
-    accent: "rose",
-    href: "/series/lfcs-labs",
+      "Unpacked archives and reclaimed disk space from server clutter.",
+    icon: "archive",
+    accent: "amber",
+    href: "/series/archive-janitor",
+  },
+  "secrets-and-integrity": {
+    id: "secrets-and-integrity",
+    slug: "secrets-and-integrity",
+    kind: "series",
+    tier: "series",
+    title: "Integrity Guardian",
+    shortTitle: "Integrity",
+    description:
+      "Decoded encodings, inspected binaries, and verified file checksums.",
+    icon: "key-round",
+    accent: "purple",
+    href: "/series/secrets-and-integrity",
+  },
+
+  // ── Linux Systems & SRE (6) ───────────────────────────────────────────────
+  "linux-essential-tools": {
+    id: "linux-essential-tools",
+    slug: "linux-essential-tools",
+    kind: "series",
+    tier: "series",
+    title: "Linux Toolsmith",
+    shortTitle: "Toolsmith",
+    description:
+      "Mastered links, find/exec triage, Git recovery, ACL backups, and Bash monitoring.",
+    icon: "wrench",
+    accent: "emerald",
+    href: "/series/linux-essential-tools",
+  },
+  "linux-users-and-permissions": {
+    id: "linux-users-and-permissions",
+    slug: "linux-users-and-permissions",
+    kind: "series",
+    tier: "series",
+    title: "Access Architect",
+    shortTitle: "Access",
+    description:
+      "Managed local accounts, SGID/sticky bits, POSIX ACLs, sudoers, and PAM limits.",
+    icon: "users",
+    accent: "sky",
+    href: "/series/linux-users-and-permissions",
+  },
+  "linux-systemd-and-operations": {
+    id: "linux-systemd-and-operations",
+    slug: "linux-systemd-and-operations",
+    kind: "series",
+    tier: "series",
+    title: "Systemd Operator",
+    shortTitle: "Systemd",
+    description:
+      "Operated processes, cron, PID 1 systemd units, kernel tuning, and Podman Quadlets.",
+    icon: "cpu",
+    accent: "purple",
+    href: "/series/linux-systemd-and-operations",
+  },
+  "linux-networking-and-firewalls": {
+    id: "linux-networking-and-firewalls",
+    slug: "linux-networking-and-firewalls",
+    kind: "series",
+    tier: "series",
+    title: "Firewall Defender",
+    shortTitle: "Networking",
+    description:
+      "Hardened SSH, Nginx, UFW, nftables, IPv4 NAT routing, Netplan, and live packet triage.",
+    icon: "network",
+    accent: "teal",
+    href: "/series/linux-networking-and-firewalls",
+  },
+  "linux-storage-and-lvm": {
+    id: "linux-storage-and-lvm",
+    slug: "linux-storage-and-lvm",
+    kind: "series",
+    tier: "series",
+    title: "Storage Engineer",
+    shortTitle: "Storage",
+    description:
+      "Provisioned partitions, ext4/XFS, LVM stacks, snapshots, swap tiers, and hardened mounts.",
+    icon: "hard-drive",
+    accent: "amber",
+    href: "/series/linux-storage-and-lvm",
   },
   "sre-incidents": {
     id: "sre-incidents",
@@ -230,52 +277,108 @@ export const SERIES_BADGE_DEFINITIONS: Readonly<
     accent: "orange",
     href: "/series/sre-incidents",
   },
-  "systemd-operations": {
-    id: "systemd-operations",
-    slug: "systemd-operations",
+
+  // ── Kubernetes (5) ────────────────────────────────────────────────────────
+  "k8s-workloads-and-storage": {
+    id: "k8s-workloads-and-storage",
+    slug: "k8s-workloads-and-storage",
     kind: "series",
     tier: "series",
-    title: "Systemd Operator",
-    shortTitle: "Systemd Operator",
+    title: "Workload Builder",
+    shortTitle: "Workloads",
     description:
-      "Operated real PID 1 systemd services, calendar timers, and drop-in overrides inside Firecracker microVMs.",
-    icon: "cpu",
-    accent: "purple",
-    href: "/series/systemd-operations",
-  },
-  "ckad-labs": {
-    id: "ckad-labs",
-    slug: "ckad-labs",
-    kind: "series",
-    tier: "series",
-    title: "CKAD Operator",
-    shortTitle: "CKAD Operator",
-    description:
-      "Built, debugged, hardened, and networked Kubernetes workloads inside live airgapped k3s Firecracker microVMs.",
-    icon: "layers",
+      "Built multi-container Pods with init/sidecar patterns, shared volumes, PVCs, and CronJobs.",
+    icon: "box",
     accent: "cyan",
-    href: "/series/ckad-labs",
+    href: "/series/k8s-workloads-and-storage",
+  },
+  "k8s-deployments-and-packaging": {
+    id: "k8s-deployments-and-packaging",
+    slug: "k8s-deployments-and-packaging",
+    kind: "series",
+    tier: "series",
+    title: "Release Captain",
+    shortTitle: "Deployments",
+    description:
+      "Recovered stalled Deployment rollouts and managed offline Helm chart releases.",
+    icon: "package",
+    accent: "blue",
+    href: "/series/k8s-deployments-and-packaging",
+  },
+  "k8s-observability-and-debugging": {
+    id: "k8s-observability-and-debugging",
+    slug: "k8s-observability-and-debugging",
+    kind: "series",
+    tier: "series",
+    title: "Cluster Detective",
+    shortTitle: "Observability",
+    description:
+      "Triaged CrashLoopBackOff Pods, failing probes, and multi-container logs in live k3s.",
+    icon: "activity",
+    accent: "rose",
+    href: "/series/k8s-observability-and-debugging",
+  },
+  "k8s-config-and-security": {
+    id: "k8s-config-and-security",
+    slug: "k8s-config-and-security",
+    kind: "series",
+    tier: "series",
+    title: "Cluster Hardener",
+    shortTitle: "K8s Security",
+    description:
+      "Hardened ConfigMaps, read-only Secret volumes, least-privilege RBAC, and Pod securityContexts.",
+    icon: "lock",
+    accent: "violet",
+    href: "/series/k8s-config-and-security",
+  },
+  "k8s-services-and-networking": {
+    id: "k8s-services-and-networking",
+    slug: "k8s-services-and-networking",
+    kind: "series",
+    tier: "series",
+    title: "Service Mesh Navigator",
+    shortTitle: "K8s Network",
+    description:
+      "Fixed Service selectors and Endpoints and enforced zero-trust Kubernetes NetworkPolicies.",
+    icon: "waypoints",
+    accent: "cyan",
+    href: "/series/k8s-services-and-networking",
   },
 }
 
-export const LFCS_STAGE_A_MASTER_BADGE: SeriesBadgeDefinition = {
-  id: LFCS_STAGE_A_MASTER_BADGE_ID,
+export const LFCS_TRACK_MASTER_BADGE: SeriesBadgeDefinition = {
+  id: LFCS_TRACK_MASTER_BADGE_ID,
   slug: "lfcs",
   kind: "track",
   tier: "mastery",
-  title: "LFCS Stage-A Master",
+  title: "LFCS Track Master",
   shortTitle: "LFCS Master",
   description:
-    "Conquered all 44 LFCS Stage-A container labs across all five official exam domains.",
+    "Completed every hands-on lab across all five official LFCS exam domains.",
   icon: "award",
   accent: "amber",
   href: "/tracks/lfcs",
 }
 
+export const CKAD_TRACK_MASTER_BADGE: SeriesBadgeDefinition = {
+  id: CKAD_TRACK_MASTER_BADGE_ID,
+  slug: "ckad",
+  kind: "track",
+  tier: "mastery",
+  title: "CKAD Track Master",
+  shortTitle: "CKAD Master",
+  description:
+    "Completed every hands-on Kubernetes lab across all five official CKAD exam domains.",
+  icon: "layers",
+  accent: "cyan",
+  href: "/tracks/ckad",
+}
+
 export const TRACK_MASTERY_BADGE_DEFINITIONS: Readonly<
   Record<string, SeriesBadgeDefinition>
 > = {
-  lfcs: LFCS_STAGE_A_MASTER_BADGE,
+  lfcs: LFCS_TRACK_MASTER_BADGE,
+  ckad: CKAD_TRACK_MASTER_BADGE,
 }
 
 export function getFallbackTrackMasteryBadgeDefinition(
@@ -300,9 +403,6 @@ export function getSeriesBadgeDefinition(
   slug: string,
 ): SeriesBadgeDefinition | null {
   if (!slug) return null
-  if (slug === LFCS_STAGE_A_MASTER_BADGE_ID) {
-    return LFCS_STAGE_A_MASTER_BADGE
-  }
   const trackBadge = Object.values(TRACK_MASTERY_BADGE_DEFINITIONS).find(
     (def) => def.id === slug,
   )
@@ -326,29 +426,6 @@ export function getFallbackSeriesBadgeDefinition(
     accent: "emerald",
     href: `/series/${series.slug}`,
   }
-}
-
-export function getLfcsStageALabSlugs(): Array<string> {
-  const lfcsTrack = getTrackBySlug("lfcs")
-  if (!lfcsTrack) return []
-
-  const seen = new Set<string>()
-  const result: Array<string> = []
-
-  for (const domain of lfcsTrack.domains) {
-    for (const slug of domain.problemSlugs) {
-      if (
-        slug.startsWith("lfcs-") &&
-        !LFCS_STAGE_B_VM_SLUGS.has(slug) &&
-        !seen.has(slug)
-      ) {
-        seen.add(slug)
-        result.push(slug)
-      }
-    }
-  }
-
-  return result
 }
 
 function isIterable(value: unknown): value is Iterable<unknown> {
@@ -439,44 +516,6 @@ export function computeSeriesBadge(
   }
 }
 
-export function computeLfcsMasterBadge(
-  solvedInput?: SolvedSlugsInput,
-  options?: {
-    lfcsLabSlugs?: ReadonlyArray<string>
-  },
-): ComputedBadge {
-  const solvedSet = normalizeSolvedSlugs(solvedInput)
-  const rawSlugs = options?.lfcsLabSlugs ?? getLfcsStageALabSlugs()
-  const uniqueSlugs = Array.from(
-    new Set(
-      rawSlugs.map((slug) => slug.trim()).filter((slug) => slug.length > 0),
-    ),
-  )
-
-  const total = uniqueSlugs.length
-  let solved = 0
-  for (const slug of uniqueSlugs) {
-    if (solvedSet.has(slug)) solved += 1
-  }
-
-  const percentage = total > 0 ? Math.round((solved / total) * 100) : 0
-  const status = deriveBadgeStatus(solved, total)
-  const labLabel = total === 1 ? "lab" : "labs"
-
-  return {
-    ...LFCS_STAGE_A_MASTER_BADGE,
-    sourceName: "LFCS Stage-A Track",
-    criteria:
-      total > 0
-        ? `Solve all ${total} LFCS Stage-A ${labLabel}`
-        : "Solve all LFCS Stage-A labs",
-    status,
-    solved,
-    total,
-    percentage,
-  }
-}
-
 export function computeTrackMasterBadge(
   track: Pick<CertificationTrack, "slug" | "code" | "shortTitle" | "domains">,
   solvedInput?: SolvedSlugsInput,
@@ -535,8 +574,9 @@ export function computeSeriesBadges(
   solvedInput?: SolvedSlugsInput,
   options?: {
     availableSlugs?: Iterable<string>
+    includeTrackMastery?: boolean
+    /** @deprecated Use `includeTrackMastery`. Kept for backwards compatibility. */
     includeLfcsMaster?: boolean
-    lfcsLabSlugs?: ReadonlyArray<string>
     tracks?: ReadonlyArray<
       Pick<CertificationTrack, "slug" | "code" | "shortTitle" | "domains">
     >
@@ -558,23 +598,17 @@ export function computeSeriesBadges(
   }
 
   const shouldIncludeTrackMastery =
-    options?.includeLfcsMaster ?? badges.length > 0
+    options?.includeTrackMastery ??
+    options?.includeLfcsMaster ??
+    badges.length > 0
   if (shouldIncludeTrackMastery) {
     const registeredTracks = options?.tracks ?? getAllTracks()
     for (const track of registeredTracks) {
-      if (track.slug === "lfcs") {
-        badges.push(
-          computeLfcsMasterBadge(solvedSet, {
-            lfcsLabSlugs: options?.lfcsLabSlugs,
-          }),
-        )
-      } else {
-        badges.push(
-          computeTrackMasterBadge(track, solvedSet, {
-            availableSlugs: options?.availableSlugs,
-          }),
-        )
-      }
+      badges.push(
+        computeTrackMasterBadge(track, solvedSet, {
+          availableSlugs: options?.availableSlugs,
+        }),
+      )
     }
   }
 

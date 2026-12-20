@@ -119,6 +119,7 @@ const TRACKS = [
         weight: 20,
         description: "Core CLI",
         keyConcepts: [],
+        seriesSlugs: ["shell-basics"],
         problemSlugs: ["say-hello", "grep-version"],
       },
     ],

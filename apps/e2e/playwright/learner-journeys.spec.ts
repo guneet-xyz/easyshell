@@ -79,14 +79,14 @@ test.describe("easyshell browser E2E — learner journeys", () => {
       problemsRegion.getByRole("link", { name: /Say Hello to the Shell/i }),
     ).toBeVisible()
     await expect(
-      problemsRegion.getByRole("link", { name: /Read a File/i }),
+      problemsRegion.getByRole("link", { name: /Find That File/i }),
     ).toBeHidden()
 
     // Clear search and verify filter resets cleanly.
     await clearSearchButton.click()
     await expect(searchInput).toHaveValue("")
     await expect(
-      problemsRegion.getByRole("link", { name: /Read a File/i }),
+      problemsRegion.getByRole("link", { name: /Find That File/i }),
     ).toBeVisible()
 
     // 3. LFCS Track (/tracks/lfcs)

@@ -73,6 +73,7 @@ const TRACKS: Array<CertificationTrack> = [
         weight: 50,
         description: "First domain",
         keyConcepts: [],
+        seriesSlugs: ["series-1"],
         problemSlugs: ["prob-a", "prob-c"],
       },
       {
@@ -81,6 +82,7 @@ const TRACKS: Array<CertificationTrack> = [
         weight: 50,
         description: "Second domain",
         keyConcepts: [],
+        seriesSlugs: ["series-2"],
         // Duplicate prob-c across domains should be deduplicated
         problemSlugs: ["prob-c", "prob-d"],
       },

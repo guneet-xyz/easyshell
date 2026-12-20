@@ -3,8 +3,8 @@ import { stripInlineMarkdown } from "@/lib/seo"
 import { selectDailyChallenge } from "@/lib/server/daily-challenge"
 
 export const PREFERRED_STARTER_SANDBOX_SLUG = "say-hello"
-export const DEFAULT_PROBLEM_COUNT_FALLBACK = 133
-export const DEFAULT_SERIES_COUNT_FALLBACK = 10
+export const DEFAULT_PROBLEM_COUNT_FALLBACK = 155
+export const DEFAULT_SERIES_COUNT_FALLBACK = 19
 
 export type HomepageDifficulty = "easy" | "medium" | "hard"
 

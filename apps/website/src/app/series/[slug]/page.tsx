@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   Box,
   CheckCircle2,
   ChevronRight,
@@ -37,6 +38,7 @@ import { auth } from "@/lib/server/auth"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserSubmissionStats } from "@/lib/server/queries"
 import { getSeries } from "@/lib/server/series"
+import { getTracksForSeries } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 interface SeriesProblemMeta {
@@ -143,6 +145,7 @@ export default async function Page({
       ? "in_progress"
       : "locked"
   const badgeStyles = getBadgeAccentStyles(badgeDef.accent)
+  const matchingTracks = getTracksForSeries(series.slug)
   const profileHref =
     session?.user && !isAnonymous && session.user.username
       ? `/profile/${encodeURIComponent(session.user.username.toLowerCase())}`
@@ -204,6 +207,17 @@ export default async function Page({
                   {series.sections.length}{" "}
                   {series.sections.length === 1 ? "section" : "sections"}
                 </span>
+                {matchingTracks.map((track) => (
+                  <Link
+                    key={track.slug}
+                    href={`/tracks/${track.slug}`}
+                    prefetch={true}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                  >
+                    <Award className="size-3" aria-hidden="true" />
+                    {track.code} Track
+                  </Link>
+                ))}
                 {isCompleted ? (
                   <span
                     className={cn(

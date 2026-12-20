@@ -31,6 +31,7 @@ const config: ProblemConfig = {
   title: "Wipe That Folder",
   description: `A whole folder needs to be erased. Make sure it’s gone—completely! 🚮`,
   difficulty: "easy",
+  retired: true,
   tags: ["files"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),

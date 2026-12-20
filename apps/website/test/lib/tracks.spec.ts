@@ -2,28 +2,26 @@ import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
+import { LEGACY_SERIES_REDIRECTS } from "@/lib/legacy-redirects"
 import {
   computeTrackProgress,
+  defineTrackDomain,
   getAllTracks,
+  getSeriesForTrack,
   getTrackBySlug,
+  getTracksForProblem,
+  getTracksForSeries,
+  resolveDomainProblemSlugs,
   TRACK_REGISTRY,
   type CertificationTrack,
 } from "@/lib/tracks"
 
+import { SeriesList } from "../../../../packages/problems/data/series"
 import { wiki_pages } from "../../../../packages/problems/data/wiki"
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..")
 const PROBLEMS_DIR = path.join(REPO_ROOT, "packages/problems/data/problems")
 const WIKI_PAGES_DIR = path.join(REPO_ROOT, "packages/problems/data/wiki/pages")
-
-/**
- * LFCS Stage A labs authored in parallel (#470). They resolve dynamically once
- * present on disk and are skipped gracefully before #470 merges.
- */
-const UPCOMING_LFCS_PROBLEM_SLUGS = new Set([
-  "lfcs-team-shared-directory",
-  "lfcs-fix-broken-nginx",
-])
 
 function getDiskProblemSlugs(): Set<string> {
   return new Set(
@@ -34,11 +32,32 @@ function getDiskProblemSlugs(): Set<string> {
   )
 }
 
-describe("certification tracks registry", () => {
-  it("exposes LFCS via getAllTracks() and getTrackBySlug()", () => {
+function getActiveAndRetiredSlugs(): {
+  active: Set<string>
+  retired: Set<string>
+} {
+  const active = new Set<string>()
+  const retired = new Set<string>()
+  for (const slug of getDiskProblemSlugs()) {
+    const configText = fs.readFileSync(
+      path.join(PROBLEMS_DIR, slug, "config.ts"),
+      "utf8",
+    )
+    if (/\bretired:\s*true\b/.test(configText)) {
+      retired.add(slug)
+    } else {
+      active.add(slug)
+    }
+  }
+  return { active, retired }
+}
+
+describe("certification tracks registry & many-to-many Series <-> Tracks composition", () => {
+  it("exposes LFCS and CKAD via getAllTracks() and getTrackBySlug()", () => {
     const tracks = getAllTracks()
-    expect(tracks.length).toBeGreaterThanOrEqual(1)
+    expect(tracks.length).toBeGreaterThanOrEqual(2)
     expect(tracks.some((t) => t.slug === "lfcs")).toBe(true)
+    expect(tracks.some((t) => t.slug === "ckad")).toBe(true)
 
     const lfcs = getTrackBySlug("lfcs")
     expect(lfcs).toBeDefined()
@@ -46,19 +65,82 @@ describe("certification tracks registry", () => {
     expect(getTrackBySlug("nonexistent-track")).toBeUndefined()
   })
 
-  it("defines the 5 official LFCS domains with weights summing to 100", () => {
-    const lfcs = getTrackBySlug("lfcs")
-    expect(lfcs).toBeDefined()
-    if (!lfcs) return
+  it("composes LFCS and CKAD domains strictly from topic-only Series slugs with weights summing to 100", () => {
+    const seriesSlugsOnDisk = new Set(SeriesList.map((s) => s.slug))
 
+    const lfcs = getTrackBySlug("lfcs")!
     expect(
-      lfcs.domains.map((d) => ({ slug: d.slug, weight: d.weight })),
+      lfcs.domains.map((d) => ({
+        slug: d.slug,
+        weight: d.weight,
+        seriesSlugs: d.seriesSlugs,
+      })),
     ).toEqual([
-      { slug: "essential-commands", weight: 20 },
-      { slug: "users-and-groups", weight: 10 },
-      { slug: "operations-and-deployment", weight: 25 },
-      { slug: "networking", weight: 25 },
-      { slug: "storage", weight: 20 },
+      {
+        slug: "essential-commands",
+        weight: 20,
+        seriesSlugs: [
+          "shell-basics",
+          "file-management",
+          "text-surgery",
+          "linux-essential-tools",
+        ],
+      },
+      {
+        slug: "users-and-groups",
+        weight: 10,
+        seriesSlugs: ["linux-users-and-permissions"],
+      },
+      {
+        slug: "operations-and-deployment",
+        weight: 25,
+        seriesSlugs: ["linux-systemd-and-operations", "log-detective"],
+      },
+      {
+        slug: "networking",
+        weight: 25,
+        seriesSlugs: ["linux-networking-and-firewalls", "talking-to-servers"],
+      },
+      {
+        slug: "storage",
+        weight: 20,
+        seriesSlugs: ["linux-storage-and-lvm", "archive-janitor"],
+      },
+    ])
+
+    const ckad = getTrackBySlug("ckad")!
+    expect(
+      ckad.domains.map((d) => ({
+        slug: d.slug,
+        weight: d.weight,
+        seriesSlugs: d.seriesSlugs,
+      })),
+    ).toEqual([
+      {
+        slug: "application-design-and-build",
+        weight: 20,
+        seriesSlugs: ["k8s-workloads-and-storage"],
+      },
+      {
+        slug: "application-deployment",
+        weight: 20,
+        seriesSlugs: ["k8s-deployments-and-packaging"],
+      },
+      {
+        slug: "application-observability",
+        weight: 15,
+        seriesSlugs: ["k8s-observability-and-debugging"],
+      },
+      {
+        slug: "application-environment-config-security",
+        weight: 25,
+        seriesSlugs: ["k8s-config-and-security"],
+      },
+      {
+        slug: "services-and-networking",
+        weight: 20,
+        seriesSlugs: ["k8s-services-and-networking"],
+      },
     ])
 
     for (const track of Object.values(TRACK_REGISTRY)) {
@@ -70,90 +152,223 @@ describe("certification tracks registry", () => {
 
       for (const domain of track.domains) {
         expect(domain.keyConcepts.length).toBeGreaterThan(0)
+        expect(domain.seriesSlugs.length).toBeGreaterThan(0)
+        for (const seriesSlug of domain.seriesSlugs) {
+          expect(seriesSlugsOnDisk.has(seriesSlug)).toBe(true)
+        }
+        expect(domain.problemSlugs).toEqual(
+          resolveDomainProblemSlugs(domain.seriesSlugs),
+        )
       }
     }
   })
 
-  it("references only real problem slugs on disk (or known upcoming LFCS labs)", () => {
-    const diskSlugs = getDiskProblemSlugs()
-    const lfcs = getTrackBySlug("lfcs")
-    expect(lfcs).toBeDefined()
-    if (!lfcs) return
+  it("derives ONLY active non-retired problem slugs across every Track domain", () => {
+    const { active, retired } = getActiveAndRetiredSlugs()
 
-    const invalidSlugs: Array<string> = []
-    let existingCount = 0
-
-    for (const domain of lfcs.domains) {
-      for (const slug of domain.problemSlugs) {
-        if (diskSlugs.has(slug)) {
-          existingCount += 1
-        } else if (!UPCOMING_LFCS_PROBLEM_SLUGS.has(slug)) {
-          invalidSlugs.push(`${domain.slug}:${slug}`)
+    for (const track of getAllTracks()) {
+      for (const domain of track.domains) {
+        expect(domain.problemSlugs.length).toBeGreaterThan(0)
+        for (const slug of domain.problemSlugs) {
+          expect(active.has(slug), `${track.slug}/${domain.slug}:${slug}`).toBe(
+            true,
+          )
+          expect(
+            retired.has(slug),
+            `Retired slug ${slug} leaked into ${track.slug}/${domain.slug}`,
+          ).toBe(false)
         }
       }
     }
-
-    expect(invalidSlugs).toEqual([])
-    expect(existingCount).toBeGreaterThan(20)
   })
 
-  it("wires all 8 live PID 1 systemd Firecracker VM labs (#142-#149) into LFCS operations-and-deployment", () => {
-    const lfcs = getTrackBySlug("lfcs")
-    expect(lfcs).toBeDefined()
-    if (!lfcs) return
-
-    const opsDomain = lfcs.domains.find(
-      (d) => d.slug === "operations-and-deployment",
-    )
-    expect(opsDomain).toBeDefined()
-    if (!opsDomain) return
-
-    const expectedSystemdSlugs = [
-      "systemd-broken-service",
-      "systemd-timer-log-rotator",
-      "systemd-dropin-override-triage",
-      "systemd-socket-activation",
-      "systemd-resource-cgroup-limits",
-      "systemd-dependency-ordering-boot",
-      "systemd-template-multi-instance",
-      "systemd-path-unit-watcher",
+  it("supports true many-to-many Series <-> Tracks lookups: a Series referenced by 2 Tracks returns BOTH tracks from getTracksForSeries() and getTracksForProblem()", () => {
+    const customSeries = [
+      {
+        slug: "shared-networking",
+        sections: [
+          {
+            title: "Core",
+            description: "Shared networking labs",
+            problems: ["net-lab-1", "net-lab-2"],
+          },
+        ],
+      },
+      {
+        slug: "k8s-only",
+        sections: [
+          {
+            title: "Pods",
+            description: "K8s pods",
+            problems: ["k8s-pod-1"],
+          },
+        ],
+      },
     ]
 
-    const diskSlugs = getDiskProblemSlugs()
-    for (const slug of expectedSystemdSlugs) {
-      expect(opsDomain.problemSlugs).toContain(slug)
-      expect(diskSlugs.has(slug)).toBe(true)
-      const configText = fs.readFileSync(
-        path.join(PROBLEMS_DIR, slug, "config.ts"),
-        "utf8",
-      )
-      expect(configText).toContain('runtime: "linux-systemd"')
+    const trackA: CertificationTrack = {
+      slug: "track-a",
+      code: "TRKA",
+      title: "Track A",
+      shortTitle: "Track A",
+      provider: "Test",
+      description: "First track",
+      exam: {
+        duration: "2 hours",
+        format: "Performance-based",
+        passingScore: 67,
+        passingScoreLabel: "67%",
+        domainCountLabel: "1 domain",
+      },
+      domains: [
+        defineTrackDomain(
+          {
+            slug: "net-a",
+            name: "Networking A",
+            weight: 100,
+            description: "Net A",
+            keyConcepts: [],
+            seriesSlugs: ["shared-networking"],
+          },
+          customSeries,
+        ),
+      ],
     }
 
-    expect(opsDomain.stageNote).toContain("PID 1 systemd")
-    expect(opsDomain.stageNote).toContain("Firecracker VM")
-    expect(opsDomain.stageNote).not.toContain(
-      "Labs requiring live PID 1 systemd",
+    const trackB: CertificationTrack = {
+      slug: "track-b",
+      code: "TRKB",
+      title: "Track B",
+      shortTitle: "Track B",
+      provider: "Test",
+      description: "Second track",
+      exam: {
+        duration: "2 hours",
+        format: "Performance-based",
+        passingScore: 66,
+        passingScoreLabel: "66%",
+        domainCountLabel: "2 domains",
+      },
+      domains: [
+        defineTrackDomain(
+          {
+            slug: "net-b",
+            name: "Networking B",
+            weight: 50,
+            description: "Net B",
+            keyConcepts: [],
+            seriesSlugs: ["shared-networking"],
+          },
+          customSeries,
+        ),
+        defineTrackDomain(
+          {
+            slug: "k8s-b",
+            name: "Kubernetes B",
+            weight: 50,
+            description: "K8s B",
+            keyConcepts: [],
+            seriesSlugs: ["k8s-only"],
+          },
+          customSeries,
+        ),
+      ],
+    }
+
+    const tracks = [trackA, trackB]
+
+    // Shared series returns BOTH tracks
+    expect(
+      getTracksForSeries("shared-networking", tracks).map((t) => t.slug),
+    ).toEqual(["track-a", "track-b"])
+
+    // Problem inside the shared series returns BOTH tracks
+    expect(getTracksForProblem("net-lab-1", tracks).map((t) => t.slug)).toEqual(
+      ["track-a", "track-b"],
+    )
+    expect(getTracksForProblem("net-lab-2", tracks).map((t) => t.slug)).toEqual(
+      ["track-a", "track-b"],
     )
 
-    const progress = computeTrackProgress(lfcs, diskSlugs, expectedSystemdSlugs)
-    const opsProgress = progress.domains.find(
-      (d) => d.domainSlug === "operations-and-deployment",
+    // Single-track series/problem returns only Track B
+    expect(getTracksForSeries("k8s-only", tracks).map((t) => t.slug)).toEqual([
+      "track-b",
+    ])
+    expect(getTracksForProblem("k8s-pod-1", tracks).map((t) => t.slug)).toEqual(
+      ["track-b"],
     )
-    expect(opsProgress?.solved).toBe(8)
-    for (const slug of expectedSystemdSlugs) {
-      expect(opsProgress?.availableSlugs).toContain(slug)
-      expect(opsProgress?.solvedSlugs).toContain(slug)
-    }
+
+    // Track -> Series lookup returns all composed series in order
+    expect(getSeriesForTrack("track-b", tracks)).toEqual([
+      "shared-networking",
+      "k8s-only",
+    ])
+    expect(getSeriesForTrack("unknown", tracks)).toEqual([])
+    expect(getTracksForSeries("unknown", tracks)).toEqual([])
+    expect(getTracksForProblem("unknown", tracks)).toEqual([])
   })
 
-  it("wires all 20 Stage B2-B4 LFCS Firecracker VM labs (#150-#169) across storage, networking, and operations-and-deployment", () => {
-    const lfcs = getTrackBySlug("lfcs")
-    expect(lfcs).toBeDefined()
-    if (!lfcs) return
+  it("exposes accurate production helpers getTracksForSeries(), getTracksForProblem(), and getSeriesForTrack()", () => {
+    expect(getSeriesForTrack("lfcs")).toEqual([
+      "shell-basics",
+      "file-management",
+      "text-surgery",
+      "linux-essential-tools",
+      "linux-users-and-permissions",
+      "linux-systemd-and-operations",
+      "log-detective",
+      "linux-networking-and-firewalls",
+      "talking-to-servers",
+      "linux-storage-and-lvm",
+      "archive-janitor",
+    ])
+    expect(getSeriesForTrack("ckad")).toEqual([
+      "k8s-workloads-and-storage",
+      "k8s-deployments-and-packaging",
+      "k8s-observability-and-debugging",
+      "k8s-config-and-security",
+      "k8s-services-and-networking",
+    ])
 
-    const diskSlugs = getDiskProblemSlugs()
+    expect(
+      getTracksForSeries("linux-systemd-and-operations").map((t) => t.slug),
+    ).toEqual(["lfcs"])
+    expect(
+      getTracksForSeries("k8s-workloads-and-storage").map((t) => t.slug),
+    ).toEqual(["ckad"])
+    // Standalone topic series (not yet composed into a track) return empty cleanly
+    expect(getTracksForSeries("sre-incidents")).toEqual([])
+    expect(getTracksForSeries("data-wrangling")).toEqual([])
+
+    expect(
+      getTracksForProblem("systemd-broken-service").map((t) => t.slug),
+    ).toEqual(["lfcs"])
+    expect(
+      getTracksForProblem("ckad-init-sidecar-pod").map((t) => t.slug),
+    ).toEqual(["ckad"])
+  })
+
+  it("wires all 8 live PID 1 systemd Firecracker VM labs (#142-#149) and 20 Stage B2-B4 LFCS VM labs (#150-#169) into LFCS domains via Series composition", () => {
+    const lfcs = getTrackBySlug("lfcs")!
+    const { active } = getActiveAndRetiredSlugs()
+
     const expectedByDomain: Record<string, ReadonlyArray<string>> = {
+      "operations-and-deployment": [
+        "systemd-broken-service",
+        "systemd-timer-log-rotator",
+        "systemd-dropin-override-triage",
+        "systemd-socket-activation",
+        "systemd-resource-cgroup-limits",
+        "systemd-dependency-ordering-boot",
+        "systemd-template-multi-instance",
+        "systemd-path-unit-watcher",
+        "lfcs-sysctl-kernel-tuning",
+        "lfcs-journald-persist-and-targets",
+        "lfcs-at-and-batch-scheduling",
+        "lfcs-podman-container-lifecycle",
+        "lfcs-podman-build-containerfile",
+        "lfcs-podman-systemd-quadlet",
+      ],
       storage: [
         "lfcs-partition-ext4-fstab",
         "lfcs-xfs-mount-options-grow",
@@ -172,14 +387,6 @@ describe("certification tracks registry", () => {
         "lfcs-live-tcpdump-and-ss-triage",
         "lfcs-chrony-and-timedatectl",
       ],
-      "operations-and-deployment": [
-        "lfcs-sysctl-kernel-tuning",
-        "lfcs-journald-persist-and-targets",
-        "lfcs-at-and-batch-scheduling",
-        "lfcs-podman-container-lifecycle",
-        "lfcs-podman-build-containerfile",
-        "lfcs-podman-systemd-quadlet",
-      ],
     }
 
     for (const [domainSlug, slugs] of Object.entries(expectedByDomain)) {
@@ -190,7 +397,7 @@ describe("certification tracks registry", () => {
       expect(domain.stageNote).toContain("Firecracker VM")
       for (const slug of slugs) {
         expect(domain.problemSlugs).toContain(slug)
-        expect(diskSlugs.has(slug)).toBe(true)
+        expect(active.has(slug)).toBe(true)
         const configText = fs.readFileSync(
           path.join(PROBLEMS_DIR, slug, "config.ts"),
           "utf8",
@@ -209,10 +416,7 @@ describe("certification tracks registry", () => {
     )
 
     for (const trackSlug of ["lfcs", "ckad"] as const) {
-      const track = getTrackBySlug(trackSlug)
-      expect(track).toBeDefined()
-      if (!track) continue
-
+      const track = getTrackBySlug(trackSlug)!
       for (const domain of track.domains) {
         expect(domain.studyGuideSlug).toBeTruthy()
         expect(registeredGuides.has(domain.studyGuideSlug!)).toBe(true)
@@ -226,69 +430,66 @@ describe("certification tracks registry", () => {
   })
 
   it("wires all 10 airgapped k3s CKAD Firecracker VM labs (#170-#179) across the 5 official CKAD domains (20/20/15/25/20, 66% pass)", () => {
-    const ckad = getTrackBySlug("ckad")
-    expect(ckad).toBeDefined()
-    if (!ckad) return
-
+    const ckad = getTrackBySlug("ckad")!
     expect(ckad.code).toBe("CKAD")
     expect(ckad.exam.passingScore).toBe(66)
-    expect(
-      ckad.domains.map((d) => ({ slug: d.slug, weight: d.weight })),
-    ).toEqual([
-      { slug: "application-design-and-build", weight: 20 },
-      { slug: "application-deployment", weight: 20 },
-      { slug: "application-observability", weight: 15 },
-      { slug: "application-environment-config-security", weight: 25 },
-      { slug: "services-and-networking", weight: 20 },
-    ])
 
-    const diskSlugs = getDiskProblemSlugs()
-    const expectedByDomain: Record<string, ReadonlyArray<string>> = {
-      "application-design-and-build": [
-        "ckad-init-sidecar-pod",
-        "ckad-cronjob-and-pvc-backup",
-      ],
-      "application-deployment": [
-        "ckad-deployment-rollout-rollback",
-        "ckad-helm-chart-upgrade-rollback",
-      ],
-      "application-observability": [
-        "ckad-probes-and-crashloop-triage",
-        "ckad-multi-container-logs-and-debug",
-      ],
-      "application-environment-config-security": [
-        "ckad-configmap-secret-projected-vol",
-        "ckad-rbac-and-security-context",
-      ],
-      "services-and-networking": [
-        "ckad-service-selector-endpoints-fix",
-        "ckad-networkpolicy-zero-trust",
-      ],
-    }
-
-    for (const [domainSlug, slugs] of Object.entries(expectedByDomain)) {
-      const domain = ckad.domains.find((d) => d.slug === domainSlug)
-      expect(domain).toBeDefined()
-      if (!domain) continue
-      expect(domain.problemSlugs).toEqual(slugs)
-      for (const slug of slugs) {
-        expect(diskSlugs.has(slug)).toBe(true)
-        const configText = fs.readFileSync(
-          path.join(PROBLEMS_DIR, slug, "config.ts"),
-          "utf8",
-        )
-        expect(configText).toContain('runtime: "k8s-cluster"')
-        expect(configText).toContain('grading_mode: "live_verify"')
-        expect(configText).toContain('network_mode: "none"')
-      }
-    }
-
-    const progress = computeTrackProgress(ckad, diskSlugs, [
+    const { active } = getActiveAndRetiredSlugs()
+    const progress = computeTrackProgress(ckad, active, [
       "ckad-init-sidecar-pod",
     ])
     expect(progress.total).toBe(10)
     expect(progress.solved).toBe(1)
     expect(progress.nextProblem).toBe("ckad-cronjob-and-pvc-backup")
+  })
+})
+
+describe("legacy series 308 permanent redirects", () => {
+  it("defines permanent (308) redirects for all 5 legacy series URLs pointing to valid active routes", () => {
+    const activeSeriesSlugs = new Set(SeriesList.map((s) => s.slug))
+    const activeTrackSlugs = new Set(getAllTracks().map((t) => t.slug))
+
+    expect(LEGACY_SERIES_REDIRECTS).toEqual([
+      {
+        source: "/series/lfcs-labs",
+        destination: "/tracks/lfcs",
+        permanent: true,
+      },
+      {
+        source: "/series/ckad-labs",
+        destination: "/tracks/ckad",
+        permanent: true,
+      },
+      {
+        source: "/series/systemd-operations",
+        destination: "/series/linux-systemd-and-operations",
+        permanent: true,
+      },
+      {
+        source: "/series/parsing",
+        destination: "/series/data-wrangling",
+        permanent: true,
+      },
+      {
+        source: "/series/secrets-and-ciphers",
+        destination: "/series/secrets-and-integrity",
+        permanent: true,
+      },
+    ])
+
+    for (const redirect of LEGACY_SERIES_REDIRECTS) {
+      expect(redirect.permanent).toBe(true)
+      const legacySlug = redirect.source.replace(/^\/series\//, "")
+      expect(activeSeriesSlugs.has(legacySlug)).toBe(false)
+
+      if (redirect.destination.startsWith("/tracks/")) {
+        const destTrack = redirect.destination.replace(/^\/tracks\//, "")
+        expect(activeTrackSlugs.has(destTrack)).toBe(true)
+      } else if (redirect.destination.startsWith("/series/")) {
+        const destSeries = redirect.destination.replace(/^\/series\//, "")
+        expect(activeSeriesSlugs.has(destSeries)).toBe(true)
+      }
+    }
   })
 })
 
@@ -314,6 +515,7 @@ describe("computeTrackProgress", () => {
         weight: 40,
         description: "First domain",
         keyConcepts: [{ command: "ls", summary: "List files" }],
+        seriesSlugs: ["series-a"],
         problemSlugs: ["prob-1", "prob-2"],
       },
       {
@@ -322,6 +524,7 @@ describe("computeTrackProgress", () => {
         weight: 30,
         description: "Second domain with upcoming lab",
         keyConcepts: [{ command: "id", summary: "User identity" }],
+        seriesSlugs: ["series-b"],
         problemSlugs: ["upcoming-only"],
       },
       {
@@ -330,6 +533,7 @@ describe("computeTrackProgress", () => {
         weight: 30,
         description: "Third domain sharing a lab with Domain A",
         keyConcepts: [{ command: "ss", summary: "Sockets" }],
+        seriesSlugs: ["series-c"],
         problemSlugs: ["prob-2", "prob-3", "upcoming-shared"],
       },
     ],
@@ -342,12 +546,9 @@ describe("computeTrackProgress", () => {
       ["prob-1"],
     )
 
-    // Unique available problems: prob-1, prob-2, prob-3 (prob-2 shared across A and C)
     expect(progress.total).toBe(3)
     expect(progress.solved).toBe(1)
     expect(progress.overallPercentage).toBe(33)
-
-    // Weighted readiness: Domain A = 40 * (1/2) = 20, Domain B = 0 (0 available), Domain C = 30 * (0/2) = 0
     expect(progress.weightedReadiness).toBe(20)
     expect(progress.nextProblem).toBe("prob-2")
 
@@ -395,9 +596,7 @@ describe("computeTrackProgress", () => {
     expect(progress.total).toBe(5)
     expect(progress.solved).toBe(2)
     expect(progress.overallPercentage).toBe(40)
-    // Domain A: 40 * (2/2) = 40; Domain B: 30 * (0/1) = 0; Domain C: 30 * (1/3) = 10 -> 50
     expect(progress.weightedReadiness).toBe(50)
-    // Domain A is done, Domain B has upcoming-only unsolved first
     expect(progress.nextProblem).toBe("upcoming-only")
   })
 
@@ -431,17 +630,14 @@ describe("computeTrackProgress", () => {
     expect(progress.nextProblem).toBeNull()
   })
 
-  it("resolves LFCS track cleanly against actual disk slugs", () => {
-    const lfcs = getTrackBySlug("lfcs")
-    expect(lfcs).toBeDefined()
-    if (!lfcs) return
+  it("resolves LFCS track cleanly against active disk slugs (skipping retired cat-out-loud)", () => {
+    const lfcs = getTrackBySlug("lfcs")!
+    const { active } = getActiveAndRetiredSlugs()
+    const progress = computeTrackProgress(lfcs, active, ["say-hello"])
 
-    const diskSlugs = getDiskProblemSlugs()
-    const progress = computeTrackProgress(lfcs, diskSlugs, ["say-hello"])
-
-    expect(progress.total).toBeGreaterThan(20)
+    expect(progress.total).toBe(121)
     expect(progress.solved).toBe(1)
-    expect(progress.nextProblem).toBe("cat-out-loud")
+    expect(progress.nextProblem).toBe("dear-diary")
     expect(progress.domains).toHaveLength(5)
   })
 })

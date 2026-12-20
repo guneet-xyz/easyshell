@@ -46,6 +46,7 @@ const config: ProblemConfig = {
   title: "Matryoshka",
   description: `Your spy friend wrapped the intel in "a few" layers of security. It's archives all the way down. 🪆`,
   difficulty: "hard",
+  retired: true,
   tags: ["archives", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),

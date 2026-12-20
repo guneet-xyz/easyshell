@@ -20,7 +20,6 @@ import {
 export const DEFAULT_UP_NEXT_LIMIT = 4
 export const DEFAULT_ACTIVE_ITEMS_LIMIT = 3
 const PREFERRED_STARTER_SERIES_SLUG = "shell-basics"
-const LFCS_LABS_SERIES_SLUG = "lfcs-labs"
 const LFCS_MIN_CLASSIC_SOLVES_FOR_DIRECT = 3
 
 export interface BrowseProblemSummary {
@@ -298,7 +297,10 @@ function buildLfcsTrackCandidate(
   for (const slug of uniqueSlugs) {
     const st = statuses[slug]
     if (st === "attempted") attempted += 1
-    if (st !== undefined && slug.startsWith("lfcs-")) {
+    if (
+      st !== undefined &&
+      (slug.startsWith("lfcs-") || slug.startsWith("systemd-"))
+    ) {
       hasLfcsSpecificActivity = true
     }
   }
@@ -387,15 +389,8 @@ function selectActiveCandidates(
   activeCandidates: Array<RankedActiveCandidate>
   inProgressCandidates: Array<RankedActiveCandidate>
 } {
-  const suppressLfcsLabsSeries =
-    lfcsCandidate !== null && lfcsCandidate.card.status !== "not_started"
-
   const seriesCandidates = seriesItems
     .filter((item) => item.progress.total > 0)
-    .filter(
-      (item) =>
-        !(suppressLfcsLabsSeries && item.slug === LFCS_LABS_SERIES_SLUG),
-    )
     .map((item) =>
       buildSeriesCandidate(item, problemBySlug, lastActivityBySlug),
     )

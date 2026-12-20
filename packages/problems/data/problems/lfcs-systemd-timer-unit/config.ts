@@ -9,6 +9,7 @@ const config: ProblemConfig = {
   description:
     "Create /etc/systemd/system/db-cleanup.service (Type=oneshot, User=dbops) and matching /etc/systemd/system/db-cleanup.timer (daily at 03:15:00, Persistent=true, RandomizedDelaySec=5m), enable the timer symlink, and validate with systemd-analyze verify.",
   difficulty: "medium",
+  retired: true,
   runtime: "linux-container",
   terminal_mode: "pty",
   grading_mode: "live_verify",

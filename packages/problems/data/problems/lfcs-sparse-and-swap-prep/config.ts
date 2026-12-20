@@ -9,6 +9,7 @@ const config: ProblemConfig = {
   description:
     "Create a non-sparse 64 MiB swapfile at /srv/swap/app.swap with 0600 permissions, format it with mkswap, register it persistently in /etc/fstab, and provision a 512 MiB sparse disk image at /srv/images/disk.img.",
   difficulty: "easy",
+  retired: true,
   runtime: "linux-container",
   terminal_mode: "pty",
   grading_mode: "live_verify",

@@ -1,0 +1,58 @@
+## Approach
+
+The Kubernetes **adapter sidecar** pattern normalizes an application's output without modifying the application image. Mounting a shared **`emptyDir`** volume at `/var/log/nginx` overrides Nginx's default `/dev/stdout` symlink so Nginx writes regular access log files to disk, while an `alpine:3.21` sidecar tails that file and reformats each line onto its own stdout stream.
+
+## Verified Solution
+
+```bash
+kubectl create namespace logging --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-adapter
+  namespace: logging
+spec:
+  volumes:
+    - name: nginx-logs
+      emptyDir: {}
+  containers:
+    - name: web
+      image: nginx:1.27-alpine
+      imagePullPolicy: Never
+      ports:
+        - containerPort: 80
+      volumeMounts:
+        - name: nginx-logs
+          mountPath: /var/log/nginx
+    - name: adapter
+      image: alpine:3.21
+      imagePullPolicy: Never
+      command:
+        - sh
+        - -c
+        - 'until [ -f /var/log/nginx/access.log ]; do sleep 1; done; tail -n +1 -f /var/log/nginx/access.log | while IFS= read -r line; do echo "ADAPTER: $line"; done'
+      volumeMounts:
+        - name: nginx-logs
+          mountPath: /var/log/nginx
+          readOnly: true
+EOF
+
+kubectl wait --for=condition=Ready pod/web-adapter -n logging --timeout=60s
+POD_IP=$(kubectl get pod web-adapter -n logging -o jsonpath='{.status.podIP}')
+curl -fsS "http://${POD_IP}:80/?probe=demo" >/dev/null
+kubectl logs web-adapter -n logging -c adapter --tail=5
+```
+
+## Step-by-Step Breakdown
+
+- **Shared `emptyDir` at `/var/log/nginx`**: Masks container symlinks so Nginx writes `/var/log/nginx/access.log` onto the shared Pod volume.
+- **Startup guard (`until [ -f ... ]`)**: Avoids a race if `adapter` starts before Nginx creates `access.log`.
+- **Unbuffered `while IFS= read -r line` loop**: Flushes each `ADAPTER:` line immediately so `kubectl logs -c adapter` reflects live traffic.
+
+## Common Pitfalls
+
+- **Block-buffered pipes (`sed`/`awk` without flushing)**: Buffering holds recent lines in memory, causing live probes to miss requests.
+- **Adding an `initContainer`**: This pattern requires two co-scheduled long-running containers with no init container.
+- **Using separate `emptyDir` volumes**: Both containers must mount the same volume `name` at `/var/log/nginx`.

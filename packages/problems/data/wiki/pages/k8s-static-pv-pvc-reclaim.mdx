@@ -1,0 +1,83 @@
+## Approach
+
+Static Kubernetes storage provisioning binds an administrator-created **`PersistentVolume`** (`PV`) to a namespace-scoped **`PersistentVolumeClaim`** (`PVC`) whenever `storageClassName`, `accessModes`, and storage capacity match. Setting `persistentVolumeReclaimPolicy: Retain` guarantees that underlying host files remain intact if the claim is later deleted.
+
+## Verified Solution
+
+```bash
+kubectl create namespace finance --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ledger-pv
+spec:
+  capacity:
+    storage: 200Mi
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: manual
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /srv/k8s-pv/ledger
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ledger-pvc
+  namespace: finance
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: manual
+  resources:
+    requests:
+      storage: 200Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-web
+  namespace: finance
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ledger-web
+  template:
+    metadata:
+      labels:
+        app: ledger-web
+    spec:
+      volumes:
+        - name: ledger-html
+          persistentVolumeClaim:
+            claimName: ledger-pvc
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: ledger-html
+              mountPath: /usr/share/nginx/html
+              readOnly: true
+EOF
+
+kubectl rollout status deployment/ledger-web -n finance --timeout=60s
+kubectl get pv ledger-pv && kubectl get pvc ledger-pvc -n finance
+```
+
+## Step-by-Step Breakdown
+
+- **`storageClassName: manual`**: Prevents the default dynamic provisioner (`local-path`) from intercepting `ledger-pvc` so the controller binds it directly to static PV `ledger-pv`.
+- **`persistentVolumeReclaimPolicy: Retain`**: Preserves `/srv/k8s-pv/ledger` on disk even after PVC deletion rather than wiping or recycling it.
+- **`volumes[].persistentVolumeClaim.claimName: ledger-pvc`**: Exposes the bound static PV inside `ledger-web` at `/usr/share/nginx/html` so Nginx serves the pre-staged `index.html`.
+
+## Common Pitfalls
+
+- **Omitting `storageClassName: manual` on the PVC**: `k3s` assigns the default `local-path` StorageClass and dynamically provisions an empty volume instead of binding `ledger-pv`.
+- **Mounting `hostPath` directly on the Deployment**: Bypasses PV/PVC lifecycle controls and fails PVC mount verification.
+- **Requesting more storage than `200Mi`**: A PVC requesting more capacity than the PV provides stays `Pending` indefinitely.

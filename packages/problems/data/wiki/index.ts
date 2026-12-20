@@ -930,6 +930,31 @@ export const wiki_pages: Array<{
     type: "editorial",
   },
   {
+    slug: "k8s-job-parallelism-and-deadline",
+    title: "Parallel Batch Job with Completions, Backoff, and Active Deadline",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-adapter-sidecar-logging",
+    title: "Multi-Container Adapter Sidecar for Structured Access Logging",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-static-pv-pvc-reclaim",
+    title: "Static PersistentVolume with Retain Reclaim Policy and PVC Mount",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-canary-traffic-split",
+    title: "Canary Traffic Split Across Shared Kubernetes Service Selectors",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-kustomize-overlays-deploy",
+    title: "Repair and Deploy a Production Kustomize Overlay",
+    type: "editorial",
+  },
+  {
     slug: "ckad-guide-design-and-build",
     title: "CKAD Study Guide: Application Design & Build (20%)",
     type: "guide",

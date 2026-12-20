@@ -955,6 +955,31 @@ export const wiki_pages: Array<{
     type: "editorial",
   },
   {
+    slug: "k8s-rollout-pause-scale-strategy",
+    title: "Switch Deployment Strategy, Scale, and Record a Controlled Rollout",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-oomkilled-and-pending-triage",
+    title: "Triage OOMKilled and Pending Deployments by Right-Sizing Resources",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-api-deprecation-migration",
+    title: "Migrate Deprecated Kubernetes Manifests to Stable API Versions",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-exec-tcp-probes-and-events",
+    title: "Repair Failing tcpSocket Readiness and exec Liveness Probes",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-resourcequota-and-limitrange",
+    title: "Enforce Namespace LimitRange and ResourceQuota and Repair Workload",
+    type: "editorial",
+  },
+  {
     slug: "k8s-crd-and-custom-resource",
     title: "Create Custom Resources from a CRD and Export a Sorted Report",
     type: "editorial",

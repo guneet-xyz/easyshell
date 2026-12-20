@@ -1,0 +1,37 @@
+## Approach
+
+Modern Kubernetes API servers reject removed beta API versions (`extensions/v1beta1`, `batch/v1beta1`, and `policy/v1beta1`) with `no matches for kind`. Replacing each manifest's `apiVersion` with its graduated stable version (`apps/v1`, `batch/v1`, `policy/v1`), saving the clean manifests under `/opt/manifests/migrated/`, and applying them deploys all three resources cleanly.
+
+## Verified Solution
+
+```bash
+# 1. Confirm stable API versions supported by the cluster
+kubectl api-resources | grep -E 'deployments|cronjobs|poddisruptionbudgets'
+
+# 2. Migrate all three manifests into /opt/manifests/migrated/
+mkdir -p /opt/manifests/migrated
+sed 's|^apiVersion: extensions/v1beta1$|apiVersion: apps/v1|' \
+  /opt/manifests/legacy/deployment.yaml > /opt/manifests/migrated/deployment.yaml
+sed 's|^apiVersion: batch/v1beta1$|apiVersion: batch/v1|' \
+  /opt/manifests/legacy/cronjob.yaml > /opt/manifests/migrated/cronjob.yaml
+sed 's|^apiVersion: policy/v1beta1$|apiVersion: policy/v1|' \
+  /opt/manifests/legacy/pdb.yaml > /opt/manifests/migrated/pdb.yaml
+
+# 3. Validate and apply to namespace api-migrate
+kubectl apply --dry-run=server -f /opt/manifests/migrated/
+kubectl apply -f /opt/manifests/migrated/
+kubectl rollout status deployment/legacy-web -n api-migrate --timeout=60s
+kubectl get deploy,cronjob,pdb -n api-migrate
+```
+
+## Step-by-Step Breakdown
+
+- **`extensions/v1beta1` -> `apps/v1`**: Graduated API group for `Deployment` (`legacy-web`).
+- **`batch/v1beta1` -> `batch/v1`**: Graduated API group for `CronJob` (`legacy-report`).
+- **`policy/v1beta1` -> `policy/v1`**: Graduated API group for `PodDisruptionBudget` (`legacy-web-pdb`).
+- **`kubectl apply --dry-run=server`**: Verifies every migrated manifest against the live API server schema before applying.
+
+## Common Pitfalls
+
+- **Updating the files on disk without applying them**: Both the clean YAML files under `/opt/manifests/migrated/` and the live resources in namespace `api-migrate` are graded.
+- **Editing `/opt/manifests/legacy/` in place instead of writing `/opt/manifests/migrated/`**: Keep the migrated outputs under `/opt/manifests/migrated/` using the original filenames.

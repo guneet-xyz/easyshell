@@ -1,0 +1,36 @@
+## Approach
+
+Pausing a Deployment with `kubectl rollout pause` lets you apply multiple changes—switching `spec.strategy` from `Recreate` to `RollingUpdate`, adding environment variables, annotating `kubernetes.io/change-cause`, and scaling replicas—without triggering intermediate ReplicaSets. Resuming with `kubectl rollout resume` then rolls out all changes in a single controlled revision with zero downtime (`maxSurge: 1`, `maxUnavailable: 0`).
+
+## Verified Solution
+
+```bash
+# 1. Pause rollouts to batch changes cleanly
+kubectl rollout pause deployment/portal -n deploy-ops
+
+# 2. Switch strategy from Recreate to RollingUpdate (maxSurge=1, maxUnavailable=0)
+kubectl patch deployment portal -n deploy-ops --type=strategic \
+  -p '{"spec":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}'
+
+# 3. Set RELEASE_CHANNEL env, record change-cause annotation, and scale to 4
+kubectl set env deployment/portal -n deploy-ops RELEASE_CHANNEL=stable
+kubectl annotate deployment/portal -n deploy-ops \
+  kubernetes.io/change-cause="enable-rolling-stable" --overwrite
+kubectl scale deployment/portal -n deploy-ops --replicas=4
+
+# 4. Resume and confirm 4/4 ready replicas
+kubectl rollout resume deployment/portal -n deploy-ops
+kubectl rollout status deployment/portal -n deploy-ops --timeout=60s
+```
+
+## Step-by-Step Breakdown
+
+- **`kubectl rollout pause`**: Sets `spec.paused: true` so template edits accumulate without immediately creating a new ReplicaSet.
+- **`kubectl patch --type=strategic`**: Replaces `spec.strategy.type` with `RollingUpdate` and sets `maxSurge: 1`, `maxUnavailable: 0`.
+- **`kubectl set env` & `kubectl annotate`**: Injects `RELEASE_CHANNEL=stable` into the container spec and records the `kubernetes.io/change-cause` metadata annotation.
+- **`kubectl rollout resume`**: Clears `spec.paused` and lets the controller roll out all 4 updated Pods.
+
+## Common Pitfalls
+
+- **Forgetting `kubectl rollout resume`**: Leaving `spec.paused: true` prevents the new ReplicaSet from rolling out even after scaling `spec.replicas` to `4`.
+- **Setting `maxUnavailable: 0` without `maxSurge >= 1`**: Kubernetes rejects a `RollingUpdate` where both `maxSurge` and `maxUnavailable` are `0`.

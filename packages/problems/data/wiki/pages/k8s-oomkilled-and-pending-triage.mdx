@@ -1,0 +1,36 @@
+## Approach
+
+`kubectl describe pod -n troubleshoot` separates the two failure modes immediately: `mem-worker` terminates with `Reason: OOMKilled` (`Exit Code: 137`) because its `8Mi` cgroup memory limit cannot hold a ~24 MiB allocation, while `cpu-api` never leaves `Pending` because its `64`-CPU request exceeds single-node allocatable capacity. Right-sizing both Deployments with `kubectl set resources` triggers clean rollouts with zero restarts.
+
+## Verified Solution
+
+```bash
+# 1. Inspect the failing pods and scheduler events
+kubectl get pods -n troubleshoot
+kubectl describe pod -n troubleshoot
+
+# 2. Right-size mem-worker (64Mi..256Mi limit) and cpu-api (<=250m CPU request)
+kubectl set resources deployment/mem-worker -n troubleshoot \
+  --requests=cpu=50m,memory=64Mi \
+  --limits=cpu=200m,memory=128Mi
+
+kubectl set resources deployment/cpu-api -n troubleshoot \
+  --requests=cpu=100m,memory=32Mi \
+  --limits=cpu=250m,memory=128Mi
+
+# 3. Confirm both rollouts complete cleanly with 0 restarts
+kubectl rollout status deployment/mem-worker -n troubleshoot --timeout=60s
+kubectl rollout status deployment/cpu-api -n troubleshoot --timeout=60s
+kubectl get pods -n troubleshoot
+```
+
+## Step-by-Step Breakdown
+
+- **`kubectl set resources deployment/mem-worker`**: Raises `limits.memory` into the `64Mi–256Mi` band (`128Mi`) so the 24 MiB allocation completes without triggering the kernel OOM killer.
+- **`kubectl set resources deployment/cpu-api`**: Lowers `requests.cpu` to `100m` (`<= 250m`) and `limits.cpu` to `250m` so the scheduler places the Pod immediately.
+- **`kubectl rollout status`**: Ensures the replacement ReplicaSet Pods reach `1/1` Ready with `0` restarts while terminating the broken Pods.
+
+## Common Pitfalls
+
+- **Over-provisioning limits above the policy cap**: Setting `mem-worker` to `512Mi` or `cpu-api` requests to `500m` lets Pods start but fails right-sizing checks.
+- **Lowering `requests.cpu` without lowering `limits.cpu` below `64` or omitting `requests.cpu` altogether**: Explicitly set `requests.cpu <= 250m` and keep `requests <= limits`.

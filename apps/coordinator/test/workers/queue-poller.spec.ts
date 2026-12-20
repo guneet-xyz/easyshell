@@ -1,5 +1,7 @@
+import { drizzle } from "drizzle-orm/postgres-js"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import * as schema from "@easyshell/db/schema"
 import type { ProblemRuntime } from "@easyshell/problems/schema"
 
 // ── Mocks MUST be registered before importing the SUT ───────────────────────
@@ -76,8 +78,9 @@ const cteSetSpy = vi.fn<AnyFn>()
 const cteWhereSpy = vi.fn<AnyFn>()
 const withSpy = vi.fn<AnyFn>()
 
-// Select chain (`db.select(...).from(...).where(...).limit(...)`)
+// Select chain (`db.select(...).from(...).where(...).limit(...).for(...)`)
 const selectLimitSpy = vi.fn<AnyFn>()
+const selectForSpy = vi.fn<AnyFn>()
 const selectFromSpy = vi.fn<AnyFn>()
 const selectWhereSpy = vi.fn<AnyFn>()
 const selectColumnsSpy = vi.fn<AnyFn>()
@@ -130,7 +133,15 @@ vi.mock("../../src/db", () => {
       return selectChain
     },
     orderBy: () => selectChain,
-    limit: (n: number) => selectLimitSpy(n),
+    limit: (n: number) => {
+      const result = selectLimitSpy(n) as Promise<unknown>
+      return Object.assign(result, {
+        for: (...args: unknown[]) => {
+          selectForSpy(...args)
+          return result
+        },
+      })
+    },
   }
 
   const updateChain = {
@@ -168,6 +179,7 @@ vi.mock("../../src/db", () => {
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
 const {
+  buildClaimNextQueueItemQuery,
   claimNextQueueItem,
   processClaimedItem,
   retryDelayMs,
@@ -182,6 +194,7 @@ beforeEach(() => {
   cteWhereSpy.mockReset()
   withSpy.mockReset()
   selectLimitSpy.mockReset().mockResolvedValue([])
+  selectForSpy.mockReset()
   selectFromSpy.mockReset()
   selectWhereSpy.mockReset()
   selectColumnsSpy.mockReset()
@@ -211,12 +224,55 @@ describe("module exports", () => {
   })
 })
 
+describe("buildClaimNextQueueItemQuery SQL", () => {
+  it("uses FOR UPDATE SKIP LOCKED in the CTE SELECT and guards outer UPDATE with status = pending", () => {
+    const mockDb = drizzle.mock({ schema })
+    const now = new Date("2026-12-20T00:00:00.000Z")
+    const { sql: querySql, params } = buildClaimNextQueueItemQuery(mockDb, {
+      jobId: "job-sql-test",
+      now,
+    }).toSQL()
+
+    const normalized = querySql.toLowerCase()
+    const updateIdx = normalized.indexOf(
+      'update "easyshell_submission_testcase_queue"',
+    )
+    expect(updateIdx).toBeGreaterThan(0)
+
+    const ctePart = normalized.slice(0, updateIdx)
+    const updatePart = normalized.slice(updateIdx)
+
+    // Inner CTE SELECT locks a single pending row without blocking peer coordinators.
+    expect(ctePart).toContain("for update skip locked")
+    expect(ctePart).toContain("limit $")
+
+    // Outer UPDATE WHERE clause re-verifies status = 'pending' alongside (submission_id, testcase_id).
+    const whereIdx = updatePart.indexOf(" where ")
+    expect(whereIdx).toBeGreaterThan(0)
+    const outerWhere = updatePart.slice(whereIdx)
+    expect(outerWhere).toContain(
+      '"easyshell_submission_testcase_queue"."status" = $',
+    )
+    expect(outerWhere).toContain(
+      '"easyshell_submission_testcase_queue"."submission_id" = (select "item"."submission_id" from "item")',
+    )
+    expect(outerWhere).toContain(
+      '"easyshell_submission_testcase_queue"."testcase_id" = (select "item"."testcase_id" from "item")',
+    )
+
+    // Both CTE and outer WHERE bind "pending" cleanly as parameters.
+    const pendingParamCount = params.filter((p) => p === "pending").length
+    expect(pendingParamCount).toBe(2)
+  })
+})
+
 describe("claimNextQueueItem", () => {
   it("returns null when the CTE update finds no `pending` rows", async () => {
     cteReturningSpy.mockResolvedValueOnce([])
     const result = await claimNextQueueItem()
     expect(result).toBeNull()
     expect(cteReturningSpy).toHaveBeenCalledTimes(1)
+    expect(selectForSpy).toHaveBeenCalledWith("update", { skipLocked: true })
     // Second select (for submission lookup) must NOT have been called.
     // selectLimitSpy is still called once for the inner CTE select that
     // gets wrapped in `$with(...).as(...)` (its return is discarded), so

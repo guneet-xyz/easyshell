@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
+import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
@@ -104,6 +105,64 @@ async function waitForInternalServer(
   }
 }
 
+export const HEALTHZ_PATH = "/healthz"
+
+export interface StandaloneRequestHandlerOptions {
+  proxyHandler: http.RequestListener
+  isReady: () => boolean
+  isShuttingDown: () => boolean
+}
+
+/**
+ * Wraps the Next.js HTTP proxy handler to answer `GET`/`HEAD /healthz` directly
+ * in the outer standalone process with zero SSR overhead:
+ * - `200 {"ok":true}` when Next.js is ready and the server is not draining.
+ * - `503 {"ok":false,"status":"draining"}` once shutdown has started.
+ * - `503 {"ok":false,"status":"starting"}` while Next.js is not yet ready.
+ */
+export function createStandaloneRequestHandler(
+  options: StandaloneRequestHandlerOptions,
+): http.RequestListener {
+  return (req, res) => {
+    const rawUrl = req.url ?? "/"
+    const pathname = rawUrl.split("?", 1)[0]
+    if (pathname === HEALTHZ_PATH) {
+      const method = (req.method ?? "GET").toUpperCase()
+      if (method !== "GET" && method !== "HEAD") {
+        res.writeHead(405, {
+          "Content-Type": "text/plain; charset=utf-8",
+          Allow: "GET, HEAD",
+        })
+        res.end("Method Not Allowed\n")
+        return
+      }
+
+      const draining = options.isShuttingDown()
+      const ready = !draining && options.isReady()
+      const statusCode = ready ? 200 : 503
+      const body = ready
+        ? '{"ok":true}'
+        : draining
+          ? '{"ok":false,"status":"draining"}'
+          : '{"ok":false,"status":"starting"}'
+
+      res.writeHead(statusCode, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Length": String(Buffer.byteLength(body)),
+      })
+      if (method === "HEAD") {
+        res.end()
+      } else {
+        res.end(body)
+      }
+      return
+    }
+
+    options.proxyHandler(req, res)
+  }
+}
+
 async function main(): Promise<void> {
   const bootAbort = new AbortController()
   const onBootSignal = () => {
@@ -166,16 +225,25 @@ async function main(): Promise<void> {
     process.off("SIGINT", onStartupSignal)
   }
 
+  let nextReady = true
+  let shuttingDown = false
+
   const agent = new http.Agent({
     keepAlive: true,
     maxSockets: 256,
   })
 
+  const proxyHandler = createHttpProxyHandler({
+    upstreamHost: INTERNAL_HOST,
+    upstreamPort: internalPort,
+    agent,
+  })
+
   const server = http.createServer(
-    createHttpProxyHandler({
-      upstreamHost: INTERNAL_HOST,
-      upstreamPort: internalPort,
-      agent,
+    createStandaloneRequestHandler({
+      proxyHandler,
+      isReady: () => nextReady,
+      isShuttingDown: () => shuttingDown,
     }),
   )
 
@@ -222,11 +290,10 @@ async function main(): Promise<void> {
     })
   }
 
-  let shuttingDown = false
-
   const shutdown = (signal: NodeJS.Signals | null, exitCode: number) => {
     if (shuttingDown) return
     shuttingDown = true
+    nextReady = false
 
     void (async () => {
       await wsProxy.close().catch((err: unknown) => {
@@ -316,9 +383,22 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  if (!(err instanceof StartupProbeError)) {
-    console.error("[website-proxy] Fatal startup error:", err)
+function isDirectEntrypoint(): boolean {
+  const argv1 = process.argv[1]
+  if (!argv1) return false
+  const currentFile = fileURLToPath(import.meta.url)
+  try {
+    return fs.realpathSync(argv1) === fs.realpathSync(currentFile)
+  } catch {
+    return path.resolve(argv1) === path.resolve(currentFile)
   }
-  process.exit(1)
-})
+}
+
+if (isDirectEntrypoint()) {
+  main().catch((err: unknown) => {
+    if (!(err instanceof StartupProbeError)) {
+      console.error("[website-proxy] Fatal startup error:", err)
+    }
+    process.exit(1)
+  })
+}

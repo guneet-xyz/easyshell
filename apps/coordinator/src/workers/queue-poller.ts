@@ -43,16 +43,16 @@ export type ClaimedQueueItem = {
  * dispatch — for now we only insert an `execution_job` row with a
  * placeholder `runner_id`).
  */
-export async function claimNextQueueItem(): Promise<ClaimedQueueItem | null> {
-  const jobId = crypto.randomUUID()
-  const containerName = generateContainerName()
-  const now = new Date()
-
-  // CTE: pick a single `pending` row (LIMIT 1) and atomically flip it to
-  // `running` in the same statement so two pollers racing to claim the same
-  // row will see only one winner — same shape as submission-manager.
-  const item = db.$with("item").as(
-    db
+export function buildClaimNextQueueItemQuery(
+  database: Pick<typeof db, "$with" | "select" | "with">,
+  params: { jobId: string; now: Date },
+) {
+  // CTE: pick a single unlocked `pending` row (LIMIT 1 FOR UPDATE SKIP LOCKED)
+  // and atomically flip it to `running` in the same statement with a `pending`
+  // guard on the outer UPDATE so overlapping Coordinator instances during a
+  // rolling cutover can never double-claim the same testcase.
+  const item = database.$with("item").as(
+    database
       .select({
         submissionId: submissionTestcaseQueue.submissionId,
         testcaseId: submissionTestcaseQueue.testcaseId,
@@ -62,38 +62,46 @@ export async function claimNextQueueItem(): Promise<ClaimedQueueItem | null> {
       // Least recently touched first: a row put back after a failed dispatch
       // goes behind the others instead of being reclaimed immediately.
       .orderBy(asc(submissionTestcaseQueue.updatedAt))
-      .limit(1),
+      .limit(1)
+      .for("update", { skipLocked: true }),
   )
 
-  const updated = (
-    await db
-      .with(item)
-      .update(submissionTestcaseQueue)
-      .set({
-        status: "running",
-        attempts: sql`${submissionTestcaseQueue.attempts} + 1`,
-        claimedAt: now,
-        claimedBy: jobId,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(
-            submissionTestcaseQueue.submissionId,
-            sql`(select ${item.submissionId} from ${item})`,
-          ),
-          eq(
-            submissionTestcaseQueue.testcaseId,
-            sql`(select ${item.testcaseId} from ${item})`,
-          ),
+  return database
+    .with(item)
+    .update(submissionTestcaseQueue)
+    .set({
+      status: "running",
+      attempts: sql`${submissionTestcaseQueue.attempts} + 1`,
+      claimedAt: params.now,
+      claimedBy: params.jobId,
+      updatedAt: params.now,
+    })
+    .where(
+      and(
+        eq(submissionTestcaseQueue.status, "pending"),
+        eq(
+          submissionTestcaseQueue.submissionId,
+          sql`(select ${item.submissionId} from ${item})`,
         ),
-      )
-      .returning({
-        submissionId: submissionTestcaseQueue.submissionId,
-        testcaseId: submissionTestcaseQueue.testcaseId,
-        attempts: submissionTestcaseQueue.attempts,
-      })
-  )[0]
+        eq(
+          submissionTestcaseQueue.testcaseId,
+          sql`(select ${item.testcaseId} from ${item})`,
+        ),
+      ),
+    )
+    .returning({
+      submissionId: submissionTestcaseQueue.submissionId,
+      testcaseId: submissionTestcaseQueue.testcaseId,
+      attempts: submissionTestcaseQueue.attempts,
+    })
+}
+
+export async function claimNextQueueItem(): Promise<ClaimedQueueItem | null> {
+  const jobId = crypto.randomUUID()
+  const containerName = generateContainerName()
+  const now = new Date()
+
+  const updated = (await buildClaimNextQueueItemQuery(db, { jobId, now }))[0]
 
   if (!updated) return null
 

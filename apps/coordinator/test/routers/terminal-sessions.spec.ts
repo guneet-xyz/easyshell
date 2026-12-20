@@ -507,6 +507,21 @@ describe("terminalSessions.create", () => {
     })
     // Only the first session's 256 MiB remains reserved
     expect(getRunnerEffectiveFreeMemMb("r-1")).toBe(2_048 - 256)
+
+    // Once a fresh heartbeat arrives past the 1s grace window after runner ACK,
+    // the ACKed session reservation is superseded with zero double-deduction.
+    const tFresh = Date.now() + 5_000
+    updateRunnerHostMemory(
+      "r-1",
+      {
+        mem_total_mb: 8_192,
+        mem_available_mb: 2_304,
+        min_free_mem_mb: 512,
+        effective_free_mem_mb: 1_792,
+      },
+      tFresh,
+    )
+    expect(getRunnerEffectiveFreeMemMb("r-1", tFresh)).toBe(1_792)
     clearAllRunnerMemoryState()
   })
 

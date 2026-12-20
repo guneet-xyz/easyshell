@@ -39,7 +39,13 @@ import {
   createRunnerClientFromCreds,
   type AcceptJobInput,
 } from "./runner-client"
-import { releaseRunnerMemory, reserveRunnerMemory } from "./runner-memory-state"
+import {
+  ackRunnerMemoryReservation,
+  estimateRuntimeMemoryMb,
+  releaseRunnerMemory,
+  reserveRunnerMemory,
+  runnerHasSnapshotFor,
+} from "./runner-memory-state"
 import { pickRunner } from "./runner-picker"
 import { decryptSecret } from "./secret"
 
@@ -151,9 +157,17 @@ async function dispatchInner(jobId: string): Promise<boolean> {
   const verifyScript = problemEntry?.verify_script
   const testcaseId = job.testcaseId ?? extractTestcaseIdFromImage(job.image)
   const sidecar = getSidecarForTestcase(problemEntry, testcaseId)
-  const requiredMemoryMb = resolvedLimits.memory_mb + (sidecar?.memory_mb ?? 0)
+  const sidecarMemoryMb = sidecar?.memory_mb ?? 0
 
-  const runner = await pickRunner(job.mode, runtime, requiredMemoryMb)
+  const runner =
+    sidecarMemoryMb > 0
+      ? await pickRunner(
+          job.mode,
+          runtime,
+          resolvedLimits.memory_mb,
+          sidecarMemoryMb,
+        )
+      : await pickRunner(job.mode, runtime, resolvedLimits.memory_mb)
   if (!runner) {
     const reason = `no runner available for runtime "${runtime}"`
     if (job.submissionId != null && job.testcaseId != null) {
@@ -164,9 +178,14 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     return false
   }
 
-  // Reserve memory immediately upon selection so concurrent dispatches in the
-  // same 5s heartbeat window deduct this workload's RAM footprint.
-  reserveRunnerMemory(runner.id, jobId, requiredMemoryMb)
+  // Reserve the runner's exact estimated memory footprint immediately upon
+  // selection so concurrent dispatches in the same 5s heartbeat window deduct
+  // this workload's RAM footprint without double-booking.
+  const reservedMemoryMb =
+    estimateRuntimeMemoryMb(runtime, resolvedLimits.memory_mb, {
+      snapshotEnabled: runnerHasSnapshotFor(runner.id, runtime),
+    }) + sidecarMemoryMb
+  reserveRunnerMemory(runner.id, jobId, reservedMemoryMb)
 
   let secret: string
   try {
@@ -219,6 +238,9 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     const result = await client.jobs.accept.mutate(acceptInput)
 
     if (result.status === "duplicate") {
+      // Runner already accepted this job earlier and did not spawn a second
+      // workload — release the newly created reservation immediately.
+      releaseRunnerMemory(runner.id, jobId)
       await db
         .update(executionJobs)
         .set({
@@ -247,6 +269,8 @@ async function dispatchInner(jobId: string): Promise<boolean> {
       log.warn({ job_id: jobId, runner_id: runner.id }, "dispatch.at-capacity")
       return false
     }
+
+    ackRunnerMemoryReservation(runner.id, jobId)
 
     await db
       .update(executionJobs)

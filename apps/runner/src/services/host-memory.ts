@@ -38,6 +38,7 @@ export type HostMemoryStats = {
   min_free_mem_mb: number
   pending_warmup_mem_mb: number
   effective_free_mem_mb: number
+  snapshot_runtimes?: string[]
 }
 
 type WarmupReservation = {
@@ -153,16 +154,26 @@ function getConfiguredWarmupTtlMs(): number {
   return DEFAULT_MEM_WARMUP_TTL_MS
 }
 
-function isK8sSnapshotEnabledFromEnv(): boolean {
+export function getSnapshotRuntimesFromEnv(): string[] {
   const partialEnv = env as Partial<typeof env>
   if (partialEnv.FIRECRACKER_SNAPSHOT_ENABLED !== true) {
-    return false
+    return []
   }
   const runtimes = partialEnv.FIRECRACKER_SNAPSHOT_RUNTIMES
   if (Array.isArray(runtimes)) {
-    return runtimes.includes("k8s-cluster")
+    return Array.from(
+      new Set(
+        runtimes
+          .map((rt) => (typeof rt === "string" ? rt.trim() : ""))
+          .filter((rt) => rt.length > 0),
+      ),
+    )
   }
-  return true
+  return ["k8s-cluster"]
+}
+
+function isK8sSnapshotEnabledFromEnv(): boolean {
+  return getSnapshotRuntimesFromEnv().includes("k8s-cluster")
 }
 
 /**
@@ -174,22 +185,27 @@ function isK8sSnapshotEnabledFromEnv(): boolean {
  * - `k8s-cluster` with warm Firecracker snapshots enabled: `256` MiB
  *   (empirically ~134–147 MiB PSS per restored `k3s` microVM)
  * - `k8s-cluster` cold boot: `requestedMemMb + 64` MiB
+ *
+ * Kept in exact parity with `apps/coordinator/src/services/runner-memory-state.ts`.
  */
 export function estimateRuntimeMemoryMb(
   runtime?: ProblemRuntime | string | null,
   requestedMemMb = 64,
-  snapshotEnabled?: boolean,
+  options?: boolean | { snapshotEnabled?: boolean },
 ): number {
   const safeRequested =
     Number.isFinite(requestedMemMb) && requestedMemMb > 0
       ? Math.round(requestedMemMb)
       : 0
 
+  const explicitSnapshotEnabled =
+    typeof options === "boolean" ? options : options?.snapshotEnabled
+
   switch (runtime) {
     case "k8s-cluster": {
       const useSnapshot =
-        snapshotEnabled !== undefined
-          ? snapshotEnabled
+        explicitSnapshotEnabled !== undefined
+          ? explicitSnapshotEnabled
           : isK8sSnapshotEnabledFromEnv()
       return useSnapshot
         ? WARM_K8S_SNAPSHOT_MEM_MB
@@ -287,6 +303,7 @@ export function getHostMemoryStats(
     0,
     raw.memAvailableMb - minFree - pendingWarmup,
   )
+  const snapshotRuntimes = getSnapshotRuntimesFromEnv()
 
   return {
     mem_total_mb: raw.memTotalMb,
@@ -294,6 +311,9 @@ export function getHostMemoryStats(
     min_free_mem_mb: minFree,
     pending_warmup_mem_mb: pendingWarmup,
     effective_free_mem_mb: effectiveFree,
+    ...(snapshotRuntimes.length > 0
+      ? { snapshot_runtimes: snapshotRuntimes }
+      : {}),
   }
 }
 

@@ -226,6 +226,7 @@ input = z.object({
       min_free_mem_mb: z.number().int().nonnegative(),
       pending_warmup_mem_mb: z.number().int().nonnegative().optional(),
       effective_free_mem_mb: z.number().int().nonnegative(),
+      snapshot_runtimes: z.array(z.string()).optional(),
     })
     .optional(), // live host RAM sampled from /proc/meminfo; kept in Coordinator memory (30s TTL)
 })
@@ -788,6 +789,7 @@ output = z.object({
       min_free_mem_mb: z.number().int().nonnegative(),
       pending_warmup_mem_mb: z.number().int().nonnegative(),
       effective_free_mem_mb: z.number().int().nonnegative(),
+      snapshot_runtimes: z.array(z.string()).optional(),
     })
     .optional(),
 })
@@ -810,7 +812,7 @@ output = z.object({
 When picking an `active`, non-revoked runner for `mode` (`session` or `submission`), `requiredRuntime`, and optional `requiredMemoryMb`:
 
 1. Filter to runners whose `labels.runtime` / `labels.runtimes` match `requiredRuntime` (unlabeled runners match only `alpine-shell`). If none match, return `no_matching_runtime`.
-2. Filter to runners with `spareCapacity > 0` for `mode` **and** (when the runner has fresh `<30s` `host_memory` telemetry and `requiredMemoryMb` is specified) `effectiveFreeMemMb >= requiredMemoryMb`, where `effectiveFreeMemMb` deducts active short-TTL (15s) coordinator-side dispatch reservations so bursts within a single 5s heartbeat window cannot double-book free RAM. Runners without fresh `host_memory` telemetry fall back to slot-only selection for rolling-upgrade compatibility. If no compatible runner qualifies, return `no_capacity` (submissions stay `pending` without burning `MAX_ATTEMPTS`; sessions return `429 TOO_MANY_REQUESTS`).
+2. Filter to runners with `spareCapacity > 0` for `mode` **and** (when the runner has fresh `<30s` `host_memory` telemetry and `requestedMemoryMb` is specified) `effectiveFreeMemMb >= estimatedRequiredMb`, where `estimatedRequiredMb` uses the exact same runtime memory formula as the Runner (including warm Firecracker `k8s-cluster` snapshot `256 MiB` when advertised via `host_memory.snapshot_runtimes` vs. cold `requested + 64 MiB`, `linux-systemd` `min(requested, 256) + 64 MiB`, and container `requested MiB`, plus optional sidecar memory) and `effectiveFreeMemMb` deducts active short-TTL (15s) coordinator-side dispatch reservations that have not yet been superseded by a fresh heartbeat sampled after runner ACK (`1s` race grace window). Runners without fresh `host_memory` telemetry fall back to slot-only selection for rolling-upgrade compatibility. If no compatible runner qualifies, return `no_capacity` (submissions stay `pending` without burning `MAX_ATTEMPTS`; sessions return `429 TOO_MANY_REQUESTS`).
 3. Sort eligible runners deterministically by:
    1. `priority DESC` — parsed from `labels.priority` (finite number or numeric string, defaulting to `0`; advertised by runner via `RUNNER_LABELS=priority=100`, JSON `RUNNER_LABELS`, or `RUNNER_PRIORITY=100`).
    2. `effectiveFreeMemMb DESC` — prefer equal-priority runners with more live schedulable host RAM.

@@ -12,7 +12,11 @@ import {
 } from "@easyshell/problems/schema"
 
 import { db } from "../db"
-import { getRunnerEffectiveFreeMemMb } from "./runner-memory-state"
+import {
+  estimateRuntimeMemoryMb,
+  getRunnerEffectiveFreeMemMb,
+  runnerHasSnapshotFor,
+} from "./runner-memory-state"
 
 const log = createLogger("coordinator:runner-picker")
 
@@ -107,7 +111,8 @@ export function runnerMatchesRuntime(
 export async function pickRunnerWithReason(
   mode: "session" | "submission",
   requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
-  requiredMemoryMb?: number,
+  requestedMemoryMb?: number,
+  sidecarMemoryMb = 0,
 ): Promise<PickRunnerResult> {
   // Per-mode spare capacity from the latest heartbeat. COALESCE handles
   // runners that registered the capability but have not yet posted a
@@ -163,28 +168,43 @@ export async function pickRunnerWithReason(
     }
   }
 
-  const effectiveRequiredMemMb =
-    requiredMemoryMb !== undefined &&
-    Number.isFinite(requiredMemoryMb) &&
-    requiredMemoryMb > 0
-      ? Math.round(requiredMemoryMb)
+  const effectiveRequestedMemMb =
+    requestedMemoryMb !== undefined &&
+    Number.isFinite(requestedMemoryMb) &&
+    requestedMemoryMb > 0
+      ? Math.round(requestedMemoryMb)
       : undefined
+  const safeSidecarMemMb =
+    Number.isFinite(sidecarMemoryMb) && sidecarMemoryMb > 0
+      ? Math.round(sidecarMemoryMb)
+      : 0
 
-  // Capture each compatible runner's live free RAM once so filtering and
-  // deterministic sorting observe a consistent snapshot.
-  const candidates = compatible.map((row) => ({
-    row,
-    priority: extractRunnerPriority(row.labels),
-    effectiveFreeMemMb: getRunnerEffectiveFreeMemMb(row.id),
-  }))
+  // Capture each compatible runner's live free RAM and snapshot-aware required
+  // memory once so filtering and deterministic sorting observe a consistent
+  // snapshot matching the runner's local admission gate to the exact MiB.
+  const candidates = compatible.map((row) => {
+    const effectiveFreeMemMb = getRunnerEffectiveFreeMemMb(row.id)
+    const requiredMemMb =
+      effectiveRequestedMemMb !== undefined
+        ? estimateRuntimeMemoryMb(requiredRuntime, effectiveRequestedMemMb, {
+            snapshotEnabled: runnerHasSnapshotFor(row.id, requiredRuntime),
+          }) + safeSidecarMemMb
+        : undefined
+    return {
+      row,
+      priority: extractRunnerPriority(row.labels),
+      effectiveFreeMemMb,
+      requiredMemMb,
+    }
+  })
 
   const available = candidates
-    .filter(({ row, effectiveFreeMemMb }) => {
+    .filter(({ row, effectiveFreeMemMb, requiredMemMb }) => {
       if (row.spareCapacity <= 0) return false
       if (
-        effectiveRequiredMemMb !== undefined &&
+        requiredMemMb !== undefined &&
         effectiveFreeMemMb !== null &&
-        effectiveFreeMemMb < effectiveRequiredMemMb
+        effectiveFreeMemMb < requiredMemMb
       ) {
         return false
       }
@@ -214,8 +234,11 @@ export async function pickRunnerWithReason(
       {
         mode,
         runtime: requiredRuntime,
-        ...(effectiveRequiredMemMb !== undefined
-          ? { required_memory_mb: effectiveRequiredMemMb }
+        ...(effectiveRequestedMemMb !== undefined
+          ? { requested_memory_mb: effectiveRequestedMemMb }
+          : {}),
+        ...(safeSidecarMemMb > 0
+          ? { sidecar_memory_mb: safeSidecarMemMb }
           : {}),
         compatible_runners: compatible.length,
         slot_available_runners: slotAvailableCount,
@@ -244,12 +267,14 @@ export async function pickRunnerWithReason(
 export async function pickRunner(
   mode: "session" | "submission",
   requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
-  requiredMemoryMb?: number,
+  requestedMemoryMb?: number,
+  sidecarMemoryMb = 0,
 ): Promise<PickedRunner | null> {
   const result = await pickRunnerWithReason(
     mode,
     requiredRuntime,
-    requiredMemoryMb,
+    requestedMemoryMb,
+    sidecarMemoryMb,
   )
   return result.status === "picked" ? result.runner : null
 }

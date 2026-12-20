@@ -41,12 +41,20 @@ const pickRunnerSpy =
     (
       mode: string,
       runtime?: string,
-      requiredMemoryMb?: number,
+      requestedMemoryMb?: number,
+      sidecarMemoryMb?: number,
     ) => Promise<PickedRunner>
   >()
 vi.mock("../../src/services/runner-picker", () => ({
-  pickRunner: (mode: string, runtime?: string, requiredMemoryMb?: number) =>
-    pickRunnerSpy(mode, runtime, requiredMemoryMb),
+  pickRunner: (
+    mode: string,
+    runtime?: string,
+    requestedMemoryMb?: number,
+    sidecarMemoryMb?: number,
+  ) =>
+    sidecarMemoryMb !== undefined
+      ? pickRunnerSpy(mode, runtime, requestedMemoryMb, sidecarMemoryMb)
+      : pickRunnerSpy(mode, runtime, requestedMemoryMb),
 }))
 
 const acceptMutateSpy = vi.fn<AnyFn>()
@@ -519,8 +527,71 @@ describe("dispatch — memory reservation lifecycle", () => {
     await expect(dispatch("job-1")).resolves.toBe(true)
 
     // 64 MiB default + 32 MiB sidecar = 96 MiB passed to picker and reserved
-    expect(pickRunnerSpy).toHaveBeenCalledWith("submission", "alpine-shell", 96)
+    expect(pickRunnerSpy).toHaveBeenCalledWith(
+      "submission",
+      "alpine-shell",
+      64,
+      32,
+    )
     expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048 - 96)
+  })
+
+  it("releases coordinator memory reservation immediately when runner returns duplicate", async () => {
+    updateRunnerHostMemory("runner-a", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 2_560,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 2_048,
+    })
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "duplicate" })
+
+    await expect(dispatch("job-1")).resolves.toBe(true)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048)
+  })
+
+  it("reserves snapshot-aware 256 MiB for warm k8s-cluster runners and 320 MiB for linux-systemd", async () => {
+    updateRunnerHostMemory("runner-a", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 16_384,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 10_240,
+      snapshot_runtimes: ["k8s-cluster"],
+    })
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        ...baseJob,
+        id: "job-k8s",
+        result: {
+          input: "kubectl get pods",
+          runtime: "k8s-cluster",
+          resource_limits: { memory_mb: 768 },
+        },
+      },
+    ])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await expect(dispatch("job-k8s")).resolves.toBe(true)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(10_240 - 256)
+
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        ...baseJob,
+        id: "job-systemd",
+        result: {
+          input: "systemctl status",
+          runtime: "linux-systemd",
+          resource_limits: { memory_mb: 256 },
+        },
+      },
+    ])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await expect(dispatch("job-systemd")).resolves.toBe(true)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(10_240 - 256 - 320)
   })
 
   it("releases coordinator memory reservation immediately when runner replies at_capacity or throws", async () => {

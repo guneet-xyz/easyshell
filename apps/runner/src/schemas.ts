@@ -184,6 +184,7 @@ export const HostMemoryStatsSchema = z.object({
   min_free_mem_mb: z.number().int().nonnegative(),
   pending_warmup_mem_mb: z.number().int().nonnegative(),
   effective_free_mem_mb: z.number().int().nonnegative(),
+  snapshot_runtimes: z.array(z.string()).optional(),
 })
 export const HealthCapacityOutputSchema = z.object({
   session_used: z.number().int().nonnegative(),

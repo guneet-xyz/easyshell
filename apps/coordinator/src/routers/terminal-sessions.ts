@@ -58,8 +58,11 @@ import {
   type ExecSessionOutput,
 } from "../services/runner-client"
 import {
+  ackRunnerMemoryReservation,
+  estimateRuntimeMemoryMb,
   releaseRunnerMemory,
   reserveRunnerMemory,
+  runnerHasSnapshotFor,
 } from "../services/runner-memory-state"
 import { pickRunnerWithReason } from "../services/runner-picker"
 
@@ -154,13 +157,20 @@ export const terminalSessionsRouter = router({
         "session",
       )
 
-      const requiredMemoryMb =
-        resolvedLimits.memory_mb + (sidecar?.memory_mb ?? 0)
-      const picked = await pickRunnerWithReason(
-        "session",
-        runtime,
-        requiredMemoryMb,
-      )
+      const sidecarMemoryMb = sidecar?.memory_mb ?? 0
+      const picked =
+        sidecarMemoryMb > 0
+          ? await pickRunnerWithReason(
+              "session",
+              runtime,
+              resolvedLimits.memory_mb,
+              sidecarMemoryMb,
+            )
+          : await pickRunnerWithReason(
+              "session",
+              runtime,
+              resolvedLimits.memory_mb,
+            )
       if (picked.status === "no_capacity") {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
@@ -178,10 +188,14 @@ export const terminalSessionsRouter = router({
       const jobId = crypto.randomUUID()
       const containerName = generateContainerName()
 
-      // Reserve memory synchronously right after selection so concurrent
-      // session creates in the same 5s heartbeat window deduct this workload's
-      // RAM footprint immediately.
-      reserveRunnerMemory(runner.id, jobId, requiredMemoryMb)
+      // Reserve the runner's exact estimated memory footprint synchronously
+      // right after selection so concurrent session creates in the same 5s
+      // heartbeat window deduct this workload's RAM footprint immediately.
+      const reservedMemoryMb =
+        estimateRuntimeMemoryMb(runtime, resolvedLimits.memory_mb, {
+          snapshotEnabled: runnerHasSnapshotFor(runner.id, runtime),
+        }) + sidecarMemoryMb
+      reserveRunnerMemory(runner.id, jobId, reservedMemoryMb)
 
       try {
         await db.transaction(async (tx) => {
@@ -224,6 +238,7 @@ export const terminalSessionsRouter = router({
           },
           ...(sidecar !== undefined ? { sidecar } : {}),
         })
+        ackRunnerMemoryReservation(runner.id, jobId)
       } catch (err) {
         releaseRunnerMemory(runner.id, jobId)
         const msg = errMessage(err)

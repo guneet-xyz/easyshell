@@ -809,4 +809,65 @@ describe("live RAM-aware filtering, burst reservations & failover", () => {
       "legacy-node",
     )
   })
+
+  it("matches Runner runtime memory formula exactly (warm snapshot k8s-cluster 256 MiB vs cold 832 MiB, linux-systemd 320 MiB)", async () => {
+    // 1. Warm-snapshot kojiro with 300 MiB free admits 768 MiB k8s-cluster (needs 256 MiB)
+    //    while cold kvm-cold with 800 MiB free rejects it (needs 832 MiB)
+    const coldKvmRow = {
+      id: "kvm-cold",
+      publicUrl: "http://kvm-cold:4200",
+      secretCiphertext: "cc",
+      secretNonce: "nc",
+      labels: { runtime: "k8s-cluster,linux-systemd", priority: "100" },
+      spareCapacity: 8,
+    }
+    updateRunnerHostMemory("kojiro", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 6_444,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 300,
+      snapshot_runtimes: ["k8s-cluster"],
+    })
+    updateRunnerHostMemory("kvm-cold", {
+      mem_total_mb: 16_384,
+      mem_available_mb: 1_312,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 800,
+    })
+
+    orderBySpy.mockResolvedValueOnce([coldKvmRow, kojiroRow])
+    expect((await pickRunner("session", "k8s-cluster", 768))?.id).toBe("kojiro")
+
+    // Cold runner alone with 800 MiB free returns no_capacity for 768 MiB k8s-cluster (needs 832 MiB)
+    orderBySpy.mockResolvedValueOnce([coldKvmRow])
+    await expect(
+      pickRunnerWithReason("session", "k8s-cluster", 768),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+
+    // 2. linux-systemd with memory_mb: 256 requires 320 MiB (256 + 64 VMM overhead):
+    //    runner with 300 MiB free is rejected (prevents dispatch-then-reject thrashing)
+    orderBySpy.mockResolvedValueOnce([kojiroRow])
+    await expect(
+      pickRunnerWithReason("session", "linux-systemd", 256),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+
+    // 3. linux-systemd with memory_mb: 512 requires 320 MiB (min(512, 256) + 64):
+    //    runner with 400 MiB free IS admitted (no false no_capacity rejection)
+    updateRunnerHostMemory("kojiro", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 6_544,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 400,
+    })
+    orderBySpy.mockResolvedValueOnce([kojiroRow])
+    expect((await pickRunner("session", "linux-systemd", 512))?.id).toBe(
+      "kojiro",
+    )
+  })
 })

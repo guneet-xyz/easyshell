@@ -45,6 +45,7 @@ export const HostMemoryReportSchema = z.object({
   min_free_mem_mb: z.number().int().nonnegative(),
   pending_warmup_mem_mb: z.number().int().nonnegative().optional(),
   effective_free_mem_mb: z.number().int().nonnegative(),
+  snapshot_runtimes: z.array(z.string()).optional(),
 })
 
 export const HeartbeatInputSchema = z.object({

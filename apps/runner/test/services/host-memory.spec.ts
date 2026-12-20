@@ -99,9 +99,15 @@ describe("estimateRuntimeMemoryMb", () => {
   })
 
   it("uses 256 MiB for warm snapshot-restored k8s-cluster VMs vs requestedMemMb + 64 MiB for cold boot", () => {
-    // Explicit override parameter
+    // Explicit override parameter (boolean and options object)
     expect(estimateRuntimeMemoryMb("k8s-cluster", 768, true)).toBe(256)
     expect(estimateRuntimeMemoryMb("k8s-cluster", 768, false)).toBe(832)
+    expect(
+      estimateRuntimeMemoryMb("k8s-cluster", 768, { snapshotEnabled: true }),
+    ).toBe(256)
+    expect(
+      estimateRuntimeMemoryMb("k8s-cluster", 1_024, { snapshotEnabled: false }),
+    ).toBe(1_088)
 
     // Env-driven detection
     envState.FIRECRACKER_SNAPSHOT_ENABLED = false
@@ -114,6 +120,22 @@ describe("estimateRuntimeMemoryMb", () => {
     // Enabled for linux-systemd only -> k8s-cluster still cold-boots
     envState.FIRECRACKER_SNAPSHOT_RUNTIMES = ["linux-systemd"]
     expect(estimateRuntimeMemoryMb("k8s-cluster", 768)).toBe(832)
+  })
+
+  it("advertises snapshot_runtimes in getHostMemoryStats only when FIRECRACKER_SNAPSHOT_ENABLED is true", () => {
+    setHostMemoryReader(() => ({
+      memTotalMb: 30_720,
+      memAvailableMb: 24_576,
+    }))
+
+    envState.FIRECRACKER_SNAPSHOT_ENABLED = false
+    expect(getHostMemoryStats(1_000)?.snapshot_runtimes).toBeUndefined()
+
+    envState.FIRECRACKER_SNAPSHOT_ENABLED = true
+    envState.FIRECRACKER_SNAPSHOT_RUNTIMES = ["k8s-cluster"]
+    expect(getHostMemoryStats(1_000)?.snapshot_runtimes).toEqual([
+      "k8s-cluster",
+    ])
   })
 })
 

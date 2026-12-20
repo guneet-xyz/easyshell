@@ -224,9 +224,9 @@ describe("buildHomepageExamHighlights", () => {
     expect(exams[2]).toMatchObject({
       slug: "ckad-full-mock",
       durationMinutes: 120,
-      questionCount: 10,
+      questionCount: 15,
       passingScore: 66,
-      summaryLine: "120 min · 10 tasks · 66% pass",
+      summaryLine: "120 min · 15 tasks · 66% pass",
     })
     expect(exams[3]).toMatchObject({
       slug: "ckad-quick-mock",

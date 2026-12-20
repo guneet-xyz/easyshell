@@ -1,0 +1,57 @@
+## Approach
+
+A namespace `ResourceQuota` rejects any Pod that omits CPU/memory requests and limits or whose totals exceed the namespace's hard caps. Pairing it with a `LimitRange` (`type: Container`) automatically injects default requests (`100m`/`64Mi`) and limits (`200m`/`128Mi`) into Pods that do not specify them. Removing the oversized `resources` block from `alpha-web` after applying both governance manifests lets its two Pods inherit the defaults and fit well inside `team-quota`.
+
+## Verified Solution
+
+```bash
+# 1. Apply LimitRange default-limits and ResourceQuota team-quota in team-alpha
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-limits
+  namespace: team-alpha
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 200m
+        memory: 128Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 64Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: team-quota
+  namespace: team-alpha
+spec:
+  hard:
+    pods: "6"
+    requests.cpu: "1"
+    requests.memory: "512Mi"
+    limits.cpu: "2"
+    limits.memory: "1Gi"
+EOF
+
+# 2. Remove the oversized resources block on alpha-web so Pods inherit LimitRange defaults
+kubectl patch deployment alpha-web -n team-alpha --type='json' \
+  -p='[{"op":"remove","path":"/spec/template/spec/containers/0/resources"}]'
+
+# 3. Verify rollout completion and quota accounting
+kubectl rollout status deployment/alpha-web -n team-alpha --timeout=60s
+kubectl describe resourcequota team-quota -n team-alpha
+```
+
+## Step-by-Step Breakdown
+
+- **`LimitRange` (`default-limits`)**: Mutating admission injects `requests: 100m/64Mi` and `limits: 200m/128Mi` into newly created containers lacking explicit `resources`.
+- **`ResourceQuota` (`team-quota`)**: Enforces hard namespace ceilings (`pods: 6`, `requests: 1/512Mi`, `limits: 2/1Gi`) and tracks live consumption in `status.used`.
+- **`kubectl patch --type='json'`**: Removes the unschedulable `2` CPU / `1Gi` resources from `alpha-web`, rolling out two compliant replicas (`200m/128Mi` total requests, `400m/256Mi` total limits).
+
+## Common Pitfalls
+
+- **Creating `ResourceQuota` without `LimitRange` and removing `resources`**: Without `default-limits`, Pods lacking explicit requests/limits are rejected by the quota admission controller.
+- **Fixing `alpha-web` without creating the governance manifests**: Both `default-limits` and `team-quota` must exist in `team-alpha` with exact hard bounds.

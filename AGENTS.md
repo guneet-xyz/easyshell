@@ -17,12 +17,12 @@ Vendor-neutral engineering reference for human contributors and AI coding agents
 
 ### Packages (`packages/`)
 
-| Path                | Role                                                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `packages/problems` | 179 problems, 13 series, 189 wiki pages, Zod schemas (`schema.ts`), and build/test/cache/scaffolding/linting CLIs |
-| `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities               |
-| `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                               |
-| `packages/utils`    | Shared build-path (`PROBLEMS_DIR`, `WIKI_DIR`, `PROJECT_ROOT`) and process helpers (`@easyshell/utils`)           |
+| Path                | Role                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/problems` | 170 active problems (+24 soft-retired), 19 topic series, 180 active wiki pages, Zod schemas (`schema.ts`), and build/test/cache/scaffolding/linting CLIs |
+| `packages/db`       | Shared Drizzle ORM PostgreSQL schema (`easyshell_*` tables) and anonymous-account cleanup utilities                                                      |
+| `packages/logger`   | Shared structured Pino logger (`@easyshell/logger`)                                                                                                      |
+| `packages/utils`    | Shared build-path (`PROBLEMS_DIR`, `WIKI_DIR`, `PROJECT_ROOT`) and process helpers (`@easyshell/utils`)                                                  |
 
 ### Problem Runtimes (`packages/problems/schema.ts`)
 
@@ -74,13 +74,13 @@ pnpm --filter @easyshell/problems run test <slug>
 2. **Formatting & Go linting**: Prettier enforces `semi: false`, `@ianvs/prettier-plugin-sort-imports`, `prettier-plugin-packagejson` (alphabetically sorted `package.json` keys/scripts), and `prettier-plugin-tailwindcss`. CI also enforces `gofmt -l -s .` and `golangci-lint` **v2** (`apps/entrypoint/.golangci.yml`). Always run `pnpm run format:write` before committing.
 3. **New problem 4-file registration checklist**: Adding a problem requires registering it in four places:
    - `packages/problems/data/problems/<slug>/` (`config.ts`, `page.md`, `hints/1.md`–`3.md`, `testcases/<id>/`, plus `verify.sh` for `live_verify`)
-   - `packages/problems/data/series.ts` (and `apps/website/src/lib/series-badges.ts` if introducing a new series)
+   - `packages/problems/data/series.ts` (and `apps/website/src/lib/series-badges.ts` if introducing a new topic series)
    - `packages/problems/data/wiki/index.ts` + `packages/problems/data/wiki/pages/<slug>.mdx`
-   - `apps/website/src/lib/tracks.ts` (if part of LFCS/CKAD) and `README.md` library counts
-4. **`LFCS_STAGE_B_VM_SLUGS` vs. `lfcs-labs` 44-lab Stage-A invariant**: `apps/website/test/lib/series-badges.spec.ts` asserts that `lfcs-labs` contains exactly the 44 Stage-A container labs and uses `LFCS_STAGE_B_VM_SLUGS` (`apps/website/src/lib/tracks.ts`) to separate the 28 Stage-B Firecracker VM labs. Never add Stage-B VM slugs to `lfcs-labs`, and always list new Stage-B LFCS VM labs in `LFCS_STAGE_B_VM_SLUGS`.
+   - `README.md` / `AGENTS.md` library counts (Certification Tracks in `apps/website/src/lib/tracks.ts` resolve slugs automatically from `seriesSlugs`!)
+4. **Many-to-many `Series ↔ Tracks` composition & dynamic mastery badges**: `packages/problems/data/series.ts` defines the **19 topic-only series** (never exam-prefixed `lfcs-*`/`ckad-*` series) as the single source of truth. Certification Tracks (`apps/website/src/lib/tracks.ts`) compose Series many-to-many via `seriesSlugs` (`defineTrackDomain()` resolves deduplicated `problemSlugs` automatically), and `apps/website/src/lib/series-badges.ts` derives both per-series badges (`19` topic badges) and dynamic Track mastery badges (`lfcs-track-master`, `ckad-track-master`) straight from `SeriesList` and `getAllTracks()`. Every active problem must belong to exactly one topic series with zero retired slugs (enforced by `apps/website/test/lib/content-catalog.spec.ts` and `apps/website/test/lib/series-badges.spec.ts`).
 5. **Hardened `verify.sh` rules (#601)**: Never bake `/verify.sh` into problem images — runners always pipe `verify.sh` over stdin or vsock. Every `linux-systemd` and `k8s-cluster` `verify.sh` **must** define `json_escape()` backed by the read-only host binary `/.easyshell-ro/busybox` so guest tampering cannot corrupt JSON output or hijack shell utilities. Enforced by `packages/problems/scripts/lint-verify.ts`.
 6. **Airgapped KVM rules**: All microVM labs run with `network_mode: "none"` (no internet). `k8s-cluster` labs must set `imagePullPolicy: Never`, only use the pre-loaded lab images (`busybox:1.36`, `nginx:1.27-alpine`, `alpine:3.21`), and `export KUBECONFIG=/etc/rancher/k3s/k3s.yaml` in `verify.sh` and `tests[].input`.
-7. **`changed.ts` full-rebuild blast radius**: `packages/problems/scripts/changed.ts` triggers rebuilding and testing **all 179 problem images** in CI/releases whenever any file changes under `apps/entrypoint/`, `packages/utils/`, `.github/workflows/publish-problem-images.yml`, or anywhere under `packages/problems/` **except** `packages/problems/data/` and `packages/problems/README.md`. Keep shared tooling edits deliberate and minimal.
+7. **`changed.ts` full-rebuild blast radius**: `packages/problems/scripts/changed.ts` triggers rebuilding and testing **all 194 problem images** (170 active + 24 soft-retired) in CI/releases whenever any file changes under `apps/entrypoint/`, `packages/utils/`, `.github/workflows/publish-problem-images.yml`, or anywhere under `packages/problems/` **except** `packages/problems/data/` and `packages/problems/README.md`. Keep shared tooling edits deliberate and minimal.
 8. **Vitest mock ordering & `:memory:` SQLite**: Declare `vi.mock(...)` (and `vi.hoisted(...)` for mutable env) **before** importing the SUT via dynamic `await import(...)`. Runner SQLite specs must use `new Database(":memory:")`, never on-disk files.
 9. **Security invariants**: Never commit secrets or `.env` files (other than intentional fixtures under `packages/problems/data/problems/*/testcases/*/.env`). Verification must fail closed (invalid/missing verifier output or non-zero exit fails). Never place tamperable verifier scripts or secrets inside sandbox containers or microVMs.
 

@@ -524,7 +524,7 @@ export const SeriesList: Array<{
     ],
   },
 
-  // ── Kubernetes (5 series · 20 labs) ──────────────────────────────────────
+  // ── Kubernetes (5 series · 25 labs) ──────────────────────────────────────
   {
     slug: "k8s-workloads-and-storage",
     name: "Kubernetes Workloads & Storage",
@@ -564,6 +564,7 @@ export const SeriesList: Array<{
         problems: [
           "ckad-deployment-rollout-rollback",
           "ckad-helm-chart-upgrade-rollback",
+          "k8s-rollout-pause-scale-strategy",
         ],
       },
       {
@@ -588,6 +589,9 @@ export const SeriesList: Array<{
         problems: [
           "ckad-probes-and-crashloop-triage",
           "ckad-multi-container-logs-and-debug",
+          "k8s-oomkilled-and-pending-triage",
+          "k8s-api-deprecation-migration",
+          "k8s-exec-tcp-probes-and-events",
         ],
       },
     ],
@@ -606,6 +610,7 @@ export const SeriesList: Array<{
         problems: [
           "ckad-configmap-secret-projected-vol",
           "ckad-rbac-and-security-context",
+          "k8s-resourcequota-and-limitrange",
         ],
       },
       {

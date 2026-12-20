@@ -1,0 +1,32 @@
+## Approach
+
+`kubectl describe pod -n probes-lab -l app=tcp-worker` surfaces both probe failures directly in the `Events` table: kubelet's `tcpSocket` readiness probe gets `connection refused` on port `8081` because Nginx listens on port `80`, and the `exec` liveness probe fails because nothing creates `/tmp/healthy`. Fixing `tcpSocket.port` to `80` and creating `/tmp/healthy` during container startup keeps both probe mechanisms intact while letting the Pod run with zero restarts.
+
+## Verified Solution
+
+```bash
+# 1. Inspect probe failure events
+kubectl describe pod -n probes-lab -l app=tcp-worker
+
+# 2. Point tcpSocket readinessProbe to port 80 and create /tmp/healthy at startup
+kubectl patch deployment tcp-worker -n probes-lab --type='json' -p='[
+  {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/tcpSocket/port","value":80},
+  {"op":"add","path":"/spec/template/spec/containers/0/command","value":["sh","-c","touch /tmp/healthy && exec nginx -g \"daemon off;\""]}
+]'
+
+# 3. Verify rollout completion, zero restarts, and live HTTP 200
+kubectl rollout status deployment/tcp-worker -n probes-lab --timeout=60s
+POD_IP=$(kubectl get pods -n probes-lab -l app=tcp-worker -o jsonpath='{.items[0].status.podIP}')
+curl -fsS "http://${POD_IP}:80/"
+```
+
+## Step-by-Step Breakdown
+
+- **`readinessProbe.tcpSocket.port: 80`**: Preserves the TCP socket check while pointing it at Nginx's actual listening port.
+- **`command: ["sh", "-c", "touch /tmp/healthy && exec nginx -g \"daemon off;\""]`**: Declaratively creates `/tmp/healthy` before starting Nginx in the foreground so every container start satisfies `livenessProbe.exec` (`test -f /tmp/healthy`).
+- **`exec nginx`**: Keeps Nginx as PID 1 inside the container so signals and clean termination work properly.
+
+## Common Pitfalls
+
+- **Deleting probes instead of fixing them**: Removing `readinessProbe` or `livenessProbe` makes the Pod report `Ready` temporarily, but fails probe preservation checks.
+- **Manually running `kubectl exec ... touch /tmp/healthy`**: Creating the file imperatively inside a running container does not survive container restarts and fails the declarative template check.

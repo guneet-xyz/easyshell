@@ -439,8 +439,8 @@ describe("certification tracks registry & many-to-many Series <-> Tracks composi
     const progress = computeTrackProgress(ckad, active, [
       "ckad-init-sidecar-pod",
     ])
-    expect(progress.total).toBe(allCkadSlugs.size)
-    expect(progress.total).toBeGreaterThanOrEqual(20)
+    expect(allCkadSlugs.size).toBe(25)
+    expect(progress.total).toBe(25)
     expect(progress.solved).toBe(1)
     expect(progress.nextProblem).toBe("ckad-cronjob-and-pvc-backup")
 
@@ -450,6 +450,11 @@ describe("certification tracks registry & many-to-many Series <-> Tracks composi
       "k8s-static-pv-pvc-reclaim",
       "k8s-canary-traffic-split",
       "k8s-kustomize-overlays-deploy",
+      "k8s-rollout-pause-scale-strategy",
+      "k8s-oomkilled-and-pending-triage",
+      "k8s-api-deprecation-migration",
+      "k8s-exec-tcp-probes-and-events",
+      "k8s-resourcequota-and-limitrange",
       "k8s-crd-and-custom-resource",
       "k8s-sa-token-fsgroup-capabilities",
       "k8s-headless-service-and-coredns",

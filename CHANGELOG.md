@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.21.0](https://github.com/guneet-xyz/easyshell/compare/v0.20.0...v0.21.0) (2026-12-20)
+
+
+### Features
+
+* **coordinator,runner:** live RAM-aware scheduling, warmup reservations, and /admin/runners memory stats ([#672](https://github.com/guneet-xyz/easyshell/issues/672)) ([0e948f9](https://github.com/guneet-xyz/easyshell/commit/0e948f9c5e1a2eb5303d1c6026b204f0472ab9e9))
+* **runner:** add Firecracker VM snapshot caching and fast restore ([#668](https://github.com/guneet-xyz/easyshell/issues/668)) ([12ee885](https://github.com/guneet-xyz/easyshell/commit/12ee885175ce92faa0ea64adf6eba51e23c211b1))
+
+
+### Bug Fixes
+
+* **website:** resolve P0 mobile clipping, /daily CTA, workspace header, /browse layout & P1 UX polish ([#673](https://github.com/guneet-xyz/easyshell/issues/673)) ([40b0bc1](https://github.com/guneet-xyz/easyshell/commit/40b0bc1cc74ac191d374854fed373c0450347ab6))
+
 ## [0.20.0](https://github.com/guneet-xyz/easyshell/compare/v0.19.0...v0.20.0) (2026-12-19)
 
 

@@ -1,0 +1,47 @@
+## Approach
+
+A Kubernetes **CustomResourceDefinition (`CRD`)** extends the API server with a custom `apiVersion`, `kind`, and OpenAPI v3 schema validation. Inspecting the pre-installed `backups.platform.easyshell.dev` CRD reveals `apiVersion: platform.easyshell.dev/v1`, `kind: Backup`, `scope: Namespaced`, and three required `spec` fields (`target`, integer `retentionDays`, and `schedule`). Creating both `Backup` custom resources in namespace `platform` and projecting them via `kubectl get ... -o jsonpath` produces a deterministic sorted report in `/root/cr-report.txt`.
+
+## Verified Solution
+
+```bash
+kubectl get crd backups.platform.easyshell.dev -o yaml
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: platform.easyshell.dev/v1
+kind: Backup
+metadata:
+  name: db-nightly
+  namespace: platform
+spec:
+  target: postgres-primary
+  retentionDays: 14
+  schedule: "0 2 * * *"
+---
+apiVersion: platform.easyshell.dev/v1
+kind: Backup
+metadata:
+  name: redis-hourly
+  namespace: platform
+spec:
+  target: redis-cache
+  retentionDays: 3
+  schedule: "0 * * * *"
+EOF
+
+kubectl get backups.platform.easyshell.dev -n platform \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.target}{" "}{.spec.retentionDays}{"\n"}{end}' \
+  | sort > /root/cr-report.txt
+```
+
+## Step-by-Step Breakdown
+
+- **`apiVersion: platform.easyshell.dev/v1` & `kind: Backup`**: Matches the CRD's `spec.group`, served `v1` version, and `spec.names.kind`.
+- **Typed `spec` fields**: `retentionDays` is written as an unquoted YAML integer (`14`, `3`) to satisfy `type: integer` in the OpenAPI v3 schema; cron strings containing `*` are quoted so YAML does not parse `*` as an alias.
+- **`-o jsonpath` + `sort`**: Queries the live API server and writes the exact `<name> <target> <retentionDays>` lines alphabetically to `/root/cr-report.txt`.
+
+## Common Pitfalls
+
+- **Quoting `retentionDays` as a string (`"14"`)**: OpenAPI v3 schema validation rejects string values when the CRD defines `type: integer`.
+- **Unquoted cron schedules (`0 * * * *`)**: YAML interprets leading or bare `*` tokens as alias references and fails parsing unless wrapped in quotes.
+- **Creating CRs in `default` instead of `platform`**: Because the CRD is `Namespaced`, objects created without `namespace: platform` are invisible to namespace-scoped queries.

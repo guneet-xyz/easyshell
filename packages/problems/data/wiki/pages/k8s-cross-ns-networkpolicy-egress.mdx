@@ -1,0 +1,65 @@
+## Approach
+
+Cross-namespace Kubernetes **`NetworkPolicy`** rules combine `namespaceSelector` and `podSelector` within a **single** peer entry to express a logical **AND** (pods matching the label inside namespaces matching the label). When `Egress` is added to `policyTypes`, all outbound traffic from matching pods is denied by default — including CoreDNS lookups — so an explicit `kube-system` UDP/TCP `53` rule must accompany the `data-tier` TCP `80` allowlist.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' | kubectl apply -f -
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-netpol
+  namespace: app-tier
+spec:
+  podSelector:
+    matchLabels:
+      app: api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              tier: frontend
+          podSelector:
+            matchLabels:
+              role: ui
+      ports:
+        - protocol: TCP
+          port: 80
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              tier: data
+          podSelector:
+            matchLabels:
+              app: db
+      ports:
+        - protocol: TCP
+          port: 80
+EOF
+```
+
+## Step-by-Step Breakdown
+
+- **Single list item (`- namespaceSelector:` + `podSelector:`)**: Restricts ingress strictly to `role=ui` pods inside `tier=frontend` namespaces, and egress strictly to `app=db` pods inside `tier=data` namespaces.
+- **`kubernetes.io/metadata.name: kube-system` on UDP/TCP `53`**: Uses Kubernetes' built-in immutable namespace label so `api` can still resolve `db-svc.data-tier.svc.cluster.local` via CoreDNS.
+- **Both `Ingress` and `Egress` in `policyTypes`**: Activates live `kube-router` enforcement in both directions, blocking `intruder -> api` and `api -> intruder`.
+
+## Common Pitfalls
+
+- **Splitting `namespaceSelector` and `podSelector` into two `-` items**: Adding a second `-` turns AND into **OR**, allowing every pod in `frontend` (and any `role=ui` pod in `app-tier`).
+- **Forgetting CoreDNS UDP/TCP 53 egress**: Without a port `53` allow rule, `api` cannot resolve `db-svc.data-tier.svc.cluster.local` even though TCP `80` to `db` is allowed.
+- **Omitting `Egress` from `policyTypes`**: Leaves outbound traffic completely unrestricted, letting `api` connect to `untrusted/intruder`.

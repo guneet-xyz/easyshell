@@ -9,6 +9,7 @@ export const SeriesList: Array<{
     problems: Array<string>
   }>
 }> = [
+  // ── Shell & CLI (8 series · 70 labs) ─────────────────────────────────────
   {
     slug: "shell-basics",
     name: "Shell Basics",
@@ -17,28 +18,16 @@ export const SeriesList: Array<{
     image: "",
     sections: [
       {
-        title: "First Steps",
+        title: "First Steps & Output",
         description:
-          "Start at square one: print text to the terminal with `echo` and read files with `cat`.",
-        problems: ["say-hello", "cat-out-loud"],
+          "Print text to the terminal with `echo` and direct command output cleanly into files.",
+        problems: ["say-hello", "dear-diary"],
       },
       {
-        title: "Talking Back",
+        title: "Streams & Chaining",
         description:
-          "Your commands have a lot to say. Point it at a file with `>` and `>>`, and learn which of the two is a paper shredder.",
-        problems: ["dear-diary", "dont-overwrite-grandma"],
-      },
-      {
-        title: "Two Streams",
-        description:
-          "Every program talks through two mouths: standard output for the good stuff, standard error for the complaining. Send each one where it belongs.",
-        problems: ["shhh-errors", "two-buckets"],
-      },
-      {
-        title: "Command Chaining",
-        description:
-          "`&&`, `||` and `;`: run the next thing only when it makes sense, and always have a backup plan (it's usually takeout).",
-        problems: ["coffee-or-takeout"],
+          "Split stdout and stderr cleanly, and chain commands with `&&`, `||`, and `;` so every step has a fallback.",
+        problems: ["two-buckets", "coffee-or-takeout"],
       },
       {
         title: "Variables & Quoting",
@@ -49,41 +38,31 @@ export const SeriesList: Array<{
       {
         title: "Decisions & Loops",
         description:
-          "Exit codes, `if`, `case` and `for`: teach your scripts to make choices, and to do the boring stuff thirty times so you don't have to.",
-        problems: [
-          "flaky-or-not",
-          "exit-stage-left",
-          "traffic-light",
-          "thirty-days-of-files",
-        ],
+          "Exit codes, `if`, `case`, and `for`: teach your scripts to make choices and repeat tasks cleanly.",
+        problems: ["exit-stage-left", "traffic-light", "thirty-days-of-files"],
       },
     ],
   },
   {
     slug: "file-management",
     name: "File Management",
-    description: "Manage your files without leaving the terminal.",
+    description:
+      "Locate, move, clean up, back up, and organize directory trees without leaving the terminal.",
     image: "",
     sections: [
       {
         title: "Locating Files",
-        description: "When locating files, `find` is your best friend.",
+        description:
+          "When locating files across nested trees, `find` and `ls` are your best friends.",
         problems: ["find-that-file", "show-hidden-files", "count-files"],
       },
       {
-        title: "Moving And Renaming",
+        title: "Moving & Removing",
         description:
-          "From the perspective of your computer, these are the same thing. Try out the following problems to get a feel for how to move and rename files.",
-        problems: ["move-that-file", "move-and-rename", "bulk-move"],
-      },
-
-      {
-        title: "Removing Files",
-        description:
-          "Removing files is a dangerous operation. Make sure you know what you're doing before you do it.",
+          "Move files in bulk, clear matched clutter safely, and refactor file extensions across directories.",
         problems: [
-          "rm-that-file",
-          "wipe-that-folder",
+          "move-that-file",
+          "bulk-move",
           "nuke-all-matches",
           "mdx-no-more",
         ],
@@ -91,7 +70,7 @@ export const SeriesList: Array<{
       {
         title: "Copying & Organizing",
         description:
-          "Back things up before you wreck them, sort the chaos, and flatten the nesting. Your boss is watching, and this time he's taking notes.",
+          "Back things up before you wreck them, sort files by extension, and flatten deeply nested trees.",
         problems: [
           "backup-before-you-wreck",
           "sort-by-extension",
@@ -101,76 +80,39 @@ export const SeriesList: Array<{
     ],
   },
   {
-    slug: "parsing",
-    description: "Turn raw data into something useful.",
-    name: "Parsing",
-    image: "",
-    sections: [
-      {
-        title: "Parsing JSON",
-        description:
-          "Many tools and network requests respond using JSON. Learn how to take some JSON output and turn it into something useful.",
-        problems: [
-          "filter-logs",
-          "combine-json",
-          "get-it-curl",
-          "post-it",
-          "post-with-token",
-        ],
-      },
-      {
-        title: "Regular Expressions with GREP",
-        description:
-          "When you don't have a JSON output, you have to parse it yourself. There are many tools for this and `grep` is one of them.",
-        problems: [
-          "grep-mail",
-          "grep-version",
-          "grep-version-2",
-          "mdx-no-more",
-        ],
-      },
-    ],
-  },
-  {
     slug: "text-surgery",
     name: "Text Surgery",
     description:
-      "Scalpels out. Slice, stitch, sort and count text with the classic Unix tools: `tr`, `cut`, `sort`, `uniq`, `sed`, `awk`, `rev` and `tac`.",
+      "Scalpels out. Slice, stitch, sort, rank, and crunch text with the classic Unix tools: `wc`, `tr`, `cut`, `sort`, `uniq`, `sed`, and `awk`.",
     image: "",
     sections: [
       {
-        title: "Counting Text",
+        title: "Counting & Slicing",
         description:
-          "`wc` counts lines and words in a flash—just watch out for that filename it likes to sneak into the output.",
-        problems: ["count-lines", "count-words"],
-      },
-      {
-        title: "Slicing & Dicing",
-        description:
-          "Pick out exactly the characters, lines and columns you need, and leave the rest on the cutting board.",
+          "Count lines, transform case, and pick out the exact lines and columns you need.",
         problems: [
+          "count-lines",
           "shout-it-out",
           "line-forty-two",
           "crew-manifest",
-          "backwards-day",
         ],
       },
       {
-        title: "Sorting Things Out",
+        title: "Ranking & Frequency",
         description:
-          "`sort` and `uniq`, the dynamic duo. One lines everything up, the other knocks out the copies.",
-        problems: ["one-of-each", "top-of-the-pops", "word-up"],
+          "Combine `sort` and `uniq` to surface the most frequent entries with deterministic tie-breaking.",
+        problems: ["top-of-the-pops"],
       },
       {
         title: "Search & Replace",
         description:
-          "`sed` and friends: edit text without ever opening an editor. Your mouse will feel left out.",
+          "`sed` and friends: transform text streams in place without ever opening an interactive editor.",
         problems: ["redact-the-ex", "between-the-lines", "does-it-spark-joy"],
       },
       {
         title: "Number Crunching",
         description:
-          "`awk` does the maths so you don't have to. It can't do your taxes. Yet.",
+          "`awk` aggregates columns and computes totals straight from the command line.",
         problems: ["penny-pincher"],
       },
     ],
@@ -179,84 +121,37 @@ export const SeriesList: Array<{
     slug: "data-wrangling",
     name: "Data Wrangling",
     description:
-      "The sequel to Parsing. Group, reshape, join and convert JSON, CSV, .env and INI files until your boss finally stops asking for it as a spreadsheet.",
+      "Extract patterns with `grep`, reshape nested JSON with `jq`, and join or convert CSV, `.env`, and INI files from the shell.",
     image: "",
     sections: [
+      {
+        title: "Regex & Pattern Extraction",
+        description:
+          "Extract structured patterns like email addresses and semantic versions using `grep` and regular expressions.",
+        problems: ["grep-mail", "grep-version"],
+      },
       {
         title: "JSON Gymnastics",
         description:
-          "`jq` beyond `.key`: grouping, recursion and reshaping. Stretch first, these filters bend in ways you didn't know JSON could.",
-        problems: ["group-chat", "json-to-csv", "buried-treasure"],
-      },
-      {
-        title: "CSV & Friends",
-        description:
-          "Joins, pivots and the horrors of quoted fields. Spreadsheets were a mistake, but now they're your mistake.",
+          "Filter, merge, group, flatten, and reshape JSON payloads with `jq`.",
         problems: [
-          "csv-to-json",
-          "csv-to-json-2",
-          "join-the-party",
-          "pivot-the-grades",
-          "comma-chaos",
+          "filter-logs",
+          "combine-json",
+          "group-chat",
+          "json-to-csv",
+          "buried-treasure",
         ],
       },
       {
-        title: "Config Files",
+        title: "CSV & Config Files",
         description:
-          "Every app has a config file, and no two of them agree on a format. Read them, convert them, and find that one value buried in the wrong section.",
-        problems: ["env-to-json", "ini-detective"],
-      },
-    ],
-  },
-  {
-    slug: "secrets-and-ciphers",
-    name: "Secrets & Ciphers",
-    description:
-      "Spies, pirates and paranoid friends keep sending you encoded messages. Decode them, crack them, and catch whoever tampered with your downloads.",
-    image: "",
-    sections: [
-      {
-        title: "Encodings",
-        description:
-          "base64 and hex: ways of hiding text in plain sight that fool exactly nobody with a terminal.",
-        problems: ["base64-postcard", "hex-marks-the-spot"],
-      },
-      {
-        title: "Ciphers",
-        description:
-          "ROT13, Caesar, and a seven-layer cake of both. Real cryptographers, look away now.",
-        problems: ["rot13-roulette", "caesar-salad", "layer-cake"],
-      },
-      {
-        title: "Integrity",
-        description:
-          "Passwords hiding in binaries and downloads that aren't what they claim to be. Trust nothing; check everything.",
-        problems: ["strings-attached", "trust-but-verify"],
-      },
-    ],
-  },
-  {
-    slug: "archive-janitor",
-    name: "Archive Janitor",
-    description:
-      "Tarballs, zips, empty files, duplicates and disk hogs. Become the janitor every server deserves. 🧹",
-    image: "",
-    sections: [
-      {
-        title: "Unpacking",
-        description:
-          "`tar`, `gzip`, `zip` and every combination of them. Somebody, somewhere, thought one layer of compression wasn't enough.",
-        problems: ["unwrap-the-present", "zip-peek", "matryoshka"],
-      },
-      {
-        title: "Cleaning House",
-        description:
-          "Find the junk that's eating your disk and get rid of it. Grab a mop: `find`, `du` and `md5sum` are in the closet.",
+          "Tame quoted CSV fields, relational joins, `.env` files, and INI sections without opening a spreadsheet.",
         problems: [
-          "the-heavyweight",
-          "ghost-files",
-          "double-trouble",
-          "disk-hog",
+          "csv-to-json-2",
+          "join-the-party",
+          "comma-chaos",
+          "env-to-json",
+          "ini-detective",
         ],
       },
     ],
@@ -265,19 +160,19 @@ export const SeriesList: Array<{
     slug: "log-detective",
     name: "Log Detective",
     description:
-      "Your Twitter clone went viral and the access logs are piling up. Grab your magnifying glass: count visitors, hunt down errors and unmask the bots, using nothing but pipes.",
+      "Your web app went viral and the access logs are piling up. Count visitors, hunt down 5xx spikes, read rotated archives, and unmask bots using Unix pipes.",
     image: "",
     sections: [
       {
         title: "Counting Heads",
         description:
-          "Every case starts with the facts. Who knocked, what did they get, and when does everyone arrive at once?",
+          "Every investigation starts with the facts: who knocked, what status codes they got, and when traffic peaked.",
         problems: ["who-knocked", "status-report", "rush-hour"],
       },
       {
         title: "Hunting Errors",
         description:
-          "Something is broken, something is slow, and something crashed at 3 a.m. Follow the clues, even the ones logrotate tried to hide.",
+          "Something is broken, something is slow, and something crashed at 3 a.m. Follow the clues across live and rotated logs.",
         problems: [
           "five-hundred-reasons",
           "snail-mail",
@@ -288,7 +183,7 @@ export const SeriesList: Array<{
       {
         title: "Catching Bots",
         description:
-          "Not every visitor is human. Some are scrapers, some are bots, and one is Grandma refreshing her feed. Learn to tell them apart.",
+          "Separate scrapers and automated probes from real traffic by combining frequency and behavior signals.",
         problems: ["bot-hunter"],
       },
     ],
@@ -297,84 +192,174 @@ export const SeriesList: Array<{
     slug: "talking-to-servers",
     name: "Talking to Servers",
     description:
-      "Your Twitter clone at `api:4000` is back, and it has learned new tricks. Headers, status codes, auth, cookies, pagination and retries: all with `curl`.",
+      "Work directly with HTTP APIs using `curl`: inspect status codes and headers, authenticate with tokens and cookies, mutate resources, paginate, and retry.",
     image: "",
     sections: [
       {
         title: "Reading the Room",
         description:
-          "A response is more than its body. Learn to read the status code, eavesdrop on the headers and ask questions the server actually understands.",
-        problems: ["pulse-check", "header-whisperer", "search-party"],
+          "Fetch JSON endpoints, check HTTP status codes, inspect headers, and query search parameters.",
+        problems: [
+          "get-it-curl",
+          "pulse-check",
+          "header-whisperer",
+          "search-party",
+        ],
       },
       {
         title: "Getting In",
         description:
-          "Some doors need a password, others need a cookie. Grandpa's vault and the admin dashboard are waiting.",
-        problems: ["grandpas-vault", "cookie-monster"],
+          "Authenticate API calls with bearer tokens, basic auth credentials, and session cookies.",
+        problems: ["post-with-token", "grandpas-vault", "cookie-monster"],
       },
       {
         title: "Making Changes",
         description:
-          "`PUT` and `DELETE`: fixing your mistakes, erasing other people's, and living with the consequences.",
+          "`PUT` and `DELETE`: update server state cleanly and verify destructive mutations.",
         problems: ["fix-the-typo", "delete-the-evidence"],
       },
       {
         title: "Persistence",
         description:
-          "Servers paginate, servers nap, servers fail. You keep going until they cooperate.",
+          "Servers paginate and occasionally return transient errors. Keep fetching until you have every record.",
         problems: ["page-turner", "try-try-again"],
       },
     ],
   },
   {
-    slug: "lfcs-labs",
-    name: "LFCS Hands-On Labs",
+    slug: "archive-janitor",
+    name: "Archive Janitor",
     description:
-      "Exam-style Linux Foundation Certified System Administrator labs running in real Ubuntu 24.04 containers with interactive PTY terminals and live environment grading.",
+      "Tarballs, zips, empty files, duplicate blobs, and disk hogs. Keep server storage clean with `tar`, `zip`, `find`, `du`, and checksums.",
     image: "",
     sections: [
       {
-        title: "Essential Commands",
+        title: "Unpacking Archives",
         description:
-          "Master hard and symbolic links, find/exec triage, config file surgery, Git conflict resolution and cherry-picking, ACL-preserving tar backups, inode forensics, and Bash health-monitoring scripts.",
+          "Inspect and extract `.tar.gz` and `.zip` archives cleanly without spilling files across the filesystem.",
+        problems: ["unwrap-the-present", "zip-peek"],
+      },
+      {
+        title: "Cleaning House",
+        description:
+          "Track down large files, empty ghosts, duplicate hashes, and runaway directories eating disk space.",
+        problems: [
+          "the-heavyweight",
+          "ghost-files",
+          "double-trouble",
+          "disk-hog",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "secrets-and-integrity",
+    name: "Secrets & Integrity",
+    description:
+      "Decode base64 and hex payloads, inspect opaque binaries with `strings`, and verify file checksums to detect tampering.",
+    image: "",
+    sections: [
+      {
+        title: "Encodings",
+        description:
+          "Decode base64 and hexadecimal strings cleanly from the terminal.",
+        problems: ["base64-postcard", "hex-marks-the-spot"],
+      },
+      {
+        title: "Inspection & Checksums",
+        description:
+          "Extract embedded strings from binaries and validate cryptographic checksums before trusting downloads.",
+        problems: ["strings-attached", "trust-but-verify"],
+      },
+    ],
+  },
+
+  // ── Linux Systems & SRE (6 series · 75 labs) ─────────────────────────────
+  {
+    slug: "linux-essential-tools",
+    name: "Linux Essential Tools",
+    description:
+      "Master core Linux administration workflows in Ubuntu 24.04 sandboxes: hard and symbolic links, `find -exec`, config surgery, Git recovery, ACL-preserving tar backups, inode forensics, and Bash monitoring.",
+    image: "",
+    sections: [
+      {
+        title: "Files, Links & Metadata",
+        description:
+          "Work with hard and symbolic links, batched `find -exec` triage, inode inspection, and ACL-preserving `tar` backups.",
         problems: [
           "lfcs-hard-and-soft-links",
           "lfcs-find-exec-triage",
-          "lfcs-vim-config-surgery",
-          "lfcs-git-branch-and-merge-fix",
-          "lfcs-git-stash-and-cherry-pick",
-          "lfcs-tar-preserve-acls-and-perms",
           "lfcs-inode-and-stat-forensics",
-          "lfcs-shell-script-health-monitor",
+          "lfcs-tar-preserve-acls-and-perms",
         ],
       },
       {
-        title: "Users & Groups",
+        title: "Config Surgery, Git & Scripting",
         description:
-          "Manage local accounts, password aging, offboarding, /etc/skel templates, special permission bits, scoped sudoers rules, POSIX ACLs, umask, PAM limits, and account security.",
+          "Edit structured configs safely, resolve Git merge conflicts and cherry-picks, and write resilient Bash health monitors.",
+        problems: [
+          "lfcs-vim-config-surgery",
+          "lfcs-git-branch-and-merge-fix",
+          "lfcs-git-stash-and-cherry-pick",
+          "lfcs-shell-script-health-monitor",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "linux-users-and-permissions",
+    name: "Linux Users & Permissions",
+    description:
+      "Manage local accounts, password aging, offboarding, `/etc/skel` templates, SGID and sticky bits, scoped `sudoers` rules, POSIX ACLs, `umask`, PAM limits, and account security recovery.",
+    image: "",
+    sections: [
+      {
+        title: "Account Lifecycle & Templates",
+        description:
+          "Provision users with password aging, lock and offboard accounts safely, and customize `/etc/skel` defaults.",
         problems: [
           "lfcs-user-lifecycle-and-aging",
           "lfcs-lock-and-offboard-user",
           "lfcs-custom-user-skeleton",
+        ],
+      },
+      {
+        title: "Permissions, ACLs & Sudoers",
+        description:
+          "Configure shared directories with SGID and sticky bits, enforce least-privilege `sudoers`, audit POSIX ACLs, and set system `umask`.",
+        problems: [
           "lfcs-sticky-bit-dropzone",
           "lfcs-team-shared-directory",
           "lfcs-scoped-sudoers-policy",
           "lfcs-posix-acl-audit-fix",
           "lfcs-umask-and-default-perms",
+        ],
+      },
+      {
+        title: "PAM Limits & Security Recovery",
+        description:
+          "Enforce PAM resource limits under `/etc/security/limits.d` and repair broken system account and orphaned file permissions.",
+        problems: [
           "lfcs-pam-resource-limits",
           "lfcs-fix-broken-passwd-permissions",
         ],
       },
+    ],
+  },
+  {
+    slug: "linux-systemd-and-operations",
+    name: "Linux Systemd & Operations",
+    description:
+      "Manage processes, cron schedules, logrotate, dpkg packages, real PID 1 `systemd` services, timers, cgroup v2 limits, socket/path activation, `sysctl` kernel tuning, persistent `journald`, `atd`, and airgapped Podman + Quadlet units.",
+    image: "",
+    sections: [
       {
-        title: "Operations & Deployment",
+        title: "Processes, Cron & Host Operations",
         description:
-          "Manage process signals and priorities, schedule and repair cron jobs, author and verify systemd service and timer units, configure logrotate policies, audit local dpkg packages, configure system-wide profiles, triage incident logs, and recover broken daemons.",
+          "Manage process signals and priorities, schedule and repair cron jobs, configure logrotate, audit dpkg packages, set login profiles, and triage system logs.",
         problems: [
-          "lfcs-fix-broken-nginx",
           "lfcs-process-signals-and-nice",
           "lfcs-cron-backup-schedule",
-          "lfcs-systemd-service-unit",
-          "lfcs-systemd-timer-unit",
           "lfcs-logrotate-policy",
           "lfcs-dpkg-package-audit",
           "lfcs-env-and-profile-setup",
@@ -384,32 +369,125 @@ export const SeriesList: Array<{
         ],
       },
       {
-        title: "Networking",
+        title: "PID 1 Systemd Services & Timers",
         description:
-          "Configure name resolution, harden OpenSSH, resolve TCP port conflicts, deploy Nginx reverse proxies and self-signed TLS, author Netplan v2 configs, mirror trees with rsync, troubleshoot HTTP sockets, and analyze pcaps with tcpdump.",
+          "Operate real systemd services, calendar timers, cgroup v2 resource confinement, and drop-in overrides inside live Ubuntu 24.04 Firecracker microVMs.",
+        problems: [
+          "systemd-broken-service",
+          "systemd-timer-log-rotator",
+          "systemd-resource-cgroup-limits",
+          "systemd-dropin-override-triage",
+        ],
+      },
+      {
+        title: "Systemd Activation & Fleet Patterns",
+        description:
+          "Configure on-demand socket activation, multi-service `Type=notify` readiness ordering, parameterized `@.service` templates, and automatic path-unit reload watchers.",
+        problems: [
+          "systemd-socket-activation",
+          "systemd-dependency-ordering-boot",
+          "systemd-template-multi-instance",
+          "systemd-path-unit-watcher",
+        ],
+      },
+      {
+        title: "Kernel Tuning, Scheduling & Podman",
+        description:
+          "Persist `sysctl` kernel parameters, configure persistent `systemd-journald` storage and custom targets, lock down `atd`, and supervise airgapped Podman containers with systemd Quadlets.",
+        problems: [
+          "lfcs-sysctl-kernel-tuning",
+          "lfcs-journald-persist-and-targets",
+          "lfcs-at-and-batch-scheduling",
+          "lfcs-podman-container-lifecycle",
+          "lfcs-podman-build-containerfile",
+          "lfcs-podman-systemd-quadlet",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "linux-networking-and-firewalls",
+    name: "Linux Networking & Firewalls",
+    description:
+      "Configure name resolution, OpenSSH hardening, Nginx reverse proxies and TLS, `rsync`, packet forensics, and live UFW, `nftables`, IPv4 NAT routing, Netplan, `tcpdump`, and Chrony inside real Ubuntu containers and Firecracker VMs.",
+    image: "",
+    sections: [
+      {
+        title: "DNS, SSH & Socket Diagnostics",
+        description:
+          "Configure `/etc/hosts` and NSS resolution, harden OpenSSH server and client keys, resolve TCP port conflicts with `ss`, and mirror trees with `rsync`.",
         problems: [
           "lfcs-etc-hosts-and-nsswitch",
           "lfcs-sshd-hardening",
           "lfcs-ssh-keys-and-client-config",
           "lfcs-ss-port-conflict-fix",
+          "lfcs-rsync-mirror-and-exclude",
+        ],
+      },
+      {
+        title: "Nginx, TLS & Traffic Forensics",
+        description:
+          "Repair broken Nginx sites, deploy reverse proxies and self-signed HTTPS, troubleshoot local HTTP services, and inspect pcaps with `tcpdump`.",
+        problems: [
+          "lfcs-fix-broken-nginx",
           "lfcs-nginx-reverse-proxy",
           "lfcs-nginx-tls-self-signed",
-          "lfcs-netplan-static-config",
-          "lfcs-rsync-mirror-and-exclude",
           "lfcs-http-socket-troubleshoot",
           "lfcs-pcap-traffic-forensics",
         ],
       },
       {
-        title: "Storage",
+        title: "Live Firewalls, Routing, Netplan & Time",
         description:
-          "Triage inode exhaustion, reclaim disk space from deleted open files with lsof +L1, author and validate /etc/fstab, run GNU tar incremental backups, and prepare swapfiles and sparse disk images.",
+          "Enforce live UFW and persistent `nftables` rulesets, configure IPv4 routing and MASQUERADE NAT, apply Netplan live via `systemd-networkd`, triage live packets, and sync UTC time with Chrony.",
+        problems: [
+          "lfcs-ufw-host-firewall",
+          "lfcs-nftables-ruleset-persistence",
+          "lfcs-ip-routing-and-netns-nat",
+          "lfcs-netplan-live-apply",
+          "lfcs-live-tcpdump-and-ss-triage",
+          "lfcs-chrony-and-timedatectl",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "linux-storage-and-lvm",
+    name: "Linux Storage & LVM",
+    description:
+      "Triage inode exhaustion, reclaim deleted open files with `lsof +L1`, run incremental tar backups, and provision GPT partitions, ext4/XFS filesystems, LVM stacks, snapshots, swap tiers, and hardened mounts on real virtio block devices.",
+    image: "",
+    sections: [
+      {
+        title: "Capacity, Inodes & Backups",
+        description:
+          "Resolve inode exhaustion, reclaim space held by unlinked open files with `lsof +L1`, and run GNU `tar` incremental backups and restores.",
         problems: [
           "lfcs-inode-exhaustion-triage",
           "lfcs-lsof-deleted-open-files",
-          "lfcs-fstab-authoring",
           "lfcs-incremental-tar-backup",
-          "lfcs-sparse-and-swap-prep",
+        ],
+      },
+      {
+        title: "Partitions, Filesystems & Mounts",
+        description:
+          "Partition real virtio block devices, format ext4 and hardened XFS with online growth, tune swap tiers, repair broken `/etc/fstab` and dirty ext4 volumes, and enforce read-only bind mounts.",
+        problems: [
+          "lfcs-partition-ext4-fstab",
+          "lfcs-xfs-mount-options-grow",
+          "lfcs-swap-partition-and-file",
+          "lfcs-fstab-and-ext4-repair",
+          "lfcs-bind-mount-and-mount-options",
+        ],
+      },
+      {
+        title: "LVM Volumes & Snapshots",
+        description:
+          "Provision full PV/VG/LV stacks, extend volume groups and ext4 filesystems online, and capture consistent backups with LVM snapshots.",
+        problems: [
+          "lfcs-lvm-provision-stack",
+          "lfcs-lvm-online-extend",
+          "lfcs-lvm-snapshot-backup",
         ],
       },
     ],
@@ -445,122 +523,88 @@ export const SeriesList: Array<{
       },
     ],
   },
+
+  // ── Kubernetes (5 series · 10 labs) ──────────────────────────────────────
   {
-    slug: "systemd-operations",
-    name: "Systemd & Linux VM Operations",
+    slug: "k8s-workloads-and-storage",
+    name: "Kubernetes Workloads & Storage",
     description:
-      "Master real PID 1 systemd, bare-metal Linux storage, live host networking & firewalls, kernel tuning, and offline Podman containers inside isolated Firecracker KVM microVMs: diagnose broken services with journalctl, schedule timers and at jobs, enforce cgroup v2 limits, provision partitions/LVM/XFS/swap, configure UFW/nftables/NAT/Netplan/Chrony, triage live traffic with tcpdump, persist sysctl & journald, and deploy Podman Quadlets.",
+      "Design multi-container Pods with init containers, sidecars, shared volumes, PersistentVolumeClaims, and scheduled CronJob workloads inside airgapped single-node `k3s` Firecracker microVMs.",
     image: "",
     sections: [
       {
-        title: "Services, Timers & Resource Confinement",
+        title: "Multi-Container Pods & Persistent Batch Jobs",
         description:
-          "Operate real systemd services, calendar timers, cgroup v2 resource limits, sandboxing, and drop-in overrides in live Ubuntu 24.04 microVMs.",
-        problems: [
-          "systemd-broken-service",
-          "systemd-timer-log-rotator",
-          "systemd-resource-cgroup-limits",
-          "systemd-dropin-override-triage",
-        ],
-      },
-      {
-        title: "Activation, Ordering & Fleet Patterns",
-        description:
-          "Configure on-demand socket activation, multi-service Type=notify readiness ordering, parameterized @.service templates, and automatic path-unit reload watchers.",
-        problems: [
-          "systemd-socket-activation",
-          "systemd-dependency-ordering-boot",
-          "systemd-template-multi-instance",
-          "systemd-path-unit-watcher",
-        ],
-      },
-      {
-        title: "LFCS Storage, LVM & Filesystems",
-        description:
-          "Partition real virtio block devices, format ext4 and hardened XFS with online growth, provision and extend LVM stacks, back up via LVM snapshots, tune swap partitions and files, repair broken /etc/fstab and dirty ext4 volumes, and enforce read-only bind mounts.",
-        problems: [
-          "lfcs-partition-ext4-fstab",
-          "lfcs-xfs-mount-options-grow",
-          "lfcs-lvm-provision-stack",
-          "lfcs-lvm-online-extend",
-          "lfcs-lvm-snapshot-backup",
-          "lfcs-swap-partition-and-file",
-          "lfcs-fstab-and-ext4-repair",
-          "lfcs-bind-mount-and-mount-options",
-        ],
-      },
-      {
-        title: "LFCS Networking & Firewalls",
-        description:
-          "Enforce live UFW and persistent nftables firewalls across isolated peer namespaces, route and source-NAT traffic with MASQUERADE, apply Netplan v2 configs live via systemd-networkd, triage packets with tcpdump and ss, and configure UTC timekeeping with Chrony.",
-        problems: [
-          "lfcs-ufw-host-firewall",
-          "lfcs-nftables-ruleset-persistence",
-          "lfcs-ip-routing-and-netns-nat",
-          "lfcs-netplan-live-apply",
-          "lfcs-live-tcpdump-and-ss-triage",
-          "lfcs-chrony-and-timedatectl",
-        ],
-      },
-      {
-        title: "LFCS Kernel, Scheduling & Containers",
-        description:
-          "Persist production sysctl kernel tuning, configure persistent systemd-journald storage and custom targets, lock down atd one-off scheduling, and run, build, and supervise airgapped Podman containers with systemd Quadlet units.",
-        problems: [
-          "lfcs-sysctl-kernel-tuning",
-          "lfcs-journald-persist-and-targets",
-          "lfcs-at-and-batch-scheduling",
-          "lfcs-podman-container-lifecycle",
-          "lfcs-podman-build-containerfile",
-          "lfcs-podman-systemd-quadlet",
-        ],
+          "Build Pods sharing `emptyDir` volumes across init, main, and sidecar containers, and schedule CronJobs writing to bound PVCs.",
+        problems: ["ckad-init-sidecar-pod", "ckad-cronjob-and-pvc-backup"],
       },
     ],
   },
   {
-    slug: "ckad-labs",
-    name: "CKAD Kubernetes Labs",
+    slug: "k8s-deployments-and-packaging",
+    name: "Kubernetes Deployments & Packaging",
     description:
-      "Hands-on Certified Kubernetes Application Developer labs running inside real, 100% airgapped single-node k3s Firecracker microVMs across all 5 official CNCF / Linux Foundation exam domains.",
+      "Manage zero-downtime RollingUpdate Deployments, inspect rollout history, execute instant rollbacks, and install or upgrade offline Helm v4 chart releases.",
     image: "",
     sections: [
       {
-        title: "Application Design & Build",
+        title: "Rollouts, Rollbacks & Helm Releases",
         description:
-          "Build multi-container Pods with init containers, sidecars, shared emptyDir volumes, and scheduled CronJobs writing to PersistentVolumeClaims.",
-        problems: ["ckad-init-sidecar-pod", "ckad-cronjob-and-pvc-backup"],
-      },
-      {
-        title: "Application Deployment",
-        description:
-          "Diagnose and roll back stalled zero-downtime RollingUpdate Deployments and install or upgrade offline Helm chart releases.",
+          "Recover stalled Deployment rollouts cleanly and manage offline Helm chart installations, upgrades, and rollbacks.",
         problems: [
           "ckad-deployment-rollout-rollback",
           "ckad-helm-chart-upgrade-rollback",
         ],
       },
+    ],
+  },
+  {
+    slug: "k8s-observability-and-debugging",
+    name: "Kubernetes Observability & Debugging",
+    description:
+      "Diagnose CrashLoopBackOff Pods with events and targeted container logs, repair failing liveness and readiness probes, and protect slow-starting apps with startup probes.",
+    image: "",
+    sections: [
       {
-        title: "Observability & Maintenance",
+        title: "Probes & Multi-Container Log Triage",
         description:
-          "Repair failing liveness and readiness probes, add startup probes, and debug crashing multi-container Pods through targeted container logs.",
+          "Inspect kubelet probe events and container-scoped logs to fix failing health checks and broken workload configs.",
         problems: [
           "ckad-probes-and-crashloop-triage",
           "ckad-multi-container-logs-and-debug",
         ],
       },
+    ],
+  },
+  {
+    slug: "k8s-config-and-security",
+    name: "Kubernetes Config & Security",
+    description:
+      "Inject ConfigMaps and owner-read-only Secrets, enforce least-privilege RBAC Roles and RoleBindings, and harden Pod `securityContext` settings.",
+    image: "",
+    sections: [
       {
-        title: "Environment, Config & Security",
+        title: "ConfigMaps, Secrets, RBAC & Pod Hardening",
         description:
-          "Inject ConfigMaps via envFrom, mount read-only 0400 Secret volumes, enforce least-privilege RBAC, and harden Pod securityContexts.",
+          "Mount read-only `0400` Secret volumes, inject ConfigMaps via `envFrom`, scope ServiceAccount RBAC, and enforce non-root read-only containers.",
         problems: [
           "ckad-configmap-secret-projected-vol",
           "ckad-rbac-and-security-context",
         ],
       },
+    ],
+  },
+  {
+    slug: "k8s-services-and-networking",
+    name: "Kubernetes Services & Networking",
+    description:
+      "Troubleshoot ClusterIP and NodePort Service selectors and Endpoints, and enforce zero-trust pod-to-pod ingress with live `kube-router` NetworkPolicies.",
+    image: "",
+    sections: [
       {
-        title: "Services & Networking",
+        title: "Services, Endpoints & NetworkPolicies",
         description:
-          "Repair broken ClusterIP and NodePort Service selectors and Endpoints, and enforce zero-trust pod-to-pod ingress with live kube-router NetworkPolicies.",
+          "Repair mismatched Service selectors and enforce namespace-wide default-deny ingress rules with explicit allowlists.",
         problems: [
           "ckad-service-selector-endpoints-fix",
           "ckad-networkpolicy-zero-trust",

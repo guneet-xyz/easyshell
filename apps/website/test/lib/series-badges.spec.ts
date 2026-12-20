@@ -18,23 +18,24 @@ vi.mock("@/env", () => ({ env: envState }))
 
 // ── Import SUT after mocks are registered ─────────────────────────────────
 const {
+  CKAD_TRACK_MASTER_BADGE,
+  CKAD_TRACK_MASTER_BADGE_ID,
   FIRST_TRY_ACHIEVEMENT_DEFINITIONS,
+  LFCS_TRACK_MASTER_BADGE,
+  LFCS_TRACK_MASTER_BADGE_ID,
+  SERIES_BADGE_DEFINITIONS,
   computeFirstTryAchievements,
-  computeLfcsMasterBadge,
   computeSeriesBadge,
   computeSeriesBadges,
   computeTrackMasterBadge,
   getFallbackSeriesBadgeDefinition,
-  getLfcsStageALabSlugs,
   getSeriesBadgeDefinition,
-  LFCS_STAGE_A_MASTER_BADGE,
-  LFCS_STAGE_A_MASTER_BADGE_ID,
   normalizeSolvedSlugs,
   partitionBadges,
-  SERIES_BADGE_DEFINITIONS,
 } = await import("@/lib/series-badges")
 
 const { getUniqueSeriesProblems } = await import("@/lib/series")
+const { getTrackBySlug } = await import("@/lib/tracks")
 const { SeriesList } = await import("../../../../packages/problems/data/series")
 
 const SAMPLE_SERIES = [
@@ -56,9 +57,9 @@ const SAMPLE_SERIES = [
     ],
   },
   {
-    slug: "parsing",
-    name: "Parsing",
-    description: "Parse JSON and logs.",
+    slug: "data-wrangling",
+    name: "Data Wrangling",
+    description: "Parse JSON and CSV.",
     sections: [
       {
         title: "JSON",
@@ -74,8 +75,8 @@ beforeEach(() => {
 })
 
 describe("series badge registry integrity", () => {
-  it("defines a unique, complete badge definition for every series in production SeriesList", () => {
-    expect(SeriesList.length).toBe(13)
+  it("defines a unique, complete badge definition for all 19 topic series in production SeriesList", () => {
+    expect(SeriesList.length).toBe(19)
 
     const seenTitles = new Set<string>()
     const seenIcons = new Set<string>()
@@ -104,23 +105,22 @@ describe("series badge registry integrity", () => {
     }
   })
 
-  it("exposes the LFCS Stage-A Track Master badge covering all 44 LFCS labs", () => {
-    expect(getSeriesBadgeDefinition(LFCS_STAGE_A_MASTER_BADGE_ID)).toEqual(
-      LFCS_STAGE_A_MASTER_BADGE,
+  it("exposes dynamic, count-agnostic LFCS Track Master and CKAD Track Master badges", () => {
+    expect(getSeriesBadgeDefinition(LFCS_TRACK_MASTER_BADGE_ID)).toEqual(
+      LFCS_TRACK_MASTER_BADGE,
     )
-    expect(LFCS_STAGE_A_MASTER_BADGE.kind).toBe("track")
-    expect(LFCS_STAGE_A_MASTER_BADGE.tier).toBe("mastery")
-    expect(LFCS_STAGE_A_MASTER_BADGE.href).toBe("/tracks/lfcs")
+    expect(LFCS_TRACK_MASTER_BADGE.kind).toBe("track")
+    expect(LFCS_TRACK_MASTER_BADGE.tier).toBe("mastery")
+    expect(LFCS_TRACK_MASTER_BADGE.href).toBe("/tracks/lfcs")
+    expect(LFCS_TRACK_MASTER_BADGE.description).not.toMatch(/\d+/)
 
-    const lfcsLabSlugs = getLfcsStageALabSlugs()
-    expect(lfcsLabSlugs).toHaveLength(44)
-    expect(new Set(lfcsLabSlugs).size).toBe(44)
-
-    const lfcsSeries = SeriesList.find((s) => s.slug === "lfcs-labs")
-    expect(lfcsSeries).toBeDefined()
-    const lfcsSeriesSlugs = getUniqueSeriesProblems(lfcsSeries!)
-    expect(lfcsSeriesSlugs).toHaveLength(44)
-    expect(new Set(lfcsSeriesSlugs)).toEqual(new Set(lfcsLabSlugs))
+    expect(getSeriesBadgeDefinition(CKAD_TRACK_MASTER_BADGE_ID)).toEqual(
+      CKAD_TRACK_MASTER_BADGE,
+    )
+    expect(CKAD_TRACK_MASTER_BADGE.kind).toBe("track")
+    expect(CKAD_TRACK_MASTER_BADGE.tier).toBe("mastery")
+    expect(CKAD_TRACK_MASTER_BADGE.href).toBe("/tracks/ckad")
+    expect(CKAD_TRACK_MASTER_BADGE.description).not.toMatch(/\d+/)
   })
 })
 
@@ -260,51 +260,50 @@ describe("computeSeriesBadge", () => {
   })
 })
 
-describe("computeLfcsMasterBadge", () => {
-  it("stays locked at 0 solved and in_progress when missing even 1 of the 44 LFCS labs", () => {
-    const all44 = getLfcsStageALabSlugs()
+describe("computeTrackMasterBadge", () => {
+  it("computes LFCS Track Master dynamically from all active Series composed into LFCS", () => {
+    const lfcs = getTrackBySlug("lfcs")!
+    const allLfcsSlugs = Array.from(
+      new Set(lfcs.domains.flatMap((d) => d.problemSlugs)),
+    )
 
-    const locked = computeLfcsMasterBadge([])
+    const locked = computeTrackMasterBadge(lfcs, [])
     expect(locked).toMatchObject({
-      id: LFCS_STAGE_A_MASTER_BADGE_ID,
+      id: LFCS_TRACK_MASTER_BADGE_ID,
+      title: "LFCS Track Master",
       status: "locked",
       solved: 0,
-      total: 44,
+      total: allLfcsSlugs.length,
       percentage: 0,
     })
 
-    const fortyThree = computeLfcsMasterBadge(all44.slice(0, 43))
-    expect(fortyThree).toMatchObject({
+    const missingOne = computeTrackMasterBadge(lfcs, allLfcsSlugs.slice(0, -1))
+    expect(missingOne).toMatchObject({
       status: "in_progress",
-      solved: 43,
-      total: 44,
-      percentage: 98,
+      solved: allLfcsSlugs.length - 1,
+      total: allLfcsSlugs.length,
     })
-  })
 
-  it("earns LFCS Stage-A Track Master when all 44 LFCS labs are solved (deduplicating extra slugs)", () => {
-    const all44 = getLfcsStageALabSlugs()
-    const earned = computeLfcsMasterBadge([
-      ...all44,
-      all44[0]!,
-      "say-hello",
+    const earned = computeTrackMasterBadge(lfcs, [
+      ...allLfcsSlugs,
+      allLfcsSlugs[0]!,
       "not-a-real-lab",
     ])
-
     expect(earned).toMatchObject({
-      id: LFCS_STAGE_A_MASTER_BADGE_ID,
-      title: "LFCS Stage-A Master",
+      id: LFCS_TRACK_MASTER_BADGE_ID,
+      title: "LFCS Track Master",
       tier: "mastery",
       status: "earned",
-      solved: 44,
-      total: 44,
+      solved: allLfcsSlugs.length,
+      total: allLfcsSlugs.length,
       percentage: 100,
     })
   })
 
-  it("remains locked if lfcsLabSlugs is explicitly empty (never falsely earned)", () => {
-    const empty = computeLfcsMasterBadge(["lfcs-fix-broken-nginx"], {
-      lfcsLabSlugs: [],
+  it("remains locked when availableSlugs results in 0 labs", () => {
+    const ckad = getTrackBySlug("ckad")!
+    const empty = computeTrackMasterBadge(ckad, ["ckad-init-sidecar-pod"], {
+      availableSlugs: [],
     })
     expect(empty).toMatchObject({
       status: "locked",
@@ -316,30 +315,38 @@ describe("computeLfcsMasterBadge", () => {
 })
 
 describe("computeSeriesBadges & partitionBadges", () => {
-  it("computes all 13 series badges plus LFCS and CKAD mastery badges (15 total) for production SeriesList", () => {
+  it("computes all 19 series badges plus LFCS and CKAD mastery badges (21 total) for production SeriesList", () => {
     const shellBasics = SeriesList.find((s) => s.slug === "shell-basics")!
     const shellSlugs = getUniqueSeriesProblems(shellBasics)
-    const lfcsSlugs = getLfcsStageALabSlugs()
+    const ckadTrack = getTrackBySlug("ckad")!
+    const ckadSlugs = Array.from(
+      new Set(ckadTrack.domains.flatMap((d) => d.problemSlugs)),
+    )
 
     const summary = computeSeriesBadges(SeriesList, [
       ...shellSlugs,
-      ...lfcsSlugs,
+      ...ckadSlugs,
       "find-that-file",
     ])
 
-    expect(summary.totalCount).toBe(15)
-    expect(summary.earnedCount).toBe(3) // shell-basics, lfcs-labs, lfcs-stage-a-master
-    expect(summary.inProgressCount).toBe(1) // file-management (find-that-file)
-    expect(summary.lockedCount).toBe(11)
+    // 19 topic series + 2 track mastery badges = 21 total
+    expect(summary.totalCount).toBe(21)
+    // Earned: shell-basics + all 5 k8s series + ckad-track-master = 7
+    expect(summary.earnedCount).toBe(7)
+    // In progress: file-management (find-that-file) + lfcs-track-master (shell-basics + find-that-file) = 2
+    expect(summary.inProgressCount).toBe(2)
+    expect(summary.lockedCount).toBe(12)
 
     const { earned, inProgress, locked } = partitionBadges(summary.badges)
-    expect(earned).toHaveLength(3)
+    expect(earned).toHaveLength(7)
     // Mastery tier badge is ordered first among earned badges
-    expect(earned[0]?.id).toBe(LFCS_STAGE_A_MASTER_BADGE_ID)
+    expect(earned[0]?.id).toBe(CKAD_TRACK_MASTER_BADGE_ID)
     expect(earned[1]?.id).toBe("shell-basics")
-    expect(earned[2]?.id).toBe("lfcs-labs")
-    expect(inProgress.map((b) => b.id)).toEqual(["file-management"])
-    expect(locked).toHaveLength(11)
+    expect(inProgress.map((b) => b.id).sort()).toEqual([
+      "file-management",
+      LFCS_TRACK_MASTER_BADGE_ID,
+    ])
+    expect(locked).toHaveLength(12)
   })
 
   it("deduplicates duplicate series entries and handles empty series list cleanly", () => {
@@ -360,7 +367,7 @@ describe("computeSeriesBadges & partitionBadges", () => {
         SAMPLE_SERIES[1],
       ],
       ["prob-a", "prob-b", "prob-c", "prob-d"],
-      { includeLfcsMaster: false },
+      { includeTrackMastery: false },
     )
 
     expect(deduped.totalCount).toBe(2)
@@ -372,14 +379,17 @@ describe("computeSeriesBadges & partitionBadges", () => {
   it("sorts in-progress badges by highest completion percentage first", () => {
     const summary = computeSeriesBadges(
       SAMPLE_SERIES,
-      ["prob-a", "prob-d"], // shell-basics: 1/3 (33%), parsing: 1/2 (50%)
-      { includeLfcsMaster: false },
+      ["prob-a", "prob-d"], // shell-basics: 1/3 (33%), data-wrangling: 1/2 (50%)
+      { includeTrackMastery: false },
     )
     const { inProgress } = partitionBadges(summary.badges)
-    expect(inProgress.map((b) => b.id)).toEqual(["parsing", "shell-basics"])
+    expect(inProgress.map((b) => b.id)).toEqual([
+      "data-wrangling",
+      "shell-basics",
+    ])
   })
 
-  it("computes multi-track mastery badges automatically when additional tracks (e.g. CKAD) are provided", () => {
+  it("computes multi-track mastery badges automatically when custom tracks are provided", () => {
     const ckadTrack = {
       slug: "ckad",
       code: "CKAD",
@@ -391,6 +401,7 @@ describe("computeSeriesBadges & partitionBadges", () => {
           weight: 50,
           description: "Pods",
           keyConcepts: [],
+          seriesSlugs: ["k8s-workloads-and-storage"],
           problemSlugs: ["ckad-pod-1", "ckad-pod-2"],
         },
         {
@@ -399,6 +410,7 @@ describe("computeSeriesBadges & partitionBadges", () => {
           weight: 50,
           description: "Services",
           keyConcepts: [],
+          seriesSlugs: ["k8s-services-and-networking"],
           problemSlugs: ["ckad-svc-1"],
         },
       ],
@@ -422,7 +434,7 @@ describe("computeSeriesBadges & partitionBadges", () => {
       SAMPLE_SERIES,
       ["ckad-pod-1", "ckad-pod-2", "ckad-svc-1"],
       {
-        includeLfcsMaster: true,
+        includeTrackMastery: true,
         tracks: [ckadTrack],
       },
     )

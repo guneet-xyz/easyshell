@@ -9,6 +9,7 @@ const config: ProblemConfig = {
   description:
     "Create /etc/systemd/system/metrics-agent.service for /usr/local/bin/metrics-agent --port 9105 running as user metrics, enable it under multi-user.target.wants, and validate it with systemd-analyze verify.",
   difficulty: "medium",
+  retired: true,
   runtime: "linux-container",
   terminal_mode: "pty",
   grading_mode: "live_verify",

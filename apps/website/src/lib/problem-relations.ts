@@ -98,7 +98,7 @@ export const CURATED_PREREQUISITES: Readonly<
     { slug: "filter-logs", reason: "JSON foundation" },
     { slug: "combine-json", reason: "JSON foundation" },
   ],
-  "csv-to-json": [
+  "csv-to-json-2": [
     { slug: "filter-logs", reason: "JSON foundation" },
     { slug: "crew-manifest", reason: "Column extraction foundation" },
   ],
@@ -139,9 +139,6 @@ export const CURATED_PREREQUISITES: Readonly<
     },
     { slug: "lfcs-sticky-bit-dropzone", reason: "Permissions foundation" },
   ],
-  "lfcs-systemd-timer-unit": [
-    { slug: "lfcs-systemd-service-unit", reason: "Systemd unit foundation" },
-  ],
   "lfcs-fix-broken-cron-job": [
     { slug: "lfcs-cron-backup-schedule", reason: "Cron scheduling foundation" },
   ],
@@ -154,7 +151,7 @@ export const CURATED_PREREQUISITES: Readonly<
       reason: "Process management foundation",
     },
     {
-      slug: "lfcs-systemd-service-unit",
+      slug: "systemd-broken-service",
       reason: "Service management foundation",
     },
   ],

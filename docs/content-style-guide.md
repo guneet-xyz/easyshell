@@ -4,6 +4,15 @@ Standards for writing crisp, exam-realistic learner content across `packages/pro
 
 ---
 
+## 0. Slug & Series Naming Convention
+
+- **Name new problem slugs by technology or topic — NEVER by certification exam or track name.**
+  - Use durable technology/topic prefixes such as `k8s-*`, `systemd-*`, `linux-*`, `sre-*`, or descriptive topic slugs (`log-*`, `curl-*`, etc.).
+  - **Never** prefix new problem slugs or series slugs with exam/track names such as `lfcs-`, `ckad-`, `cka-`, or `rhcsa-`. Exam tracks compose topic-only Series many-to-many in `apps/website/src/lib/tracks.ts`, so a single lab or series can cleanly belong to multiple certification tracks without renaming URLs.
+  - Existing legacy `lfcs-*` and `ckad-*` problem slugs are preserved for backwards-compatible URLs and submission history, but all new problems and series must follow topic-based naming.
+
+---
+
 ## 1. Problem Descriptions (`page.md`)
 
 - **Target length:** **~80–150 words**. Learners read prompts under time pressure (especially in timed mock exams) — every sentence must carry signal.

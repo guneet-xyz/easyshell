@@ -27,8 +27,25 @@ export async function getProblemInfo(
   return config
 }
 
-export async function getProblems() {
-  return Object.keys(parsedData)
+export async function getProblems(options?: {
+  includeRetired?: boolean
+}): Promise<Array<string>> {
+  if (options?.includeRetired) {
+    return Object.keys(parsedData)
+  }
+  return Object.keys(parsedData).filter(
+    (slug) => parsedData[slug]?.info.retired !== true,
+  )
+}
+
+export async function getAllProblems(options?: {
+  includeRetired?: boolean
+}): Promise<Array<string>> {
+  return getProblems(options)
+}
+
+export async function hasProblem(slug: string): Promise<boolean> {
+  return Object.hasOwn(parsedData, slug)
 }
 
 /**
@@ -82,11 +99,9 @@ export async function isKnownProblem(problemId: unknown): Promise<boolean> {
 }
 
 export async function getProblemSlugFromId(problemId: number) {
-  const problems = await getProblems()
-  for (const problem of problems) {
-    const info = await getProblemInfo(problem)
-    if (info.id === problemId) {
-      return info.slug
+  for (const entry of Object.values(parsedData)) {
+    if (entry.info.id === problemId) {
+      return entry.info.slug
     }
   }
   throw new Error("Problem not found")
@@ -103,6 +118,7 @@ export async function getPublicProblemInfo(slug: string) {
     tags: info.tags,
     runtime: info.runtime,
     grading_mode: info.grading_mode,
+    ...(info.retired ? { retired: true } : {}),
   }
 }
 

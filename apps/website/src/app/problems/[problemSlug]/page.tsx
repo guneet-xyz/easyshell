@@ -14,6 +14,7 @@ import {
   getProblems,
   getPublicProblemInfo,
   getPublicTestcaseInfo,
+  hasProblem,
 } from "@/lib/server/problems"
 import {
   getAllUserProblemStatuses,
@@ -35,7 +36,7 @@ export async function generateMetadata({
   params: Promise<{ problemSlug: string }>
 }): Promise<Metadata> {
   const { problemSlug } = await params
-  const valid = (await getProblems()).includes(problemSlug)
+  const valid = await hasProblem(problemSlug)
   if (!valid) {
     return buildProblemMetadata(null)
   }
@@ -58,8 +59,10 @@ export default async function Page({
     searchParams,
   ])
 
-  const allSlugs = await getProblems()
-  const valid = allSlugs.includes(problemSlug)
+  const [valid, allSlugs] = await Promise.all([
+    hasProblem(problemSlug),
+    getProblems(),
+  ])
 
   if (!valid) {
     return <ProblemNotFound />

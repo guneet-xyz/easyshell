@@ -178,7 +178,23 @@ async function base_tests(): Promise<Array<Test>> {
             return "duplicate series slugs"
           }
 
-          const allProblems = new Set(await getProblems())
+          const allProblems = await getProblems()
+          const allProblemsSet = new Set(allProblems)
+          const retiredProblems = new Set<string>()
+          const activeProblems = new Set<string>()
+
+          for (const slug of allProblems) {
+            const { error, data } = await neverThrow(getProblemInfo(slug))
+            if (error) return error.message
+            if (!data) return `no data found for problem ${slug}`
+            if (data.retired === true) {
+              retiredProblems.add(slug)
+            } else {
+              activeProblems.add(slug)
+            }
+          }
+
+          const assignedProblems = new Set<string>()
           for (const series of SeriesList) {
             const seriesProblems = series.sections.map((s) => s.problems).flat()
             if (new Set(seriesProblems).size !== seriesProblems.length) {
@@ -186,9 +202,21 @@ async function base_tests(): Promise<Array<Test>> {
             }
 
             for (const problemSlug of seriesProblems) {
-              if (!allProblems.has(problemSlug))
+              if (!allProblemsSet.has(problemSlug))
                 return `(series: ${series.slug}) problem slug ${problemSlug} not found`
+              if (retiredProblems.has(problemSlug))
+                return `(series: ${series.slug}) retired problem slug ${problemSlug} must not appear in series.ts`
+              if (assignedProblems.has(problemSlug))
+                return `(series: ${series.slug}) problem slug ${problemSlug} appears in multiple series`
+              assignedProblems.add(problemSlug)
             }
+          }
+
+          const orphaned = Array.from(activeProblems).filter(
+            (slug) => !assignedProblems.has(slug),
+          )
+          if (orphaned.length > 0) {
+            return `active problem(s) missing from series.ts: ${orphaned.sort().join(", ")}`
           }
         },
       },

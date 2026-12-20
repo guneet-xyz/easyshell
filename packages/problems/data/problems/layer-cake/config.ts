@@ -51,6 +51,7 @@ const config: ProblemConfig = {
   title: "Layer Cake",
   description: `Your spy friend encrypted the message in seven layers. Peel them all. 🎂`,
   difficulty: "hard",
+  retired: true,
   tags: ["encoding", "scripting"],
   testcases: [
     await testcaseConfig({ id: 1, isPublic: true }),

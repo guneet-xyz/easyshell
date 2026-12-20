@@ -9,6 +9,7 @@ const config: ProblemConfig = {
   description:
     "Repair a broken /srv/archive mount entry in /etc/fstab, add three persistent entries for /srv/data (ext4), /var/uploads (xfs), and /run/app-cache (tmpfs), create all mountpoint directories, and validate cleanly with findmnt --verify.",
   difficulty: "medium",
+  retired: true,
   runtime: "linux-container",
   terminal_mode: "pty",
   grading_mode: "live_verify",

@@ -79,8 +79,10 @@ export interface ProfileData {
   examSummary: ProfileExamSummary | null
 }
 
-async function loadProblemCatalog() {
-  const slugs = await getProblems()
+async function loadProblemCatalog(options?: { includeRetired?: boolean }) {
+  const slugs = options?.includeRetired
+    ? await getProblems({ includeRetired: true })
+    : await getProblems()
   const infos = await Promise.all(
     slugs.map((slug) => getPublicProblemInfo(slug)),
   )
@@ -496,7 +498,7 @@ export async function getProfileSubmissionsPage({
   const safeLimit = Math.max(1, Math.min(50, Math.floor(normalizedLimit)))
 
   const [catalog, rows] = await Promise.all([
-    loadProblemCatalog(),
+    loadProblemCatalog({ includeRetired: true }),
     buildProfileSubmissionsPageQuery(userId, {
       offset: safeOffset,
       limit: safeLimit + 1,

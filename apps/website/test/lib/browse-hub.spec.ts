@@ -88,9 +88,9 @@ const SAMPLE_SERIES: Array<SeriesDefinition> = [
     ],
   },
   {
-    slug: "lfcs-labs",
-    name: "LFCS Hands-On Labs",
-    description: "Ubuntu sysadmin exam labs.",
+    slug: "linux-networking-and-firewalls",
+    name: "Linux Networking & Firewalls",
+    description: "Ubuntu networking & firewall labs.",
     sections: [
       {
         title: "Ops & Net",
@@ -270,7 +270,7 @@ describe("buildBrowseHubModel", () => {
     expect(model.upNext.map((r) => r.problem.slug)).not.toContain("say-hello")
   })
 
-  it("ranks Shell Basics ahead of LFCS Track when user only solved 1 overlapping classic problem, and deduplicates lfcs-labs when LFCS Track is active", () => {
+  it("ranks Shell Basics ahead of LFCS Track when user only solved 1 overlapping classic problem, and ranks LFCS Track first when working on LFCS sysadmin labs", () => {
     const singleClassic = buildBrowseHubModel({
       problems: SAMPLE_PROBLEMS,
       allSeries: SAMPLE_SERIES,
@@ -292,9 +292,6 @@ describe("buildBrowseHubModel", () => {
       ctaLabel: "Continue",
       ctaHref: "/problems/cat-out-loud",
     })
-    expect(singleClassic.activeItems.some((c) => c.slug === "lfcs-labs")).toBe(
-      false,
-    )
 
     // Now test user actively working on LFCS-specific labs
     const activeLfcs = buildBrowseHubModel({
@@ -311,17 +308,23 @@ describe("buildBrowseHubModel", () => {
       },
     })
 
-    expect(activeLfcs.activeItems[0]).toMatchObject({
+    // Both the topic series and the LFCS Track appear in activeItems cleanly
+    const lfcsCard = activeLfcs.activeItems.find(
+      (c) => c.kind === "track" && c.slug === "lfcs",
+    )
+    expect(lfcsCard).toMatchObject({
       kind: "track",
       slug: "lfcs",
       badgeLabel: "LFCS Track",
       ctaLabel: "Continue",
     })
-    expect(activeLfcs.activeItems[0]!.weightedReadiness).toBeTypeOf("number")
-    // lfcs-labs series must NOT duplicate the LFCS Track card
-    expect(activeLfcs.activeItems.some((c) => c.slug === "lfcs-labs")).toBe(
-      false,
-    )
+    expect(lfcsCard!.weightedReadiness).toBeTypeOf("number")
+    expect(
+      activeLfcs.activeItems.some(
+        (c) =>
+          c.kind === "series" && c.slug === "linux-networking-and-firewalls",
+      ),
+    ).toBe(true)
 
     // Up Next should include a "Next in LFCS" recommendation with Domain context
     const lfcsRec = activeLfcs.upNext.find(

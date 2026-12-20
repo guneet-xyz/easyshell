@@ -36,6 +36,7 @@ const config: ProblemConfig = {
   title: "Make a Post Request",
   description: `Good job on fetching the most recent post! Now, let's make a post of our own.`,
   difficulty: "medium",
+  retired: true,
   tags: ["http", "json"],
   sidecar: {
     alias: "api",

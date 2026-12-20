@@ -1,9 +1,13 @@
+import { SeriesList } from "@easyshell/problems/series"
+
+import type { SeriesDefinition } from "@/lib/series"
+
 export interface TrackConcept {
   command: string
   summary: string
 }
 
-export interface TrackDomain {
+export interface TrackDomainInput {
   slug: string
   name: string
   /** Official exam weight percentage (domains within a track sum to 100). */
@@ -11,14 +15,19 @@ export interface TrackDomain {
   description: string
   /** Concise quick study notes / key commands for this domain. */
   keyConcepts: ReadonlyArray<TrackConcept>
-  /** Ordered problem slugs mapped to this domain (resolved gracefully against available problems). */
-  problemSlugs: ReadonlyArray<string>
+  /** Ordered Series slugs composing this domain (single source of truth). */
+  seriesSlugs: ReadonlyArray<string>
   /** Optional wiki study guide slug (rendered at `/wiki/<studyGuideSlug>`). */
   studyGuideSlug?: string
-  /** Honest note on Stage A container coverage vs. upcoming Stage B VM labs. */
+  /** Honest note on runtime coverage for this domain. */
   stageNote?: string
-  /** Subtle indicator when additional Stage A labs are still being added to the domain. */
+  /** Subtle indicator when additional labs are still being added to the domain. */
   growingNote?: string
+}
+
+export interface TrackDomain extends TrackDomainInput {
+  /** Derived ordered unique problem slugs resolved from `seriesSlugs`. */
+  problemSlugs: ReadonlyArray<string>
 }
 
 export interface TrackExamMeta {
@@ -62,6 +71,49 @@ export interface TrackProgress {
   nextProblem: string | null
 }
 
+/**
+ * Resolves the ordered, deduplicated list of problem slugs belonging to a set
+ * of Series slugs. Keeps `SeriesList` as the single source of truth so Tracks
+ * never duplicate problem slug lists.
+ */
+export function resolveDomainProblemSlugs(
+  seriesSlugs: ReadonlyArray<string>,
+  seriesList: ReadonlyArray<
+    Pick<SeriesDefinition, "slug" | "sections">
+  > = SeriesList,
+): Array<string> {
+  const bySlug = new Map(seriesList.map((series) => [series.slug, series]))
+  const seen = new Set<string>()
+  const result: Array<string> = []
+
+  for (const seriesSlug of seriesSlugs) {
+    const series = bySlug.get(seriesSlug)
+    if (!series) continue
+    for (const section of series.sections) {
+      for (const problemSlug of section.problems) {
+        if (!seen.has(problemSlug)) {
+          seen.add(problemSlug)
+          result.push(problemSlug)
+        }
+      }
+    }
+  }
+
+  return result
+}
+
+export function defineTrackDomain(
+  input: TrackDomainInput,
+  seriesList: ReadonlyArray<
+    Pick<SeriesDefinition, "slug" | "sections">
+  > = SeriesList,
+): TrackDomain {
+  return {
+    ...input,
+    problemSlugs: resolveDomainProblemSlugs(input.seriesSlugs, seriesList),
+  }
+}
+
 const LFCS_TRACK: CertificationTrack = {
   slug: "lfcs",
   code: "LFCS",
@@ -78,12 +130,12 @@ const LFCS_TRACK: CertificationTrack = {
     domainCountLabel: "5 official domains",
   },
   domains: [
-    {
+    defineTrackDomain({
       slug: "essential-commands",
       name: "Essential Commands",
       weight: 20,
       description:
-        "Navigate the filesystem, manipulate text streams, manage archives, redirect I/O, and compose reliable Unix pipelines under time pressure.",
+        "Navigate the filesystem, manipulate text streams, manage links and Git repositories, redirect I/O, and compose reliable Unix pipelines under time pressure.",
       keyConcepts: [
         {
           command: "find /path -type f -name '*.log' -mtime -7",
@@ -111,33 +163,15 @@ const LFCS_TRACK: CertificationTrack = {
           summary: "Create, inspect, and extract compressed tar archives.",
         },
       ],
-      problemSlugs: [
-        "say-hello",
-        "cat-out-loud",
-        "shhh-errors",
-        "exit-stage-left",
-        "find-that-file",
-        "show-hidden-files",
-        "grep-version",
-        "grep-version-2",
-        "backup-before-you-wreck",
-        "sort-by-extension",
-        "unwrap-the-present",
-        "redact-the-ex",
-        "top-of-the-pops",
-        "penny-pincher",
-        "lfcs-hard-and-soft-links",
-        "lfcs-find-exec-triage",
-        "lfcs-vim-config-surgery",
-        "lfcs-git-branch-and-merge-fix",
-        "lfcs-git-stash-and-cherry-pick",
-        "lfcs-tar-preserve-acls-and-perms",
-        "lfcs-inode-and-stat-forensics",
-        "lfcs-shell-script-health-monitor",
+      seriesSlugs: [
+        "shell-basics",
+        "file-management",
+        "text-surgery",
+        "linux-essential-tools",
       ],
       studyGuideSlug: "lfcs-guide-essential-commands",
-    },
-    {
+    }),
+    defineTrackDomain({
       slug: "users-and-groups",
       name: "Users & Groups",
       weight: 10,
@@ -175,26 +209,15 @@ const LFCS_TRACK: CertificationTrack = {
             "Set per-user or per-group soft/hard limits (nofile, nproc, memlock).",
         },
       ],
-      problemSlugs: [
-        "lfcs-user-lifecycle-and-aging",
-        "lfcs-lock-and-offboard-user",
-        "lfcs-custom-user-skeleton",
-        "lfcs-sticky-bit-dropzone",
-        "lfcs-team-shared-directory",
-        "lfcs-scoped-sudoers-policy",
-        "lfcs-posix-acl-audit-fix",
-        "lfcs-umask-and-default-perms",
-        "lfcs-pam-resource-limits",
-        "lfcs-fix-broken-passwd-permissions",
-      ],
+      seriesSlugs: ["linux-users-and-permissions"],
       studyGuideSlug: "lfcs-guide-users-and-groups",
-    },
-    {
+    }),
+    defineTrackDomain({
       slug: "operations-and-deployment",
       name: "Operations & Deployment",
       weight: 25,
       description:
-        "Inspect processes and signals, schedule jobs, recover broken daemons, analyze system and application logs, and manage services and kernels.",
+        "Inspect processes and signals, schedule jobs, recover broken daemons, analyze system and application logs, and manage services, kernels, and containers.",
       keyConcepts: [
         {
           command: "ps aux --sort=-%mem && kill -15 <pid>",
@@ -226,42 +249,12 @@ const LFCS_TRACK: CertificationTrack = {
             "Triage 5xx spikes, latency anomalies, and compressed logrotate archives.",
         },
       ],
-      problemSlugs: [
-        "lfcs-fix-broken-nginx",
-        "lfcs-process-signals-and-nice",
-        "lfcs-cron-backup-schedule",
-        "lfcs-systemd-service-unit",
-        "lfcs-systemd-timer-unit",
-        "lfcs-logrotate-policy",
-        "lfcs-dpkg-package-audit",
-        "lfcs-env-and-profile-setup",
-        "lfcs-fix-broken-cron-job",
-        "lfcs-syslog-incident-triage",
-        "lfcs-service-daemon-recovery",
-        "systemd-broken-service",
-        "systemd-timer-log-rotator",
-        "systemd-dropin-override-triage",
-        "systemd-socket-activation",
-        "systemd-resource-cgroup-limits",
-        "systemd-dependency-ordering-boot",
-        "systemd-template-multi-instance",
-        "systemd-path-unit-watcher",
-        "lfcs-sysctl-kernel-tuning",
-        "lfcs-journald-persist-and-targets",
-        "lfcs-at-and-batch-scheduling",
-        "lfcs-podman-container-lifecycle",
-        "lfcs-podman-build-containerfile",
-        "lfcs-podman-systemd-quadlet",
-        "filter-logs",
-        "five-hundred-reasons",
-        "rush-hour",
-        "rotated-and-zipped",
-      ],
+      seriesSlugs: ["linux-systemd-and-operations", "log-detective"],
       studyGuideSlug: "lfcs-guide-operations-and-deployment",
       stageNote:
-        "100% LFCS syllabus coverage: combines Ubuntu container labs (processes, cron, unit authoring, logrotate, dpkg audits, env/profile, daemon recovery, and syslog triage) with 14 live PID 1 systemd Firecracker VM labs covering systemd services, timers, cgroups, drop-ins, socket/path activation, persistent sysctl kernel tuning, persistent journald & custom targets, atd scheduling, and airgapped Podman containers, Containerfile builds, and systemd Quadlet units.",
-    },
-    {
+        "100% LFCS syllabus coverage: combines Ubuntu container labs (processes, cron, logrotate, dpkg audits, env/profile, daemon recovery, and log forensics) with 14 live PID 1 systemd Firecracker VM labs covering systemd services, timers, cgroups, drop-ins, socket/path activation, persistent sysctl kernel tuning, persistent journald & custom targets, atd scheduling, and airgapped Podman containers, Containerfile builds, and systemd Quadlet units.",
+    }),
+    defineTrackDomain({
       slug: "networking",
       name: "Networking",
       weight: 25,
@@ -298,35 +291,12 @@ const LFCS_TRACK: CertificationTrack = {
             "Sync files reliably over SSH and enforce host firewall rules (ufw/nftables).",
         },
       ],
-      problemSlugs: [
-        "lfcs-fix-broken-nginx",
-        "lfcs-etc-hosts-and-nsswitch",
-        "lfcs-sshd-hardening",
-        "lfcs-ssh-keys-and-client-config",
-        "lfcs-ss-port-conflict-fix",
-        "lfcs-nginx-reverse-proxy",
-        "lfcs-nginx-tls-self-signed",
-        "lfcs-netplan-static-config",
-        "lfcs-rsync-mirror-and-exclude",
-        "lfcs-http-socket-troubleshoot",
-        "lfcs-pcap-traffic-forensics",
-        "lfcs-ufw-host-firewall",
-        "lfcs-nftables-ruleset-persistence",
-        "lfcs-ip-routing-and-netns-nat",
-        "lfcs-netplan-live-apply",
-        "lfcs-live-tcpdump-and-ss-triage",
-        "lfcs-chrony-and-timedatectl",
-        "get-it-curl",
-        "pulse-check",
-        "header-whisperer",
-        "status-report",
-        "try-try-again",
-      ],
+      seriesSlugs: ["linux-networking-and-firewalls", "talking-to-servers"],
       studyGuideSlug: "lfcs-guide-networking",
       stageNote:
-        "100% LFCS syllabus coverage: combines Ubuntu container labs (HTTP diagnostics, reverse proxies, TLS, local sockets, DNS/hosts, rsync, and OpenSSH hardening) with 6 live zero-TAP Firecracker VM labs covering UFW host firewalls, persistent nftables rulesets, IPv4 routing & MASQUERADE NAT, live Netplan + systemd-networkd apply, live tcpdump/ss packet triage, and Chrony/timedatectl time sync.",
-    },
-    {
+        "100% LFCS syllabus coverage: combines Ubuntu container and HTTP labs (curl diagnostics, reverse proxies, TLS, local sockets, DNS/hosts, rsync, and OpenSSH hardening) with 6 live zero-TAP Firecracker VM labs covering UFW host firewalls, persistent nftables rulesets, IPv4 routing & MASQUERADE NAT, live Netplan + systemd-networkd apply, live tcpdump/ss packet triage, and Chrony/timedatectl time sync.",
+    }),
+    defineTrackDomain({
       slug: "storage",
       name: "Storage",
       weight: 20,
@@ -355,8 +325,7 @@ const LFCS_TRACK: CertificationTrack = {
         },
         {
           command: "tar / gzip / checksum deduplication",
-          summary:
-            "Unpack nested archives, clean stale files, and verify integrity.",
+          summary: "Unpack archives, clean stale files, and verify integrity.",
         },
         {
           command: "pvcreate / vgcreate / lvcreate / lvextend -r",
@@ -364,67 +333,13 @@ const LFCS_TRACK: CertificationTrack = {
             "Provision and resize LVM logical volumes and swap spaces online.",
         },
       ],
-      problemSlugs: [
-        "disk-hog",
-        "the-heavyweight",
-        "ghost-files",
-        "double-trouble",
-        "matryoshka",
-        "lfcs-inode-exhaustion-triage",
-        "lfcs-lsof-deleted-open-files",
-        "lfcs-fstab-authoring",
-        "lfcs-incremental-tar-backup",
-        "lfcs-sparse-and-swap-prep",
-        "lfcs-partition-ext4-fstab",
-        "lfcs-xfs-mount-options-grow",
-        "lfcs-lvm-provision-stack",
-        "lfcs-lvm-online-extend",
-        "lfcs-lvm-snapshot-backup",
-        "lfcs-swap-partition-and-file",
-        "lfcs-fstab-and-ext4-repair",
-        "lfcs-bind-mount-and-mount-options",
-      ],
+      seriesSlugs: ["linux-storage-and-lvm", "archive-janitor"],
       studyGuideSlug: "lfcs-guide-storage",
       stageNote:
-        "100% LFCS syllabus coverage: combines Ubuntu container labs (inode exhaustion triage, lsof +L1 recovery, /etc/fstab authoring, GNU tar incremental backups, and sparse/swap prep) with 8 live Firecracker VM labs featuring real virtio block devices for GPT partitioning, ext4 & XFS online growth, LVM provisioning/extension/snapshots, swap tiers, e2fsck/fstab repair, and hardened read-only bind mounts.",
-    },
+        "100% LFCS syllabus coverage: combines archive hygiene and Ubuntu container labs (inode exhaustion triage, lsof +L1 recovery, and GNU tar incremental backups) with 8 live Firecracker VM labs featuring real virtio block devices for GPT partitioning, ext4 & XFS online growth, LVM provisioning/extension/snapshots, swap tiers, e2fsck/fstab repair, and hardened read-only bind mounts.",
+    }),
   ],
 }
-
-export const LFCS_STAGE_B_VM_SLUGS: ReadonlySet<string> = new Set([
-  // Stage B1 — Real PID 1 systemd operations (#142–#149)
-  "systemd-broken-service",
-  "systemd-timer-log-rotator",
-  "systemd-dropin-override-triage",
-  "systemd-socket-activation",
-  "systemd-resource-cgroup-limits",
-  "systemd-dependency-ordering-boot",
-  "systemd-template-multi-instance",
-  "systemd-path-unit-watcher",
-  // Stage B2 — LFCS Storage KVM labs (#150–#157)
-  "lfcs-partition-ext4-fstab",
-  "lfcs-xfs-mount-options-grow",
-  "lfcs-lvm-provision-stack",
-  "lfcs-lvm-online-extend",
-  "lfcs-lvm-snapshot-backup",
-  "lfcs-swap-partition-and-file",
-  "lfcs-fstab-and-ext4-repair",
-  "lfcs-bind-mount-and-mount-options",
-  // Stage B3 — LFCS Networking KVM labs (#158–#163)
-  "lfcs-ufw-host-firewall",
-  "lfcs-nftables-ruleset-persistence",
-  "lfcs-ip-routing-and-netns-nat",
-  "lfcs-netplan-live-apply",
-  "lfcs-live-tcpdump-and-ss-triage",
-  "lfcs-chrony-and-timedatectl",
-  // Stage B4 — LFCS Operations & Deployment KVM labs (#164–#169)
-  "lfcs-sysctl-kernel-tuning",
-  "lfcs-journald-persist-and-targets",
-  "lfcs-at-and-batch-scheduling",
-  "lfcs-podman-container-lifecycle",
-  "lfcs-podman-build-containerfile",
-  "lfcs-podman-systemd-quadlet",
-])
 
 const CKAD_TRACK: CertificationTrack = {
   slug: "ckad",
@@ -442,7 +357,7 @@ const CKAD_TRACK: CertificationTrack = {
     domainCountLabel: "5 official domains",
   },
   domains: [
-    {
+    defineTrackDomain({
       slug: "application-design-and-build",
       name: "Application Design & Build",
       weight: 20,
@@ -475,12 +390,12 @@ const CKAD_TRACK: CertificationTrack = {
             "Look up exact nested API field names offline without memorization.",
         },
       ],
-      problemSlugs: ["ckad-init-sidecar-pod", "ckad-cronjob-and-pvc-backup"],
+      seriesSlugs: ["k8s-workloads-and-storage"],
       studyGuideSlug: "ckad-guide-design-and-build",
       stageNote:
         "Live airgapped k3s Firecracker VM labs with real kubelet scheduling, shared emptyDir mounts, local-path StorageClass PVC binding, and manual CronJob execution.",
-    },
-    {
+    }),
+    defineTrackDomain({
       slug: "application-deployment",
       name: "Application Deployment",
       weight: 20,
@@ -515,15 +430,12 @@ const CKAD_TRACK: CertificationTrack = {
           summary: "Verify Helm release state and effective computed values.",
         },
       ],
-      problemSlugs: [
-        "ckad-deployment-rollout-rollback",
-        "ckad-helm-chart-upgrade-rollback",
-      ],
+      seriesSlugs: ["k8s-deployments-and-packaging"],
       studyGuideSlug: "ckad-guide-deployment",
       stageNote:
         "Live airgapped k3s Firecracker VM labs featuring real RollingUpdate maxSurge/maxUnavailable surge behavior and offline Helm v4 chart installs & upgrades.",
-    },
-    {
+    }),
+    defineTrackDomain({
       slug: "application-observability",
       name: "Observability & Maintenance",
       weight: 15,
@@ -556,15 +468,12 @@ const CKAD_TRACK: CertificationTrack = {
             "Roll Pods cleanly after editing ConfigMaps consumed via envFrom.",
         },
       ],
-      problemSlugs: [
-        "ckad-probes-and-crashloop-triage",
-        "ckad-multi-container-logs-and-debug",
-      ],
+      seriesSlugs: ["k8s-observability-and-debugging"],
       studyGuideSlug: "ckad-guide-observability",
       stageNote:
         "Live airgapped k3s Firecracker VM labs with real kubelet probe execution, container restarts, and multi-container log triage.",
-    },
-    {
+    }),
+    defineTrackDomain({
       slug: "application-environment-config-security",
       name: "Environment, Config & Security",
       weight: 25,
@@ -600,15 +509,12 @@ const CKAD_TRACK: CertificationTrack = {
             "Harden container securityContext against privilege escalation and writes.",
         },
       ],
-      problemSlugs: [
-        "ckad-configmap-secret-projected-vol",
-        "ckad-rbac-and-security-context",
-      ],
+      seriesSlugs: ["k8s-config-and-security"],
       studyGuideSlug: "ckad-guide-config-and-security",
       stageNote:
         "Live airgapped k3s Firecracker VM labs verifying real Kubernetes RBAC authorization, live container UID/filesystem enforcement, and 0400 Secret mounts.",
-    },
-    {
+    }),
+    defineTrackDomain({
       slug: "services-and-networking",
       name: "Services & Networking",
       weight: 20,
@@ -642,14 +548,11 @@ const CKAD_TRACK: CertificationTrack = {
             "Prove allowed and blocked data-plane traffic live across pods.",
         },
       ],
-      problemSlugs: [
-        "ckad-service-selector-endpoints-fix",
-        "ckad-networkpolicy-zero-trust",
-      ],
+      seriesSlugs: ["k8s-services-and-networking"],
       studyGuideSlug: "ckad-guide-services-and-networking",
       stageNote:
         "Live airgapped k3s Firecracker VM labs with real kube-proxy ClusterIP/NodePort forwarding and live kernel-enforced kube-router NetworkPolicy isolation.",
-    },
+    }),
   ],
 }
 
@@ -664,6 +567,62 @@ export function getAllTracks(): Array<CertificationTrack> {
 
 export function getTrackBySlug(slug: string): CertificationTrack | undefined {
   return TRACK_REGISTRY[slug]
+}
+
+/**
+ * Returns ALL certification tracks that compose the given Series slug in at
+ * least one domain (many-to-many `Series ↔ Tracks` lookup).
+ */
+export function getTracksForSeries(
+  seriesSlug: string,
+  tracks: ReadonlyArray<CertificationTrack> = getAllTracks(),
+): Array<CertificationTrack> {
+  const normalized = seriesSlug.trim()
+  if (!normalized) return []
+  return tracks.filter((track) =>
+    track.domains.some((domain) => domain.seriesSlugs.includes(normalized)),
+  )
+}
+
+/**
+ * Returns ALL certification tracks that include the given Problem slug in at
+ * least one domain (many-to-many `Problem ↔ Tracks` lookup).
+ */
+export function getTracksForProblem(
+  problemSlug: string,
+  tracks: ReadonlyArray<CertificationTrack> = getAllTracks(),
+): Array<CertificationTrack> {
+  const normalized = problemSlug.trim()
+  if (!normalized) return []
+  return tracks.filter((track) =>
+    track.domains.some((domain) => domain.problemSlugs.includes(normalized)),
+  )
+}
+
+/**
+ * Returns the ordered, deduplicated list of Series slugs composed into the
+ * specified Track across all of its domains.
+ */
+export function getSeriesForTrack(
+  trackSlug: string,
+  tracks: ReadonlyArray<CertificationTrack> = getAllTracks(),
+): Array<string> {
+  const normalized = trackSlug.trim()
+  if (!normalized) return []
+  const track = tracks.find((item) => item.slug === normalized)
+  if (!track) return []
+
+  const seen = new Set<string>()
+  const result: Array<string> = []
+  for (const domain of track.domains) {
+    for (const seriesSlug of domain.seriesSlugs) {
+      if (!seen.has(seriesSlug)) {
+        seen.add(seriesSlug)
+        result.push(seriesSlug)
+      }
+    }
+  }
+  return result
 }
 
 export function computeTrackProgress(

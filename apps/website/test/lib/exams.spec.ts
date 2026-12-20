@@ -263,6 +263,7 @@ describe("exam templates", () => {
           weight: 20,
           description: "Pods, images, jobs.",
           keyConcepts: [{ command: "kubectl run", summary: "Create pods" }],
+          seriesSlugs: ["k8s-workloads-and-storage"],
           problemSlugs: ["ckad-pod-basics"],
         },
         {
@@ -273,6 +274,7 @@ describe("exam templates", () => {
           keyConcepts: [
             { command: "kubectl rollout", summary: "Manage rollouts" },
           ],
+          seriesSlugs: ["k8s-deployments-and-packaging"],
           problemSlugs: ["ckad-rollout-fix"],
         },
         {
@@ -281,6 +283,7 @@ describe("exam templates", () => {
           weight: 15,
           description: "Probes and logs.",
           keyConcepts: [{ command: "kubectl logs", summary: "Inspect logs" }],
+          seriesSlugs: ["k8s-observability-and-debugging"],
           problemSlugs: ["ckad-probes"],
         },
         {
@@ -291,6 +294,7 @@ describe("exam templates", () => {
           keyConcepts: [
             { command: "kubectl create secret", summary: "Manage secrets" },
           ],
+          seriesSlugs: ["k8s-config-and-security"],
           problemSlugs: ["ckad-secret-mount"],
         },
         {
@@ -301,6 +305,7 @@ describe("exam templates", () => {
           keyConcepts: [
             { command: "kubectl expose", summary: "Expose workloads" },
           ],
+          seriesSlugs: ["k8s-services-and-networking"],
           problemSlugs: ["ckad-network-policy"],
         },
       ],
@@ -501,6 +506,7 @@ describe("assembleExamQuestions()", () => {
           weight: 50,
           description: "A",
           keyConcepts: [{ command: "ls", summary: "ls" }],
+          seriesSlugs: ["series-a"],
           problemSlugs: ["alpine-1", "alpine-2", "ubuntu-live-1", "alpine-3"],
         },
         {
@@ -509,6 +515,7 @@ describe("assembleExamQuestions()", () => {
           weight: 50,
           description: "B",
           keyConcepts: [{ command: "ip", summary: "ip" }],
+          seriesSlugs: ["series-b"],
           problemSlugs: ["alpine-4", "ubuntu-live-2", "alpine-5"],
         },
       ],
@@ -589,8 +596,8 @@ describe("assembleExamQuestions()", () => {
         grading_mode: "script",
       },
       {
-        id: 2,
-        slug: "cat-out-loud",
+        id: 26,
+        slug: "dear-diary",
         runtime: "alpine-shell",
         grading_mode: "script",
       },

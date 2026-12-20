@@ -61,7 +61,7 @@ export interface AdminTelemetryOverview {
 }
 
 async function buildProblemIdToSlugMap(): Promise<Map<number, string>> {
-  const slugs = await getProblems()
+  const slugs = await getProblems({ includeRetired: true })
   const infos = await Promise.all(
     slugs.map((slug) => getPublicProblemInfo(slug)),
   )

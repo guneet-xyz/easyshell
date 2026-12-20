@@ -9,6 +9,7 @@ const config: ProblemConfig = {
   description:
     "Write a valid Netplan v2 YAML file at /etc/netplan/60-static-lan.yaml with static IPv4 addressing, default route, DNS nameservers, search domain, and strict 0600 permissions.",
   difficulty: "medium",
+  retired: true,
   runtime: "linux-container",
   terminal_mode: "pty",
   grading_mode: "live_verify",

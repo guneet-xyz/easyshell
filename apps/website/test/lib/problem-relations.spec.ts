@@ -300,6 +300,7 @@ const TRACKS: Array<CertificationTrack> = [
         weight: 100,
         description: "Networking domain",
         keyConcepts: [],
+        seriesSlugs: ["linux-networking-and-firewalls"],
         problemSlugs: [
           "lfcs-etc-hosts-and-nsswitch",
           "lfcs-sshd-hardening",

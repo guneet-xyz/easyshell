@@ -9,12 +9,15 @@ const DataSchema = z.record(
     body: z.string(),
     type: z.enum(["editorial", "guide"]),
     lastEdited: z.string().transform((date) => new Date(date)),
+    retired: z.boolean().optional(),
   }),
 )
 
 const parsedData = DataSchema.parse(data)
 
-export async function getWikiPages(): Promise<
+export async function getWikiPages(options?: {
+  includeRetired?: boolean
+}): Promise<
   Array<{
     slug: string
     title: string
@@ -22,12 +25,15 @@ export async function getWikiPages(): Promise<
     lastEdited: Date
   }>
 > {
-  const pages = Object.keys(parsedData).map((slug) => ({
-    slug,
-    title: parsedData[slug]!.title,
-    type: parsedData[slug]!.type,
-    lastEdited: parsedData[slug]!.lastEdited,
-  }))
+  const includeRetired = options?.includeRetired === true
+  const pages = Object.keys(parsedData)
+    .filter((slug) => includeRetired || parsedData[slug]!.retired !== true)
+    .map((slug) => ({
+      slug,
+      title: parsedData[slug]!.title,
+      type: parsedData[slug]!.type,
+      lastEdited: parsedData[slug]!.lastEdited,
+    }))
 
   pages.sort(
     (a, b) =>

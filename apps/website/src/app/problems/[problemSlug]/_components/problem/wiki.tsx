@@ -4,21 +4,21 @@ import moment from "moment"
 import { EditorialConfirmTrigger } from "@/components/editorial-confirm-dialog"
 import { ConceptDialogTrigger } from "@/components/wiki-link/concept-dialog"
 import { getRelevantConceptsForProblem } from "@/lib/concepts"
-import { getProblemInfo } from "@/lib/server/problems"
 import { getWikiPages } from "@/lib/server/wiki"
 import { getAllTracks } from "@/lib/tracks"
 
 export async function ProblemRelatedWiki({
   slug,
   isSolved = false,
+  runtime,
+  tags = [],
 }: {
   slug: string
   isSolved?: boolean
+  runtime?: string
+  tags?: ReadonlyArray<string>
 }) {
-  const [wikiPages, problemInfo] = await Promise.all([
-    getWikiPages(),
-    getProblemInfo(slug),
-  ])
+  const wikiPages = await getWikiPages()
 
   const domainGuideSlugs = new Set<string>()
   for (const track of getAllTracks()) {
@@ -34,8 +34,8 @@ export async function ProblemRelatedWiki({
   )
   const concepts = getRelevantConceptsForProblem({
     slug,
-    runtime: problemInfo.runtime,
-    tags: problemInfo.tags,
+    runtime,
+    tags,
   })
 
   if (relatedGuides.length === 0 && concepts.length === 0) {

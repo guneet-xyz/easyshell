@@ -77,7 +77,12 @@ export async function Problem({
         isDailyChallenge={isDailyChallenge}
       />
       <ProblemAbout slug={slug} isSolved={isSolved} />
-      <ProblemRelatedWiki slug={slug} isSolved={isSolved} />
+      <ProblemRelatedWiki
+        slug={slug}
+        isSolved={isSolved}
+        runtime={problemInfo.runtime}
+        tags={problemInfo.tags}
+      />
       <ProblemRelations relations={relations} isSolved={isSolved} />
     </div>
   )

@@ -122,6 +122,44 @@ export function parseRunnerLabelsEnv(raw: string): Record<string, string> {
   return labels
 }
 
+export const FIRECRACKER_SNAPSHOT_SUPPORTED_RUNTIMES = [
+  "k8s-cluster",
+  "linux-systemd",
+] as const
+
+export type FirecrackerSnapshotRuntime =
+  (typeof FIRECRACKER_SNAPSHOT_SUPPORTED_RUNTIMES)[number]
+
+/**
+ * Parses `FIRECRACKER_SNAPSHOT_RUNTIMES` (comma-separated, default
+ * `"k8s-cluster"`) into a deduplicated list of validated Firecracker runtimes.
+ */
+export function parseSnapshotRuntimesEnv(
+  raw: string,
+): FirecrackerSnapshotRuntime[] {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return []
+
+  const seen = new Set<FirecrackerSnapshotRuntime>()
+  const result: FirecrackerSnapshotRuntime[] = []
+
+  for (const part of trimmed.split(",")) {
+    const token = part.trim()
+    if (!token) continue
+    if (token !== "k8s-cluster" && token !== "linux-systemd") {
+      throw new Error(
+        `Invalid FIRECRACKER_SNAPSHOT_RUNTIMES entry "${token}": expected one of ${FIRECRACKER_SNAPSHOT_SUPPORTED_RUNTIMES.join(", ")}`,
+      )
+    }
+    if (!seen.has(token)) {
+      seen.add(token)
+      result.push(token)
+    }
+  }
+
+  return result
+}
+
 export const env = createEnv({
   server: {
     RUNNER_HOST: z.preprocess(
@@ -264,6 +302,34 @@ export const env = createEnv({
       .max(16_384)
       .default(512),
     FIRECRACKER_REFLINK_MODE: z.enum(["always", "auto"]).default("always"),
+    FIRECRACKER_SNAPSHOT_ENABLED: z
+      .enum(["true", "false", "1", "0"])
+      .default("false")
+      .transform((v) => v === "true" || v === "1"),
+    FIRECRACKER_SNAPSHOT_RUNTIMES: z
+      .string()
+      .default("k8s-cluster")
+      .transform((s, ctx) => {
+        try {
+          return parseSnapshotRuntimesEnv(s)
+        } catch (err) {
+          ctx.addIssue({
+            code: "custom",
+            message: err instanceof Error ? err.message : String(err),
+          })
+          return z.NEVER
+        }
+      }),
+    FIRECRACKER_SNAPSHOT_MAX_ENTRIES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(1_000)
+      .default(12),
+    FIRECRACKER_SNAPSHOT_DIR: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.string().trim().min(1).optional(),
+    ),
     TRUSTED_SHELL_PATH: z.string().optional(),
     WORKING_DIR: z.string().default("/tmp/easyshell"),
     SUBMISSION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(4),

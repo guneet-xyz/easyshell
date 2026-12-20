@@ -19,6 +19,9 @@ export {
   DEFAULT_FIRECRACKER_POOL_DIR,
   DEFAULT_FIRECRACKER_REFLINK_MODE,
   DEFAULT_FIRECRACKER_ROOTFS_SIZE_MB,
+  DEFAULT_FIRECRACKER_SNAPSHOT_ENABLED,
+  DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES,
+  DEFAULT_FIRECRACKER_SNAPSHOT_RUNTIMES,
   DEFAULT_FIRECRACKER_VSOCK_PORT,
   MIN_FIRECRACKER_ROOTFS_SIZE_MB,
   parseRunnerBackends,
@@ -39,6 +42,11 @@ export {
   type FirecrackerDrive,
   type FirecrackerInstanceInfo,
   type FirecrackerMachineConfig,
+  type FirecrackerSnapshotCreateParams,
+  type FirecrackerSnapshotLoadParams,
+  type FirecrackerSnapshotMemBackend,
+  type FirecrackerSnapshotType,
+  type FirecrackerVmState,
   type FirecrackerVsock,
 } from "./firecracker-api"
 export {
@@ -68,15 +76,30 @@ export {
   resolveExecBasename,
   SAFE_JAILER_ID_RE,
   validateJailerId,
+  type CachedSnapshotInfo,
   type ChownFn,
   type FirecrackerApiLike,
   type FirecrackerJailerDeps,
   type JailerSpawnFn,
   type LaunchVmParams,
   type ProcessKillFn,
+  type RestoreVmParams,
   type VmAgentHealthClientLike,
   type VmInstanceMetadata,
 } from "./jailer"
+export {
+  buildReadinessProbeScript,
+  computeSnapshotCacheKey,
+  FirecrackerSnapshotCache,
+  SNAPSHOT_DEFAULT_CID,
+  type CachedSnapshot,
+  type EnsureSnapshotParams,
+  type FirecrackerSnapshotCacheOptions,
+  type SnapshotCacheKeyInput,
+  type SnapshotExecClientLike,
+  type SnapshotJailerLike,
+  type SnapshotMetadata,
+} from "./snapshot-cache"
 export { openUnixSocketNoFollow, type OpenedUnixSocket } from "./unix-socket"
 export {
   DEFAULT_VM_AGENT_VSOCK_PORT,

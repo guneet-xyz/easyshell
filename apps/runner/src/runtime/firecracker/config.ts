@@ -1,6 +1,8 @@
+import path from "node:path"
+
 import type { ProblemRuntime } from "@easyshell/problems/schema"
 
-import { env } from "../../env"
+import { env, parseSnapshotRuntimesEnv } from "../../env"
 
 export const RUNNER_BACKEND_NAMES = ["docker", "firecracker"] as const
 export type RunnerBackendName = (typeof RUNNER_BACKEND_NAMES)[number]
@@ -33,6 +35,10 @@ export const DEFAULT_FIRECRACKER_MAX_EXTRA_DISK_MB = 1024
 export const DEFAULT_FIRECRACKER_MAX_ROOTFS_SIZE_MB = 8192
 export const MIN_FIRECRACKER_ROOTFS_SIZE_MB = 512
 export const DEFAULT_FIRECRACKER_PIDS_MAX = 64
+export const DEFAULT_FIRECRACKER_SNAPSHOT_ENABLED = false
+export const DEFAULT_FIRECRACKER_SNAPSHOT_RUNTIMES: readonly ProblemRuntime[] =
+  ["k8s-cluster"] as const
+export const DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES = 12
 
 export interface FirecrackerConfig {
   firecrackerBin: string
@@ -57,6 +63,10 @@ export interface FirecrackerConfig {
   maxRootfsSizeMb: number
   pidsMax: number
   newPidNs: boolean
+  snapshotEnabled: boolean
+  snapshotRuntimes: readonly ProblemRuntime[]
+  snapshotMaxEntries: number
+  snapshotDir: string
   dockerRegistry?: string
   workingDir: string
 }
@@ -107,6 +117,18 @@ export function resolveFirecrackerConfig(
   overrides: Partial<FirecrackerConfig> = {},
 ): FirecrackerConfig {
   const e = env as PartialRunnerEnv
+  const poolDir =
+    overrides.poolDir ?? e.FIRECRACKER_POOL_DIR ?? DEFAULT_FIRECRACKER_POOL_DIR
+  const rawSnapshotRuntimes = e.FIRECRACKER_SNAPSHOT_RUNTIMES as
+    readonly ProblemRuntime[] | string | undefined
+  const resolvedSnapshotRuntimes: readonly ProblemRuntime[] =
+    overrides.snapshotRuntimes ??
+    (Array.isArray(rawSnapshotRuntimes)
+      ? rawSnapshotRuntimes
+      : typeof rawSnapshotRuntimes === "string"
+        ? parseSnapshotRuntimesEnv(rawSnapshotRuntimes)
+        : DEFAULT_FIRECRACKER_SNAPSHOT_RUNTIMES)
+
   return {
     firecrackerBin:
       overrides.firecrackerBin ?? e.FIRECRACKER_BIN ?? DEFAULT_FIRECRACKER_BIN,
@@ -122,10 +144,7 @@ export function resolveFirecrackerConfig(
       overrides.agentDiskPath ??
       e.FIRECRACKER_AGENT_DISK_PATH ??
       DEFAULT_FIRECRACKER_AGENT_DISK_PATH,
-    poolDir:
-      overrides.poolDir ??
-      e.FIRECRACKER_POOL_DIR ??
-      DEFAULT_FIRECRACKER_POOL_DIR,
+    poolDir,
     chrootBaseDir:
       overrides.chrootBaseDir ??
       e.FIRECRACKER_CHROOT_BASE_DIR ??
@@ -185,6 +204,19 @@ export function resolveFirecrackerConfig(
       DEFAULT_FIRECRACKER_MAX_ROOTFS_SIZE_MB,
     pidsMax: overrides.pidsMax ?? DEFAULT_FIRECRACKER_PIDS_MAX,
     newPidNs: overrides.newPidNs ?? true,
+    snapshotEnabled:
+      overrides.snapshotEnabled ??
+      e.FIRECRACKER_SNAPSHOT_ENABLED ??
+      DEFAULT_FIRECRACKER_SNAPSHOT_ENABLED,
+    snapshotRuntimes: resolvedSnapshotRuntimes,
+    snapshotMaxEntries:
+      overrides.snapshotMaxEntries ??
+      e.FIRECRACKER_SNAPSHOT_MAX_ENTRIES ??
+      DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES,
+    snapshotDir:
+      overrides.snapshotDir ??
+      e.FIRECRACKER_SNAPSHOT_DIR ??
+      path.join(poolDir, "snapshots"),
     ...(overrides.dockerRegistry !== undefined
       ? { dockerRegistry: overrides.dockerRegistry }
       : e.DOCKER_REGISTRY !== undefined

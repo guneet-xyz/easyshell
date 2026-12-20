@@ -59,6 +59,7 @@ import {
   isSafeJailerId,
   type VmInstanceMetadata,
 } from "./jailer"
+import { FirecrackerSnapshotCache } from "./snapshot-cache"
 import {
   VmAgentClient,
   VmAgentRpcError,
@@ -108,6 +109,7 @@ export interface VmAgentClientLike {
 export interface FirecrackerBackendOptions extends Partial<FirecrackerConfig> {
   imageCache?: FirecrackerImageCache
   jailer?: FirecrackerJailer
+  snapshotCache?: FirecrackerSnapshotCache
   healthFs?: HealthFs
   createVmAgentClient?: (meta: VmInstanceMetadata) => VmAgentClientLike
 }
@@ -226,6 +228,7 @@ export class FirecrackerBackend implements RuntimeBackend {
   readonly config: FirecrackerConfig
   private readonly imageCache: FirecrackerImageCache
   private readonly jailer: FirecrackerJailer
+  private readonly snapshotCache: FirecrackerSnapshotCache
   private readonly healthFs: HealthFs
   private readonly createVmAgentClient: (
     meta: VmInstanceMetadata,
@@ -254,10 +257,20 @@ export class FirecrackerBackend implements RuntimeBackend {
           socketPath: meta.vsockPath,
           port: meta.vsockPort,
         }))
+    this.snapshotCache =
+      opts.snapshotCache ??
+      new FirecrackerSnapshotCache(this.config, this.jailer, {
+        snapshotsDir: this.config.snapshotDir,
+        maxEntries: this.config.snapshotMaxEntries,
+        createExecClient: this.createVmAgentClient,
+      })
   }
 
   async init(): Promise<void> {
     this.jailer.ensureDirectories()
+    if (this.config.snapshotEnabled) {
+      this.snapshotCache.ensureDirectories()
+    }
     this.imageCache.ensureAgentDisk()
   }
 
@@ -398,30 +411,81 @@ export class FirecrackerBackend implements RuntimeBackend {
         ),
       )
 
-      const meta = await this.jailer.launchVm({
-        id: params.instanceName,
-        mode: params.mode,
+      const bootTimeoutMs = resolveBootTimeoutMsForRuntime(
+        this.config,
         runtime,
-        image: params.image,
-        baseExt4Path: prepared.ext4Path,
-        vcpus,
-        cpusQuota:
-          params.limits.cpus > 0
-            ? params.limits.cpus
-            : this.config.defaultVcpus,
-        memMib,
-        ...(params.limits.extraDisks !== undefined
-          ? { extraDisks: params.limits.extraDisks }
-          : {}),
-        ...(params.mode === "session"
-          ? { expiresAtMs: params.expiresAtMs }
-          : {}),
-        bootTimeoutMs: resolveBootTimeoutMsForRuntime(
-          this.config,
+        params.timeoutMs,
+      )
+      const cpusQuota =
+        params.limits.cpus > 0 ? params.limits.cpus : this.config.defaultVcpus
+      const hasExtraDisks =
+        params.limits.extraDisks !== undefined &&
+        params.limits.extraDisks.length > 0
+      const useSnapshot =
+        this.config.snapshotEnabled &&
+        this.config.snapshotRuntimes.includes(runtime) &&
+        !hasExtraDisks
+
+      let meta: VmInstanceMetadata | undefined
+      if (useSnapshot) {
+        try {
+          const snapshot = await this.snapshotCache.ensureSnapshot({
+            image: params.image,
+            imageDigest: prepared.digest,
+            baseExt4Path: prepared.ext4Path,
+            runtime,
+            vcpus,
+            memMib,
+            rootfsSizeMb,
+            bootTimeoutMs,
+          })
+          meta = await this.jailer.restoreVm({
+            id: params.instanceName,
+            mode: params.mode,
+            runtime,
+            image: params.image,
+            snapshot,
+            cpusQuota,
+            ...(params.mode === "session"
+              ? { expiresAtMs: params.expiresAtMs }
+              : {}),
+            bootTimeoutMs,
+          })
+        } catch (snapshotErr: unknown) {
+          log.warn(
+            {
+              instance_name: params.instanceName,
+              runtime,
+              image: params.image,
+              error:
+                snapshotErr instanceof Error
+                  ? snapshotErr.message
+                  : String(snapshotErr),
+            },
+            "firecracker.snapshot.fallback-cold-boot",
+          )
+        }
+      }
+
+      if (!meta) {
+        meta = await this.jailer.launchVm({
+          id: params.instanceName,
+          mode: params.mode,
           runtime,
-          params.timeoutMs,
-        ),
-      })
+          image: params.image,
+          baseExt4Path: prepared.ext4Path,
+          vcpus,
+          cpusQuota,
+          memMib,
+          ...(params.limits.extraDisks !== undefined
+            ? { extraDisks: params.limits.extraDisks }
+            : {}),
+          ...(params.mode === "session"
+            ? { expiresAtMs: params.expiresAtMs }
+            : {}),
+          bootTimeoutMs,
+        })
+      }
 
       if (params.mode === "submission") {
         // Stage host learner script into guest `/input.sh` (0444) over vsock
@@ -837,6 +901,9 @@ export class FirecrackerBackend implements RuntimeBackend {
     ctx: RecoverOrphansContext,
   ): Promise<RecoverOrphansResult> {
     await this.jailer.reapOrphans((vmId) => {
+      if (this.snapshotCache.isActiveBuilderVm(vmId)) {
+        return true
+      }
       const rows = ctx.db
         .prepare(
           `SELECT job_id, status FROM accepted_job WHERE container_name = ?`,

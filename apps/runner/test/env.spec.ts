@@ -158,3 +158,51 @@ describe("runner env — RUNNER_RUNTIME_SESSION_CAPS & RUNNER_RUNTIME_SUBMISSION
     )
   })
 })
+
+describe("runner env — FIRECRACKER_SNAPSHOT_* parsing", () => {
+  it("defaults snapshot settings safely (disabled, k8s-cluster, 12 entries, undefined dir override)", async () => {
+    const { env } = await import("../src/env")
+    expect(env.FIRECRACKER_SNAPSHOT_ENABLED).toBe(false)
+    expect(env.FIRECRACKER_SNAPSHOT_RUNTIMES).toEqual(["k8s-cluster"])
+    expect(env.FIRECRACKER_SNAPSHOT_MAX_ENTRIES).toBe(12)
+    expect(env.FIRECRACKER_SNAPSHOT_DIR).toBeUndefined()
+  })
+
+  it("parses explicit FIRECRACKER_SNAPSHOT_* values and deduplicates runtimes", async () => {
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_ENABLED", "true")
+    vi.stubEnv(
+      "FIRECRACKER_SNAPSHOT_RUNTIMES",
+      "k8s-cluster, linux-systemd, k8s-cluster",
+    )
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_MAX_ENTRIES", "20")
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_DIR", "  /mnt/xfs/snapshots  ")
+    const { env } = await import("../src/env")
+    expect(env.FIRECRACKER_SNAPSHOT_ENABLED).toBe(true)
+    expect(env.FIRECRACKER_SNAPSHOT_RUNTIMES).toEqual([
+      "k8s-cluster",
+      "linux-systemd",
+    ])
+    expect(env.FIRECRACKER_SNAPSHOT_MAX_ENTRIES).toBe(20)
+    expect(env.FIRECRACKER_SNAPSHOT_DIR).toBe("/mnt/xfs/snapshots")
+  })
+
+  it("rejects invalid FIRECRACKER_SNAPSHOT_RUNTIMES and non-positive FIRECRACKER_SNAPSHOT_MAX_ENTRIES", async () => {
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_RUNTIMES", "alpine-shell")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+
+    vi.resetModules()
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_RUNTIMES", undefined)
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_MAX_ENTRIES", "0")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+
+    vi.resetModules()
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_MAX_ENTRIES", undefined)
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_DIR", "   ")
+    const { env } = await import("../src/env")
+    expect(env.FIRECRACKER_SNAPSHOT_DIR).toBeUndefined()
+  })
+})

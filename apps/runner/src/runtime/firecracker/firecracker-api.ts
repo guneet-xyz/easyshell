@@ -10,6 +10,8 @@ import http from "node:http"
 import { openUnixSocketNoFollow, type OpenedUnixSocket } from "./unix-socket"
 
 const DEFAULT_API_TIMEOUT_MS = 5_000
+const DEFAULT_SNAPSHOT_CREATE_TIMEOUT_MS = 30_000
+const DEFAULT_SNAPSHOT_LOAD_TIMEOUT_MS = 15_000
 const MAX_API_RESPONSE_BYTES = 256 * 1024
 
 export interface FirecrackerMachineConfig {
@@ -39,6 +41,30 @@ export interface FirecrackerVsock {
 
 export type FirecrackerActionType =
   "InstanceStart" | "SendCtrlAltDel" | "FlushMetrics"
+
+export type FirecrackerVmState = "Paused" | "Resumed"
+
+export type FirecrackerSnapshotType = "Full" | "Diff"
+
+export interface FirecrackerSnapshotCreateParams {
+  snapshot_type: FirecrackerSnapshotType
+  snapshot_path: string
+  mem_file_path: string
+  sync_snapshot_files?: boolean
+}
+
+export interface FirecrackerSnapshotMemBackend {
+  backend_type: "File"
+  backend_path: string
+}
+
+export interface FirecrackerSnapshotLoadParams {
+  snapshot_path: string
+  mem_backend: FirecrackerSnapshotMemBackend
+  enable_diff_snapshots?: boolean
+  track_dirty_pages?: boolean
+  resume_vm?: boolean
+}
 
 export interface FirecrackerInstanceInfo {
   id?: string
@@ -175,6 +201,71 @@ export class FirecrackerApiClient {
 
   async sendCtrlAltDel(timeoutMs?: number): Promise<void> {
     await this.putAction("SendCtrlAltDel", timeoutMs)
+  }
+
+  async patchVmState(
+    state: FirecrackerVmState,
+    timeoutMs?: number,
+  ): Promise<void> {
+    await this.request("PATCH", "/vm", { state }, timeoutMs)
+  }
+
+  async createSnapshot(
+    params: FirecrackerSnapshotCreateParams,
+    timeoutMs = DEFAULT_SNAPSHOT_CREATE_TIMEOUT_MS,
+  ): Promise<void> {
+    if (!params.snapshot_path.trim()) {
+      throw new Error("Firecracker snapshot_path must be non-empty")
+    }
+    if (!params.mem_file_path.trim()) {
+      throw new Error("Firecracker mem_file_path must be non-empty")
+    }
+    await this.request(
+      "PUT",
+      "/snapshot/create",
+      {
+        snapshot_type: params.snapshot_type,
+        snapshot_path: params.snapshot_path,
+        mem_file_path: params.mem_file_path,
+        ...(params.sync_snapshot_files !== undefined
+          ? { sync_snapshot_files: params.sync_snapshot_files }
+          : {}),
+      },
+      timeoutMs,
+    )
+  }
+
+  async loadSnapshot(
+    params: FirecrackerSnapshotLoadParams,
+    timeoutMs = DEFAULT_SNAPSHOT_LOAD_TIMEOUT_MS,
+  ): Promise<void> {
+    if (!params.snapshot_path.trim()) {
+      throw new Error("Firecracker snapshot_path must be non-empty")
+    }
+    if (!params.mem_backend.backend_path.trim()) {
+      throw new Error("Firecracker mem_backend.backend_path must be non-empty")
+    }
+    await this.request(
+      "PUT",
+      "/snapshot/load",
+      {
+        snapshot_path: params.snapshot_path,
+        mem_backend: {
+          backend_type: params.mem_backend.backend_type,
+          backend_path: params.mem_backend.backend_path,
+        },
+        ...(params.enable_diff_snapshots !== undefined
+          ? { enable_diff_snapshots: params.enable_diff_snapshots }
+          : {}),
+        ...(params.track_dirty_pages !== undefined
+          ? { track_dirty_pages: params.track_dirty_pages }
+          : {}),
+        ...(params.resume_vm !== undefined
+          ? { resume_vm: params.resume_vm }
+          : {}),
+      },
+      timeoutMs,
+    )
   }
 
   async getInstanceInfo(timeoutMs?: number): Promise<FirecrackerInstanceInfo> {

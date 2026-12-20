@@ -30,6 +30,7 @@ export function LaptopView({
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
+  headerAction,
 }: {
   problemId: number
   problemSlug: string
@@ -42,6 +43,7 @@ export function LaptopView({
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted: () => void
+  headerAction?: React.ReactNode
 }) {
   return (
     <div className="flex h-[calc(100dvh-3.5rem-1px)] min-h-0 w-full flex-col overflow-hidden">
@@ -91,6 +93,7 @@ export function LaptopView({
                 },
               ]}
               defaultValue="testcases"
+              headerAction={headerAction}
             />
           </Suspense>
         </ResizablePanel>

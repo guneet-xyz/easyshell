@@ -596,7 +596,11 @@ export class FirecrackerSnapshotCache {
 
     this.activeBuilderVmIds.add(builderId)
     try {
-      // 1. Boot builder VM once with deterministic CID=3 and fixed chroot paths
+      // 1. Boot builder VM once with deterministic CID=3 and fixed chroot paths.
+      //    During `PUT /snapshot/create`, Firecracker holds `~memMib` guest anon
+      //    RAM while writing `memMib` dirty page-cache folios to `/snapshot.mem`,
+      //    both charged to this memcg. Raise `memory.max` to `2 * memMib + 128 MiB`
+      //    strictly for this trusted host-internal snapshot builder VM.
       const meta = await this.jailer.launchVm({
         id: builderId,
         mode: "submission",
@@ -606,6 +610,7 @@ export class FirecrackerSnapshotCache {
         vcpus: params.vcpus,
         cpusQuota: params.vcpus,
         memMib: params.memMib,
+        cgroupMemoryOverheadMib: params.memMib + 128,
         ...(params.bootTimeoutMs !== undefined
           ? { bootTimeoutMs: params.bootTimeoutMs }
           : {}),

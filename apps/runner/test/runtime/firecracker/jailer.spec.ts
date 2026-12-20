@@ -151,6 +151,25 @@ describe("firecracker/jailer ID validation, args, CID, and /proc safety", () => 
     })
     expect(noPidNs).not.toContain("--new-pid-ns")
     expect(noPidNs).toContain("cpu.max=10000 100000")
+    expect(noPidNs).toContain(`memory.max=${(256 + 64) * 1024 * 1024}`)
+
+    // Snapshot builder override raises cgroup memory.max to 2 * memMib + 128 MiB
+    // while learner VMs omitting cgroupMemoryOverheadMib stay strictly at memMib + 64 MiB.
+    const builderArgs = buildJailerArgs({
+      id: "snap-builder-01",
+      firecrackerBin: "/usr/local/bin/firecracker",
+      uid: 1000,
+      gid: 1000,
+      chrootBaseDir: "/srv/jailer",
+      cpusQuota: 2,
+      memMib: 1024,
+      cgroupMemoryOverheadMib: 1024 + 128,
+      pidsMax: 64,
+      newPidNs: true,
+    })
+    expect(builderArgs).toContain(
+      `memory.max=${(2 * 1024 + 128) * 1024 * 1024}`,
+    )
   })
 
   it("verifies /proc/<pid>/cmdline before signaling so recycled PIDs are never killed", () => {
@@ -1070,6 +1089,7 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
       }),
     }
 
+    const spawnedArgsById = new Map<string, readonly string[]>()
     let nextPid = 9400
     const jailer = new FirecrackerJailer(config, imageCache, {
       chownFn: (filePath) => {
@@ -1077,6 +1097,7 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
       },
       spawnProcess: (_cmd, args) => {
         const vmId = args[args.indexOf("--id") + 1]!
+        spawnedArgsById.set(vmId, args)
         const vmmPid = nextPid++
         const child = makeFakeChild(vmmPid + 1000)
         const chrootRoot = path.join(
@@ -1226,7 +1247,13 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     expect(fs.existsSync(jailer.getChrootDir("vm-snap-fail"))).toBe(false)
     expect(fs.existsSync(jailer.getInstanceDir("vm-snap-fail"))).toBe(false)
 
-    // launchVm with fixedCid=3 uses CID 3 deterministically and rejects invalid fixedCid < 3
+    // Restored learner VM keeps strict memMib + 64 MiB cgroup memory ceiling
+    expect(spawnedArgsById.get("vm-snap-restore-1")).toContain(
+      `memory.max=${(1024 + 64) * 1024 * 1024}`,
+    )
+
+    // launchVm with fixedCid=3 + cgroupMemoryOverheadMib=memMib+128 uses CID 3
+    // and raises cgroup memory.max to 2 * memMib + 128 MiB for snapshot builds
     const builderMeta = await jailer.launchVm({
       id: "snap-builder-1",
       mode: "submission",
@@ -1236,9 +1263,28 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
       vcpus: 2,
       cpusQuota: 2,
       memMib: 1024,
+      cgroupMemoryOverheadMib: 1024 + 128,
       fixedCid: 3,
     })
     expect(builderMeta.cid).toBe(3)
+    expect(spawnedArgsById.get("snap-builder-1")).toContain(
+      `memory.max=${(2 * 1024 + 128) * 1024 * 1024}`,
+    )
+
+    // Normal learner launchVm without cgroupMemoryOverheadMib keeps strict memMib + 64 MiB
+    await jailer.launchVm({
+      id: "vm-learner-cold",
+      mode: "session",
+      runtime: "k8s-cluster",
+      image: "easyshell-problems/ckad-pod-1",
+      baseExt4Path,
+      vcpus: 2,
+      cpusQuota: 2,
+      memMib: 1024,
+    })
+    expect(spawnedArgsById.get("vm-learner-cold")).toContain(
+      `memory.max=${(1024 + 64) * 1024 * 1024}`,
+    )
 
     await expect(
       jailer.launchVm({

@@ -169,6 +169,13 @@ export interface LaunchVmParams {
   bootTimeoutMs?: number
   /** Optional fixed guest CID (>= 3), used for deterministic snapshot builds. */
   fixedCid?: number
+  /**
+   * Optional override for cgroup v2 `memory.max` overhead above `memMib`
+   * (defaults to `VMM_MEMORY_OVERHEAD_MIB = 64` MiB for learner VMs).
+   * Trusted snapshot builder VMs raise this so guest anon RAM + dirty
+   * `/snapshot.mem` page-cache writeback do not trigger memcg OOM.
+   */
+  cgroupMemoryOverheadMib?: number
 }
 
 export interface RestoreVmParams {
@@ -258,6 +265,7 @@ export function buildJailerArgs(args: {
   chrootBaseDir: string
   cpusQuota: number
   memMib: number
+  cgroupMemoryOverheadMib?: number
   pidsMax: number
   newPidNs: boolean
 }): string[] {
@@ -266,7 +274,11 @@ export function buildJailerArgs(args: {
     MIN_CPU_QUOTA_US,
     Math.round(args.cpusQuota * CPU_PERIOD_US),
   )
-  const memoryMaxBytes = (args.memMib + VMM_MEMORY_OVERHEAD_MIB) * 1024 * 1024
+  const overheadMib = Math.max(
+    0,
+    Math.round(args.cgroupMemoryOverheadMib ?? VMM_MEMORY_OVERHEAD_MIB),
+  )
+  const memoryMaxBytes = (args.memMib + overheadMib) * 1024 * 1024
 
   const argv = [
     "--id",
@@ -678,6 +690,9 @@ export class FirecrackerJailer {
         safeId,
         cpusQuota: params.cpusQuota,
         memMib: params.memMib,
+        ...(params.cgroupMemoryOverheadMib !== undefined
+          ? { cgroupMemoryOverheadMib: params.cgroupMemoryOverheadMib }
+          : {}),
         pidFilePath,
         apiSocketPath,
         deadline,
@@ -978,6 +993,7 @@ export class FirecrackerJailer {
     safeId: string
     cpusQuota: number
     memMib: number
+    cgroupMemoryOverheadMib?: number
     pidFilePath: string
     apiSocketPath: string
     deadline: number
@@ -998,6 +1014,9 @@ export class FirecrackerJailer {
       chrootBaseDir: this.config.chrootBaseDir,
       cpusQuota: args.cpusQuota,
       memMib: args.memMib,
+      ...(args.cgroupMemoryOverheadMib !== undefined
+        ? { cgroupMemoryOverheadMib: args.cgroupMemoryOverheadMib }
+        : {}),
       pidsMax: this.config.pidsMax,
       newPidNs: this.config.newPidNs,
     })

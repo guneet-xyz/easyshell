@@ -318,10 +318,15 @@ describe("firecracker/snapshot-cache", () => {
     expect(observedActiveDuringBuild).toBe(true)
     expect(probeAttempt).toBe(2)
 
-    // Builder VM launched with fixedCid=3, snapshotted, killed, and destroyed in finally
+    // Builder VM launched with fixedCid=3 and cgroupMemoryOverheadMib = memMib + 128
+    // (memory.max = 2 * memMib + 128 MiB), snapshotted, killed, and destroyed in finally
     expect(jailerMock.launchVm).toHaveBeenCalledTimes(1)
     expect(jailerMock.launchVm).toHaveBeenCalledWith(
-      expect.objectContaining({ fixedCid: 3 }),
+      expect.objectContaining({
+        fixedCid: 3,
+        memMib: 1024,
+        cgroupMemoryOverheadMib: 1024 + 128,
+      }),
     )
     expect(jailerMock.pauseAndCreateSnapshot).toHaveBeenCalledTimes(1)
     expect(killedIds).toEqual(launchedIds)

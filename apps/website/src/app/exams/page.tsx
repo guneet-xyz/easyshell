@@ -88,9 +88,10 @@ export default async function ExamsCatalogPage() {
               : "Simulate real certification exams under time pressure."}
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
-            Solve performance-based tasks in real browser containers and VMs
-            against a server-authoritative countdown, then review your weighted
-            domain score report. Completely free — no sign-up required to start.
+            Solve performance-based tasks in real browser containers, Linux VMs,
+            and Kubernetes clusters against a server-authoritative countdown,
+            then review your weighted domain score report. Completely free — no
+            sign-up required to start.
           </p>
 
           {/* Exam Rules Summary */}

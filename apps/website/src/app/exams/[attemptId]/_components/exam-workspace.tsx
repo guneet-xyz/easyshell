@@ -556,6 +556,7 @@ export function ExamWorkspace({
                 problemId={selectedQuestion.problemId}
                 problemSlug={selectedQuestion.problemSlug}
                 testcase={activeTestcaseId}
+                runtime={selectedQuestion.runtime}
                 terminalMode={selectedQuestion.terminalMode}
                 gradingMode={selectedQuestion.gradingMode}
                 isAuthenticated={true}

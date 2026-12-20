@@ -61,26 +61,30 @@ export async function Problem({
   const hasEditorial = editorialMeta?.type === "editorial"
 
   const descriptionContent = (
-    <>
-      <div className="shrink-0">
-        <ProblemHeading
-          slug={slug}
-          problemStatus={status ?? null}
-          userId={effectiveUserId}
-        />
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <ProblemBody slug={slug} />
-        <ProblemHints
-          slug={slug}
-          isSolved={isSolved}
-          isDailyChallenge={isDailyChallenge}
-        />
-        <ProblemAbout slug={slug} isSolved={isSolved} />
-        <ProblemRelatedWiki slug={slug} isSolved={isSolved} />
-        <ProblemRelations relations={relations} isSolved={isSolved} />
-      </div>
-    </>
+    <div
+      data-testid="problem-description-scroll"
+      className="min-h-0 flex-1 overflow-y-auto"
+    >
+      <ProblemHeading
+        slug={slug}
+        problemStatus={status ?? null}
+        userId={effectiveUserId}
+      />
+      <ProblemBody slug={slug} />
+      <ProblemHints
+        slug={slug}
+        isSolved={isSolved}
+        isDailyChallenge={isDailyChallenge}
+      />
+      <ProblemAbout slug={slug} isSolved={isSolved} />
+      <ProblemRelatedWiki
+        slug={slug}
+        isSolved={isSolved}
+        runtime={problemInfo.runtime}
+        tags={problemInfo.tags}
+      />
+      <ProblemRelations relations={relations} isSolved={isSolved} />
+    </div>
   )
 
   return (

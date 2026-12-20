@@ -229,3 +229,40 @@ export function getConceptsForProblem(
   matched.sort((a, b) => b.matches - a.matches || a.index - b.index)
   return matched.map((item) => item.concept)
 }
+
+/**
+ * Returns quick concept guides relevant to a specific problem workspace.
+ * Skips shell-basics concept chips on Kubernetes (`k8s-cluster`) and SRE/CKAD
+ * incident labs unless the problem is explicitly tagged with shell basics/scripting.
+ */
+export function getRelevantConceptsForProblem({
+  slug,
+  runtime,
+  tags,
+}: {
+  slug: string
+  runtime?: string
+  tags: ReadonlyArray<string>
+}): ReadonlyArray<ConceptDefinition> {
+  const normalizedTags = new Set(tags.map((tag) => tag.toLowerCase()))
+  const explicitlyShellBasics =
+    normalizedTags.has("shell-basics") || normalizedTags.has("scripting")
+
+  if (
+    !explicitlyShellBasics &&
+    (runtime === "k8s-cluster" ||
+      slug.startsWith("ckad-") ||
+      slug.startsWith("sre-"))
+  ) {
+    return []
+  }
+
+  if (runtime === "linux-systemd" && !explicitlyShellBasics) {
+    const matched = CONCEPT_LIST.filter((concept) =>
+      concept.relatedTags.some((tag) => normalizedTags.has(tag)),
+    )
+    return matched
+  }
+
+  return getConceptsForProblem(tags)
+}

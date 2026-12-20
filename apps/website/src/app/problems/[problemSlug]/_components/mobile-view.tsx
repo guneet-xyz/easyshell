@@ -2,7 +2,11 @@
 
 import { Suspense } from "react"
 
-import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+import type {
+  GradingMode,
+  ProblemRuntime,
+  TerminalMode,
+} from "@easyshell/problems/schema"
 
 import type { getUserSubmissions } from "@/lib/server/queries"
 
@@ -10,6 +14,7 @@ import { GuestSessionBanner } from "./guest-session-banner"
 import { Submissions } from "./submissions"
 import { ProblemPageTabs } from "./tabs"
 import { TestcaseTabs } from "./testcases/tabs"
+import { getTerminalTabLabel } from "./testcases/terminal"
 
 export function MobileView({
   problemId,
@@ -17,6 +22,7 @@ export function MobileView({
   problemContent,
   testcaseIds,
   submissions,
+  runtime = "alpine-shell",
   terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
@@ -28,6 +34,7 @@ export function MobileView({
   problemContent: React.ReactNode
   testcaseIds: number[]
   submissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  runtime?: ProblemRuntime
   terminalMode?: TerminalMode
   gradingMode?: GradingMode
   isAuthenticated: boolean
@@ -47,7 +54,7 @@ export function MobileView({
               content: problemContent,
             },
             {
-              title: "Testcases",
+              title: getTerminalTabLabel(gradingMode),
               value: "testcases",
               scrollable: false,
               content: (
@@ -56,6 +63,7 @@ export function MobileView({
                     problemId={problemId}
                     problemSlug={problemSlug}
                     testcases={testcaseIds}
+                    runtime={runtime}
                     terminalMode={terminalMode}
                     gradingMode={gradingMode}
                     isAuthenticated={isAuthenticated}

@@ -155,46 +155,46 @@ export default async function Page() {
 
   return (
     <div className="flex flex-col">
-      <DailyChallengeCard
-        date={today}
-        problem={dailyProblem}
-        solved={dailySolved}
-        streak={userProgress?.streak ?? null}
-      />
-
-      {hub.mode === "returning" ? (
-        <ProgressHub
-          hub={hub}
-          isAnonymous={Boolean(user?.isAnonymous)}
-          username={user?.username}
-          bookmarkedProblems={bookmarkedProblems}
-          attemptedProblems={attemptedProblems}
+      <Suspense fallback={<ProblemListSkeleton />}>
+        <ProblemList
+          problems={problems}
+          tags={tags}
+          seriesOptions={seriesOptions}
+          trackOptions={trackOptions}
+          hasSession={Boolean(user)}
         />
-      ) : (
-        <StarterHub
-          starter={hub.starter}
-          loggedIn={Boolean(user)}
-          isAnonymous={Boolean(user?.isAnonymous)}
+      </Suspense>
+
+      <div className="mt-10 flex flex-col gap-6 border-t border-neutral-200/80 pt-8 dark:border-neutral-800/80">
+        <DailyChallengeCard
+          date={today}
+          problem={dailyProblem}
+          solved={dailySolved}
+          streak={userProgress?.streak ?? null}
         />
-      )}
 
-      <UpNextStrip
-        recommendations={hub.upNext}
-        mode={hub.mode}
-        allSolved={hub.allSolved}
-        totalProblems={hub.difficulty.totalProblems}
-      />
-
-      <div className="mt-6">
-        <Suspense fallback={<ProblemListSkeleton />}>
-          <ProblemList
-            problems={problems}
-            tags={tags}
-            seriesOptions={seriesOptions}
-            trackOptions={trackOptions}
-            hasSession={Boolean(user)}
+        {hub.mode === "returning" ? (
+          <ProgressHub
+            hub={hub}
+            isAnonymous={Boolean(user?.isAnonymous)}
+            username={user?.username}
+            bookmarkedProblems={bookmarkedProblems}
+            attemptedProblems={attemptedProblems}
           />
-        </Suspense>
+        ) : (
+          <StarterHub
+            starter={hub.starter}
+            loggedIn={Boolean(user)}
+            isAnonymous={Boolean(user?.isAnonymous)}
+          />
+        )}
+
+        <UpNextStrip
+          recommendations={hub.upNext}
+          mode={hub.mode}
+          allSolved={hub.allSolved}
+          totalProblems={hub.difficulty.totalProblems}
+        />
       </div>
     </div>
   )

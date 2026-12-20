@@ -42,27 +42,27 @@ export const dynamic = "force-dynamic"
 const FEATURES = [
   {
     icon: Terminal,
-    title: "Live Browser Sandbox Terminals",
+    title: "Browser Terminals",
     description:
-      "Launch an interactive Linux shell directly in your browser. Experiment with real GNU/Linux utilities with zero local VM or Docker setup.",
+      "Open a full PTY shell in seconds. Run Bash, systemd, networking tools, or kubectl without installing Docker or VMs locally.",
   },
   {
     icon: ShieldCheck,
-    title: "Real Container Grading",
+    title: "State-Based Grading",
     description:
-      "Your solution is verified inside isolated containers across public and hidden testcases — checking stdout, stderr, exit codes, and filesystem diffs.",
+      "Script problems check stdout, stderr, and exit codes. Sysadmin and Kubernetes labs inspect running services, configs, and cluster objects.",
   },
   {
     icon: Layers,
-    title: "Structured Skill Tracks",
+    title: "LFCS & CKAD Prep",
     description:
-      "Build muscle memory step by step: from redirection, quoting, and find to log forensics, jq data wrangling, and HTTP debugging with curl.",
+      "Practice labs grouped by official exam domain weights, plus timed mock exams that score each domain separately.",
   },
   {
     icon: BookOpen,
-    title: "Progressive Hints & Editorials",
+    title: "Hints & Walkthroughs",
     description:
-      "Unblock yourself without giving away the answer too soon, then compare your one-liners against detailed Wiki walkthroughs.",
+      "Reveal hints one at a time when you get stuck, then read the full step-by-step editorial after you solve or unlock it.",
   },
 ] as const
 
@@ -87,6 +87,10 @@ export default async function HomePage() {
   const lfcsProgress = lfcsTrack
     ? computeTrackProgress(lfcsTrack, problemSlugs, [])
     : null
+  const totalTrackLabs = trackShowcaseItems.reduce(
+    (sum, item) => sum + item.progress.total,
+    0,
+  )
   const singleTrack = allTracks.length === 1 ? allTracks[0]! : null
 
   const heroCta = resolveHeroCtaConfig(problemSummaries, lfcsProgress?.total)
@@ -103,27 +107,27 @@ export default async function HomePage() {
           className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.12),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(34,197,94,0.08),transparent_50%)]"
         />
         <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:py-20">
-          <div className="flex flex-col items-start lg:col-span-6">
+          <div className="flex min-w-0 flex-col items-start lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200">
               <span
                 aria-hidden="true"
                 className="size-2 shrink-0 rounded-full bg-emerald-600 dark:bg-emerald-400"
               />
-              Real Linux Containers · No Sign-Up
+              Containers, Linux VMs &amp; Kubernetes · No Sign-Up
             </div>
 
             <h1 className="mt-5 font-clash-display text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl lg:text-6xl dark:text-white">
-              Master the Linux terminal by{" "}
+              Practice Linux, systemd, and{" "}
               <span className="text-emerald-700 dark:text-emerald-400">
-                solving real tasks
-              </span>
-              .
+                Kubernetes
+              </span>{" "}
+              in a browser terminal.
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
-              Practice Bash, Unix pipelines, log forensics, and LFCS sysadmin
-              labs inside instant browser containers — automatically graded
-              against real Linux environments.
+              Solve hands-on shell, Linux admin, and kubectl problems graded
+              against real files, services, and cluster state. Open any lab and
+              start typing — no account needed unless you want to save progress.
             </p>
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -135,7 +139,7 @@ export default async function HomePage() {
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 sm:px-5 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
               >
                 <Terminal aria-hidden="true" className="size-4 shrink-0" />
-                Try a Live Terminal — No Sign-Up
+                Open a Live Terminal
                 <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
               </TrackedCtaLink>
               <TrackedCtaLink
@@ -155,7 +159,7 @@ export default async function HomePage() {
                   aria-hidden="true"
                   className="size-3.5 text-emerald-700 dark:text-emerald-400"
                 />
-                Anonymous guest sandbox · Zero local setup
+                No local setup · Free guest sandbox
               </span>
               <span
                 aria-hidden="true"
@@ -165,49 +169,51 @@ export default async function HomePage() {
               </span>
               <TrackedCtaLink
                 cta="hero_lfcs"
-                href={heroCta.lfcsHref}
+                href={allTracks.length > 1 ? "/tracks" : heroCta.lfcsHref}
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 underline-offset-4 transition-colors hover:text-emerald-800 hover:underline dark:text-emerald-300 dark:hover:text-emerald-200"
               >
                 <Award aria-hidden="true" className="size-3.5" />
-                {heroCta.lfcsLabel}
+                {allTracks.length > 1
+                  ? `LFCS & CKAD Tracks (${totalTrackLabs} labs)`
+                  : heroCta.lfcsLabel}
                 <ArrowRight aria-hidden="true" className="size-3.5" />
               </TrackedCtaLink>
             </div>
 
-            <dl className="mt-8 grid w-full max-w-md grid-cols-3 gap-4 border-t border-neutral-200 pt-6 dark:border-neutral-800">
-              <div>
+            <dl className="mt-8 grid w-full max-w-lg grid-cols-2 gap-4 border-t border-neutral-200 pt-6 sm:grid-cols-3 dark:border-neutral-800">
+              <div className="min-w-0">
                 <dt className="text-xs text-neutral-600 dark:text-neutral-300">
-                  Live Labs
+                  Problems
                 </dt>
-                <dd className="mt-1 font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white">
+                <dd className="mt-1 font-clash-display text-xl font-semibold text-neutral-950 sm:text-2xl dark:text-white">
                   {problemCount > 0
                     ? problemCount
                     : DEFAULT_PROBLEM_COUNT_FALLBACK}
                 </dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs text-neutral-600 dark:text-neutral-300">
-                  Curated Series
+                  Series
                 </dt>
-                <dd className="mt-1 font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white">
+                <dd className="mt-1 font-clash-display text-xl font-semibold text-neutral-950 sm:text-2xl dark:text-white">
                   {seriesCount > 0
                     ? seriesCount
                     : DEFAULT_SERIES_COUNT_FALLBACK}
                 </dd>
               </div>
-              <div>
+              <div className="col-span-2 min-w-0 sm:col-span-1">
                 <dt className="text-xs text-neutral-600 dark:text-neutral-300">
-                  Grading Engine
+                  Environments
                 </dt>
-                <dd className="mt-1 font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white">
-                  Containers
+                <dd className="mt-1 font-clash-display text-lg leading-tight font-semibold text-neutral-950 sm:text-xl dark:text-white">
+                  VMs &amp; Containers
                 </dd>
               </div>
             </dl>
           </div>
 
-          <div className="lg:col-span-6">
+          <div className="min-w-0 lg:col-span-6">
             <TerminalPreview scenarios={previewScenarios} />
           </div>
         </div>
@@ -258,14 +264,14 @@ export default async function HomePage() {
                     {dailyHighlight.title}
                   </>
                 ) : (
-                  "One curated shell problem every day"
+                  "One shell problem every day"
                 )}
               </h2>
 
               <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
                 {dailyHighlight
                   ? dailyHighlight.description
-                  : "Sharpen your command-line instincts with a fresh UTC-rotated Linux challenge every day."}
+                  : "A new UTC-rotated Linux or Kubernetes problem each day."}
               </p>
 
               <div className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950/70 dark:text-neutral-200">
@@ -273,7 +279,7 @@ export default async function HomePage() {
                   aria-hidden="true"
                   className="size-3.5 shrink-0 text-amber-700 dark:text-amber-300"
                 />
-                Build your daily streak and share a solve card when you pass.
+                Track your daily streak and share results when you pass.
               </div>
             </div>
 
@@ -294,7 +300,7 @@ export default async function HomePage() {
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
-                Daily Hub &amp; Streak
+                Daily Hub
               </TrackedCtaLink>
             </div>
           </article>
@@ -314,8 +320,8 @@ export default async function HomePage() {
 
               <h2 className="mt-4 font-clash-display text-xl font-semibold tracking-tight text-neutral-950 sm:text-2xl dark:text-white">
                 {singleTrack
-                  ? `Simulate the ${singleTrack.code} exam under time pressure`
-                  : "Simulate real certification exams under time pressure"}
+                  ? `Timed ${singleTrack.code} mock exams`
+                  : "Timed LFCS & CKAD mock exams"}
               </h2>
 
               <ul className="mt-3 space-y-2">
@@ -335,8 +341,8 @@ export default async function HomePage() {
               </ul>
 
               <p className="mt-3 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-                Server-authoritative countdown across live containers and VMs
-                with a weighted domain score report.
+                Live containers, Linux VMs, and k3s clusters on a real countdown
+                with a score breakdown by exam domain.
               </p>
             </div>
 
@@ -356,7 +362,7 @@ export default async function HomePage() {
                 prefetch={true}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:bg-neutral-800"
               >
-                {singleTrack ? `${singleTrack.code} Syllabus` : "All Syllabi"}
+                {singleTrack ? `${singleTrack.code} Track` : "View Tracks"}
               </TrackedCtaLink>
             </div>
           </article>
@@ -367,15 +373,15 @@ export default async function HomePage() {
       <section className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 lg:py-20">
         <div className="max-w-2xl">
           <div className="font-geist-mono text-xs font-medium tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
-            Why easyshell
+            What you get
           </div>
           <h2 className="mt-2 font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl dark:text-white">
-            Built for hands-on command-line fluency
+            Real shells, real grading
           </h2>
           <p className="mt-3 text-neutral-600 dark:text-neutral-300">
-            Reading man pages only gets you so far. Every challenge drops you
-            into a real Linux environment where pipes, permissions, files, and
-            live daemons behave like production.
+            Every problem runs inside a real container, Linux VM, or single-node
+            k3s cluster. Your work is checked against actual system state, not
+            multiple-choice questions.
           </p>
         </div>
 
@@ -445,7 +451,7 @@ export default async function HomePage() {
                     <div className="flex shrink-0 flex-col gap-2.5 sm:flex-row lg:flex-col lg:items-end">
                       <div className="font-geist-mono text-xs text-neutral-600 dark:text-neutral-300">
                         {track.exam.duration} · {track.exam.passingScore}% to
-                        pass · {progress.total} live labs
+                        pass · {progress.total} labs
                       </div>
                       <TrackedCtaLink
                         cta="lfcs_track_start"
@@ -466,17 +472,16 @@ export default async function HomePage() {
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div className="max-w-2xl">
               <div className="font-geist-mono text-xs font-medium tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
-                Curriculum
+                Practice Series
               </div>
               <h2 className="mt-2 font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl dark:text-white">
                 {seriesCount > 0
-                  ? `${seriesCount} structured tracks`
-                  : "Structured tracks"}{" "}
-                from basics to incident response
+                  ? `${seriesCount} topic series`
+                  : "Topic series"}
               </h2>
               <p className="mt-3 text-neutral-600 dark:text-neutral-300">
-                Start with Shell Basics or jump directly into Text Surgery, Data
-                Wrangling, Log Detective, and Talking to Servers.
+                Work through focused problem sets covering shell basics, text
+                processing, logs, HTTP, systemd VMs, and Kubernetes.
               </p>
             </div>
             <Link
@@ -484,7 +489,7 @@ export default async function HomePage() {
               prefetch={true}
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 transition-colors hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200"
             >
-              View full catalog
+              Browse all problems
               <ArrowRight aria-hidden="true" className="size-4" />
             </Link>
           </div>
@@ -519,7 +524,7 @@ export default async function HomePage() {
                     <h3 className="mt-3 font-clash-display text-xl font-semibold text-neutral-950 transition-colors group-hover:text-emerald-700 dark:text-white dark:group-hover:text-emerald-400">
                       {track.name}
                     </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+                    <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
                       {stripInlineMarkdown(track.description)}
                     </p>
                   </div>
@@ -557,13 +562,13 @@ export default async function HomePage() {
         <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-neutral-800 bg-neutral-950 px-6 py-10 text-white sm:px-10 md:flex-row md:items-center gruvbox:border-neutral-700">
           <div className="max-w-xl">
             <h2 className="font-clash-display text-2xl font-semibold sm:text-3xl">
-              Ready to get faster in the terminal?
+              Start with a problem
             </h2>
             <p className="mt-2 text-sm text-neutral-200 sm:text-base">
-              Launch a live Linux container in one click with zero sign-up, or
-              explore all{" "}
+              Open a live container, Linux VM, or Kubernetes cluster in one
+              click, or browse all{" "}
               {problemCount > 0 ? problemCount : DEFAULT_PROBLEM_COUNT_FALLBACK}{" "}
-              graded shell and LFCS labs.
+              shell, LFCS, and CKAD labs.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -574,7 +579,7 @@ export default async function HomePage() {
               prefetch={true}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-5 py-3 text-sm font-semibold text-neutral-950 transition-colors hover:bg-emerald-400"
             >
-              Try a Live Terminal
+              Open a Live Terminal
               <ArrowRight aria-hidden="true" className="size-4" />
             </TrackedCtaLink>
             <TrackedCtaLink
@@ -591,7 +596,7 @@ export default async function HomePage() {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 px-5 py-3 text-sm font-semibold text-neutral-100 transition-colors hover:border-neutral-500 hover:text-white"
             >
-              View on GitHub
+              GitHub
             </Link>
           </div>
         </div>

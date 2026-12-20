@@ -25,7 +25,7 @@ export function DailyChallengeCard({
   streak: StreakSummary | null
 }) {
   return (
-    <Card className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border-emerald-200 bg-linear-to-r from-emerald-50/80 via-white to-white p-4 sm:flex-row sm:items-center dark:border-emerald-900/60 dark:from-emerald-950/40 dark:via-neutral-950 dark:to-neutral-950">
+    <Card className="flex flex-col justify-between gap-4 rounded-2xl border-emerald-200 bg-linear-to-r from-emerald-50/80 via-white to-white p-4 sm:flex-row sm:items-center dark:border-emerald-900/60 dark:from-emerald-950/40 dark:via-neutral-950 dark:to-neutral-950">
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1 font-clash-display font-semibold text-emerald-700 dark:text-emerald-300">

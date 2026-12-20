@@ -140,7 +140,7 @@ const { MobileView } =
   await import("@/app/problems/[problemSlug]/_components/mobile-view")
 const { TestcaseTabs } =
   await import("@/app/problems/[problemSlug]/_components/testcases/tabs")
-const { TestcaseTerminal } =
+const { TestcaseTerminal, getTerminalLaunchCopy, getTerminalTabLabel } =
   await import("@/app/problems/[problemSlug]/_components/testcases/terminal")
 const { PtyTerminal } =
   await import("@/app/problems/[problemSlug]/_components/testcases/pty-terminal")
@@ -531,6 +531,87 @@ describe("TestcaseTabs, TestcaseTerminal & PtyTerminal flex chain", () => {
       "h-full min-h-0 flex-1 flex-col overflow-hidden",
     )
     expect(loadingHtml).not.toContain("min-h-80")
+  })
+
+  it("renders runtime-aware terminal launch copy and grading-aware Terminal tab labels", () => {
+    expect(getTerminalLaunchCopy("k8s-cluster").description).toContain(
+      "Launch an isolated k3s Kubernetes VM",
+    )
+    expect(getTerminalLaunchCopy("linux-systemd").description).toContain(
+      "Launch an isolated Linux VM",
+    )
+    expect(getTerminalLaunchCopy("linux-container").description).toContain(
+      "Launch an isolated Linux container",
+    )
+    expect(getTerminalLaunchCopy("alpine-shell").description).toContain(
+      "Launch an isolated Linux container",
+    )
+
+    expect(getTerminalTabLabel("live_verify")).toBe("Terminal")
+    expect(getTerminalTabLabel("script")).toBe("Terminal & Tests")
+
+    const k8sHtml = renderWithTooltip(
+      React.createElement(TestcaseTerminal, {
+        problemId: 170,
+        problemSlug: "ckad-pod-probe",
+        testcase: 1,
+        runtime: "k8s-cluster",
+        gradingMode: "live_verify",
+        isAuthenticated: false,
+        isAnonymous: false,
+      }),
+    )
+    expect(k8sHtml).toContain("Try it in a live Kubernetes sandbox")
+    expect(k8sHtml).toContain("Launch an isolated k3s Kubernetes VM")
+
+    const vmHtml = renderWithTooltip(
+      React.createElement(TestcaseTerminal, {
+        problemId: 150,
+        problemSlug: "systemd-unit-fix",
+        testcase: 1,
+        runtime: "linux-systemd",
+        gradingMode: "live_verify",
+        isAuthenticated: false,
+        isAnonymous: false,
+      }),
+    )
+    expect(vmHtml).toContain("Try it in a live Linux VM")
+    expect(vmHtml).toContain("Launch an isolated Linux VM")
+
+    const mobileLiveVerifyHtml = renderWithTooltip(
+      React.createElement(MobileView, {
+        problemId: 170,
+        problemSlug: "ckad-pod-probe",
+        problemContent: React.createElement("div", null, "Problem"),
+        testcaseIds: [1],
+        submissions: emptySubmissions,
+        runtime: "k8s-cluster",
+        terminalMode: "pty",
+        gradingMode: "live_verify",
+        isAuthenticated: false,
+        isAnonymous: false,
+        onAnonymousSessionStarted: vi.fn(),
+      }),
+    )
+    expect(mobileLiveVerifyHtml).toContain(">Terminal<")
+    expect(mobileLiveVerifyHtml).not.toContain(">Testcases<")
+
+    const mobileScriptHtml = renderWithTooltip(
+      React.createElement(MobileView, {
+        problemId: 1,
+        problemSlug: "say-hello",
+        problemContent: React.createElement("div", null, "Problem"),
+        testcaseIds: [1, 2],
+        submissions: emptySubmissions,
+        runtime: "alpine-shell",
+        terminalMode: "pty",
+        gradingMode: "script",
+        isAuthenticated: false,
+        isAnonymous: false,
+        onAnonymousSessionStarted: vi.fn(),
+      }),
+    )
+    expect(mobileScriptHtml).toContain(">Terminal &amp; Tests<")
   })
 
   it("keeps LiveVerifyResults header and progress bar shrink-0 when bounded inside max-h-48 overflow-y-auto", () => {

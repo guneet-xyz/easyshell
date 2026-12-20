@@ -36,12 +36,14 @@ function difficultyPillClass(difficulty: BrowseDifficulty): string {
 export function Problems({
   problems,
   showTags = false,
+  hasSession = true,
   linkContext,
   hasActiveFilters = false,
   onResetFilters,
 }: {
   problems: ReadonlyArray<BrowseProblemItem>
   showTags?: boolean
+  hasSession?: boolean
   linkContext?: { series?: string | null; track?: string | null }
   hasActiveFilters?: boolean
   onResetFilters?: () => void
@@ -49,12 +51,17 @@ export function Problems({
   return (
     <div className="flex h-fit w-full flex-col overflow-hidden rounded-2xl border border-neutral-200/80 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-950/75">
       <div className="flex items-center border-b border-neutral-200/80 bg-neutral-50/90 text-xs font-semibold tracking-wide text-neutral-500 uppercase dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-400">
-        <div className="w-12 shrink-0 px-2 py-2.5 text-center sm:w-16">#</div>
+        <div className="w-10 shrink-0 px-2 py-2.5 text-center sm:w-16">#</div>
         <div className="min-w-0 flex-1 px-3 py-2.5">Problem</div>
         <div className="w-20 shrink-0 px-2 py-2.5 text-center sm:w-24">
           Difficulty
         </div>
-        <div className="w-14 shrink-0 px-2 py-2.5 text-center sm:w-20">
+        <div
+          className={cn(
+            "w-14 shrink-0 px-2 py-2.5 text-center sm:w-20",
+            !hasSession && "hidden sm:block",
+          )}
+        >
           Status
         </div>
       </div>
@@ -66,6 +73,7 @@ export function Problems({
               key={problem.id}
               info={problem}
               showTags={showTags}
+              hasSession={hasSession}
               linkContext={linkContext}
             />
           ))}
@@ -103,10 +111,12 @@ export function Problems({
 function ProblemRow({
   info,
   showTags,
+  hasSession,
   linkContext,
 }: {
   info: BrowseProblemItem
   showTags: boolean
+  hasSession: boolean
   linkContext?: { series?: string | null; track?: string | null }
 }) {
   const primarySeriesName = info.seriesNames?.[0] ?? null
@@ -120,6 +130,13 @@ function ProblemRow({
     ) ?? null
   const isLiveVerify = info.grading_mode === "live_verify"
   const showRuntimeBadge = info.runtime !== "alpine-shell"
+  const hasMetadataPills = Boolean(
+    dedicatedTrack ||
+    primarySeriesName ||
+    trackEntries.length > 0 ||
+    isLiveVerify ||
+    showRuntimeBadge,
+  )
 
   return (
     <Link
@@ -128,23 +145,24 @@ function ProblemRow({
       prefetch={true}
     >
       {/* Problem ID */}
-      <div className="flex w-12 shrink-0 items-center justify-center px-2 py-3 font-geist-mono text-xs text-neutral-500 tabular-nums sm:w-16 dark:text-neutral-400">
+      <div className="flex w-10 shrink-0 items-center justify-center px-2 py-3 font-geist-mono text-xs text-neutral-500 tabular-nums sm:w-16 dark:text-neutral-400">
         {info.id}
       </div>
 
-      {/* Title, Context Badges & Optional Tags */}
-      <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-3">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="min-w-0 truncate font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
+      {/* Title, Context Badges (consistently on line 2) & Optional Tags */}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 px-3 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="line-clamp-2 min-w-0 font-medium text-neutral-950 transition-colors group-hover:text-emerald-600 sm:truncate dark:text-neutral-100 dark:group-hover:text-emerald-400">
             {info.title}
           </span>
 
           {info.status === "solved" && info.firstTry ? (
             <FirstTryBadge size="xs" />
           ) : null}
+        </div>
 
-          {/* Track / Series & Mode indicators */}
-          <div className="flex flex-wrap items-center gap-1">
+        {hasMetadataPills ? (
+          <div className="flex flex-wrap items-center gap-1.5">
             {dedicatedTrack ? (
               <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-semibold text-emerald-700 dark:text-emerald-300">
                 {dedicatedTrack.code}
@@ -159,7 +177,7 @@ function ProblemRow({
                 {trackEntries.map((track) => (
                   <span
                     key={track.slug}
-                    className="hidden items-center rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-emerald-700 md:inline-flex dark:text-emerald-300"
+                    className="inline-flex items-center rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-emerald-700 dark:text-emerald-300"
                   >
                     {track.code}
                   </span>
@@ -168,7 +186,7 @@ function ProblemRow({
             )}
 
             {isLiveVerify ? (
-              <span className="hidden items-center rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-violet-700 md:inline-flex dark:text-violet-300">
+              <span className="hidden items-center rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-geist-mono text-[10px] leading-none font-medium text-violet-700 sm:inline-flex dark:text-violet-300">
                 Live Verify
               </span>
             ) : null}
@@ -177,11 +195,11 @@ function ProblemRow({
               <RuntimeBadge
                 runtime={info.runtime}
                 size="xs"
-                className="hidden lg:inline-flex"
+                className="inline-flex"
               />
             ) : null}
           </div>
-        </div>
+        ) : null}
 
         {showTags ? (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -213,7 +231,12 @@ function ProblemRow({
       </div>
 
       {/* Status + Bookmark */}
-      <div className="flex w-14 shrink-0 items-center justify-center gap-1.5 px-2 py-3 sm:w-20">
+      <div
+        className={cn(
+          "flex w-14 shrink-0 items-center justify-center gap-1.5 px-2 py-3 sm:w-20",
+          !hasSession && "hidden sm:flex",
+        )}
+      >
         {info.bookmarked ? (
           <EasyTooltip tip="Bookmarked">
             <span className="inline-flex" aria-label="Bookmarked">

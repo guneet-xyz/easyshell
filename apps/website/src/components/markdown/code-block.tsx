@@ -95,14 +95,14 @@ export function CodeBlock({
 
   return (
     <div className="text-md group relative my-4">
-      <div
-        className={cn(
-          "pointer-events-none absolute top-2 right-2 z-10 flex items-center gap-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100",
-          copied && "opacity-100",
-        )}
-      >
+      <div className="pointer-events-none absolute top-2 right-2 z-10 flex items-center gap-1.5">
         {language && (
-          <span className="rounded border border-neutral-300/80 bg-neutral-100/90 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-700 backdrop-blur-xs select-none dark:border-neutral-700/80 dark:bg-neutral-900/90 dark:text-neutral-300">
+          <span
+            className={cn(
+              "rounded border border-neutral-300/80 bg-neutral-100/90 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-700 opacity-75 backdrop-blur-xs transition-opacity select-none group-focus-within:opacity-100 group-hover:opacity-100 dark:border-neutral-700/80 dark:bg-neutral-900/90 dark:text-neutral-300",
+              copied && "opacity-100",
+            )}
+          >
             {language}
           </span>
         )}
@@ -113,7 +113,10 @@ export function CodeBlock({
             copied ? "Copied code to clipboard" : "Copy code to clipboard"
           }
           title={copied ? "Copied" : "Copy code"}
-          className="pointer-events-auto inline-flex items-center gap-1 rounded border border-neutral-300/80 bg-neutral-100/90 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-700 backdrop-blur-xs transition-colors hover:border-neutral-400 hover:bg-neutral-200 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none dark:border-neutral-700/80 dark:bg-neutral-900/90 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+          className={cn(
+            "pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded border border-neutral-300/80 bg-neutral-100/90 px-2 py-0.5 font-geist-mono text-[11px] font-medium text-neutral-700 opacity-75 backdrop-blur-xs transition-all group-hover:opacity-100 hover:border-neutral-400 hover:bg-neutral-200 hover:text-neutral-900 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none dark:border-neutral-700/80 dark:bg-neutral-900/90 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-100",
+            copied && "opacity-100",
+          )}
         >
           {copied ? (
             <>

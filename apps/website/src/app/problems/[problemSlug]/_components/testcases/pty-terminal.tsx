@@ -17,7 +17,11 @@ import {
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
-import type { GradingMode, LiveVerifyResult } from "@easyshell/problems/schema"
+import type {
+  GradingMode,
+  LiveVerifyResult,
+  ProblemRuntime,
+} from "@easyshell/problems/schema"
 
 import { ReportBugButton } from "@/components/report-bug-button"
 import { Button } from "@/components/ui/button"
@@ -91,6 +95,7 @@ export function PtyTerminal({
   problemSlug,
   testcase,
   session,
+  runtime = "alpine-shell",
   gradingMode = "script",
   restarting,
   closing,
@@ -109,6 +114,7 @@ export function PtyTerminal({
     createdAt: Date
     expiresAt: Date
   }
+  runtime?: ProblemRuntime
   gradingMode?: GradingMode
   restarting: boolean
   closing: boolean
@@ -421,7 +427,17 @@ export function PtyTerminal({
       currentSocket.close(1000, "reset")
     }
     termRef.current?.reset()
-    termRef.current?.writeln("\x1b[90m[Resetting sandbox container...]\x1b[0m")
+    const resetTarget =
+      runtime === "k8s-cluster"
+        ? "Kubernetes VM"
+        : runtime === "linux-systemd"
+          ? "Linux VM"
+          : runtime === "docker-dind"
+            ? "sandbox"
+            : "container"
+    termRef.current?.writeln(
+      `\x1b[90m[Resetting sandbox ${resetTarget}...]\x1b[0m`,
+    )
 
     try {
       await killTerminalSession({ sessionId })
@@ -501,7 +517,7 @@ export function PtyTerminal({
       }
       setReconnectSeq((n) => n + 1)
       toast.success("Sandbox reset", {
-        description: "Started a fresh container.",
+        description: `Started a fresh ${resetTarget}.`,
       })
     } catch {
       const message = "Could not reset the sandbox. Please try again."
@@ -524,6 +540,7 @@ export function PtyTerminal({
     problemSlug,
     restarting,
     resetting,
+    runtime,
     sessionId,
     testcase,
   ])

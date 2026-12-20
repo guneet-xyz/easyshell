@@ -2,7 +2,11 @@
 
 import { Suspense } from "react"
 
-import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+import type {
+  GradingMode,
+  ProblemRuntime,
+  TerminalMode,
+} from "@easyshell/problems/schema"
 
 import { ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import type { getUserSubmissions } from "@/lib/server/queries"
@@ -12,6 +16,7 @@ import { GuestSessionBanner } from "./guest-session-banner"
 import { Submissions } from "./submissions"
 import { ProblemPageTabs } from "./tabs"
 import { TestcaseTabs } from "./testcases/tabs"
+import { getTerminalTabLabel } from "./testcases/terminal"
 
 export function LaptopView({
   problemId,
@@ -19,6 +24,7 @@ export function LaptopView({
   problemContent,
   testcaseIds,
   submissions,
+  runtime = "alpine-shell",
   terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
@@ -30,6 +36,7 @@ export function LaptopView({
   problemContent: React.ReactNode
   testcaseIds: number[]
   submissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  runtime?: ProblemRuntime
   terminalMode?: TerminalMode
   gradingMode?: GradingMode
   isAuthenticated: boolean
@@ -46,7 +53,7 @@ export function LaptopView({
             <ProblemPageTabs
               tabs={[
                 {
-                  title: "Testcases",
+                  title: getTerminalTabLabel(gradingMode),
                   value: "testcases",
                   scrollable: false,
                   content: (
@@ -55,6 +62,7 @@ export function LaptopView({
                         problemId={problemId}
                         problemSlug={problemSlug}
                         testcases={testcaseIds}
+                        runtime={runtime}
                         terminalMode={terminalMode}
                         gradingMode={gradingMode}
                         isAuthenticated={isAuthenticated}

@@ -97,6 +97,10 @@ describe("CodeBlock and customComponents rendering", () => {
 
     expect(html).toContain(">json</span>")
     expect(html).toContain('aria-label="Copy code to clipboard"')
+    expect(html).toContain("opacity-75")
+    expect(html).toContain("hover:opacity-100")
+    expect(html).toContain("focus-visible:opacity-100")
+    expect(html).not.toContain("opacity-0")
     expect(html).toContain("hljs language-json")
     expect(html).toContain("hljs-attr")
     expect(html).toContain("[&amp;&gt;code]:border-0")

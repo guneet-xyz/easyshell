@@ -64,9 +64,9 @@ export function ProblemPageTabs({
               <TabsTrigger
                 key={value}
                 value={value}
-                className="min-w-0 grow truncate px-2 text-xs sm:px-3 sm:text-sm"
+                className="min-w-0 grow overflow-hidden px-2 text-xs sm:px-3 sm:text-sm"
               >
-                {title}
+                <span className="truncate">{title}</span>
               </TabsTrigger>
             ))}
           </TabsList>

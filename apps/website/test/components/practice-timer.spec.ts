@@ -33,19 +33,25 @@ const {
   PracticeTimer,
   READOUT_TONE_CLASSES,
   STATUS_BADGE_TONE_CLASSES,
+  applyPracticeTimerUpdateForSlug,
+  createInitialPracticeTimerEntry,
   createInitialPracticeTimerState,
   finishCountdownIfOvertime,
   getDisplaySeconds,
   getElapsedMs,
   getElapsedSeconds,
+  getPracticeTimerPopoverSubtitle,
   getPracticeTimerSnapshot,
   getPracticeTimerStorageKey,
   getRemainingSeconds,
+  hydratePracticeTimerEntry,
   loadPracticeTimerState,
   parsePracticeTimerState,
   pausePracticeTimer,
   pausePracticeTimerOnSolve,
+  persistPracticeTimerEntryIfHydrated,
   resetPracticeTimer,
+  resolvePracticeTimerForSlug,
   savePracticeTimerState,
   selectCountdownPreset,
   serializePracticeTimerState,
@@ -179,6 +185,74 @@ describe("PracticeTimer stopwatch math (Date.now anchored)", () => {
     expect(getPracticeTimerSnapshot(unhidden, t0 + 125_000).pillText).toBe(
       "02:05",
     )
+  })
+
+  it("surfaces solved and overtime context in the popover subtitle even when the clock is hidden", () => {
+    const t0 = 1_700_000_000_000
+
+    // Hidden + solved
+    const hiddenSolved = pausePracticeTimerOnSolve(
+      togglePracticeTimerHidden(
+        startPracticeTimer(createInitialPracticeTimerState(), t0),
+      ),
+      t0 + 45_000,
+    )
+    expect(
+      getPracticeTimerPopoverSubtitle(
+        hiddenSolved,
+        getPracticeTimerSnapshot(hiddenSolved, t0 + 50_000),
+      ),
+    ).toEqual({
+      text: "Clock hidden — auto-paused on solve",
+      tone: "solved",
+    })
+
+    // Hidden + countdown overtime
+    const hiddenOvertime = finishCountdownIfOvertime(
+      togglePracticeTimerHidden(
+        startPracticeTimer(
+          selectCountdownPreset(createInitialPracticeTimerState(), 300),
+          t0,
+        ),
+      ),
+      t0 + 305_000,
+    )
+    expect(
+      getPracticeTimerPopoverSubtitle(
+        hiddenOvertime,
+        getPracticeTimerSnapshot(hiddenOvertime, t0 + 305_000),
+      ),
+    ).toEqual({
+      text: "Clock hidden — target reached",
+      tone: "overtime",
+    })
+
+    // Hidden + running vs idle
+    const hiddenRunning = togglePracticeTimerHidden(
+      startPracticeTimer(createInitialPracticeTimerState(), t0),
+    )
+    expect(
+      getPracticeTimerPopoverSubtitle(
+        hiddenRunning,
+        getPracticeTimerSnapshot(hiddenRunning, t0 + 5_000),
+      ),
+    ).toEqual({
+      text: "Clock hidden — still timing in background",
+      tone: "neutral",
+    })
+
+    const hiddenIdle = togglePracticeTimerHidden(
+      createInitialPracticeTimerState(),
+    )
+    expect(
+      getPracticeTimerPopoverSubtitle(
+        hiddenIdle,
+        getPracticeTimerSnapshot(hiddenIdle, t0),
+      ),
+    ).toEqual({
+      text: "Clock hidden",
+      tone: "neutral",
+    })
   })
 })
 
@@ -350,6 +424,108 @@ describe("PracticeTimer sessionStorage persistence & safe fallback", () => {
     expect(() =>
       savePracticeTimerState("say-hello", fallback, brokenStorage),
     ).not.toThrow()
+  })
+
+  it("never clobbers saved sessionStorage on initial mount (incl. StrictMode) or leaks state across slug-a -> slug-b switches", () => {
+    const t0 = 1_700_000_000_000
+    const storage = createMemoryStorage()
+    const setItemSpy = vi.spyOn(storage, "setItem")
+
+    const savedSlugA = createInitialPracticeTimerState({
+      mode: "stopwatch",
+      accumulatedMs: 125_000,
+      startedAtMs: null,
+    })
+    const savedSlugB = createInitialPracticeTimerState({
+      mode: "countdown",
+      targetSeconds: 600,
+      accumulatedMs: 30_000,
+      startedAtMs: null,
+      hidden: true,
+    })
+
+    // Seed pre-existing saved sessions for both slugs
+    savePracticeTimerState("slug-a", savedSlugA, storage)
+    savePracticeTimerState("slug-b", savedSlugB, storage)
+    setItemSpy.mockClear()
+
+    // ── Commit 1 (initial mount on slug-a) ──────────────────────────────────
+    // Render 1 starts with slug: null (SSR-safe 00:00)
+    const initialEntry = createInitialPracticeTimerEntry()
+    expect(resolvePracticeTimerForSlug(initialEntry, "slug-a")).toEqual(
+      createInitialPracticeTimerState(),
+    )
+
+    // Effect 1 queues hydration, then Effect 2 runs in the SAME commit with stale entry (slug: null)
+    const queuedHydrationA = hydratePracticeTimerEntry("slug-a", t0, storage)
+    expect(
+      persistPracticeTimerEntryIfHydrated(initialEntry, "slug-a", storage),
+    ).toBe(false)
+    // StrictMode double-effect pass before Render 2: Effect 1 re-reads intact storage, Effect 2 still skips
+    const strictModeHydrationA = hydratePracticeTimerEntry(
+      "slug-a",
+      t0,
+      storage,
+    )
+    expect(
+      persistPracticeTimerEntryIfHydrated(initialEntry, "slug-a", storage),
+    ).toBe(false)
+    expect(setItemSpy).not.toHaveBeenCalled()
+    expect(queuedHydrationA).toEqual({ slug: "slug-a", timer: savedSlugA })
+    expect(strictModeHydrationA).toEqual({ slug: "slug-a", timer: savedSlugA })
+
+    // ── Commit 2 (post-hydration render on slug-a) ──────────────────────────
+    let activeEntry = strictModeHydrationA
+    expect(resolvePracticeTimerForSlug(activeEntry, "slug-a")).toEqual(
+      savedSlugA,
+    )
+    expect(
+      persistPracticeTimerEntryIfHydrated(activeEntry, "slug-a", storage),
+    ).toBe(true)
+    expect(loadPracticeTimerState("slug-a", storage)).toEqual(savedSlugA)
+
+    // User starts slug-a timer
+    activeEntry = applyPracticeTimerUpdateForSlug(
+      activeEntry,
+      "slug-a",
+      (prev) => startPracticeTimer(prev, t0 + 1_000),
+    )
+    persistPracticeTimerEntryIfHydrated(activeEntry, "slug-a", storage)
+    expect(loadPracticeTimerState("slug-a", storage).startedAtMs).toBe(
+      t0 + 1_000,
+    )
+    setItemSpy.mockClear()
+
+    // ── Transition commit: slug-a -> slug-b ─────────────────────────────────
+    // Render 1 on slug-b sees entry.slug === "slug-a" -> derives clean 00:00 (no 1-frame slug-a flash!)
+    expect(resolvePracticeTimerForSlug(activeEntry, "slug-b")).toEqual(
+      createInitialPracticeTimerState(),
+    )
+
+    // Effect 1 loads slug-b; Effect 2 runs in SAME commit with stale entry (slug: "slug-a") -> MUST NOT write!
+    const queuedHydrationB = hydratePracticeTimerEntry(
+      "slug-b",
+      t0 + 2_000,
+      storage,
+    )
+    expect(
+      persistPracticeTimerEntryIfHydrated(activeEntry, "slug-b", storage),
+    ).toBe(false)
+    expect(setItemSpy).not.toHaveBeenCalled()
+
+    // Verify slug-b storage was NEVER overwritten with slug-a's state
+    expect(queuedHydrationB).toEqual({ slug: "slug-b", timer: savedSlugB })
+    expect(loadPracticeTimerState("slug-b", storage)).toEqual(savedSlugB)
+
+    // Commit 2 on slug-b persists only slug-b's state, leaving slug-a untouched
+    activeEntry = queuedHydrationB
+    expect(
+      persistPracticeTimerEntryIfHydrated(activeEntry, "slug-b", storage),
+    ).toBe(true)
+    expect(loadPracticeTimerState("slug-b", storage)).toEqual(savedSlugB)
+    expect(loadPracticeTimerState("slug-a", storage).startedAtMs).toBe(
+      t0 + 1_000,
+    )
   })
 })
 
@@ -529,8 +705,8 @@ describe("PracticeTimer & ProblemPageTabs SSR rendering and Light/Dark/Gruvbox t
     expect(html).toContain("flex h-9 w-full shrink-0 items-center")
     expect(html).toContain("min-w-0 flex-1")
     expect(html).toContain('data-testid="practice-timer"')
-    expect(html).toContain(">Problem<")
-    expect(html).toContain(">Terminal &amp; Tests<")
-    expect(html).toContain(">Submissions<")
+    expect(html).toContain('<span class="truncate">Problem</span>')
+    expect(html).toContain('<span class="truncate">Terminal &amp; Tests</span>')
+    expect(html).toContain('<span class="truncate">Submissions</span>')
   })
 })

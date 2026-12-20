@@ -10,7 +10,7 @@ import {
   RotateCcw,
   Timer,
 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -520,6 +520,119 @@ export const READOUT_TONE_CLASSES: Readonly<Record<PracticeTimerTone, string>> =
     solved: "text-emerald-800 dark:text-emerald-300 gruvbox:text-emerald-300",
   }
 
+export interface PracticeTimerEntry {
+  slug: string | null
+  timer: PracticeTimerState
+}
+
+export function createInitialPracticeTimerEntry(): PracticeTimerEntry {
+  return {
+    slug: null,
+    timer: createInitialPracticeTimerState(),
+  }
+}
+
+export function resolvePracticeTimerForSlug(
+  entry: PracticeTimerEntry,
+  problemSlug: string,
+): PracticeTimerState {
+  return entry.slug === problemSlug
+    ? entry.timer
+    : createInitialPracticeTimerState()
+}
+
+export function applyPracticeTimerUpdateForSlug(
+  entry: PracticeTimerEntry,
+  problemSlug: string,
+  updater: (prev: PracticeTimerState) => PracticeTimerState,
+): PracticeTimerEntry {
+  const base = resolvePracticeTimerForSlug(entry, problemSlug)
+  const nextTimer = updater(base)
+  if (entry.slug === problemSlug && nextTimer === entry.timer) {
+    return entry
+  }
+  return {
+    slug: problemSlug,
+    timer: nextTimer,
+  }
+}
+
+export function hydratePracticeTimerEntry(
+  problemSlug: string,
+  nowMs: number = Date.now(),
+  storage?: Pick<Storage, "getItem"> | null,
+): PracticeTimerEntry {
+  return {
+    slug: problemSlug,
+    timer: finishCountdownIfOvertime(
+      loadPracticeTimerState(problemSlug, storage),
+      nowMs,
+    ),
+  }
+}
+
+export function persistPracticeTimerEntryIfHydrated(
+  entry: PracticeTimerEntry,
+  problemSlug: string,
+  storage?: Pick<Storage, "setItem"> | null,
+): boolean {
+  if (entry.slug !== problemSlug) {
+    return false
+  }
+  savePracticeTimerState(problemSlug, entry.timer, storage)
+  return true
+}
+
+export function getPracticeTimerPopoverSubtitle(
+  state: PracticeTimerState,
+  snapshot: PracticeTimerSnapshot,
+): { text: string; tone: "neutral" | "solved" | "overtime" } | null {
+  if (state.hidden) {
+    if (snapshot.status === "solved") {
+      return {
+        text: "Clock hidden — auto-paused on solve",
+        tone: "solved",
+      }
+    }
+    if (snapshot.status === "overtime") {
+      return {
+        text: "Clock hidden — target reached",
+        tone: "overtime",
+      }
+    }
+    return {
+      text: snapshot.isRunning
+        ? "Clock hidden — still timing in background"
+        : "Clock hidden",
+      tone: "neutral",
+    }
+  }
+
+  if (snapshot.status === "solved") {
+    return {
+      text: "Auto-paused on solve — press Start to practice again",
+      tone: "solved",
+    }
+  }
+
+  if (snapshot.status === "overtime") {
+    return {
+      text: "Target reached — keep practicing at your own pace",
+      tone: "overtime",
+    }
+  }
+
+  return null
+}
+
+const SUBTITLE_TONE_CLASSES: Readonly<
+  Record<"neutral" | "solved" | "overtime", string>
+> = {
+  neutral: "text-neutral-600 dark:text-neutral-400 gruvbox:text-neutral-300",
+  solved: "text-emerald-800 dark:text-emerald-300 gruvbox:text-emerald-300",
+  overtime: "text-rose-800 dark:text-rose-300 gruvbox:text-rose-200",
+}
+
 export interface PracticeTimerProps {
   problemSlug: string
   initialProblemStatus?: ProblemSolveStatus | null
@@ -531,11 +644,21 @@ export function PracticeTimer({
   initialProblemStatus = null,
   userId = null,
 }: PracticeTimerProps) {
-  const [state, setState] = useState<PracticeTimerState>(() =>
-    createInitialPracticeTimerState(),
+  const [entry, setEntry] = useState<PracticeTimerEntry>(() =>
+    createInitialPracticeTimerEntry(),
   )
   const [nowMs, setNowMs] = useState<number>(0)
-  const hydratedSlugRef = useRef<string | null>(null)
+
+  const state = resolvePracticeTimerForSlug(entry, problemSlug)
+
+  const updateTimer = useCallback(
+    (updater: (prev: PracticeTimerState) => PracticeTimerState) => {
+      setEntry((current) =>
+        applyPracticeTimerUpdateForSlug(current, problemSlug, updater),
+      )
+    },
+    [problemSlug],
+  )
 
   const liveStatus = useProblemStatus(problemSlug, initialProblemStatus, userId)
   const prevSolvedRef = useRef<{ slug: string; solved: boolean }>({
@@ -546,22 +669,15 @@ export function PracticeTimer({
   // Hydrate per-problem state from sessionStorage on mount / problem change
   useEffect(() => {
     const now = Date.now()
-    const loaded = finishCountdownIfOvertime(
-      loadPracticeTimerState(problemSlug),
-      now,
-    )
-    hydratedSlugRef.current = problemSlug
+    const hydrated = hydratePracticeTimerEntry(problemSlug, now)
     setNowMs(now)
-    setState(loaded)
+    setEntry(hydrated)
   }, [problemSlug])
 
-  // Persist updates back to sessionStorage only after hydration for this slug
+  // Persist updates back to sessionStorage strictly when entry is bound to problemSlug
   useEffect(() => {
-    if (hydratedSlugRef.current !== problemSlug) {
-      return
-    }
-    savePracticeTimerState(problemSlug, state)
-  }, [problemSlug, state])
+    persistPracticeTimerEntryIfHydrated(entry, problemSlug)
+  }, [problemSlug, entry])
 
   // Timestamp-anchored tick loop while running (zero background-tab drift)
   useEffect(() => {
@@ -573,7 +689,7 @@ export function PracticeTimer({
       const now = Date.now()
       setNowMs(now)
       if (state.mode === "countdown") {
-        setState((current) => finishCountdownIfOvertime(current, now))
+        updateTimer((current) => finishCountdownIfOvertime(current, now))
       }
     }
 
@@ -591,7 +707,7 @@ export function PracticeTimer({
       window.clearInterval(intervalId)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
-  }, [state.startedAtMs, state.mode])
+  }, [state.startedAtMs, state.mode, updateTimer])
 
   // Auto-pause on first-time solve edge transition (!solved -> solved)
   useEffect(() => {
@@ -604,10 +720,10 @@ export function PracticeTimer({
     if (!prev.solved && isSolved) {
       const now = Date.now()
       setNowMs(now)
-      setState((current) => pausePracticeTimerOnSolve(current, now))
+      updateTimer((current) => pausePracticeTimerOnSolve(current, now))
     }
     prevSolvedRef.current = { slug: problemSlug, solved: isSolved }
-  }, [liveStatus, problemSlug])
+  }, [liveStatus, problemSlug, updateTimer])
 
   // Auto-pause on PROBLEM_STATUS_EVENT (re-practice passes & anonymous guest solves)
   useEffect(() => {
@@ -622,15 +738,16 @@ export function PracticeTimer({
       }
       const now = Date.now()
       setNowMs(now)
-      setState((current) => pausePracticeTimerOnSolve(current, now))
+      updateTimer((current) => pausePracticeTimerOnSolve(current, now))
     }
     window.addEventListener(PROBLEM_STATUS_EVENT, handleStatusEvent)
     return () => {
       window.removeEventListener(PROBLEM_STATUS_EVENT, handleStatusEvent)
     }
-  }, [problemSlug])
+  }, [problemSlug, updateTimer])
 
   const snapshot = getPracticeTimerSnapshot(state, nowMs)
+  const subtitle = getPracticeTimerPopoverSubtitle(state, snapshot)
   const canReset =
     snapshot.isRunning || snapshot.elapsedMs > 0 || state.solvedPaused
 
@@ -642,23 +759,23 @@ export function PracticeTimer({
   function handleToggleRun() {
     const now = Date.now()
     setNowMs(now)
-    setState((current) => togglePracticeTimer(current, now))
+    updateTimer((current) => togglePracticeTimer(current, now))
   }
 
   function handleReset() {
-    setState((current) => resetPracticeTimer(current))
+    updateTimer((current) => resetPracticeTimer(current))
   }
 
   function handleSelectMode(nextMode: PracticeTimerMode) {
-    setState((current) => setPracticeTimerMode(current, nextMode))
+    updateTimer((current) => setPracticeTimerMode(current, nextMode))
   }
 
   function handleSelectPreset(seconds: number) {
-    setState((current) => selectCountdownPreset(current, seconds))
+    updateTimer((current) => selectCountdownPreset(current, seconds))
   }
 
   function handleToggleHidden() {
-    setState((current) => togglePracticeTimerHidden(current))
+    updateTimer((current) => togglePracticeTimerHidden(current))
   }
 
   return (
@@ -750,19 +867,14 @@ export function PracticeTimer({
             >
               {snapshot.pillText}
             </div>
-            {state.hidden ? (
-              <p className="mt-1 text-center text-[11px] text-neutral-600 dark:text-neutral-400 gruvbox:text-neutral-300">
-                {snapshot.isRunning
-                  ? "Clock hidden — still timing in background"
-                  : "Clock hidden"}
-              </p>
-            ) : snapshot.status === "solved" ? (
-              <p className="mt-1 text-center text-[11px] text-emerald-800 dark:text-emerald-300 gruvbox:text-emerald-300">
-                Auto-paused on solve — press Start to practice again
-              </p>
-            ) : snapshot.status === "overtime" ? (
-              <p className="mt-1 text-center text-[11px] text-rose-800 dark:text-rose-300 gruvbox:text-rose-200">
-                Target reached — keep practicing at your own pace
+            {subtitle ? (
+              <p
+                className={cn(
+                  "mt-1 text-center text-[11px]",
+                  SUBTITLE_TONE_CLASSES[subtitle.tone],
+                )}
+              >
+                {subtitle.text}
               </p>
             ) : null}
           </div>

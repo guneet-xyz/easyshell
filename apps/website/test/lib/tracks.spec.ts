@@ -429,7 +429,7 @@ describe("certification tracks registry & many-to-many Series <-> Tracks composi
     }
   })
 
-  it("wires all 10 airgapped k3s CKAD Firecracker VM labs (#170-#179) across the 5 official CKAD domains (20/20/15/25/20, 66% pass)", () => {
+  it("wires all airgapped k3s CKAD Firecracker VM labs across the 5 official CKAD domains (20/20/15/25/20, 66% pass)", () => {
     const ckad = getTrackBySlug("ckad")!
     expect(ckad.code).toBe("CKAD")
     expect(ckad.exam.passingScore).toBe(66)
@@ -438,9 +438,20 @@ describe("certification tracks registry & many-to-many Series <-> Tracks composi
     const progress = computeTrackProgress(ckad, active, [
       "ckad-init-sidecar-pod",
     ])
-    expect(progress.total).toBe(10)
+    expect(progress.total).toBeGreaterThanOrEqual(15)
     expect(progress.solved).toBe(1)
     expect(progress.nextProblem).toBe("ckad-cronjob-and-pvc-backup")
+
+    const allCkadSlugs = new Set(ckad.domains.flatMap((d) => d.problemSlugs))
+    for (const slug of [
+      "k8s-job-parallelism-and-deadline",
+      "k8s-adapter-sidecar-logging",
+      "k8s-static-pv-pvc-reclaim",
+      "k8s-canary-traffic-split",
+      "k8s-kustomize-overlays-deploy",
+    ]) {
+      expect(allCkadSlugs.has(slug)).toBe(true)
+    }
   })
 })
 

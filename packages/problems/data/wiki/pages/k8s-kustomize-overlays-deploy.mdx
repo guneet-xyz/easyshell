@@ -1,0 +1,52 @@
+## Approach
+
+**Kustomize** customizes shared base Kubernetes manifests per environment without duplicating YAML. A production overlay applies `namespace`, `namePrefix`, strategic-merge `patches`, and a `configMapGenerator` on top of `../../base`, automatically rewriting `envFrom.configMapRef.name` to point at the newly generated hashed ConfigMap so configuration changes trigger clean rollouts.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' > /opt/kustomize/overlays/prod/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kustomize-prod
+namePrefix: prod-
+resources:
+  - ../../base
+patches:
+  - path: patch-deployment.yaml
+configMapGenerator:
+  - name: app-config
+    literals:
+      - APP_TIER=prod
+EOF
+
+cat <<'EOF' > /opt/kustomize/overlays/prod/patch-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          imagePullPolicy: Never
+EOF
+
+kustomize build /opt/kustomize/overlays/prod | kubectl apply -f -
+kubectl rollout status deployment/prod-web -n kustomize-prod --timeout=60s
+```
+
+## Step-by-Step Breakdown
+
+- **`namePrefix: prod-`**: Prefixes every rendered resource name (`web` → `prod-web`, `web-svc` → `prod-web-svc`, `app-config` → `prod-app-config-<hash>`) while preserving Pod/Service label selectors (`app: web`).
+- **`patches` (`patch-deployment.yaml`)**: Scales the base Deployment from `1` to `3` replicas and fixes the invalid `imagePullPolicy` to `Never` for airgapped execution.
+- **`configMapGenerator`**: Generates an immutable hash-suffixed ConfigMap containing `APP_TIER=prod` and automatically updates `envFrom[].configMapRef.name` in `prod-web`.
+
+## Common Pitfalls
+
+- **Applying raw base files with `kubectl apply -f`**: Skips overlay patches, `namePrefix`, and `configMapGenerator`; always deploy via `kustomize build ... | kubectl apply -f -` or `kubectl apply -k`.
+- **Renaming `metadata.name` in `patch-deployment.yaml` to `prod-web`**: Patches target the **pre-prefix** base name (`web`), not the post-prefix name.
+- **Creating `app-config` manually instead of `configMapGenerator`**: Fails overlay render checks because `kustomize build /opt/kustomize/overlays/prod` will not output the generated ConfigMap.

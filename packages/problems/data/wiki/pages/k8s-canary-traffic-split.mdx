@@ -1,0 +1,71 @@
+## Approach
+
+Native Kubernetes **canary deployments** split traffic without an external service mesh by sharing a single Service selector (`app: checkout`) across two independent Deployments. With `4` stable replicas (`track: stable`) and `1` canary replica (`track: canary`), `kube-proxy` distributes new connections across all `5` Endpoints at roughly an **80/20** ratio.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: checkout-canary-html
+  namespace: release-canary
+data:
+  index.html: |
+    v2-canary
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-canary
+  namespace: release-canary
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: checkout
+      track: canary
+  template:
+    metadata:
+      labels:
+        app: checkout
+        track: canary
+    spec:
+      volumes:
+        - name: html
+          configMap:
+            name: checkout-canary-html
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 1
+            periodSeconds: 2
+          volumeMounts:
+            - name: html
+              mountPath: /usr/share/nginx/html
+              readOnly: true
+EOF
+
+kubectl rollout status deployment/checkout-canary -n release-canary --timeout=60s
+kubectl get endpoints checkout-svc -n release-canary
+```
+
+## Step-by-Step Breakdown
+
+- **Shared `app: checkout` label**: Matches `checkout-svc`'s selector so the canary Pod automatically joins the Service's Endpoints alongside the four stable Pods.
+- **Distinct `track: canary` label**: Keeps `checkout-canary`'s own Deployment selector disjoint from `checkout-stable` (`track: stable`) so the two ReplicaSets never adopt each other's Pods.
+- **ConfigMap mount at `/usr/share/nginx/html`**: Serves `v2-canary` cleanly from the airgapped `nginx:1.27-alpine` image without building a custom image.
+
+## Common Pitfalls
+
+- **Changing the `app` label to `checkout-canary`**: The canary Pod starts cleanly, but `checkout-svc` never routes traffic to it and stays stuck at `4` Endpoints.
+- **Omitting `track: canary` from `checkout-canary`'s selector**: A selector of only `app: checkout` overlaps with `checkout-stable` Pods and causes replica fighting.
+- **Editing `checkout-svc` to select `track: canary`**: Sends 100% of traffic to the canary and drops the 4 stable backends.

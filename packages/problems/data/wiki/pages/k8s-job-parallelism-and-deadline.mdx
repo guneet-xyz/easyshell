@@ -1,0 +1,49 @@
+## Approach
+
+Kubernetes `batch/v1` **Jobs** guarantee that a specified number of Pods run to completion. Setting `completions` alongside `parallelism` fans out work safely across concurrent Pods, while `backoffLimit` and `activeDeadlineSeconds` cap retries and total wall-clock execution time so stuck batch runs fail fast instead of leaking cluster capacity.
+
+## Verified Solution
+
+```bash
+kubectl create namespace batch-ops --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-worker
+  namespace: batch-ops
+spec:
+  completions: 4
+  parallelism: 2
+  backoffLimit: 3
+  activeDeadlineSeconds: 60
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: worker
+          image: busybox:1.36
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - echo "work-done"
+EOF
+
+kubectl wait --for=condition=complete job/batch-worker -n batch-ops --timeout=60s
+kubectl get jobs,pods -n batch-ops
+```
+
+## Step-by-Step Breakdown
+
+- **`spec.completions: 4` & `spec.parallelism: 2`**: Runs up to two worker Pods concurrently until four Pods terminate with exit code `0`.
+- **`spec.backoffLimit: 3` & `spec.activeDeadlineSeconds: 60`**: Limits failed Pod retries to three and aborts the entire Job if it runs longer than 60 seconds.
+- **`spec.template.spec.restartPolicy: Never`**: Required for `batch/v1` Jobs (`Always` is rejected by the API server); failed Pods are recreated by the Job controller up to `backoffLimit`.
+- **`imagePullPolicy: Never`**: Ensures `kubelet` uses the pre-loaded `busybox:1.36` image in the airgapped `k3s` node.
+
+## Common Pitfalls
+
+- **Placing `activeDeadlineSeconds` inside `spec.template.spec`**: That sets a per-Pod deadline instead of the Job-level deadline under `spec.activeDeadlineSeconds`.
+- **Leaving `restartPolicy: Always`**: Job validation rejects `Always`; always set `Never` or `OnFailure`.
+- **Editing an immutable Job in place**: Most Job Pod template fields are immutable — delete and recreate the Job if you need to change its spec.

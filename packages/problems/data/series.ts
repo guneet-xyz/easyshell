@@ -524,12 +524,12 @@ export const SeriesList: Array<{
     ],
   },
 
-  // ── Kubernetes (5 series · 10 labs) ──────────────────────────────────────
+  // ── Kubernetes (5 series · 15 labs) ──────────────────────────────────────
   {
     slug: "k8s-workloads-and-storage",
     name: "Kubernetes Workloads & Storage",
     description:
-      "Design multi-container Pods with init containers, sidecars, shared volumes, PersistentVolumeClaims, and scheduled CronJob workloads inside airgapped single-node `k3s` Firecracker microVMs.",
+      "Design multi-container Pods with init containers, adapter sidecars, shared volumes, static and dynamic PersistentVolumes, parallel batch Jobs, and scheduled CronJobs inside airgapped single-node `k3s` Firecracker microVMs.",
     image: "",
     sections: [
       {
@@ -538,13 +538,23 @@ export const SeriesList: Array<{
           "Build Pods sharing `emptyDir` volumes across init, main, and sidecar containers, and schedule CronJobs writing to bound PVCs.",
         problems: ["ckad-init-sidecar-pod", "ckad-cronjob-and-pvc-backup"],
       },
+      {
+        title: "Parallel Jobs, Adapter Sidecars & Static Storage",
+        description:
+          "Run parallel batch Jobs with deadlines, stream formatted access logs through adapter sidecars, and bind static Retain PersistentVolumes.",
+        problems: [
+          "k8s-job-parallelism-and-deadline",
+          "k8s-adapter-sidecar-logging",
+          "k8s-static-pv-pvc-reclaim",
+        ],
+      },
     ],
   },
   {
     slug: "k8s-deployments-and-packaging",
     name: "Kubernetes Deployments & Packaging",
     description:
-      "Manage zero-downtime RollingUpdate Deployments, inspect rollout history, execute instant rollbacks, and install or upgrade offline Helm v4 chart releases.",
+      "Manage zero-downtime RollingUpdate Deployments, rollbacks, canary traffic splits, offline Helm v4 chart releases, and Kustomize production overlays.",
     image: "",
     sections: [
       {
@@ -555,6 +565,12 @@ export const SeriesList: Array<{
           "ckad-deployment-rollout-rollback",
           "ckad-helm-chart-upgrade-rollback",
         ],
+      },
+      {
+        title: "Canary Releases & Kustomize Overlays",
+        description:
+          "Split live Service traffic across stable and canary Deployments and ship environment-specific manifests with Kustomize overlays.",
+        problems: ["k8s-canary-traffic-split", "k8s-kustomize-overlays-deploy"],
       },
     ],
   },

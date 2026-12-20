@@ -18,6 +18,13 @@ export interface AdminRunnerHeartbeatUsage {
   submissionMax: number
 }
 
+export interface AdminRunnerHostMemory {
+  memTotalMb: number
+  memAvailableMb: number
+  effectiveFreeMemMb: number
+  minFreeMemMb: number
+}
+
 export interface AdminRunnerItem {
   id: string
   name: string
@@ -33,6 +40,7 @@ export interface AdminRunnerItem {
     concurrency: number
   }>
   heartbeat: AdminRunnerHeartbeatUsage | null
+  hostMemory?: AdminRunnerHostMemory
 }
 
 export interface AdminRunnersListResult {
@@ -96,6 +104,16 @@ export async function listRunners(): Promise<AdminRunnersListResult> {
         concurrency: cap.concurrency,
       })),
       heartbeat: heartbeatByRunnerId.get(runner.id) ?? null,
+      ...(runner.host_memory
+        ? {
+            hostMemory: {
+              memTotalMb: runner.host_memory.mem_total_mb,
+              memAvailableMb: runner.host_memory.mem_available_mb,
+              effectiveFreeMemMb: runner.host_memory.effective_free_mem_mb,
+              minFreeMemMb: runner.host_memory.min_free_mem_mb,
+            },
+          }
+        : {}),
     })),
   }
 }

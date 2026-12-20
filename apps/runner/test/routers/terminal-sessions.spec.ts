@@ -934,6 +934,34 @@ describe("routers/terminal-sessions", () => {
         "sidecar image pull failed: manifest unknown",
       )
     })
+
+    it("rejects with TOO_MANY_REQUESTS and releases slot when live host memory is below floor", async () => {
+      const { clearWarmupReservations, setHostMemoryReader } =
+        await import("../../src/services/host-memory")
+      setHostMemoryReader(() => ({
+        memTotalMb: 4_096,
+        memAvailableMb: 520, // only 8 MiB above 512 MiB default floor -> < 64 MiB required
+      }))
+      try {
+        const caller = terminalSessionsRouter.createCaller({
+          actor: "coordinator",
+        })
+        await expect(
+          caller.create({
+            container_name: "easyshell-sess-low-ram",
+            image: "easyshell-problems/list-files-1",
+          }),
+        ).rejects.toMatchObject({
+          code: "TOO_MANY_REQUESTS",
+          message: "runner insufficient free memory",
+        })
+        expect(capState.sessionUsed).toBe(0)
+        expect(dockerState.run).not.toHaveBeenCalled()
+      } finally {
+        clearWarmupReservations()
+        setHostMemoryReader(null)
+      }
+    })
   })
 
   describe("exec", () => {

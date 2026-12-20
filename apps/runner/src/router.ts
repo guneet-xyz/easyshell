@@ -12,6 +12,7 @@ import {
   HealthPingOutputSchema,
 } from "./schemas"
 import { getCapacity } from "./services/capacity"
+import { getHostMemoryStats } from "./services/host-memory"
 
 const t = initTRPC.context<Context>().create()
 const router = t.router
@@ -42,7 +43,13 @@ export function createAppRouter(
         })),
       capacity: coordinatorProcedure
         .input(HealthCapacityInputSchema)
-        .query((): z.infer<typeof HealthCapacityOutputSchema> => getCapacity()),
+        .query((): z.infer<typeof HealthCapacityOutputSchema> => {
+          const hostMemory = getHostMemoryStats()
+          return {
+            ...getCapacity(),
+            ...(hostMemory ? { host_memory: hostMemory } : {}),
+          }
+        }),
     }),
   })
 }

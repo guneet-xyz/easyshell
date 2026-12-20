@@ -119,6 +119,14 @@ describe("listRunners", () => {
             { mode: "session", concurrency: 64 },
             { mode: "submission", concurrency: 8 },
           ],
+          host_memory: {
+            mem_total_mb: 30_720,
+            mem_available_mb: 25_088,
+            effective_free_mem_mb: 18_944,
+            min_free_mem_mb: 6_144,
+            // Extra unexpected field must be stripped by allowlist
+            internal_secret: "should-never-leak",
+          },
           // Defensive test: even if unexpected secret-like fields appear in payload,
           // listRunners must not forward them.
           secretHash: "should-never-leak",
@@ -181,6 +189,12 @@ describe("listRunners", () => {
             sessionMax: 64,
             submissionUsed: 2,
             submissionMax: 8,
+          },
+          hostMemory: {
+            memTotalMb: 30_720,
+            memAvailableMb: 25_088,
+            effectiveFreeMemMb: 18_944,
+            minFreeMemMb: 6_144,
           },
         },
         {

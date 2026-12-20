@@ -86,6 +86,11 @@ vi.mock("../../src/db", () => {
 })
 
 // ── Import the SUT after mocks are registered ──────────────────────────────
+const {
+  clearAllRunnerMemoryState,
+  getAllRunnerMemoryStats,
+  getRunnerEffectiveFreeMemMb,
+} = await import("../../src/services/runner-memory-state")
 const { runnersRouter } = await import("../../src/routers/runners")
 
 beforeEach(() => {
@@ -98,6 +103,7 @@ beforeEach(() => {
   transactionSpy.mockClear()
   updateSetSpy.mockClear()
   updateWhereSpy.mockClear()
+  clearAllRunnerMemoryState()
 })
 
 describe("runners.heartbeat", () => {
@@ -160,6 +166,39 @@ describe("runners.heartbeat", () => {
     const firstSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(firstSet.lastSeenAt).toBeInstanceOf(Date)
     expect(firstSet.labels).toBeDefined()
+  })
+
+  it("stores optional host_memory telemetry in runner-memory-state and clears it on deregister", async () => {
+    const caller = runnersRouter.createCaller({
+      actor: "runner",
+      runnerId: "runner-kojiro",
+    })
+    await caller.heartbeat({
+      capacity: {
+        session_used: 2,
+        session_max: 64,
+        submission_used: 0,
+        submission_max: 8,
+      },
+      host_memory: {
+        mem_total_mb: 30_720,
+        mem_available_mb: 25_088,
+        min_free_mem_mb: 6_144,
+        pending_warmup_mem_mb: 256,
+        effective_free_mem_mb: 18_688,
+      },
+    })
+
+    expect(getRunnerEffectiveFreeMemMb("runner-kojiro")).toBe(18_688)
+    expect(getAllRunnerMemoryStats().get("runner-kojiro")).toMatchObject({
+      mem_total_mb: 30_720,
+      mem_available_mb: 25_088,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 18_688,
+    })
+
+    await caller.deregister({})
+    expect(getRunnerEffectiveFreeMemMb("runner-kojiro")).toBeNull()
   })
 
   it("rejects when no runnerId in context", async () => {

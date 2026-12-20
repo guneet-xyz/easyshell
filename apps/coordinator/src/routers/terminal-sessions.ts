@@ -57,6 +57,13 @@ import {
   runnerExecTimeoutMs,
   type ExecSessionOutput,
 } from "../services/runner-client"
+import {
+  ackRunnerMemoryReservation,
+  estimateRuntimeMemoryMb,
+  releaseRunnerMemory,
+  reserveRunnerMemory,
+  runnerHasSnapshotFor,
+} from "../services/runner-memory-state"
 import { pickRunnerWithReason } from "../services/runner-picker"
 
 const log = createLogger("coordinator:terminal-sessions")
@@ -127,7 +134,7 @@ function isRunnerCapacityError(err: unknown): boolean {
       return true
     }
   }
-  return /\b(runner at session capacity|too_many_requests|no_capacity)\b/i.test(
+  return /\b(runner at session capacity|runner insufficient free memory|too_many_requests|no_capacity)\b/i.test(
     errMessage(err),
   )
 }
@@ -150,7 +157,20 @@ export const terminalSessionsRouter = router({
         "session",
       )
 
-      const picked = await pickRunnerWithReason("session", runtime)
+      const sidecarMemoryMb = sidecar?.memory_mb ?? 0
+      const picked =
+        sidecarMemoryMb > 0
+          ? await pickRunnerWithReason(
+              "session",
+              runtime,
+              resolvedLimits.memory_mb,
+              sidecarMemoryMb,
+            )
+          : await pickRunnerWithReason(
+              "session",
+              runtime,
+              resolvedLimits.memory_mb,
+            )
       if (picked.status === "no_capacity") {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
@@ -168,17 +188,31 @@ export const terminalSessionsRouter = router({
       const jobId = crypto.randomUUID()
       const containerName = generateContainerName()
 
-      await db.transaction(async (tx) => {
-        await insertExecutionJob(tx, {
-          id: jobId,
-          containerName,
-          runnerId: runner.id,
-          mode: "session",
-          image: input.image,
-          terminalSessionId: input.terminal_session_id,
-          attempt: 1,
+      // Reserve the runner's exact estimated memory footprint synchronously
+      // right after selection so concurrent session creates in the same 5s
+      // heartbeat window deduct this workload's RAM footprint immediately.
+      const reservedMemoryMb =
+        estimateRuntimeMemoryMb(runtime, resolvedLimits.memory_mb, {
+          snapshotEnabled: runnerHasSnapshotFor(runner.id, runtime),
+        }) + sidecarMemoryMb
+      reserveRunnerMemory(runner.id, jobId, reservedMemoryMb)
+
+      try {
+        await db.transaction(async (tx) => {
+          await insertExecutionJob(tx, {
+            id: jobId,
+            containerName,
+            runnerId: runner.id,
+            mode: "session",
+            image: input.image,
+            terminalSessionId: input.terminal_session_id,
+            attempt: 1,
+          })
         })
-      })
+      } catch (err) {
+        releaseRunnerMemory(runner.id, jobId)
+        throw err
+      }
 
       try {
         const runnerClient = await createRunnerClientFromDb(runner.id, {
@@ -204,7 +238,9 @@ export const terminalSessionsRouter = router({
           },
           ...(sidecar !== undefined ? { sidecar } : {}),
         })
+        ackRunnerMemoryReservation(runner.id, jobId)
       } catch (err) {
+        releaseRunnerMemory(runner.id, jobId)
         const msg = errMessage(err)
         await db
           .update(executionJobs)

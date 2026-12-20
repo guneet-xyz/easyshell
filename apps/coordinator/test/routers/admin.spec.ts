@@ -155,6 +155,8 @@ vi.mock("../../src/db", () => {
 })
 
 // ── Import the SUT after mocks are registered ──────────────────────────────
+const { clearAllRunnerMemoryState, updateRunnerHostMemory } =
+  await import("../../src/services/runner-memory-state")
 const { adminRouter } = await import("../../src/routers/admin")
 
 beforeEach(() => {
@@ -175,6 +177,7 @@ beforeEach(() => {
   updateWhereThenSpy.mockReset().mockResolvedValue([])
   transactionSpy.mockReset()
   encryptSecretSpy.mockClear()
+  clearAllRunnerMemoryState()
 })
 
 const websiteCtx = { actor: "website" as const }
@@ -357,6 +360,80 @@ describe("admin.runners.list", () => {
     expect(revoked?.capabilities).toEqual([
       { mode: "session", concurrency: 32 },
     ])
+  })
+
+  it("attaches optional non-secret host_memory to active runners with fresh telemetry and omits it for revoked/unreported runners", async () => {
+    const now = new Date()
+    updateRunnerHostMemory("r-kojiro", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 25_088,
+      min_free_mem_mb: 6_144,
+      pending_warmup_mem_mb: 256,
+      effective_free_mem_mb: 18_688,
+    })
+    updateRunnerHostMemory("r-revoked", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 4_096,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 3_584,
+    })
+
+    selectOrderBySpy.mockResolvedValueOnce([
+      {
+        id: "r-kojiro",
+        name: "kojiro",
+        publicUrl: "http://10.0.0.1:4200",
+        region: "in",
+        labels: { priority: "100" },
+        version: "0.18.0",
+        status: "active" as const,
+        lastSeenAt: now,
+        revokedAt: null,
+        registeredAt: now,
+      },
+      {
+        id: "r-legacy",
+        name: "legacy",
+        publicUrl: "http://10.0.0.2:4200",
+        region: null,
+        labels: {},
+        version: null,
+        status: "active" as const,
+        lastSeenAt: now,
+        revokedAt: null,
+        registeredAt: now,
+      },
+      {
+        id: "r-revoked",
+        name: "revoked",
+        publicUrl: "http://10.0.0.3:4200",
+        region: null,
+        labels: {},
+        version: null,
+        status: "active" as const,
+        lastSeenAt: now,
+        revokedAt: now,
+        registeredAt: now,
+      },
+    ])
+    selectFromThenSpy.mockResolvedValueOnce([])
+
+    const caller = adminRouter.createCaller(websiteCtx)
+    const result = await caller.runners.list()
+
+    const kojiro = result.runners.find((r) => r.id === "r-kojiro")
+    expect(kojiro?.host_memory).toEqual({
+      mem_total_mb: 30_720,
+      mem_available_mb: 25_088,
+      effective_free_mem_mb: 18_688,
+      min_free_mem_mb: 6_144,
+    })
+
+    const legacy = result.runners.find((r) => r.id === "r-legacy")
+    expect(legacy?.host_memory).toBeUndefined()
+
+    const revoked = result.runners.find((r) => r.id === "r-revoked")
+    expect(revoked?.host_memory).toBeUndefined()
   })
 
   it("returns an empty list when there are no runners", async () => {

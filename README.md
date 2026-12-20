@@ -248,6 +248,8 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 | `RUNNER_LABELS`                    | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                                            |
 | `RUNNER_RUNTIME_LABELS`            | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`)                     |
 | `RUNNER_MAX_MEMORY_MB`             | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                                                   |
+| `RUNNER_MIN_FREE_MEM_MB`           | No       | Minimum host free RAM floor in MiB reserved for host stability before admitting workloads (non-negative int, default: `512`)  |
+| `RUNNER_MEM_WARMUP_TTL_MS`         | No       | Short TTL in ms for runner warmup memory reservations on newly admitted workloads (positive int, default: `15000`)            |
 | `RUNNER_MAX_CPUS`                  | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                                              |
 | `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | No       | Max submission timeout in ms (default: `120000`)                                                                              |
 | `RUNNER_MAX_EXEC_TIMEOUT_MS`       | No       | Max terminal exec timeout in ms (default: `30000`)                                                                            |

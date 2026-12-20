@@ -205,6 +205,12 @@ export const env = createEnv({
       .min(32)
       .max(65_536)
       .default(256),
+    RUNNER_MIN_FREE_MEM_MB: z.coerce.number().int().nonnegative().default(512),
+    RUNNER_MEM_WARMUP_TTL_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(15_000),
     RUNNER_MAX_CPUS: z.coerce.number().min(0.05).max(64).default(0.5),
     RUNNER_MAX_SUBMISSION_TIMEOUT_MS: z.coerce
       .number()

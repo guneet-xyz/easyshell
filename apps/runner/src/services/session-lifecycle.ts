@@ -1,5 +1,6 @@
 import { getDb } from "../db/sqlite"
 import { decrementSession } from "./capacity"
+import { releaseWarmupMemory } from "./host-memory"
 
 /**
  * Mark a session container as ended and queue its cleanup. The session
@@ -54,5 +55,6 @@ export function endSession(
   if (changed > 0 && previous?.docker_state === "running") {
     decrementSession(jobMeta?.runtime, containerName)
   }
+  releaseWarmupMemory(containerName)
   return changed > 0
 }

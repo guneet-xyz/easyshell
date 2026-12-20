@@ -39,6 +39,13 @@ import {
   createRunnerClientFromCreds,
   type AcceptJobInput,
 } from "./runner-client"
+import {
+  ackRunnerMemoryReservation,
+  estimateRuntimeMemoryMb,
+  releaseRunnerMemory,
+  reserveRunnerMemory,
+  runnerHasSnapshotFor,
+} from "./runner-memory-state"
 import { pickRunner } from "./runner-picker"
 import { decryptSecret } from "./secret"
 
@@ -145,7 +152,22 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     job.mode,
   )
 
-  const runner = await pickRunner(job.mode, runtime)
+  const problemEntry =
+    job.mode === "submission" ? await findProblemEntryByImage(job.image) : null
+  const verifyScript = problemEntry?.verify_script
+  const testcaseId = job.testcaseId ?? extractTestcaseIdFromImage(job.image)
+  const sidecar = getSidecarForTestcase(problemEntry, testcaseId)
+  const sidecarMemoryMb = sidecar?.memory_mb ?? 0
+
+  const runner =
+    sidecarMemoryMb > 0
+      ? await pickRunner(
+          job.mode,
+          runtime,
+          resolvedLimits.memory_mb,
+          sidecarMemoryMb,
+        )
+      : await pickRunner(job.mode, runtime, resolvedLimits.memory_mb)
   if (!runner) {
     const reason = `no runner available for runtime "${runtime}"`
     if (job.submissionId != null && job.testcaseId != null) {
@@ -156,10 +178,20 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     return false
   }
 
+  // Reserve the runner's exact estimated memory footprint immediately upon
+  // selection so concurrent dispatches in the same 5s heartbeat window deduct
+  // this workload's RAM footprint without double-booking.
+  const reservedMemoryMb =
+    estimateRuntimeMemoryMb(runtime, resolvedLimits.memory_mb, {
+      snapshotEnabled: runnerHasSnapshotFor(runner.id, runtime),
+    }) + sidecarMemoryMb
+  reserveRunnerMemory(runner.id, jobId, reservedMemoryMb)
+
   let secret: string
   try {
     secret = decryptSecret(runner.secretCiphertext, runner.secretNonce)
   } catch (err: unknown) {
+    releaseRunnerMemory(runner.id, jobId)
     const msg = err instanceof Error ? err.message : String(err)
     if (job.submissionId != null && job.testcaseId != null) {
       await revertQueueRow(job.submissionId, job.testcaseId, `decrypt: ${msg}`)
@@ -177,12 +209,6 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     secret,
     runner.id,
   )
-
-  const problemEntry =
-    job.mode === "submission" ? await findProblemEntryByImage(job.image) : null
-  const verifyScript = problemEntry?.verify_script
-  const testcaseId = job.testcaseId ?? extractTestcaseIdFromImage(job.image)
-  const sidecar = getSidecarForTestcase(problemEntry, testcaseId)
 
   const acceptInput: AcceptJobInput = {
     job_id: job.id,
@@ -212,6 +238,9 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     const result = await client.jobs.accept.mutate(acceptInput)
 
     if (result.status === "duplicate") {
+      // Runner already accepted this job earlier and did not spawn a second
+      // workload — release the newly created reservation immediately.
+      releaseRunnerMemory(runner.id, jobId)
       await db
         .update(executionJobs)
         .set({
@@ -228,6 +257,7 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     }
 
     if (result.status === "at_capacity") {
+      releaseRunnerMemory(runner.id, jobId)
       if (job.submissionId != null && job.testcaseId != null) {
         await revertQueueRow(
           job.submissionId,
@@ -240,6 +270,8 @@ async function dispatchInner(jobId: string): Promise<boolean> {
       return false
     }
 
+    ackRunnerMemoryReservation(runner.id, jobId)
+
     await db
       .update(executionJobs)
       .set({
@@ -251,6 +283,7 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     log.info({ job_id: jobId, runner_id: runner.id }, "dispatch.accepted")
     return true
   } catch (err: unknown) {
+    releaseRunnerMemory(runner.id, jobId)
     const msg = err instanceof Error ? err.message : String(err)
     if (job.submissionId != null && job.testcaseId != null) {
       await revertQueueRow(job.submissionId, job.testcaseId, msg)

@@ -10,10 +10,12 @@ import type {
 } from "@easyshell/problems/schema"
 
 import { useIsDesktop } from "@/components/media"
+import type { ProblemSolveStatus } from "@/lib/series"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
 import { LaptopView } from "./laptop-view"
 import { MobileView } from "./mobile-view"
+import { PracticeTimer } from "./practice-timer"
 
 export function WorkspaceView({
   problemId,
@@ -26,6 +28,8 @@ export function WorkspaceView({
   gradingMode = "script",
   isAuthenticated,
   isAnonymous,
+  initialProblemStatus = null,
+  userId = null,
 }: {
   problemId: number
   problemSlug: string
@@ -37,6 +41,8 @@ export function WorkspaceView({
   gradingMode?: GradingMode
   isAuthenticated: boolean
   isAnonymous: boolean
+  initialProblemStatus?: ProblemSolveStatus | null
+  userId?: string | null
 }) {
   const isDesktop = useIsDesktop()
   const router = useRouter()
@@ -58,6 +64,14 @@ export function WorkspaceView({
     )
   }
 
+  const practiceTimer = (
+    <PracticeTimer
+      problemSlug={problemSlug}
+      initialProblemStatus={initialProblemStatus}
+      userId={userId}
+    />
+  )
+
   if (isDesktop) {
     return (
       <LaptopView
@@ -72,6 +86,7 @@ export function WorkspaceView({
         isAuthenticated={effectiveIsAuthenticated}
         isAnonymous={effectiveIsAnonymous}
         onAnonymousSessionStarted={handleAnonymousSessionStarted}
+        headerAction={practiceTimer}
       />
     )
   }
@@ -89,6 +104,7 @@ export function WorkspaceView({
       isAuthenticated={effectiveIsAuthenticated}
       isAnonymous={effectiveIsAnonymous}
       onAnonymousSessionStarted={handleAnonymousSessionStarted}
+      headerAction={practiceTimer}
     />
   )
 }

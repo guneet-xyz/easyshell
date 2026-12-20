@@ -208,6 +208,8 @@ export default async function Page({
         gradingMode={gradingMode}
         isAuthenticated={Boolean(user)}
         isAnonymous={Boolean(user?.isAnonymous)}
+        initialProblemStatus={currentProblemStatus}
+        userId={user?.id ?? null}
       />
     </>
   )

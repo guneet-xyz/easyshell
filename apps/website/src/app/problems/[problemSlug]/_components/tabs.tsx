@@ -16,9 +16,11 @@ export interface ProblemPageTabItem {
 export function ProblemPageTabs({
   tabs,
   defaultValue,
+  headerAction,
 }: {
   tabs: ProblemPageTabItem[]
   defaultValue: string
+  headerAction?: React.ReactNode
 }) {
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -52,17 +54,37 @@ export function ProblemPageTabs({
       onValueChange={setTab}
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <TabsList className="w-full shrink-0">
-        {tabs.map(({ title, value }) => (
-          <TabsTrigger
-            key={value}
-            value={value}
-            className="grow text-xs sm:text-sm"
-          >
-            {title}
-          </TabsTrigger>
-        ))}
-      </TabsList>
+      {headerAction ? (
+        <div
+          data-testid="problem-tabs-header"
+          className="flex h-9 w-full shrink-0 items-center gap-1.5 sm:gap-2"
+        >
+          <TabsList className="min-w-0 flex-1">
+            {tabs.map(({ title, value }) => (
+              <TabsTrigger
+                key={value}
+                value={value}
+                className="min-w-0 grow overflow-hidden px-2 text-xs sm:px-3 sm:text-sm"
+              >
+                <span className="truncate">{title}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <div className="shrink-0">{headerAction}</div>
+        </div>
+      ) : (
+        <TabsList className="w-full shrink-0">
+          {tabs.map(({ title, value }) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="grow text-xs sm:text-sm"
+            >
+              {title}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      )}
       {tabs.map(({ value, content, scrollable = true }) => (
         <TabsContent
           key={value}

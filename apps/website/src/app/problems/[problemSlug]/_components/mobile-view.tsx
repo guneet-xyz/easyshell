@@ -28,6 +28,7 @@ export function MobileView({
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
+  headerAction,
 }: {
   problemId: number
   problemSlug: string
@@ -40,6 +41,7 @@ export function MobileView({
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted: () => void
+  headerAction?: React.ReactNode
 }) {
   return (
     <div className="flex h-[calc(100dvh-3.5rem-1px)] min-h-0 flex-col overflow-hidden p-2">
@@ -92,6 +94,7 @@ export function MobileView({
             },
           ]}
           defaultValue="problem"
+          headerAction={headerAction}
         />
       </Suspense>
     </div>

@@ -3,6 +3,7 @@ import { createHTTPServer } from "@trpc/server/adapters/standalone"
 import { createLogger } from "@easyshell/logger"
 
 import { createContext } from "./context"
+import { closeDb } from "./db"
 import { env } from "./env"
 import { appRouter } from "./router"
 import { attachCoordinatorPtyGateway } from "./services/pty-gateway"
@@ -10,6 +11,7 @@ import {
   assertMigrationsApplied,
   StartupProbeError,
 } from "./services/schema-check"
+import { createGracefulShutdown } from "./services/shutdown"
 import { startQueuePoller } from "./workers/queue-poller"
 import { startWatchdog } from "./workers/watchdog"
 
@@ -19,7 +21,11 @@ async function main(): Promise<void> {
   const bootAbort = new AbortController()
   const onBootSignal = () => {
     bootAbort.abort()
-    process.exit(0)
+    void closeDb()
+      .catch(() => undefined)
+      .finally(() => {
+        process.exit(0)
+      })
   }
   process.once("SIGTERM", onBootSignal)
   process.once("SIGINT", onBootSignal)
@@ -41,9 +47,9 @@ async function main(): Promise<void> {
     },
   })
 
-  attachCoordinatorPtyGateway(server)
+  const wss = attachCoordinatorPtyGateway(server)
 
-  startWatchdog()
+  const watchdog = startWatchdog()
 
   const pollerController = new AbortController()
   const pollerDone = startQueuePoller({
@@ -55,19 +61,24 @@ async function main(): Promise<void> {
     )
   })
 
-  let shuttingDown = false
-  const shutdown = (sig: NodeJS.Signals): void => {
-    if (shuttingDown) return
-    shuttingDown = true
-    log.info({ signal: sig }, "coordinator shutting down")
-    pollerController.abort()
-    server.close()
-    void pollerDone.finally(() => {
-      process.exit(0)
-    })
-  }
-  process.on("SIGTERM", () => shutdown("SIGTERM"))
-  process.on("SIGINT", () => shutdown("SIGINT"))
+  const shutdown = createGracefulShutdown({
+    server,
+    wss,
+    watchdog,
+    pollerController,
+    pollerDone,
+    closeDb,
+    log,
+    onExit: (code) => {
+      process.exit(code)
+    },
+  })
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM")
+  })
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT")
+  })
 
   server.listen(env.COORDINATOR_PORT, () => {
     log.info({ port: env.COORDINATOR_PORT }, "coordinator listening")

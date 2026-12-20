@@ -547,7 +547,11 @@ function runNonOverlappingSafely(
   }
 }
 
-export function startWatchdog(): void {
+export type WatchdogHandle = {
+  stop: () => void
+}
+
+export function startWatchdog(): WatchdogHandle {
   const pingIntervalMs =
     env.WATCHDOG_PING_INTERVAL_MS ?? DEFAULT_WATCHDOG_PING_INTERVAL_MS
   const pingTimeoutMs =
@@ -555,25 +559,41 @@ export function startWatchdog(): void {
   const maxMissedPings =
     env.WATCHDOG_MAX_MISSED_PINGS ?? DEFAULT_WATCHDOG_MAX_MISSED_PINGS
 
-  setInterval(
-    runNonOverlappingSafely("runner-ping", async () => {
-      await pingActiveRunners()
-    }),
-    pingIntervalMs,
-  )
-  setInterval(runSafely("staleness", markStaleRunners), STALE_INTERVAL_MS)
-  setInterval(runSafely("watchdog-jobs", watchdogJobs), WATCHDOG_INTERVAL_MS)
-  setInterval(runSafely("requeue-lost", requeueLostJobs), REQUEUE_INTERVAL_MS)
-  setInterval(
-    runSafely("terminal-expiry", expireTerminalSessions),
-    TERMINAL_EXPIRY_INTERVAL_MS,
-  )
-  setInterval(
-    runSafely("anonymous-cleanup", async () => {
-      await cleanupAbandonedAnonymousUsers()
-    }),
-    ANONYMOUS_CLEANUP_INTERVAL_MS,
-  )
+  const timers: Array<ReturnType<typeof setInterval>> = [
+    setInterval(
+      runNonOverlappingSafely("runner-ping", async () => {
+        await pingActiveRunners()
+      }),
+      pingIntervalMs,
+    ),
+    setInterval(runSafely("staleness", markStaleRunners), STALE_INTERVAL_MS),
+    setInterval(runSafely("watchdog-jobs", watchdogJobs), WATCHDOG_INTERVAL_MS),
+    setInterval(
+      runSafely("requeue-lost", requeueLostJobs),
+      REQUEUE_INTERVAL_MS,
+    ),
+    setInterval(
+      runSafely("terminal-expiry", expireTerminalSessions),
+      TERMINAL_EXPIRY_INTERVAL_MS,
+    ),
+    setInterval(
+      runSafely("anonymous-cleanup", async () => {
+        await cleanupAbandonedAnonymousUsers()
+      }),
+      ANONYMOUS_CLEANUP_INTERVAL_MS,
+    ),
+  ]
+
+  let stopped = false
+  const stop = (): void => {
+    if (stopped) return
+    stopped = true
+    for (const timer of timers) {
+      clearInterval(timer)
+    }
+    log.info("watchdog.stopped")
+  }
+
   log.info(
     {
       ping_interval_ms: pingIntervalMs,
@@ -587,4 +607,6 @@ export function startWatchdog(): void {
     },
     "watchdog.started",
   )
+
+  return { stop }
 }

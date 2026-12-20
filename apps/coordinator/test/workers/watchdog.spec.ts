@@ -152,6 +152,7 @@ const {
   requeueLostJobs,
   expireTerminalSessions,
   cleanupAbandonedAnonymousUsers,
+  startWatchdog,
 } = await import("../../src/workers/watchdog")
 
 beforeEach(() => {
@@ -398,5 +399,41 @@ describe("watchdog.cleanupAbandonedAnonymousUsers", () => {
 
     expect(count).toBe(0)
     expect(logInfoSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("watchdog.startWatchdog", () => {
+  it("registers all 6 sweeper intervals and stop() clears every handle cleanly and idempotently", () => {
+    const fakeTimers = Array.from({ length: 6 }, (_, i) => ({ id: i + 1 }))
+    let idx = 0
+    const setIntervalSpy = vi
+      .spyOn(globalThis, "setInterval")
+      .mockImplementation(
+        () => fakeTimers[idx++] as unknown as ReturnType<typeof setInterval>,
+      )
+    const clearIntervalSpy = vi
+      .spyOn(globalThis, "clearInterval")
+      .mockImplementation(() => undefined)
+
+    try {
+      const handle = startWatchdog()
+
+      expect(setIntervalSpy).toHaveBeenCalledTimes(6)
+      expect(clearIntervalSpy).not.toHaveBeenCalled()
+
+      handle.stop()
+
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(6)
+      for (const timer of fakeTimers) {
+        expect(clearIntervalSpy).toHaveBeenCalledWith(timer)
+      }
+
+      // Calling stop() a second time is a safe no-op.
+      handle.stop()
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(6)
+    } finally {
+      setIntervalSpy.mockRestore()
+      clearIntervalSpy.mockRestore()
+    }
   })
 })

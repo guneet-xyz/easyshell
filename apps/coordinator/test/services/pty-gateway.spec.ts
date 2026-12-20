@@ -34,12 +34,30 @@ vi.mock("@easyshell/logger", () => ({
   }),
 }))
 
-vi.mock("../../src/db", () => ({
-  db: {},
-}))
+const dbSelectLimitSpy = vi.fn().mockResolvedValue([])
 
-const { proxyWebSocket, RUNNER_OFFLINE_PTY_ERROR_MESSAGE } =
-  await import("../../src/services/pty-gateway")
+vi.mock("../../src/db", () => {
+  const selectChain = {
+    from: () => selectChain,
+    where: () => selectChain,
+    limit: (n: number) => dbSelectLimitSpy(n),
+  }
+  return {
+    db: {
+      select: () => selectChain,
+    },
+  }
+})
+
+const {
+  attachCoordinatorPtyGateway,
+  closeCoordinatorPtyGateway,
+  proxyWebSocket,
+  PTY_SHUTDOWN_CLOSE_CODE,
+  PTY_SHUTDOWN_CLOSE_REASON,
+  RUNNER_OFFLINE_PTY_ERROR_MESSAGE,
+} = await import("../../src/services/pty-gateway")
+const { signClientPtyTicket } = await import("../../src/services/pty-ticket")
 
 const openServers: Array<http.Server | WebSocketServer> = []
 const openSockets: WebSocket[] = []
@@ -131,6 +149,7 @@ async function startWsPair(options?: {
 }
 
 afterEach(async () => {
+  dbSelectLimitSpy.mockReset().mockResolvedValue([])
   logInfoSpy.mockReset()
   logWarnSpy.mockReset()
   logErrorSpy.mockReset()
@@ -263,6 +282,123 @@ describe("pty-gateway upstream WebSocket ping/pong keepalive", () => {
 
       expect(setIntervalSpy).toHaveBeenCalledTimes(1)
       expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      clearIntervalSpy.mockRestore()
+      setIntervalSpy.mockRestore()
+    }
+  })
+})
+
+describe("closeCoordinatorPtyGateway", () => {
+  it("closes active client & upstream WebSockets with 1001, clears keepalive timers, and rejects new upgrades with 503", async () => {
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval")
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval")
+
+    try {
+      const upstreamServer = http.createServer()
+      const upstreamWss = new WebSocketServer({ server: upstreamServer })
+      openServers.push(upstreamWss, upstreamServer)
+
+      let upstreamClosed: Promise<{ code: number; reason: string }> | null =
+        null
+      upstreamWss.on("connection", (ws) => {
+        trackSocket(ws)
+        upstreamClosed = new Promise((resolve) => {
+          ws.once("close", (code, reason) =>
+            resolve({ code, reason: reason.toString("utf8") }),
+          )
+        })
+      })
+      await new Promise<void>((resolve) =>
+        upstreamServer.listen(0, "127.0.0.1", resolve),
+      )
+      const upstreamPort = (upstreamServer.address() as AddressInfo).port
+
+      const gatewayHttp = http.createServer()
+      const gatewayWss = attachCoordinatorPtyGateway(gatewayHttp, {
+        pingIntervalMs: 30,
+      })
+      openServers.push(gatewayWss, gatewayHttp)
+      await new Promise<void>((resolve) =>
+        gatewayHttp.listen(0, "127.0.0.1", resolve),
+      )
+      const gatewayPort = (gatewayHttp.address() as AddressInfo).port
+
+      dbSelectLimitSpy
+        .mockResolvedValueOnce([{ id: 99 }])
+        .mockResolvedValueOnce([
+          {
+            publicUrl: `http://127.0.0.1:${upstreamPort}`,
+            secretCiphertext: Buffer.from("runner-secret").toString("base64"),
+            secretNonce: "plaintext",
+            status: "active",
+            revokedAt: null,
+          },
+        ])
+
+      const { ticket } = signClientPtyTicket({
+        sessionId: 99,
+        userId: "user-99",
+        runnerId: "runner-99",
+        containerName: "easyshell-pty-99",
+      })
+
+      const clientWs = trackSocket(
+        new WebSocket(
+          `ws://127.0.0.1:${gatewayPort}/ws/terminal?ticket=${encodeURIComponent(ticket)}`,
+        ),
+      )
+      await new Promise<void>((resolve, reject) => {
+        clientWs.once("open", () => resolve())
+        clientWs.once("error", reject)
+      })
+      await vi.waitFor(() => {
+        expect(upstreamClosed).not.toBeNull()
+        expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+      })
+
+      const clientClosed = new Promise<{ code: number; reason: string }>(
+        (resolve) => {
+          clientWs.once("close", (code, reason) =>
+            resolve({ code, reason: reason.toString("utf8") }),
+          )
+        },
+      )
+
+      await closeCoordinatorPtyGateway(gatewayWss)
+
+      expect(await clientClosed).toEqual({
+        code: PTY_SHUTDOWN_CLOSE_CODE,
+        reason: PTY_SHUTDOWN_CLOSE_REASON,
+      })
+      expect(await upstreamClosed).toEqual({
+        code: PTY_SHUTDOWN_CLOSE_CODE,
+        reason: PTY_SHUTDOWN_CLOSE_REASON,
+      })
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+      // No spurious upstream-error warnings emitted during graceful shutdown.
+      expect(logWarnSpy).not.toHaveBeenCalled()
+
+      // Subsequent upgrade attempts after shutdown must be rejected with 503.
+      const rejectedStatus = await new Promise<number>((resolve, reject) => {
+        const ws = trackSocket(
+          new WebSocket(
+            `ws://127.0.0.1:${gatewayPort}/ws/terminal?ticket=${encodeURIComponent(ticket)}`,
+          ),
+        )
+        let settled = false
+        ws.once("unexpected-response", (_req, res) => {
+          settled = true
+          res.resume()
+          ws.on("error", () => {})
+          ws.terminate()
+          resolve(res.statusCode ?? 0)
+        })
+        ws.once("error", (err) => {
+          if (!settled) reject(err)
+        })
+      })
+      expect(rejectedStatus).toBe(503)
     } finally {
       clearIntervalSpy.mockRestore()
       setIntervalSpy.mockRestore()

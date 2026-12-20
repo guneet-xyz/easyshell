@@ -190,6 +190,7 @@ website)
     --env SKIP_STARTUP_PROBES=true \
     --env NODE_ENV=production \
     "$image" >/dev/null
+  expect_http 3000 /healthz '"ok":true'
   expect_http 3000 / 'Practice Linux, systemd'
   expect_http 3000 /robots.txt 'Disallow: /admin'
   expect_http 3000 /sitemap.xml '/series/shell-basics</loc>'

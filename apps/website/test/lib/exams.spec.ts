@@ -175,8 +175,15 @@ describe("exam templates", () => {
     expect(ckadFull).toBeDefined()
     expect(ckadFull?.durationMinutes).toBe(120)
     expect(ckadFull?.durationSeconds).toBe(7200)
-    expect(ckadFull?.questionCount).toBe(10)
+    expect(ckadFull?.questionCount).toBe(15)
     expect(ckadFull?.passingScore).toBe(66)
+    expect(ckadFull?.domainQuestionTargets).toEqual({
+      "application-design-and-build": 3,
+      "application-deployment": 3,
+      "application-observability": 3,
+      "application-environment-config-security": 3,
+      "services-and-networking": 3,
+    })
 
     const ckadQuick = getExamTemplateBySlug("ckad-quick-mock")
     expect(ckadQuick).toBeDefined()

@@ -35,10 +35,10 @@ describe("content catalog completeness", () => {
     (slug) => !isRetiredOnDisk(slug),
   )
 
-  it("tracks 155 active problems and 24 soft-retired problems on disk", () => {
-    expect(allDiskSlugs.length).toBeGreaterThanOrEqual(179)
+  it("tracks 170 active problems and 24 soft-retired problems on disk", () => {
+    expect(allDiskSlugs.length).toBe(194)
     expect(retiredSlugs.length).toBe(24)
-    expect(activeProblemSlugs.length).toBeGreaterThanOrEqual(155)
+    expect(activeProblemSlugs.length).toBe(170)
   })
 
   it("organizes all active problems into 19 topic-only series with zero duplicates, zero orphans, and zero retired slugs", () => {

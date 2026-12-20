@@ -524,7 +524,7 @@ export const SeriesList: Array<{
     ],
   },
 
-  // ── Kubernetes (5 series · 15 labs) ──────────────────────────────────────
+  // ── Kubernetes (5 series · 20 labs) ──────────────────────────────────────
   {
     slug: "k8s-workloads-and-storage",
     name: "Kubernetes Workloads & Storage",
@@ -596,7 +596,7 @@ export const SeriesList: Array<{
     slug: "k8s-config-and-security",
     name: "Kubernetes Config & Security",
     description:
-      "Inject ConfigMaps and owner-read-only Secrets, enforce least-privilege RBAC Roles and RoleBindings, and harden Pod `securityContext` settings.",
+      "Inject ConfigMaps and owner-read-only Secrets, enforce least-privilege RBAC Roles and RoleBindings, extend the API with CRDs, and harden Pod `securityContext`, ServiceAccount tokens, `fsGroup`, and Linux capabilities.",
     image: "",
     sections: [
       {
@@ -608,13 +608,22 @@ export const SeriesList: Array<{
           "ckad-rbac-and-security-context",
         ],
       },
+      {
+        title: "CRDs, ServiceAccount Tokens & Capabilities",
+        description:
+          "Create schema-validated custom resources from CRDs, disable ServiceAccount token automounting, apply `fsGroup` volume ownership, and grant minimal Linux capabilities.",
+        problems: [
+          "k8s-crd-and-custom-resource",
+          "k8s-sa-token-fsgroup-capabilities",
+        ],
+      },
     ],
   },
   {
     slug: "k8s-services-and-networking",
     name: "Kubernetes Services & Networking",
     description:
-      "Troubleshoot ClusterIP and NodePort Service selectors and Endpoints, and enforce zero-trust pod-to-pod ingress with live `kube-router` NetworkPolicies.",
+      "Troubleshoot ClusterIP and NodePort Service selectors and Endpoints, expose StatefulSets with Headless CoreDNS Services, enforce cross-namespace ingress and egress NetworkPolicies, and configure multi-port Services and Ingress routing.",
     image: "",
     sections: [
       {
@@ -624,6 +633,16 @@ export const SeriesList: Array<{
         problems: [
           "ckad-service-selector-endpoints-fix",
           "ckad-networkpolicy-zero-trust",
+        ],
+      },
+      {
+        title: "Headless DNS, Cross-Namespace Egress & Ingress",
+        description:
+          "Resolve per-pod StatefulSet FQDNs via CoreDNS, enforce cross-namespace ingress and egress NetworkPolicies, and configure multi-port, ExternalName, and Ingress routing.",
+        problems: [
+          "k8s-headless-service-and-coredns",
+          "k8s-cross-ns-networkpolicy-egress",
+          "k8s-ingress-and-multiport-service",
         ],
       },
     ],

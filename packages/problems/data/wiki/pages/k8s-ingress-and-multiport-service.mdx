@@ -1,0 +1,93 @@
+## Approach
+
+Kubernetes networking layers multiple Service abstractions beneath L7 **`Ingress`** routing:
+
+- A **multi-port `ClusterIP` Service** (`api-svc`) exposes multiple named ports (`http` on `80` and `metrics` on `9090`) that both forward to backend container port `80`.
+- An **`ExternalName` Service** (`legacy-db`) returns a DNS `CNAME` to `db.internal.local` without allocating a ClusterIP or matching pods.
+- A **`networking.k8s.io/v1` `Ingress`** (`shop-ingress`) maps virtual host `shop.easyshell.local` with `Prefix` paths `/api` and `/web` to `api-svc:80` and `web-svc:80`.
+
+## Verified Solution
+
+```bash
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-svc
+  namespace: edge-routing
+spec:
+  type: ClusterIP
+  selector:
+    app: api
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 80
+    - name: metrics
+      protocol: TCP
+      port: 9090
+      targetPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-svc
+  namespace: edge-routing
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: legacy-db
+  namespace: edge-routing
+spec:
+  type: ExternalName
+  externalName: db.internal.local
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop-ingress
+  namespace: edge-routing
+spec:
+  rules:
+    - host: shop.easyshell.local
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-svc
+                port:
+                  number: 80
+          - path: /web
+            pathType: Prefix
+            backend:
+              service:
+                name: web-svc
+                port:
+                  number: 80
+EOF
+```
+
+## Step-by-Step Breakdown
+
+- **Named ports on `api-svc`**: Both `http` (`80 -> 80`) and `metrics` (`9090 -> 80`) carry explicit `name` fields, as required by Kubernetes for multi-port Services.
+- **`type: ExternalName`**: Registers `legacy-db.edge-routing.svc.cluster.local` as a CNAME alias to `db.internal.local`.
+- **`pathType: Prefix` in `shop-ingress`**: Routes `/api` (and subpaths) to `api-svc:80` and `/web` (and subpaths) to `web-svc:80` for host `shop.easyshell.local`.
+
+## Common Pitfalls
+
+- **Omitting `name` on multi-port Service entries**: The Kubernetes API rejects any Service defining more than one port if any port entry lacks a unique `name`.
+- **Using `pathType: Exact` instead of `Prefix`**: `Exact` only matches the literal path without subpaths and fails the spec requirement.
+- **Using deprecated `extensions/v1beta1` Ingress syntax (`serviceName`/`servicePort`)**: Always use `networking.k8s.io/v1` with `backend.service.name` and `backend.service.port.number`.

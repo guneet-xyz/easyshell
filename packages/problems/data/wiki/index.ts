@@ -955,6 +955,32 @@ export const wiki_pages: Array<{
     type: "editorial",
   },
   {
+    slug: "k8s-crd-and-custom-resource",
+    title: "Create Custom Resources from a CRD and Export a Sorted Report",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-sa-token-fsgroup-capabilities",
+    title:
+      "Disable ServiceAccount Token Automount and Configure fsGroup & Linux Capabilities",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-headless-service-and-coredns",
+    title: "Expose a StatefulSet with a Headless Service and Per-Pod CoreDNS",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-cross-ns-networkpolicy-egress",
+    title: "Enforce Cross-Namespace Ingress & Egress NetworkPolicies",
+    type: "editorial",
+  },
+  {
+    slug: "k8s-ingress-and-multiport-service",
+    title: "Configure Multi-Port, ExternalName Services, and Prefix Ingress",
+    type: "editorial",
+  },
+  {
     slug: "ckad-guide-design-and-build",
     title: "CKAD Study Guide: Application Design & Build (20%)",
     type: "guide",

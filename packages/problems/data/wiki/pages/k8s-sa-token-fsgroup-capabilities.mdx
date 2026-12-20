@@ -1,0 +1,65 @@
+## Approach
+
+Kubernetes separates **identity**, **volume group ownership**, and **Linux kernel capabilities** across distinct fields:
+
+1. Setting `automountServiceAccountToken: false` on ServiceAccount `edge-sa` prevents kubelet from projecting a bearer token into `/var/run/secrets/kubernetes.io/serviceaccount/token` for any Pod using that ServiceAccount.
+2. Setting `fsGroup: 2000` on the Pod-level `securityContext` directs kubelet to `chgrp` mounted volume roots (such as the `emptyDir` at `/data`) to GID `2000` and apply the setgid bit so newly written files inherit GID `2000`.
+3. Dropping `ALL` capabilities and adding back only `NET_BIND_SERVICE` on the container-level `securityContext` strips every default capability except binding privileged ports (`< 1024`).
+
+## Verified Solution
+
+```bash
+kubectl create namespace hardened --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: edge-sa
+  namespace: hardened
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: edge-pod
+  namespace: hardened
+spec:
+  serviceAccountName: edge-sa
+  securityContext:
+    runAsUser: 1000
+    fsGroup: 2000
+  volumes:
+    - name: data
+      emptyDir: {}
+  containers:
+    - name: edge
+      image: busybox:1.36
+      imagePullPolicy: Never
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+      securityContext:
+        runAsUser: 1000
+        capabilities:
+          drop:
+            - ALL
+          add:
+            - NET_BIND_SERVICE
+EOF
+
+kubectl wait --for=condition=Ready pod/edge-pod -n hardened --timeout=60s
+```
+
+## Step-by-Step Breakdown
+
+- **`automountServiceAccountToken: false` on `ServiceAccount`**: Disables token projection by default for every Pod referencing `edge-sa`.
+- **Pod `securityContext.fsGroup: 2000` + `emptyDir` at `/data`**: Ensures `/data` is group-owned by `2000` and writable by UID `1000` via supplementary group `2000`.
+- **Container `capabilities: { drop: ["ALL"], add: ["NET_BIND_SERVICE"] }`**: Removes all default Linux capabilities before re-enabling only `CAP_NET_BIND_SERVICE` (`0x400`), producing `CapBnd: 0000000000000400` in `/proc/1/status` (under non-root `runAsUser: 1000`, `CapEff` remains `0` without file/ambient capabilities while `CapBnd` strictly bounds the process to `CAP_NET_BIND_SERVICE`).
+
+## Common Pitfalls
+
+- **Placing `fsGroup` on the container `securityContext`**: `fsGroup` is strictly a **Pod-level** field; placing it under `containers[].securityContext` fails API validation.
+- **Placing `capabilities` on the Pod `securityContext`**: Linux capabilities are strictly a **container-level** field.
+- **Leaving `automountServiceAccountToken` unset on `edge-sa`**: Kubernetes mounts a default projected ServiceAccount token unless explicitly set to `false`.

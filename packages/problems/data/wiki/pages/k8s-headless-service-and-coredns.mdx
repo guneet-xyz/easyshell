@@ -1,0 +1,63 @@
+## Approach
+
+Setting `clusterIP: None` creates a **Headless Service** without a virtual load-balancing IP. When a `StatefulSet` references that Service via `spec.serviceName: web-hs`, Kubernetes assigns each ordinal Pod (`web-0`, `web-1`) a stable DNS hostname and CoreDNS publishes individual `A` records at `<pod-name>.<service-name>.<namespace>.svc.cluster.local` pointing directly to each Pod IP.
+
+## Verified Solution
+
+```bash
+kubectl create namespace stateful-net --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<'EOF' | kubectl apply -f -
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-hs
+  namespace: stateful-net
+spec:
+  clusterIP: None
+  selector:
+    app: web-sts
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: web
+  namespace: stateful-net
+spec:
+  serviceName: web-hs
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web-sts
+  template:
+    metadata:
+      labels:
+        app: web-sts
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+              name: http
+EOF
+
+kubectl rollout status statefulset/web -n stateful-net --timeout=60s
+```
+
+## Step-by-Step Breakdown
+
+- **`spec.clusterIP: None` on `web-hs`**: Instructs kube-proxy not to allocate a ClusterIP and tells CoreDNS to return per-pod `A` records for matched Endpoints.
+- **`spec.serviceName: web-hs` on `StatefulSet`**: Links the StatefulSet's network identity domain to `web-hs`, creating `web-0.web-hs.stateful-net.svc.cluster.local` and `web-1.web-hs.stateful-net.svc.cluster.local`.
+- **Matching labels (`app: web-sts`)**: Connects `web-hs`'s selector to `web-0` and `web-1` so Endpoints populate as each ordinal becomes Ready.
+
+## Common Pitfalls
+
+- **Omitting `clusterIP: None`**: A standard `ClusterIP` Service only registers `web-hs.stateful-net.svc.cluster.local` and does **not** create per-pod `web-0.*` / `web-1.*` DNS records.
+- **Mismatched `serviceName`**: If `StatefulSet.spec.serviceName` does not exactly match the Headless Service name (`web-hs`), per-pod DNS records will not resolve.
+- **Forgetting `imagePullPolicy: Never`**: In an airgapped cluster, `nginx:1.27-alpine` must use `imagePullPolicy: Never` to avoid `ImagePullBackOff`.

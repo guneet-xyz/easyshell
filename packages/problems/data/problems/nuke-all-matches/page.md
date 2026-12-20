@@ -1,12 +1,9 @@
 # Problem Statement
 
-Oops! Once you deleted the `logs/` folder your boss yelled at you for deleting files that weren't logs. Good thing you had that backup.
+Remove all `.log` files across the current directory tree without affecting any other files.
 
-After this incident, you revise your strategy and decide to delete only the `.log` files. You know that the `.log` files are scattered all over the place, so you need to find them and delete them.
+# Requirements
 
-# Instructions
-
-1. Search for **all** files with the `.log` extension.
-2. **Remove them permanently**, leaving everything else untouched.
-3. Be precise—**only** delete `.log` files, not other file types.
-4. Make sure no `.log` files remain after the operation.
+- Recursively find and permanently delete every file ending in `.log` at any depth in the current directory tree.
+- Leave all non-`.log` files and directories untouched.
+- Ensure no `.log` files remain anywhere in the directory tree.

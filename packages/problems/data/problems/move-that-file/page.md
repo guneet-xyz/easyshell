@@ -1,10 +1,9 @@
 # Problem Statement
 
-Files don’t always belong where they start. Your task is to **move a single file** from a **source directory** to a **destination directory**. Keep the filename the same—just relocate it!
+Relocate the file `payload.json` from the current directory into `datadir/`.
 
-# Instructions
+# Requirements
 
-1. You will be given a **file named `payload.json`**.
-2. Move this file to a **folder named `datadir/`**.
-3. The filename **must remain `payload.json`** after the move.
-4. If the `datadir/` folder **does not exist**, create it before moving the file.
+- Create the `datadir/` directory if it does not already exist.
+- Move `payload.json` into `datadir/payload.json` without changing its filename or contents.
+- Leave all other files and directories untouched.

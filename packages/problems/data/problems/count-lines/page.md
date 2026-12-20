@@ -1,8 +1,8 @@
 # Problem Statement
 
-You have a file named `notes.txt`. Your task is to find out how many lines are in this file.
+Count the total number of lines in `notes.txt`.
 
-# Instructions
+# Requirements
 
-1. Count the number of lines in `notes.txt`.
-2. Print only the number of lines as the output.
+- Count all lines in `notes.txt` in the current directory.
+- Print only the integer count, with no filename or extra text.

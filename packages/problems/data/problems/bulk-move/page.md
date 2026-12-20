@@ -1,12 +1,9 @@
 # Problem Statement
 
-Log files are **all over the place**, making things hard to track. Your task is to **find all `.log` files** in the directory tree and move them into a **single folder named `logs/`**, without disturbing any other files.
+Collect all `.log` files scattered across the current directory tree into a single `logs/` directory.
 
-# Instructions
+# Requirements
 
-1. Locate **all files ending in `.log`** anywhere in the directory tree.
-2. Move them to a **folder named `logs/`**.
-3. If `logs/` **does not exist**, create it before moving the files.
-4. Leave all other files and folders **untouched**.
-
-> Note: You can assume there will be no collisions in filenames.
+- Create the `logs/` directory if it does not already exist.
+- Recursively locate every file ending in `.log` anywhere in the directory tree and move it directly into `logs/`, keeping its original filename (assume no filename collisions).
+- Leave all other files and directories untouched.

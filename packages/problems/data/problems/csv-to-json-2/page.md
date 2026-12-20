@@ -1,26 +1,26 @@
 # Problem Statement
 
-Your friend just leveled up their emailing script—it now talks to a database! But there’s a catch: the script needs the client data as a list of JSON objects, not just emails. That means you need to convert each row from your CSV file into a JSON object with id, email, and name fields, and then wrap them all up in a JSON list. Time to upgrade your shell game!
+Convert the client records in `clients.csv` into a formatted JSON array of objects.
 
-# Instructions
+# Requirements
 
-1. The file is named `clients.csv`.
+- Read `clients.csv` in the current directory, skipping its header row.
+- Convert each data row into a JSON object with keys in exact order: `id` (integer), `email` (string), and `name` (string), trimming surrounding whitespace from each field.
+- Print the resulting pretty-printed JSON array (two-space indentation) to standard output.
 
-2. For each row (except the header), create a JSON object with keys: `id`, `email`, and `name` (in that order only).
+# Example
 
-3. Output all these objects as a formatted JSON list
-
-   ```json
-   [
-     {
-       "id": 1,
-       "email": "alice@example.com",
-       "name": "Alice"
-     },
-     {
-       "id": 2,
-       "email": "bob@example.com",
-       "name": "Bob"
-     }
-   ]
-   ```
+```json
+[
+  {
+    "id": 1,
+    "email": "alice@example.com",
+    "name": "Alice"
+  },
+  {
+    "id": 2,
+    "email": "bob@example.com",
+    "name": "Bob"
+  }
+]
+```

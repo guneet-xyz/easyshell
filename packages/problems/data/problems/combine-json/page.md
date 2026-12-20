@@ -1,10 +1,9 @@
 # Problem Statement
 
-You have a bunch of product JSON files inside the `products/` folder. Each file contains a single product object. Your task is to combine all these product JSON files into a single JSON array and save it as `products.json` in the current directory
+Merge all individual product JSON files under `products/` into a single sorted JSON array saved as `products.json`.
 
-# Instructions
+# Requirements
 
-1. Find all the JSON files in the `products` directory.
-2. Combine the contents of these JSON files into a single JSON array.
-3. Sort the array by `id` in ascending order.
-4. Save the array to a new file called `products.json` in the current directory.
+- Recursively find every `.json` file under `products/` (including nested subdirectories whose names may contain spaces). Each file contains a single product JSON object with an `id` field.
+- Combine all objects into one JSON array sorted by `id` in ascending order.
+- Write the pretty-printed JSON array (two-space indentation) to `products.json` in the current directory, leaving all existing files untouched.

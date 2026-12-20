@@ -66,6 +66,13 @@ import {
   getRuntimeSessionUsed,
   tryReserveSession,
 } from "../services/capacity"
+import {
+  estimateRuntimeMemoryMb,
+  getHostMemoryStats,
+  hasMemoryHeadroom,
+  releaseWarmupMemory,
+  reserveWarmupMemory,
+} from "../services/host-memory"
 import { clearInFlight, markInFlight } from "../services/in-flight"
 import { parseLiveVerifyOutput } from "../services/live-verify"
 import {
@@ -246,6 +253,29 @@ export function createTerminalSessionsRouter(
                 : "runner at session capacity",
             })
           }
+
+          const requiredMemoryMb =
+            estimateRuntimeMemoryMb(input.runtime, validatedLimits.memoryMb) +
+            (validatedSidecar?.memoryMb ?? 0)
+          if (!hasMemoryHeadroom(requiredMemoryMb)) {
+            const hostMemory = getHostMemoryStats()
+            decrementSession(input.runtime, input.container_name)
+            log.warn(
+              {
+                container_name: input.container_name,
+                runtime: input.runtime ?? "alpine-shell",
+                required_mb: requiredMemoryMb,
+                ...(hostMemory ? { host_memory: hostMemory } : {}),
+                reason: "insufficient_free_memory",
+              },
+              "terminal-session.insufficient-memory",
+            )
+            throw new TRPCError({
+              code: "TOO_MANY_REQUESTS",
+              message: "runner insufficient free memory",
+            })
+          }
+          reserveWarmupMemory(input.container_name, requiredMemoryMb)
 
           let slotHeld = true
           const sidecarName = validatedSidecar
@@ -564,6 +594,7 @@ export function createTerminalSessionsRouter(
           } finally {
             if (slotHeld) {
               decrementSession(input.runtime, input.container_name)
+              releaseWarmupMemory(input.container_name)
             }
             clearInFlight(jobId)
           }

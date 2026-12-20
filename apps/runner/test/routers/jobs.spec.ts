@@ -611,6 +611,27 @@ describe("routers/jobs", () => {
 
       expect(dockerState.run).not.toHaveBeenCalled()
     })
+
+    it("returns at_capacity and releases slot when live host memory is below floor", async () => {
+      const { clearWarmupReservations, setHostMemoryReader } =
+        await import("../../src/services/host-memory")
+      setHostMemoryReader(() => ({
+        memTotalMb: 4_096,
+        memAvailableMb: 540, // only 28 MiB above 512 MiB floor -> < 64 MiB required
+      }))
+      try {
+        const caller = jobsRouter.createCaller({ actor: "coordinator" })
+        const res = await caller.accept(
+          buildInput({ job_id: "j-low-ram", container_name: "cnt-low-ram" }),
+        )
+        expect(res).toEqual({ status: "at_capacity" })
+        expect(capacityState.submission_used).toBe(0)
+        expect(dockerState.run).not.toHaveBeenCalled()
+      } finally {
+        clearWarmupReservations()
+        setHostMemoryReader(null)
+      }
+    })
   })
 
   describe("background detached submission pipeline", () => {

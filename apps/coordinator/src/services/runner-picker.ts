@@ -12,6 +12,7 @@ import {
 } from "@easyshell/problems/schema"
 
 import { db } from "../db"
+import { getRunnerEffectiveFreeMemMb } from "./runner-memory-state"
 
 const log = createLogger("coordinator:runner-picker")
 
@@ -106,6 +107,7 @@ export function runnerMatchesRuntime(
 export async function pickRunnerWithReason(
   mode: "session" | "submission",
   requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
+  requiredMemoryMb?: number,
 ): Promise<PickRunnerResult> {
   // Per-mode spare capacity from the latest heartbeat. COALESCE handles
   // runners that registered the capability but have not yet posted a
@@ -161,25 +163,64 @@ export async function pickRunnerWithReason(
     }
   }
 
-  const available = compatible
-    .filter((row) => row.spareCapacity > 0)
+  const effectiveRequiredMemMb =
+    requiredMemoryMb !== undefined &&
+    Number.isFinite(requiredMemoryMb) &&
+    requiredMemoryMb > 0
+      ? Math.round(requiredMemoryMb)
+      : undefined
+
+  // Capture each compatible runner's live free RAM once so filtering and
+  // deterministic sorting observe a consistent snapshot.
+  const candidates = compatible.map((row) => ({
+    row,
+    priority: extractRunnerPriority(row.labels),
+    effectiveFreeMemMb: getRunnerEffectiveFreeMemMb(row.id),
+  }))
+
+  const available = candidates
+    .filter(({ row, effectiveFreeMemMb }) => {
+      if (row.spareCapacity <= 0) return false
+      if (
+        effectiveRequiredMemMb !== undefined &&
+        effectiveFreeMemMb !== null &&
+        effectiveFreeMemMb < effectiveRequiredMemMb
+      ) {
+        return false
+      }
+      return true
+    })
     .sort((a, b) => {
-      const priorityDiff =
-        extractRunnerPriority(b.labels) - extractRunnerPriority(a.labels)
+      const priorityDiff = b.priority - a.priority
       if (priorityDiff !== 0) return priorityDiff
-      const capacityDiff = b.spareCapacity - a.spareCapacity
+      // Prefer runners reporting higher live effective free RAM; runners
+      // without fresh host_memory telemetry sort cleanly after reporting
+      // runners (-1) and break ties among themselves by spareCapacity DESC.
+      const aMem = a.effectiveFreeMemMb ?? -1
+      const bMem = b.effectiveFreeMemMb ?? -1
+      const memDiff = bMem - aMem
+      if (memDiff !== 0) return memDiff
+      const capacityDiff = b.row.spareCapacity - a.row.spareCapacity
       if (capacityDiff !== 0) return capacityDiff
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+      return a.row.id < b.row.id ? -1 : a.row.id > b.row.id ? 1 : 0
     })
 
-  const best = available[0]
+  const best = available[0]?.row
   if (!best) {
+    const slotAvailableCount = candidates.filter(
+      ({ row }) => row.spareCapacity > 0,
+    ).length
     log.warn(
       {
         mode,
         runtime: requiredRuntime,
+        ...(effectiveRequiredMemMb !== undefined
+          ? { required_memory_mb: effectiveRequiredMemMb }
+          : {}),
         compatible_runners: compatible.length,
+        slot_available_runners: slotAvailableCount,
         total_active_runners: results.length,
+        reason: slotAvailableCount > 0 ? "insufficient_host_memory" : "no_slot",
       },
       "runner-picker.no-capacity",
     )
@@ -203,7 +244,12 @@ export async function pickRunnerWithReason(
 export async function pickRunner(
   mode: "session" | "submission",
   requiredRuntime: ProblemRuntime = DEFAULT_PROBLEM_RUNTIME,
+  requiredMemoryMb?: number,
 ): Promise<PickedRunner | null> {
-  const result = await pickRunnerWithReason(mode, requiredRuntime)
+  const result = await pickRunnerWithReason(
+    mode,
+    requiredRuntime,
+    requiredMemoryMb,
+  )
   return result.status === "picked" ? result.runner : null
 }

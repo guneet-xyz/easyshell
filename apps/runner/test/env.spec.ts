@@ -206,3 +206,40 @@ describe("runner env — FIRECRACKER_SNAPSHOT_* parsing", () => {
     expect(env.FIRECRACKER_SNAPSHOT_DIR).toBeUndefined()
   })
 })
+
+describe("runner env — RUNNER_MIN_FREE_MEM_MB & RUNNER_MEM_WARMUP_TTL_MS parsing", () => {
+  it("defaults RUNNER_MIN_FREE_MEM_MB to 512 and RUNNER_MEM_WARMUP_TTL_MS to 15000", async () => {
+    const { env } = await import("../src/env")
+    expect(env.RUNNER_MIN_FREE_MEM_MB).toBe(512)
+    expect(env.RUNNER_MEM_WARMUP_TTL_MS).toBe(15_000)
+  })
+
+  it("accepts non-negative integer RUNNER_MIN_FREE_MEM_MB (including 0 and 6144) and positive RUNNER_MEM_WARMUP_TTL_MS", async () => {
+    vi.stubEnv("RUNNER_MIN_FREE_MEM_MB", "0")
+    vi.stubEnv("RUNNER_MEM_WARMUP_TTL_MS", "20000")
+    const { env: zeroFloorEnv } = await import("../src/env")
+    expect(zeroFloorEnv.RUNNER_MIN_FREE_MEM_MB).toBe(0)
+    expect(zeroFloorEnv.RUNNER_MEM_WARMUP_TTL_MS).toBe(20_000)
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_MIN_FREE_MEM_MB", "6144")
+    vi.stubEnv("RUNNER_MEM_WARMUP_TTL_MS", "15000")
+    const { env: kojiroEnv } = await import("../src/env")
+    expect(kojiroEnv.RUNNER_MIN_FREE_MEM_MB).toBe(6_144)
+    expect(kojiroEnv.RUNNER_MEM_WARMUP_TTL_MS).toBe(15_000)
+  })
+
+  it("rejects negative RUNNER_MIN_FREE_MEM_MB and non-positive RUNNER_MEM_WARMUP_TTL_MS", async () => {
+    vi.stubEnv("RUNNER_MIN_FREE_MEM_MB", "-1")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_MIN_FREE_MEM_MB", undefined)
+    vi.stubEnv("RUNNER_MEM_WARMUP_TTL_MS", "0")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+  })
+})

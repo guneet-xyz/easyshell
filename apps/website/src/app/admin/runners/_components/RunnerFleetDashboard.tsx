@@ -6,7 +6,9 @@ import { cn } from "@/lib/utils"
 
 import {
   computeFleetSummary,
+  formatMemoryGiB,
   type HeartbeatFreshness,
+  type HostMemoryMetrics,
   type RunnerRecord,
   type RunnerStatus,
   type UtilizationLevel,
@@ -155,6 +157,66 @@ function UtilizationBar({
             Awaiting heartbeat
           </span>
         ) : null}
+      </div>
+    </div>
+  )
+}
+
+function HostMemoryBar({
+  runnerName,
+  metrics,
+}: {
+  runnerName: string
+  metrics: HostMemoryMetrics
+}) {
+  const usedGiB = formatMemoryGiB(metrics.usedMb)
+  const totalGiB = formatMemoryGiB(metrics.totalMb)
+  const availableGiB = formatMemoryGiB(metrics.availableMb)
+  const effectiveFreeGiB = formatMemoryGiB(metrics.effectiveFreeMb)
+  const floorGiB = formatMemoryGiB(metrics.minFreeMb)
+
+  return (
+    <div
+      data-testid={`runner-host-memory-${runnerName}`}
+      className="space-y-1.5 rounded-lg border border-neutral-200 bg-white px-3.5 py-2.5 dark:border-neutral-800 dark:bg-neutral-950/60"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+        <span className="font-medium text-neutral-700 dark:text-neutral-300">
+          Host RAM
+        </span>
+        <span className="inline-flex items-baseline gap-2 font-geist-mono">
+          <span className="font-semibold text-neutral-950 dark:text-neutral-50">
+            {usedGiB} / {totalGiB} GiB used
+          </span>
+          <span
+            className={cn("font-semibold", utilizationTextClass(metrics.level))}
+          >
+            {metrics.pct}%
+          </span>
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={`${runnerName} host memory utilization`}
+        aria-valuenow={metrics.barWidthPct}
+        aria-valuetext={`${metrics.pct}% (${usedGiB} / ${totalGiB} GiB used, ${availableGiB} GiB free)`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
+      >
+        <div
+          className={cn(
+            "h-full rounded-full transition-[width]",
+            utilizationBarClass(metrics.level),
+          )}
+          style={{ width: `${metrics.barWidthPct}%` }}
+        />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 font-geist-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+        <span>{availableGiB} GiB free</span>
+        <span>
+          {effectiveFreeGiB} GiB schedulable · {floorGiB} GiB floor
+        </span>
       </div>
     </div>
   )
@@ -507,6 +569,14 @@ export function RunnerFleetDashboard({
                         }
                       />
                     </div>
+
+                    {/* Live Host RAM utilization bar (shown when runner reports host_memory) */}
+                    {summary.hostMemory ? (
+                      <HostMemoryBar
+                        runnerName={runner.name}
+                        metrics={summary.hostMemory}
+                      />
+                    ) : null}
 
                     {/* Non-secret operational metadata footer */}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-200 pt-2.5 font-geist-mono text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">

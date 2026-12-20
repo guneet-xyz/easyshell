@@ -10,6 +10,10 @@ import {
   onAuthSuccess,
   onNonAuthError,
 } from "../services/auth-state"
+import {
+  getHostMemoryStats,
+  type HostMemoryStats,
+} from "../services/host-memory"
 import { getAdvertisedRunnerLabels } from "../services/resource-limits"
 
 const log = createLogger("runner:heartbeat")
@@ -45,6 +49,7 @@ function is401(err: unknown): boolean {
  */
 export async function heartbeatLoop(
   getCapacity: () => CapacitySnapshot,
+  getHostMemory: () => HostMemoryStats | null = getHostMemoryStats,
 ): Promise<void> {
   const runnerId = env.RUNNER_ID
   const runnerToken = env.RUNNER_TOKEN
@@ -69,6 +74,7 @@ export async function heartbeatLoop(
           mutate: (input: {
             capacity: CapacitySnapshot
             labels?: Record<string, string>
+            host_memory?: HostMemoryStats
           }) => Promise<{ status: "ack" | "drain" | "deregister" }>
         }
       }
@@ -88,6 +94,7 @@ export async function heartbeatLoop(
     await emitBlockedStillLog()
     try {
       const capacity = getCapacity()
+      const hostMemory = getHostMemory()
       const response = await heartbeatMutate({
         capacity: {
           session_used: capacity.session_used,
@@ -96,6 +103,7 @@ export async function heartbeatLoop(
           submission_max: capacity.submission_max,
         },
         ...(hasAdvertisedLabels ? { labels: advertisedLabels } : {}),
+        ...(hostMemory ? { host_memory: hostMemory } : {}),
       })
 
       onAuthSuccess()

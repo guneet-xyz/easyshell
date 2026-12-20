@@ -314,6 +314,7 @@ describe("terminalSessions.create", () => {
     expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(
       "session",
       "alpine-shell",
+      64,
     )
     expect(runnerClientCreateMutate).toHaveBeenCalledWith({
       container_name: "easyshell-test-uuid",
@@ -374,6 +375,7 @@ describe("terminalSessions.create", () => {
     expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(
       "session",
       "k8s-cluster",
+      64,
     )
     // No DB writes when the picker fails.
     expect(transactionSpy).not.toHaveBeenCalled()
@@ -424,6 +426,7 @@ describe("terminalSessions.create", () => {
     expect(pickRunnerWithReasonSpy).toHaveBeenCalledWith(
       "session",
       "linux-systemd",
+      512,
     )
     expect(runnerClientCreateMutate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -462,6 +465,49 @@ describe("terminalSessions.create", () => {
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("failed")
     expect(setArg.errorMessage).toBe("runner at session capacity")
+  })
+
+  it("reserves runner memory on session pick, keeps it on success, and releases it immediately when runner rejects due to insufficient free memory", async () => {
+    const {
+      clearAllRunnerMemoryState,
+      getRunnerEffectiveFreeMemMb,
+      updateRunnerHostMemory,
+    } = await import("../../src/services/runner-memory-state")
+
+    clearAllRunnerMemoryState()
+    updateRunnerHostMemory("r-1", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 2_560,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 2_048,
+    })
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    await caller.create({
+      terminal_session_id: 102,
+      image: "easyshell-problems/lfcs-nginx-1",
+      runtime: "linux-container",
+      resource_limits: { memory_mb: 256 },
+    })
+    expect(getRunnerEffectiveFreeMemMb("r-1")).toBe(2_048 - 256)
+
+    // Subsequent session create fails with runner insufficient free memory -> TOO_MANY_REQUESTS & reservation released
+    runnerClientCreateMutate.mockRejectedValueOnce(
+      new Error("runner insufficient free memory"),
+    )
+    await expect(
+      caller.create({
+        terminal_session_id: 103,
+        image: "easyshell-problems/lfcs-nginx-1",
+        runtime: "linux-container",
+        resource_limits: { memory_mb: 256 },
+      }),
+    ).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    })
+    // Only the first session's 256 MiB remains reserved
+    expect(getRunnerEffectiveFreeMemMb("r-1")).toBe(2_048 - 256)
+    clearAllRunnerMemoryState()
   })
 
   it("marks the job failed and rethrows INTERNAL_SERVER_ERROR when runner.create rejects with a generic error", async () => {

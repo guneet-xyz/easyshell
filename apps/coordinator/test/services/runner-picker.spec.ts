@@ -69,6 +69,11 @@ vi.mock("../../src/db", () => {
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
 const {
+  clearAllRunnerMemoryState,
+  reserveRunnerMemory,
+  updateRunnerHostMemory,
+} = await import("../../src/services/runner-memory-state")
+const {
   extractRunnerPriority,
   extractRunnerRuntimes,
   pickRunner,
@@ -83,6 +88,7 @@ beforeEach(() => {
   leftJoinSpy.mockReset()
   selectWhereSpy.mockReset()
   orderBySpy.mockReset().mockResolvedValue([])
+  clearAllRunnerMemoryState()
 })
 
 /**
@@ -636,5 +642,171 @@ describe("extractRunnerPriority & priority-aware runner routing", () => {
       status: "no_capacity",
       compatibleRunners: 1,
     })
+  })
+})
+
+describe("live RAM-aware filtering, burst reservations & failover", () => {
+  const kojiroRow = {
+    id: "kojiro",
+    publicUrl: "http://kojiro:4200",
+    secretCiphertext: "ck",
+    secretNonce: "nk",
+    labels: {
+      runtime: "alpine-shell,linux-container,linux-systemd,k8s-cluster",
+      priority: "100",
+    },
+    spareCapacity: 32,
+  }
+  const musashiRow = {
+    id: "musashi",
+    publicUrl: "http://musashi:4200",
+    secretCiphertext: "cm",
+    secretNonce: "nm",
+    labels: {
+      runtime: "alpine-shell,linux-container",
+      priority: "0",
+    },
+    spareCapacity: 16,
+  }
+
+  it("automatically fails over container workloads from RAM-tight kojiro (priority=100) to musashi (priority=0)", async () => {
+    updateRunnerHostMemory("kojiro", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 6_250,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 106, // < 256 MiB linux-container
+    })
+    updateRunnerHostMemory("musashi", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 4_096,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 3_584,
+    })
+
+    // linux-container (256 MiB) skips RAM-tight kojiro -> picks musashi
+    orderBySpy.mockResolvedValueOnce([kojiroRow, musashiRow])
+    expect((await pickRunner("session", "linux-container", 256))?.id).toBe(
+      "musashi",
+    )
+
+    // alpine-shell (64 MiB) still fits on higher-priority kojiro (106 >= 64)
+    orderBySpy.mockResolvedValueOnce([kojiroRow, musashiRow])
+    expect((await pickRunner("submission", "alpine-shell", 64))?.id).toBe(
+      "kojiro",
+    )
+  })
+
+  it("returns no_capacity for k8s-cluster and linux-systemd when kojiro is RAM-tight despite spare slots", async () => {
+    updateRunnerHostMemory("kojiro", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 6_300,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 156, // < 512 MiB / 768 MiB
+    })
+    updateRunnerHostMemory("musashi", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 4_096,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 3_584,
+    })
+
+    orderBySpy.mockResolvedValueOnce([kojiroRow, musashiRow])
+    await expect(
+      pickRunnerWithReason("submission", "k8s-cluster", 768),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+
+    orderBySpy.mockResolvedValueOnce([kojiroRow, musashiRow])
+    await expect(
+      pickRunnerWithReason("session", "linux-systemd", 512),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+  })
+
+  it("prevents oversubscription across burst dispatches using coordinator-side reservations", async () => {
+    updateRunnerHostMemory("kojiro", {
+      mem_total_mb: 30_720,
+      mem_available_mb: 7_168,
+      min_free_mem_mb: 6_144,
+      effective_free_mem_mb: 1_024, // room for exactly 2 x 512 MiB
+    })
+
+    // First two 512 MiB bursts pick kojiro and reserve 512 MiB each
+    orderBySpy.mockResolvedValueOnce([kojiroRow])
+    const first = await pickRunnerWithReason("session", "linux-systemd", 512)
+    expect(first).toMatchObject({ status: "picked", runner: { id: "kojiro" } })
+    reserveRunnerMemory("kojiro", "burst-1", 512)
+
+    orderBySpy.mockResolvedValueOnce([kojiroRow])
+    const second = await pickRunnerWithReason("session", "linux-systemd", 512)
+    expect(second).toMatchObject({ status: "picked", runner: { id: "kojiro" } })
+    reserveRunnerMemory("kojiro", "burst-2", 512)
+
+    // Third concurrent 512 MiB burst sees 0 MiB effective free -> cleanly queues
+    orderBySpy.mockResolvedValueOnce([kojiroRow])
+    await expect(
+      pickRunnerWithReason("session", "linux-systemd", 512),
+    ).resolves.toEqual({
+      status: "no_capacity",
+      compatibleRunners: 1,
+    })
+  })
+
+  it("prefers higher effectiveFreeMemMb among equal-priority runners before spareCapacity", async () => {
+    const runnerA = {
+      id: "runner-a",
+      publicUrl: "http://a:4200",
+      secretCiphertext: "ca",
+      secretNonce: "na",
+      labels: { runtime: "alpine-shell", priority: "50" },
+      spareCapacity: 60, // more slots, less free RAM
+    }
+    const runnerB = {
+      id: "runner-b",
+      publicUrl: "http://b:4200",
+      secretCiphertext: "cb",
+      secretNonce: "nb",
+      labels: { runtime: "alpine-shell", priority: "50" },
+      spareCapacity: 10, // fewer slots, much more free RAM
+    }
+
+    updateRunnerHostMemory("runner-a", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 1_536,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 1_024,
+    })
+    updateRunnerHostMemory("runner-b", {
+      mem_total_mb: 16_384,
+      mem_available_mb: 12_288,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 11_776,
+    })
+
+    orderBySpy.mockResolvedValueOnce([runnerA, runnerB])
+    expect((await pickRunner("session", "alpine-shell", 64))?.id).toBe(
+      "runner-b",
+    )
+  })
+
+  it("remains backward compatible with legacy runners that report no host_memory", async () => {
+    const legacyRunner = {
+      id: "legacy-node",
+      publicUrl: "http://legacy:4200",
+      secretCiphertext: "cl",
+      secretNonce: "nl",
+      labels: { runtime: "alpine-shell,linux-container" },
+      spareCapacity: 8,
+    }
+
+    // No updateRunnerHostMemory call for legacy-node -> falls back to slot-only
+    orderBySpy.mockResolvedValueOnce([legacyRunner])
+    expect((await pickRunner("submission", "linux-container", 256))?.id).toBe(
+      "legacy-node",
+    )
   })
 })

@@ -178,9 +178,17 @@ export const HealthPingOutputSchema = z.object({
 })
 
 export const HealthCapacityInputSchema = z.object({})
+export const HostMemoryStatsSchema = z.object({
+  mem_total_mb: z.number().int().nonnegative(),
+  mem_available_mb: z.number().int().nonnegative(),
+  min_free_mem_mb: z.number().int().nonnegative(),
+  pending_warmup_mem_mb: z.number().int().nonnegative(),
+  effective_free_mem_mb: z.number().int().nonnegative(),
+})
 export const HealthCapacityOutputSchema = z.object({
   session_used: z.number().int().nonnegative(),
   session_max: z.number().int().nonnegative(),
   submission_used: z.number().int().nonnegative(),
   submission_max: z.number().int().nonnegative(),
+  host_memory: HostMemoryStatsSchema.optional(),
 })

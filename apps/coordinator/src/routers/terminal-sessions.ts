@@ -57,6 +57,10 @@ import {
   runnerExecTimeoutMs,
   type ExecSessionOutput,
 } from "../services/runner-client"
+import {
+  releaseRunnerMemory,
+  reserveRunnerMemory,
+} from "../services/runner-memory-state"
 import { pickRunnerWithReason } from "../services/runner-picker"
 
 const log = createLogger("coordinator:terminal-sessions")
@@ -127,7 +131,7 @@ function isRunnerCapacityError(err: unknown): boolean {
       return true
     }
   }
-  return /\b(runner at session capacity|too_many_requests|no_capacity)\b/i.test(
+  return /\b(runner at session capacity|runner insufficient free memory|too_many_requests|no_capacity)\b/i.test(
     errMessage(err),
   )
 }
@@ -150,7 +154,13 @@ export const terminalSessionsRouter = router({
         "session",
       )
 
-      const picked = await pickRunnerWithReason("session", runtime)
+      const requiredMemoryMb =
+        resolvedLimits.memory_mb + (sidecar?.memory_mb ?? 0)
+      const picked = await pickRunnerWithReason(
+        "session",
+        runtime,
+        requiredMemoryMb,
+      )
       if (picked.status === "no_capacity") {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
@@ -168,17 +178,27 @@ export const terminalSessionsRouter = router({
       const jobId = crypto.randomUUID()
       const containerName = generateContainerName()
 
-      await db.transaction(async (tx) => {
-        await insertExecutionJob(tx, {
-          id: jobId,
-          containerName,
-          runnerId: runner.id,
-          mode: "session",
-          image: input.image,
-          terminalSessionId: input.terminal_session_id,
-          attempt: 1,
+      // Reserve memory synchronously right after selection so concurrent
+      // session creates in the same 5s heartbeat window deduct this workload's
+      // RAM footprint immediately.
+      reserveRunnerMemory(runner.id, jobId, requiredMemoryMb)
+
+      try {
+        await db.transaction(async (tx) => {
+          await insertExecutionJob(tx, {
+            id: jobId,
+            containerName,
+            runnerId: runner.id,
+            mode: "session",
+            image: input.image,
+            terminalSessionId: input.terminal_session_id,
+            attempt: 1,
+          })
         })
-      })
+      } catch (err) {
+        releaseRunnerMemory(runner.id, jobId)
+        throw err
+      }
 
       try {
         const runnerClient = await createRunnerClientFromDb(runner.id, {
@@ -205,6 +225,7 @@ export const terminalSessionsRouter = router({
           ...(sidecar !== undefined ? { sidecar } : {}),
         })
       } catch (err) {
+        releaseRunnerMemory(runner.id, jobId)
         const msg = errMessage(err)
         await db
           .update(executionJobs)

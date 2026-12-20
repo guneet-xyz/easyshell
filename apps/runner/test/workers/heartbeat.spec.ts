@@ -127,13 +127,44 @@ describe("workers/heartbeat", () => {
       submission_max: 4,
     }
     const { heartbeatLoop } = await import("../../src/workers/heartbeat")
-    void heartbeatLoop(() => snapshot).catch(() => {
+    void heartbeatLoop(
+      () => snapshot,
+      () => null,
+    ).catch(() => {
       /* loop is infinite; never resolves cleanly in tests */
     })
 
     await tick(5_001)
 
     expect(heartbeatMutateMock).toHaveBeenCalledWith({ capacity: snapshot })
+  })
+
+  it("includes optional host_memory telemetry on heartbeat when available", async () => {
+    envState.RUNNER_ID = "runner-kojiro"
+    envState.RUNNER_TOKEN = "secret"
+    heartbeatMutateMock.mockResolvedValue({ status: "ack" })
+
+    const hostMemory = {
+      mem_total_mb: 30_720,
+      mem_available_mb: 25_088,
+      min_free_mem_mb: 6_144,
+      pending_warmup_mem_mb: 256,
+      effective_free_mem_mb: 18_688,
+    }
+    const { heartbeatLoop } = await import("../../src/workers/heartbeat")
+    void heartbeatLoop(
+      () => DEFAULT_SNAPSHOT,
+      () => hostMemory,
+    ).catch(() => {
+      /* loop is infinite */
+    })
+
+    await tick(5_001)
+
+    expect(heartbeatMutateMock).toHaveBeenCalledWith({
+      capacity: DEFAULT_SNAPSHOT,
+      host_memory: hostMemory,
+    })
   })
 
   it("includes advertised runtime labels on heartbeat when RUNNER_RUNTIME_LABELS is set", async () => {
@@ -143,7 +174,10 @@ describe("workers/heartbeat", () => {
     heartbeatMutateMock.mockResolvedValue({ status: "ack" })
 
     const { heartbeatLoop } = await import("../../src/workers/heartbeat")
-    void heartbeatLoop(() => DEFAULT_SNAPSHOT).catch(() => {
+    void heartbeatLoop(
+      () => DEFAULT_SNAPSHOT,
+      () => null,
+    ).catch(() => {
       /* loop is infinite */
     })
 

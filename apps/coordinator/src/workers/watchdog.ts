@@ -50,6 +50,10 @@ import {
   pingRunnerHealth,
 } from "../services/runner-client"
 import {
+  deleteRunnerMemoryState,
+  pruneRunnerMemoryState,
+} from "../services/runner-memory-state"
+import {
   clearAllRunnerPingState,
   getRunnerMissedPings,
   pruneRunnerPingState,
@@ -105,7 +109,9 @@ export async function pingActiveRunners(
     .from(runners)
     .where(and(eq(runners.status, "active"), isNull(runners.revokedAt)))
 
-  pruneRunnerPingState(new Set(activeRunners.map((r) => r.id)))
+  const activeRunnerIdSet = new Set(activeRunners.map((r) => r.id))
+  pruneRunnerPingState(activeRunnerIdSet)
+  pruneRunnerMemoryState(activeRunnerIdSet)
 
   if (activeRunners.length === 0) return []
 
@@ -134,6 +140,7 @@ export async function pingActiveRunners(
           .returning({ id: runners.id })
 
         resetRunnerMissedPings(runner.id)
+        deleteRunnerMemoryState(runner.id)
 
         if (updated.length > 0) {
           staleRunnerIds.push(runner.id)
@@ -178,12 +185,14 @@ export async function markStaleRunners(): Promise<void> {
   if (result.length > 0) {
     for (const r of result) {
       resetRunnerMissedPings(r.id)
+      deleteRunnerMemoryState(r.id)
     }
     log.warn(
       { count: result.length, runner_ids: result.map((r) => r.id) },
       "watchdog.runners-marked-stale",
     )
   }
+  pruneRunnerMemoryState()
 }
 
 // ─── 2. Job watchdog (poll runner for jobs without recent push) ─────────────

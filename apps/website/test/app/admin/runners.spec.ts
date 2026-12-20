@@ -46,8 +46,10 @@ vi.mock("@/lib/server/actions/admin-runners", () => ({
 const {
   classifyHeartbeatFreshness,
   computeFleetSummary,
+  computeHostMemoryMetrics,
   computeRunnerUsage,
   computeUtilization,
+  formatMemoryGiB,
   formatRelativeAge,
   parseRunnerLabels,
 } = await import("@/app/admin/runners/_lib/runner-stats")
@@ -415,6 +417,62 @@ describe("runner-stats pure computations", () => {
       classifyHeartbeatFreshness(new Date("2026-12-17T11:55:00Z"), FIXED_NOW),
     ).toBe("stale")
   })
+
+  it("computes Host RAM metrics cleanly, handles 0 total without NaN, and flags high pressure when floor is reached", () => {
+    expect(computeHostMemoryMetrics(null)).toBeNull()
+    expect(computeHostMemoryMetrics(undefined)).toBeNull()
+
+    expect(
+      computeHostMemoryMetrics({
+        memTotalMb: 0,
+        memAvailableMb: 0,
+        effectiveFreeMemMb: 0,
+        minFreeMemMb: 0,
+      }),
+    ).toEqual({
+      usedMb: 0,
+      totalMb: 0,
+      availableMb: 0,
+      effectiveFreeMb: 0,
+      minFreeMb: 0,
+      pct: 0,
+      barWidthPct: 0,
+      level: "idle",
+    })
+
+    // 5.5 / 30.0 GiB used (18%), 24.5 GiB free, 18.5 GiB schedulable, 6.0 GiB floor
+    expect(
+      computeHostMemoryMetrics({
+        memTotalMb: 30_720,
+        memAvailableMb: 25_088,
+        effectiveFreeMemMb: 18_944,
+        minFreeMemMb: 6_144,
+      }),
+    ).toEqual({
+      usedMb: 5_632,
+      totalMb: 30_720,
+      availableMb: 25_088,
+      effectiveFreeMb: 18_944,
+      minFreeMb: 6_144,
+      pct: 18,
+      barWidthPct: 18,
+      level: "healthy",
+    })
+
+    // Even at 80% used, 0 schedulable RAM (at minFree floor) escalates level to "high"
+    expect(
+      computeHostMemoryMetrics({
+        memTotalMb: 30_720,
+        memAvailableMb: 6_144,
+        effectiveFreeMemMb: 0,
+        minFreeMemMb: 6_144,
+      })?.level,
+    ).toBe("high")
+
+    expect(formatMemoryGiB(5_632)).toBe("5.5")
+    expect(formatMemoryGiB(30_720)).toBe("30.0")
+    expect(formatMemoryGiB(25_088)).toBe("24.5")
+  })
 })
 
 describe("/admin/runners read-only dashboard rendering", () => {
@@ -551,6 +609,49 @@ describe("/admin/runners read-only dashboard rendering", () => {
 
     expect(html).toContain('aria-valuetext="109% (70 of 64)"')
     expect(html).toContain('aria-valuetext="150% (12 of 8)"')
+  })
+
+  it("renders accessible Host RAM progress bar with clamped aria-valuenow when hostMemory is present and omits it when absent", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(RunnerFleetDashboard, {
+        runners: [
+          makeRunner({
+            id: "r-kojiro",
+            name: "kojiro",
+            status: "active",
+            hostMemory: {
+              memTotalMb: 30_720,
+              memAvailableMb: 25_088,
+              effectiveFreeMemMb: 18_944,
+              minFreeMemMb: 6_144,
+            },
+          }),
+          makeRunner({
+            id: "r-legacy",
+            name: "legacy",
+            status: "active",
+            hostMemory: null,
+          }),
+        ],
+        now: FIXED_NOW,
+      }),
+    )
+
+    expect(html).toContain('data-testid="runner-host-memory-kojiro"')
+    expect(html).toContain("Host RAM")
+    expect(html).toContain("5.5 / 30.0 GiB used")
+    expect(html).toContain("24.5 GiB free")
+    expect(html).toContain("18.5 GiB schedulable")
+    expect(html).toContain("6.0 GiB floor")
+    expect(html).toContain('aria-label="kojiro host memory utilization"')
+    expect(html).toContain('aria-valuenow="18"')
+    expect(html).toContain(
+      'aria-valuetext="18% (5.5 / 30.0 GiB used, 24.5 GiB free)"',
+    )
+    expect(html).not.toContain('data-testid="runner-host-memory-legacy"')
+    expect(html).not.toContain("text-neutral-500")
+    expect(html).not.toContain("opacity-80")
+    expect(html).not.toContain("NaN")
   })
 
   it("renders empty runner fleet gracefully without NaN or create-runner prompts", () => {

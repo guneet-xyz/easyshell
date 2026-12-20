@@ -9,6 +9,7 @@ import type { Context } from "../context"
 import { db } from "../db"
 import { ExecutionModeSchema } from "../schemas"
 import { UNASSIGNED_RUNNER_ID } from "../services/jobs"
+import { getAllRunnerMemoryStats } from "../services/runner-memory-state"
 import { encryptSecret } from "../services/secret"
 
 const t = initTRPC.context<Context>().create()
@@ -69,6 +70,14 @@ const AdminListRunnersOutputSchema = z.object({
           concurrency: z.number().int().positive(),
         }),
       ),
+      host_memory: z
+        .object({
+          mem_total_mb: z.number().int().nonnegative(),
+          mem_available_mb: z.number().int().nonnegative(),
+          effective_free_mem_mb: z.number().int().nonnegative(),
+          min_free_mem_mb: z.number().int().nonnegative(),
+        })
+        .optional(),
     }),
   ),
 })
@@ -170,20 +179,34 @@ export const adminRouter = router({
           arr.push({ mode: c.mode, concurrency: c.concurrency })
           capsByRunner.set(c.runnerId, arr)
         }
+        const memoryByRunner = getAllRunnerMemoryStats()
         return {
-          runners: rows.map((r) => ({
-            id: r.id,
-            name: r.name,
-            public_url: r.publicUrl,
-            region: r.region,
-            labels: normalizeLabels(r.labels),
-            version: r.version,
-            status: r.revokedAt ? ("revoked" as const) : r.status,
-            last_seen_at: r.lastSeenAt,
-            revoked_at: r.revokedAt,
-            registered_at: r.registeredAt,
-            capabilities: capsByRunner.get(r.id) ?? [],
-          })),
+          runners: rows.map((r) => {
+            const mem = !r.revokedAt ? memoryByRunner.get(r.id) : undefined
+            return {
+              id: r.id,
+              name: r.name,
+              public_url: r.publicUrl,
+              region: r.region,
+              labels: normalizeLabels(r.labels),
+              version: r.version,
+              status: r.revokedAt ? ("revoked" as const) : r.status,
+              last_seen_at: r.lastSeenAt,
+              revoked_at: r.revokedAt,
+              registered_at: r.registeredAt,
+              capabilities: capsByRunner.get(r.id) ?? [],
+              ...(mem
+                ? {
+                    host_memory: {
+                      mem_total_mb: mem.mem_total_mb,
+                      mem_available_mb: mem.mem_available_mb,
+                      effective_free_mem_mb: mem.effective_free_mem_mb,
+                      min_free_mem_mb: mem.min_free_mem_mb,
+                    },
+                  }
+                : {}),
+            }
+          }),
         }
       }),
     revoke: websiteProcedure

@@ -69,6 +69,13 @@ import {
   getRuntimeSubmissionUsed,
   tryReserveSubmission,
 } from "../services/capacity"
+import {
+  estimateRuntimeMemoryMb,
+  getHostMemoryStats,
+  hasMemoryHeadroom,
+  releaseWarmupMemory,
+  reserveWarmupMemory,
+} from "../services/host-memory"
 import { clearInFlight, markInFlight } from "../services/in-flight"
 import { parseLiveVerifyOutput } from "../services/live-verify"
 import {
@@ -724,6 +731,7 @@ function runSubmissionJob(params: {
       clearInFlight(jobId)
       // Decrement exactly once, after the runtime lifecycle is fully done.
       decrementSubmission(runtime, jobId)
+      releaseWarmupMemory(jobId)
       // Enqueue cleanup for the cleanup worker as belt-and-suspenders GC.
       db.prepare(
         `INSERT OR IGNORE INTO cleanup_pending
@@ -854,6 +862,31 @@ export function createJobsRouter(
             slotReserved = true
           }
 
+          // 2b. Local defense-in-depth host RAM admission gate — checks live
+          //     `/proc/meminfo` headroom minus floor & active warmup reservations
+          //     so a stale 5s heartbeat can never push a 0-swap host into OOM.
+          const requiredMemoryMb =
+            estimateRuntimeMemoryMb(input.runtime, validatedLimits.memoryMb) +
+            (validatedSidecar?.memoryMb ?? 0)
+          if (!hasMemoryHeadroom(requiredMemoryMb)) {
+            const hostMemory = getHostMemoryStats()
+            if (slotReserved) {
+              decrementSubmission(input.runtime, input.job_id)
+            }
+            log.warn(
+              {
+                job_id: input.job_id,
+                runtime: input.runtime ?? "alpine-shell",
+                required_mb: requiredMemoryMb,
+                ...(hostMemory ? { host_memory: hostMemory } : {}),
+                reason: "insufficient_free_memory",
+              },
+              "job.accept.insufficient-memory",
+            )
+            return { status: "at_capacity" }
+          }
+          reserveWarmupMemory(input.job_id, requiredMemoryMb)
+
           // 3. Insert the accepted_job + container rows in a single transaction
           //    so the runner never has a container row without its parent job.
           const now = Date.now()
@@ -901,6 +934,7 @@ export function createJobsRouter(
             if (slotReserved) {
               decrementSubmission(input.runtime, input.job_id)
             }
+            releaseWarmupMemory(input.job_id)
             throw err
           }
 

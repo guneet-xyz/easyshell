@@ -39,6 +39,14 @@ export const JobStatusSchema = z.enum([
 
 // ─── runners.* ───────────────────────────────────────────────────────────────
 
+export const HostMemoryReportSchema = z.object({
+  mem_total_mb: z.number().int().nonnegative(),
+  mem_available_mb: z.number().int().nonnegative(),
+  min_free_mem_mb: z.number().int().nonnegative(),
+  pending_warmup_mem_mb: z.number().int().nonnegative().optional(),
+  effective_free_mem_mb: z.number().int().nonnegative(),
+})
+
 export const HeartbeatInputSchema = z.object({
   capacity: z.object({
     session_used: z.number().int().nonnegative(),
@@ -47,6 +55,7 @@ export const HeartbeatInputSchema = z.object({
     submission_max: z.number().int().nonnegative(),
   }),
   labels: z.record(z.string(), z.string()).optional(),
+  host_memory: HostMemoryReportSchema.optional(),
 })
 export const HeartbeatOutputSchema = z.object({
   status: z.enum(["ack", "drain", "deregister"]),

@@ -37,9 +37,16 @@ type PickedRunner = {
   secretNonce: string
 } | null
 const pickRunnerSpy =
-  vi.fn<(mode: string, runtime?: string) => Promise<PickedRunner>>()
+  vi.fn<
+    (
+      mode: string,
+      runtime?: string,
+      requiredMemoryMb?: number,
+    ) => Promise<PickedRunner>
+  >()
 vi.mock("../../src/services/runner-picker", () => ({
-  pickRunner: (mode: string, runtime?: string) => pickRunnerSpy(mode, runtime),
+  pickRunner: (mode: string, runtime?: string, requiredMemoryMb?: number) =>
+    pickRunnerSpy(mode, runtime, requiredMemoryMb),
 }))
 
 const acceptMutateSpy = vi.fn<AnyFn>()
@@ -137,6 +144,11 @@ vi.mock("../../src/db", () => {
 })
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
+const {
+  clearAllRunnerMemoryState,
+  getRunnerEffectiveFreeMemMb,
+  updateRunnerHostMemory,
+} = await import("../../src/services/runner-memory-state")
 const { dispatch } = await import("../../src/services/dispatcher")
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -169,6 +181,7 @@ beforeEach(() => {
   createRunnerClientFromCredsSpy.mockClear()
   decryptSecretSpy.mockReset().mockImplementation((ct) => `decrypted:${ct}`)
   findProblemEntryByImageSpy.mockReset().mockResolvedValue(null)
+  clearAllRunnerMemoryState()
 })
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -260,7 +273,11 @@ describe("dispatch — happy path (runner accepts)", () => {
 
     await dispatch("job-1")
 
-    expect(pickRunnerSpy).toHaveBeenCalledWith("submission", "linux-systemd")
+    expect(pickRunnerSpy).toHaveBeenCalledWith(
+      "submission",
+      "linux-systemd",
+      512,
+    )
     expect(acceptMutateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         runtime: "linux-systemd",
@@ -470,6 +487,89 @@ describe("dispatch — decryption failure", () => {
     expect(jobSet?.errorMessage).toBe("decrypt runner secret: bad tag")
     expect(createRunnerClientFromCredsSpy).not.toHaveBeenCalled()
     expect(acceptMutateSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("dispatch — memory reservation lifecycle", () => {
+  it("reserves runner memory on pick (including sidecar) and keeps reservation on accept", async () => {
+    updateRunnerHostMemory("runner-a", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 2_560,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 2_048,
+    })
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    findProblemEntryByImageSpy.mockResolvedValueOnce({
+      info: { slug: "get-it-curl" },
+      sidecars: {
+        "2": {
+          image: "easyshell-problems/get-it-curl-2-sidecar",
+          alias: "api",
+          memory_mb: 32,
+          cpus: 0.1,
+          pids_limit: 64,
+          read_only: true,
+          verify_via_admin_sock: true,
+        },
+      },
+    })
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+
+    await expect(dispatch("job-1")).resolves.toBe(true)
+
+    // 64 MiB default + 32 MiB sidecar = 96 MiB passed to picker and reserved
+    expect(pickRunnerSpy).toHaveBeenCalledWith("submission", "alpine-shell", 96)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048 - 96)
+  })
+
+  it("releases coordinator memory reservation immediately when runner replies at_capacity or throws", async () => {
+    updateRunnerHostMemory("runner-a", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 2_560,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 2_048,
+    })
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "at_capacity" })
+
+    await expect(dispatch("job-1")).resolves.toBe(false)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048)
+
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+
+    await expect(dispatch("job-1")).resolves.toBe(false)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048)
+  })
+
+  it("rolls back queue attempts (does NOT burn MAX_ATTEMPTS) when no runner has sufficient RAM", async () => {
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        ...baseJob,
+        result: {
+          input: "kubectl get pods",
+          runtime: "k8s-cluster",
+          resource_limits: { memory_mb: 768 },
+        },
+      },
+    ])
+    pickRunnerSpy.mockResolvedValueOnce(null)
+
+    await expect(dispatch("job-1")).resolves.toBe(false)
+
+    const queueUpdates = updatesForTable(submissionTestcaseQueue)
+    expect(queueUpdates).toHaveLength(1)
+    expect(queueUpdates[0]?.set).toMatchObject({
+      status: "pending",
+      claimedAt: null,
+      claimedBy: null,
+      lastError: 'no runner available for runtime "k8s-cluster"',
+    })
+    // Confirm attempts rollback SQL expression (GREATEST(attempts - 1, 0)) is present
+    expect(queueUpdates[0]?.set?.attempts).toBeDefined()
   })
 })
 

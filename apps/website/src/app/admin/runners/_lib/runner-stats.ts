@@ -19,6 +19,13 @@ export interface RunnerHeartbeatRecord {
   submissionMax: number
 }
 
+export interface RunnerHostMemoryRecord {
+  memTotalMb: number
+  memAvailableMb: number
+  effectiveFreeMemMb: number
+  minFreeMemMb: number
+}
+
 export interface RunnerRecord {
   id: string
   name: string
@@ -31,6 +38,7 @@ export interface RunnerRecord {
   registered_at: Date | string
   capabilities: RunnerCapabilityRecord[]
   heartbeat: RunnerHeartbeatRecord | null
+  hostMemory?: RunnerHostMemoryRecord | null
 }
 
 export type UtilizationLevel = "idle" | "healthy" | "elevated" | "high"
@@ -39,6 +47,17 @@ export interface UtilizationMetrics {
   used: number
   max: number
   headroom: number
+  pct: number
+  barWidthPct: number
+  level: UtilizationLevel
+}
+
+export interface HostMemoryMetrics {
+  usedMb: number
+  totalMb: number
+  availableMb: number
+  effectiveFreeMb: number
+  minFreeMb: number
   pct: number
   barWidthPct: number
   level: UtilizationLevel
@@ -63,6 +82,7 @@ export interface RunnerUsageSummary {
   metadataLabels: Array<[string, string]>
   sessions: UtilizationMetrics
   submissions: UtilizationMetrics
+  hostMemory: HostMemoryMetrics | null
   hasHeartbeat: boolean
   lastSeenAt: Date | null
   lastSeenRelative: string
@@ -183,6 +203,58 @@ export function computeUtilization(
   }
 }
 
+export function computeHostMemoryMetrics(
+  hostMemory: RunnerHostMemoryRecord | null | undefined,
+): HostMemoryMetrics | null {
+  if (!hostMemory) return null
+
+  const totalMb =
+    Number.isFinite(hostMemory.memTotalMb) && hostMemory.memTotalMb > 0
+      ? Math.floor(hostMemory.memTotalMb)
+      : 0
+  const availableMb =
+    Number.isFinite(hostMemory.memAvailableMb) && hostMemory.memAvailableMb > 0
+      ? Math.floor(hostMemory.memAvailableMb)
+      : 0
+  const effectiveFreeMb =
+    Number.isFinite(hostMemory.effectiveFreeMemMb) &&
+    hostMemory.effectiveFreeMemMb > 0
+      ? Math.floor(hostMemory.effectiveFreeMemMb)
+      : 0
+  const minFreeMb =
+    Number.isFinite(hostMemory.minFreeMemMb) && hostMemory.minFreeMemMb > 0
+      ? Math.floor(hostMemory.minFreeMemMb)
+      : 0
+
+  const usedMb = Math.max(0, totalMb - availableMb)
+  const pct = totalMb > 0 ? Math.round((usedMb / totalMb) * 100) : 0
+  const barWidthPct = Math.min(100, Math.max(0, pct))
+  const level: UtilizationLevel =
+    totalMb === 0 || usedMb === 0
+      ? "idle"
+      : pct >= 85 || effectiveFreeMb === 0
+        ? "high"
+        : pct >= 60
+          ? "elevated"
+          : "healthy"
+
+  return {
+    usedMb,
+    totalMb,
+    availableMb,
+    effectiveFreeMb,
+    minFreeMb,
+    pct,
+    barWidthPct,
+    level,
+  }
+}
+
+export function formatMemoryGiB(mb: number): string {
+  const safeMb = Number.isFinite(mb) && mb > 0 ? mb : 0
+  return (safeMb / 1024).toFixed(1)
+}
+
 function toValidDate(value: Date | string | null | undefined): Date | null {
   if (!value) return null
   const parsed = value instanceof Date ? value : new Date(value)
@@ -255,6 +327,7 @@ export function computeRunnerUsage(
     ...parsedLabels,
     sessions: computeUtilization(sessionUsed, sessionMax),
     submissions: computeUtilization(submissionUsed, submissionMax),
+    hostMemory: computeHostMemoryMetrics(runner.hostMemory),
     hasHeartbeat,
     lastSeenAt,
     lastSeenRelative: formatRelativeAge(lastSeenAt, now),

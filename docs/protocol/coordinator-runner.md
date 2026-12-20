@@ -219,6 +219,15 @@ input = z.object({
     submission_max: z.number().int().nonnegative(),
   }),
   labels: z.record(z.string(), z.string()).optional(), // merged into easyshell_runner.labels when non-empty
+  host_memory: z
+    .object({
+      mem_total_mb: z.number().int().nonnegative(),
+      mem_available_mb: z.number().int().nonnegative(),
+      min_free_mem_mb: z.number().int().nonnegative(),
+      pending_warmup_mem_mb: z.number().int().nonnegative().optional(),
+      effective_free_mem_mb: z.number().int().nonnegative(),
+    })
+    .optional(), // live host RAM sampled from /proc/meminfo; kept in Coordinator memory (30s TTL)
 })
 output = z.object({ status: z.enum(["ack", "drain", "deregister"]) })
 
@@ -280,6 +289,14 @@ output = z.object({
           concurrency: z.number().int().positive(),
         }),
       ),
+      host_memory: z
+        .object({
+          mem_total_mb: z.number().int().nonnegative(),
+          mem_available_mb: z.number().int().nonnegative(),
+          effective_free_mem_mb: z.number().int().nonnegative(),
+          min_free_mem_mb: z.number().int().nonnegative(),
+        })
+        .optional(), // present when runner reported fresh (<30s) live host_memory telemetry
     }),
   ),
 })
@@ -764,6 +781,15 @@ output = z.object({
   session_max: z.number().int().nonnegative(),
   submission_used: z.number().int().nonnegative(),
   submission_max: z.number().int().nonnegative(),
+  host_memory: z
+    .object({
+      mem_total_mb: z.number().int().nonnegative(),
+      mem_available_mb: z.number().int().nonnegative(),
+      min_free_mem_mb: z.number().int().nonnegative(),
+      pending_warmup_mem_mb: z.number().int().nonnegative(),
+      effective_free_mem_mb: z.number().int().nonnegative(),
+    })
+    .optional(),
 })
 ```
 
@@ -781,14 +807,16 @@ output = z.object({
 
 ## Protocol — Runner Selection & Priority Failover
 
-When picking an `active`, non-revoked runner for `mode` (`session` or `submission`) and `requiredRuntime`:
+When picking an `active`, non-revoked runner for `mode` (`session` or `submission`), `requiredRuntime`, and optional `requiredMemoryMb`:
 
 1. Filter to runners whose `labels.runtime` / `labels.runtimes` match `requiredRuntime` (unlabeled runners match only `alpine-shell`). If none match, return `no_matching_runtime`.
-2. Filter to runners with `spareCapacity > 0` for `mode`. If none have capacity, return `no_capacity`.
+2. Filter to runners with `spareCapacity > 0` for `mode` **and** (when the runner has fresh `<30s` `host_memory` telemetry and `requiredMemoryMb` is specified) `effectiveFreeMemMb >= requiredMemoryMb`, where `effectiveFreeMemMb` deducts active short-TTL (15s) coordinator-side dispatch reservations so bursts within a single 5s heartbeat window cannot double-book free RAM. Runners without fresh `host_memory` telemetry fall back to slot-only selection for rolling-upgrade compatibility. If no compatible runner qualifies, return `no_capacity` (submissions stay `pending` without burning `MAX_ATTEMPTS`; sessions return `429 TOO_MANY_REQUESTS`).
 3. Sort eligible runners deterministically by:
    1. `priority DESC` — parsed from `labels.priority` (finite number or numeric string, defaulting to `0`; advertised by runner via `RUNNER_LABELS=priority=100`, JSON `RUNNER_LABELS`, or `RUNNER_PRIORITY=100`).
-   2. `spareCapacity DESC` — load-balance across equal-priority runners.
-   3. `runner.id ASC` — deterministic tie-breaker.
+   2. `effectiveFreeMemMb DESC` — prefer equal-priority runners with more live schedulable host RAM.
+   3. `spareCapacity DESC` — load-balance across equal-priority runners.
+   4. `runner.id ASC` — deterministic tie-breaker.
+4. Defense-in-depth on Runner: before spawning a container or microVM, `terminalSessions.create` and `jobs.accept` re-check live `/proc/meminfo` headroom (`RUNNER_MIN_FREE_MEM_MB` floor + `RUNNER_MEM_WARMUP_TTL_MS` warmup reservations) and reject cleanly (`TOO_MANY_REQUESTS` / `{ status: "at_capacity" }`) if memory dropped below the floor since the last heartbeat.
 
 ## Protocol — periodic sweepers (Coordinator)
 

@@ -12,6 +12,10 @@ import {
   HeartbeatInputSchema,
   HeartbeatOutputSchema,
 } from "../schemas"
+import {
+  deleteRunnerMemoryState,
+  updateRunnerHostMemory,
+} from "../services/runner-memory-state"
 import { resetRunnerMissedPings } from "../services/runner-ping-state"
 
 const log = createLogger("coordinator:runners")
@@ -82,6 +86,9 @@ export const runnersRouter = router({
         })
 
       resetRunnerMissedPings(ctx.runnerId)
+      if (input.host_memory) {
+        updateRunnerHostMemory(ctx.runnerId, input.host_memory)
+      }
 
       log.debug({ runner_id: ctx.runnerId }, "runner.heartbeat")
       return { status: "ack" as const }
@@ -95,6 +102,7 @@ export const runnersRouter = router({
         .update(runners)
         .set({ status: "deregistered", deregisteredAt: new Date() })
         .where(eq(runners.id, ctx.runnerId))
+      deleteRunnerMemoryState(ctx.runnerId)
       log.info({ runner_id: ctx.runnerId }, "runner.deregistered")
       return { ok: true as const }
     }),

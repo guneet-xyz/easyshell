@@ -81,4 +81,24 @@ describe("firecracker/config runtime rootfsSizeMb & bootTimeoutMs bounds", () =>
       DEFAULT_FIRECRACKER_K8S_BOOT_TIMEOUT_MS,
     )
   })
+
+  it("resolves snapshot defaults and explicit overrides safely", () => {
+    const config = resolveFirecrackerConfig({ poolDir: "/mnt/fc-pool" })
+    expect(config.snapshotEnabled).toBe(false)
+    expect(config.snapshotRuntimes).toEqual(["k8s-cluster"])
+    expect(config.snapshotMaxEntries).toBe(12)
+    expect(config.snapshotDir).toBe("/mnt/fc-pool/snapshots")
+
+    const custom = resolveFirecrackerConfig({
+      poolDir: "/mnt/fc-pool",
+      snapshotEnabled: true,
+      snapshotRuntimes: ["k8s-cluster", "linux-systemd"],
+      snapshotMaxEntries: 24,
+      snapshotDir: "/mnt/fast-nvme/snapshots",
+    })
+    expect(custom.snapshotEnabled).toBe(true)
+    expect(custom.snapshotRuntimes).toEqual(["k8s-cluster", "linux-systemd"])
+    expect(custom.snapshotMaxEntries).toBe(24)
+    expect(custom.snapshotDir).toBe("/mnt/fast-nvme/snapshots")
+  })
 })

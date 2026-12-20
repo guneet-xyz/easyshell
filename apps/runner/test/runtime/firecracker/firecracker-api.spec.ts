@@ -282,4 +282,148 @@ describe("firecracker/firecracker-api", () => {
       new FirecrackerApiClient({ socketPath: regFile }).getInstanceInfo(),
     ).rejects.toMatchObject({ code: "ENOTSOCK" })
   })
+
+  it("sends PATCH /vm, PUT /snapshot/create, and PUT /snapshot/load payloads and validates inputs/errors", async () => {
+    const sockPath = makeSocketPath("fc-api-snap")
+    const calls: Array<{ method: string; path: string; body: unknown }> = []
+    let failNext = false
+
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8")
+        const body = raw ? (JSON.parse(raw) as unknown) : undefined
+        calls.push({
+          method: req.method ?? "",
+          path: req.url ?? "",
+          body,
+        })
+        if (failNext) {
+          failNext = false
+          res.writeHead(400, { "content-type": "application/json" })
+          res.end(
+            JSON.stringify({
+              fault_message: "Load snapshot error: CRC mismatch",
+            }),
+          )
+          return
+        }
+        res.writeHead(204)
+        res.end()
+      })
+    })
+    openServers.push(server)
+    await new Promise<void>((resolve) => server.listen(sockPath, resolve))
+
+    const api = new FirecrackerApiClient({ socketPath: sockPath })
+
+    await api.patchVmState("Paused")
+    await api.createSnapshot({
+      snapshot_type: "Full",
+      snapshot_path: "/snapshot.vmstate",
+      mem_file_path: "/snapshot.mem",
+    })
+    await api.patchVmState("Resumed")
+    await api.loadSnapshot({
+      snapshot_path: "/snapshot.vmstate",
+      mem_backend: {
+        backend_type: "File",
+        backend_path: "/snapshot.mem",
+      },
+      resume_vm: true,
+    })
+    await api.loadSnapshot({
+      snapshot_path: "/snapshot.vmstate",
+      mem_backend: {
+        backend_type: "File",
+        backend_path: "/snapshot.mem",
+      },
+      enable_diff_snapshots: false,
+      track_dirty_pages: false,
+      resume_vm: true,
+    })
+
+    expect(calls).toEqual([
+      { method: "PATCH", path: "/vm", body: { state: "Paused" } },
+      {
+        method: "PUT",
+        path: "/snapshot/create",
+        body: {
+          snapshot_type: "Full",
+          snapshot_path: "/snapshot.vmstate",
+          mem_file_path: "/snapshot.mem",
+        },
+      },
+      { method: "PATCH", path: "/vm", body: { state: "Resumed" } },
+      {
+        method: "PUT",
+        path: "/snapshot/load",
+        body: {
+          snapshot_path: "/snapshot.vmstate",
+          mem_backend: {
+            backend_type: "File",
+            backend_path: "/snapshot.mem",
+          },
+          resume_vm: true,
+        },
+      },
+      {
+        method: "PUT",
+        path: "/snapshot/load",
+        body: {
+          snapshot_path: "/snapshot.vmstate",
+          mem_backend: {
+            backend_type: "File",
+            backend_path: "/snapshot.mem",
+          },
+          enable_diff_snapshots: false,
+          track_dirty_pages: false,
+          resume_vm: true,
+        },
+      },
+    ])
+
+    // Validation errors reject synchronously without calling the socket
+    await expect(
+      api.createSnapshot({
+        snapshot_type: "Full",
+        snapshot_path: "  ",
+        mem_file_path: "/snapshot.mem",
+      }),
+    ).rejects.toThrow(/snapshot_path must be non-empty/)
+    await expect(
+      api.createSnapshot({
+        snapshot_type: "Full",
+        snapshot_path: "/snapshot.vmstate",
+        mem_file_path: "",
+      }),
+    ).rejects.toThrow(/mem_file_path must be non-empty/)
+    await expect(
+      api.loadSnapshot({
+        snapshot_path: "",
+        mem_backend: { backend_type: "File", backend_path: "/snapshot.mem" },
+      }),
+    ).rejects.toThrow(/snapshot_path must be non-empty/)
+    await expect(
+      api.loadSnapshot({
+        snapshot_path: "/snapshot.vmstate",
+        mem_backend: { backend_type: "File", backend_path: " " },
+      }),
+    ).rejects.toThrow(/mem_backend\.backend_path must be non-empty/)
+
+    // Fault response surfaces as FirecrackerApiError
+    failNext = true
+    await expect(
+      api.loadSnapshot({
+        snapshot_path: "/snapshot.vmstate",
+        mem_backend: { backend_type: "File", backend_path: "/snapshot.mem" },
+        resume_vm: true,
+      }),
+    ).rejects.toMatchObject({
+      name: "FirecrackerApiError",
+      statusCode: 400,
+      faultMessage: "Load snapshot error: CRC mismatch",
+    })
+  })
 })

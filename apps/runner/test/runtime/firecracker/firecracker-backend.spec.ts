@@ -58,6 +58,7 @@ const {
   FirecrackerBackend,
   FirecrackerImageCache,
   FirecrackerJailer,
+  FirecrackerSnapshotCache,
   parseRunnerBackends,
   UnsupportedRuntimeError,
   VmAgentRpcError,
@@ -281,6 +282,10 @@ describe("firecracker/FirecrackerBackend lifecycle, verifyLive fail-closed, snap
         maxRootfsSizeMb: 8192,
         pidsMax: 64,
         newPidNs: true,
+        snapshotEnabled: false,
+        snapshotRuntimes: ["k8s-cluster"],
+        snapshotMaxEntries: 12,
+        snapshotDir: path.join(poolDir, "snapshots"),
         workingDir: workDir,
       },
       imageCache,
@@ -830,5 +835,158 @@ describe("firecracker/FirecrackerBackend lifecycle, verifyLive fail-closed, snap
       "easyshell-problems/ckad-netpol-1",
       expect.objectContaining({ runtime: "k8s-cluster", rootfsSizeMb: 4096 }),
     )
+  })
+
+  it("uses snapshot restore for eligible runtimes, falls back gracefully to cold boot on error, bypasses extraDisks, and protects active builder VMs from orphan reaping", async () => {
+    const { dir, workDir, imageCache, jailer, clientMock, sampleMeta } =
+      createWiredBackend()
+    const poolDir = path.join(dir, "pool")
+    const chrootBaseDir = path.join(dir, "jailer")
+    const kernelPath = path.join(dir, "vmlinux")
+    const agentDiskPath = path.join(dir, "agent.ext4")
+    const snapDir = path.join(poolDir, "snapshots")
+
+    const snapshotCache = new FirecrackerSnapshotCache(
+      {
+        kernelPath,
+        agentDiskPath,
+        bootArgs: "console=ttyS0",
+        vsockPort: 10789,
+      },
+      jailer,
+      { snapshotsDir: snapDir, maxEntries: 12 },
+    )
+
+    const fakeSnapshot = {
+      cacheKey: "b".repeat(64),
+      dirPath: path.join(snapDir, "b".repeat(64)),
+      vmstatePath: path.join(snapDir, "b".repeat(64), "snapshot.vmstate"),
+      memPath: path.join(snapDir, "b".repeat(64), "snapshot.mem"),
+      rootfsPath: path.join(snapDir, "b".repeat(64), "rootfs.ext4"),
+      metaPath: path.join(snapDir, "b".repeat(64), "meta.json"),
+      vcpus: 2,
+      memMib: 768,
+      cid: 3,
+      metadata: {
+        key: "b".repeat(64),
+        digest: "a".repeat(64),
+        runtime: "k8s-cluster" as const,
+        image: "easyshell-problems/ckad-pod-1",
+        createdAt: new Date().toISOString(),
+        vcpus: 2,
+        memMib: 768,
+        rootfsSizeMb: 4096,
+        cid: 3,
+      },
+      cached: true,
+    }
+
+    const ensureSnapshotSpy = vi
+      .spyOn(snapshotCache, "ensureSnapshot")
+      .mockResolvedValue(fakeSnapshot)
+    const isActiveBuilderSpy = vi
+      .spyOn(snapshotCache, "isActiveBuilderVm")
+      .mockImplementation((id) => id === "snap-builder-live")
+    const restoreVmSpy = vi
+      .spyOn(jailer, "restoreVm")
+      .mockResolvedValue({ ...sampleMeta, id: "vm-k8s-snap", cid: 3 })
+    vi.mocked(jailer.launchVm).mockClear()
+
+    const backend = new FirecrackerBackend({
+      poolDir,
+      chrootBaseDir,
+      kernelPath,
+      agentDiskPath,
+      workingDir: workDir,
+      snapshotEnabled: true,
+      snapshotRuntimes: ["k8s-cluster"],
+      snapshotDir: snapDir,
+      imageCache,
+      jailer,
+      snapshotCache,
+      createVmAgentClient: () => clientMock,
+    })
+
+    await backend.init()
+    expect(fs.existsSync(snapDir)).toBe(true)
+
+    // 1. Eligible k8s-cluster VM restores from snapshot without calling launchVm
+    const snapRes = await backend.startInstance({
+      mode: "session",
+      instanceName: "vm-k8s-snap",
+      image: "easyshell-problems/ckad-pod-1",
+      runtime: "k8s-cluster",
+      limits: { memoryMb: 768, cpus: 2, networkMode: "none" },
+      sessionDir: path.join(dir, "k8s-snap-sess"),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    expect(snapRes.exitCode).toBe(0)
+    expect(ensureSnapshotSpy).toHaveBeenCalledTimes(1)
+    expect(restoreVmSpy).toHaveBeenCalledTimes(1)
+    expect(jailer.launchVm).not.toHaveBeenCalled()
+
+    // 2. Snapshot restore failure falls back cleanly to normal cold boot (launchVm)
+    restoreVmSpy.mockRejectedValueOnce(new Error("corrupt vmstate CRC"))
+    const fallbackRes = await backend.startInstance({
+      mode: "session",
+      instanceName: "vm-k8s-fallback",
+      image: "easyshell-problems/ckad-pod-1",
+      runtime: "k8s-cluster",
+      limits: { memoryMb: 768, cpus: 2, networkMode: "none" },
+      sessionDir: path.join(dir, "k8s-fb-sess"),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    expect(fallbackRes.exitCode).toBe(0)
+    expect(jailer.launchVm).toHaveBeenCalledTimes(1)
+
+    // 3. extraDisks bypasses snapshot cleanly even on eligible runtime
+    ensureSnapshotSpy.mockClear()
+    restoreVmSpy.mockClear()
+    vi.mocked(jailer.launchVm).mockClear()
+    await backend.startInstance({
+      mode: "session",
+      instanceName: "vm-k8s-disks",
+      image: "easyshell-problems/ckad-pod-1",
+      runtime: "k8s-cluster",
+      limits: {
+        memoryMb: 768,
+        cpus: 2,
+        networkMode: "none",
+        extraDisks: [{ size_mb: 128 }],
+      },
+      sessionDir: path.join(dir, "k8s-disk-sess"),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    expect(ensureSnapshotSpy).not.toHaveBeenCalled()
+    expect(restoreVmSpy).not.toHaveBeenCalled()
+    expect(jailer.launchVm).toHaveBeenCalledTimes(1)
+
+    // 4. Non-listed runtime (linux-systemd) bypasses snapshot cleanly
+    vi.mocked(jailer.launchVm).mockClear()
+    await backend.startInstance({
+      mode: "session",
+      instanceName: "vm-systemd-nosnap",
+      image: "easyshell-problems/systemd-1",
+      runtime: "linux-systemd",
+      limits: { memoryMb: 512, cpus: 2, networkMode: "none" },
+      sessionDir: path.join(dir, "sd-sess"),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    expect(ensureSnapshotSpy).not.toHaveBeenCalled()
+    expect(jailer.launchVm).toHaveBeenCalledTimes(1)
+
+    // 5. recoverOrphans protects active snapshot builder VMs from reaping
+    const db = new Database(":memory:")
+    migrate(db)
+    let observedActiveCheck: ((id: string) => boolean) | undefined
+    vi.mocked(jailer.reapOrphans).mockImplementationOnce(async (isActive) => {
+      observedActiveCheck = isActive
+      return 0
+    })
+    await backend.recoverOrphans({ db, isJobInFlight: () => false })
+    expect(observedActiveCheck?.("snap-builder-live")).toBe(true)
+    expect(observedActiveCheck?.("snap-builder-crashed")).toBe(false)
+    expect(isActiveBuilderSpy).toHaveBeenCalled()
+    db.close()
   })
 })

@@ -29,9 +29,19 @@ import { createLogger } from "@easyshell/logger"
 import type { ExtraDiskSpec, ProblemRuntime } from "@easyshell/problems/schema"
 
 import type { FirecrackerConfig } from "./config"
-import { FirecrackerApiClient } from "./firecracker-api"
+import {
+  FirecrackerApiClient,
+  type FirecrackerSnapshotCreateParams,
+  type FirecrackerSnapshotLoadParams,
+  type FirecrackerVmState,
+} from "./firecracker-api"
 import type { FirecrackerImageCache } from "./image-cache"
-import { VmAgentClient, type VmAgentHealthResponse } from "./vm-agent-client"
+import {
+  VmAgentClient,
+  type VmAgentExecRequest,
+  type VmAgentExecResult,
+  type VmAgentHealthResponse,
+} from "./vm-agent-client"
 
 const log = createLogger("runner:firecracker:jailer")
 
@@ -51,6 +61,7 @@ const CPU_PERIOD_US = 100_000
 const MIN_CPU_QUOTA_US = 10_000
 const MIN_EXTRA_DISK_MB = 16
 const MAX_JAILER_STDERR_BYTES = 8 * 1024
+const CLOCK_SYNC_TIMEOUT_MS = 3_000
 
 /**
  * Validates and clamps requested extra virtio-blk disks against runner-side
@@ -132,6 +143,18 @@ export interface VmInstanceMetadata {
   memMib: number
 }
 
+export interface CachedSnapshotInfo {
+  cacheKey: string
+  dirPath: string
+  vmstatePath: string
+  memPath: string
+  rootfsPath: string
+  metaPath: string
+  vcpus: number
+  memMib: number
+  cid: number
+}
+
 export interface LaunchVmParams {
   id: string
   mode: "submission" | "session"
@@ -142,6 +165,26 @@ export interface LaunchVmParams {
   cpusQuota: number
   memMib: number
   extraDisks?: readonly ExtraDiskSpec[]
+  expiresAtMs?: number
+  bootTimeoutMs?: number
+  /** Optional fixed guest CID (>= 3), used for deterministic snapshot builds. */
+  fixedCid?: number
+  /**
+   * Optional override for cgroup v2 `memory.max` overhead above `memMib`
+   * (defaults to `VMM_MEMORY_OVERHEAD_MIB = 64` MiB for learner VMs).
+   * Trusted snapshot builder VMs raise this so guest anon RAM + dirty
+   * `/snapshot.mem` page-cache writeback do not trigger memcg OOM.
+   */
+  cgroupMemoryOverheadMib?: number
+}
+
+export interface RestoreVmParams {
+  id: string
+  mode: "submission" | "session"
+  runtime: ProblemRuntime
+  image: string
+  snapshot: CachedSnapshotInfo
+  cpusQuota: number
   expiresAtMs?: number
   bootTimeoutMs?: number
 }
@@ -164,10 +207,23 @@ export interface FirecrackerApiLike {
   }): Promise<void>
   putVsock(vsock: { guest_cid: number; uds_path: string }): Promise<void>
   startInstance(): Promise<void>
+  patchVmState?(state: FirecrackerVmState, timeoutMs?: number): Promise<void>
+  createSnapshot?(
+    params: FirecrackerSnapshotCreateParams,
+    timeoutMs?: number,
+  ): Promise<void>
+  loadSnapshot?(
+    params: FirecrackerSnapshotLoadParams,
+    timeoutMs?: number,
+  ): Promise<void>
 }
 
 export interface VmAgentHealthClientLike {
   health(opts?: { timeoutMs?: number }): Promise<VmAgentHealthResponse>
+  exec?(
+    req: VmAgentExecRequest,
+    stdin?: string | Buffer,
+  ): Promise<VmAgentExecResult>
 }
 
 export type JailerSpawnFn = (
@@ -209,6 +265,7 @@ export function buildJailerArgs(args: {
   chrootBaseDir: string
   cpusQuota: number
   memMib: number
+  cgroupMemoryOverheadMib?: number
   pidsMax: number
   newPidNs: boolean
 }): string[] {
@@ -217,7 +274,11 @@ export function buildJailerArgs(args: {
     MIN_CPU_QUOTA_US,
     Math.round(args.cpusQuota * CPU_PERIOD_US),
   )
-  const memoryMaxBytes = (args.memMib + VMM_MEMORY_OVERHEAD_MIB) * 1024 * 1024
+  const overheadMib = Math.max(
+    0,
+    Math.round(args.cgroupMemoryOverheadMib ?? VMM_MEMORY_OVERHEAD_MIB),
+  )
+  const memoryMaxBytes = (args.memMib + overheadMib) * 1024 * 1024
 
   const argv = [
     "--id",
@@ -555,12 +616,24 @@ export class FirecrackerJailer {
 
     // Synchronously reserve CID BEFORE any `await` (e.g. `cloneRootfs`) so
     // concurrent `launchVm` calls can never allocate the same guest CID.
-    const usedCids = new Set<number>([
-      ...this.reservedCids,
-      ...this.listInstances().map((m) => m.cid),
-    ])
-    const cid = allocateGuestCid(safeId, usedCids)
-    this.reservedCids.add(cid)
+    let cid: number
+    let reservedCid = false
+    if (params.fixedCid !== undefined) {
+      if (!Number.isInteger(params.fixedCid) || params.fixedCid < 3) {
+        throw new Error(
+          `Invalid Firecracker fixedCid "${String(params.fixedCid)}": must be an integer >= 3`,
+        )
+      }
+      cid = params.fixedCid
+    } else {
+      const usedCids = new Set<number>([
+        ...this.reservedCids,
+        ...this.listInstances().map((m) => m.cid),
+      ])
+      cid = allocateGuestCid(safeId, usedCids)
+      this.reservedCids.add(cid)
+      reservedCid = true
+    }
 
     let childPid: number | undefined
     let vmmPid: number | undefined
@@ -612,120 +685,25 @@ export class FirecrackerJailer {
         })
       }
 
-      // 4. Spawn jailer
-      const jailerArgs = buildJailerArgs({
-        id: safeId,
-        firecrackerBin: this.config.firecrackerBin,
-        uid: this.config.jailerUid,
-        gid: this.config.jailerGid,
-        chrootBaseDir: this.config.chrootBaseDir,
+      // 4 & 5. Spawn jailer and wait for Firecracker API socket + VMM PID
+      const spawned = await this.spawnAndWaitForApiSocket({
+        safeId,
         cpusQuota: params.cpusQuota,
         memMib: params.memMib,
-        pidsMax: this.config.pidsMax,
-        newPidNs: this.config.newPidNs,
-      })
-
-      const child = this.spawnProcess(this.config.jailerBin, jailerArgs)
-      const stderrChunks: Buffer[] = []
-      let stderrBytes = 0
-      let earlyExit: {
-        code: number | null
-        signal: NodeJS.Signals | null
-      } | null = null
-      let spawnError: Error | null = null
-
-      child.stderr?.on("data", (chunk: Buffer) => {
-        if (stderrBytes >= MAX_JAILER_STDERR_BYTES) return
-        const remaining = MAX_JAILER_STDERR_BYTES - stderrBytes
-        const slice =
-          chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
-        stderrChunks.push(slice)
-        stderrBytes += slice.length
-      })
-      child.stdout?.resume()
-      child.on("error", (err) => {
-        spawnError = err
-      })
-      child.on("exit", (code, signal) => {
-        earlyExit = { code, signal }
-      })
-
-      if (!child.pid) {
-        await this.sleep(10)
-        throw (
-          spawnError ??
-          new Error(`jailer failed to start for VM "${safeId}" (no PID)`)
-        )
-      }
-      childPid = child.pid
-
-      const checkJailerExitFatal = (phase: string): void => {
-        if (!earlyExit) return
-        const exitInfo = earlyExit as {
-          code: number | null
-          signal: NodeJS.Signals | null
-        }
-        // With `--new-pid-ns`, Firecracker's `jailer` clones into a new PID
-        // namespace, writes the Firecracker child's host PID to
-        // `<chrootRoot>/<execBasename>.pid`, and the parent exits `0`.
-        if (
-          this.config.newPidNs &&
-          exitInfo.code === 0 &&
-          exitInfo.signal === null
-        ) {
-          return
-        }
-        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
-        const detail = stderr ? `: ${stderr}` : ""
-        throw new Error(
-          `jailer exited ${phase} (code=${String(exitInfo.code)}, signal=${String(exitInfo.signal)})${detail}`,
-        )
-      }
-
-      // 5. Wait for Firecracker API socket AND real VMM PID file
-      //    (`<chrootRoot>/<execBasename>.pid` when `--new-pid-ns` is enabled).
-      const apiDeadline = Math.min(
+        ...(params.cgroupMemoryOverheadMib !== undefined
+          ? { cgroupMemoryOverheadMib: params.cgroupMemoryOverheadMib }
+          : {}),
+        pidFilePath,
+        apiSocketPath,
         deadline,
-        this.now() + API_SOCKET_WAIT_MAX_MS,
-      )
-      while (true) {
-        if (spawnError) {
-          throw new Error(
-            `jailer spawn error: ${(spawnError as Error).message}`,
-          )
-        }
-        checkJailerExitFatal("before API socket appeared")
-
-        const parsedPid = readPidFile(pidFilePath)
-        if (parsedPid !== null) {
-          vmmPid = parsedPid
-        }
-        const hasSocket = fs.existsSync(apiSocketPath)
-        const hasResolvedPid = this.config.newPidNs
-          ? vmmPid !== undefined
-          : true
-
-        if (hasSocket && hasResolvedPid) {
-          break
-        }
-        if (this.now() >= apiDeadline) {
-          if (!hasSocket) {
-            throw new Error(
-              `Firecracker API socket "${apiSocketPath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
-            )
-          }
-          throw new Error(
-            `Firecracker PID file "${pidFilePath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
-          )
-        }
-        await this.sleep(this.apiSocketPollMs)
-      }
-
-      // Fall back to `child.pid` ONLY when `newPidNs` is false.
-      const resolvedVmmPid = this.config.newPidNs
-        ? vmmPid!
-        : (vmmPid ?? childPid)
-      vmmPid = resolvedVmmPid
+        onChildPid: (pid) => {
+          childPid = pid
+        },
+        onVmmPid: (pid) => {
+          vmmPid = pid
+        },
+      })
+      const resolvedVmmPid = spawned.vmmPid
 
       const metadata: VmInstanceMetadata = {
         id: safeId,
@@ -790,68 +768,27 @@ export class FirecrackerJailer {
         vsockPath,
         this.config.vsockPort,
       )
-      let lastHealthError = "vm-agent did not report ready"
-      let ready = false
+      await this.waitForAgentReady({
+        safeId,
+        resolvedVmmPid,
+        cid,
+        healthClient,
+        deadline,
+        bootTimeoutMs,
+        stderrChunks: spawned.stderrChunks,
+        checkJailerExitFatal: spawned.checkJailerExitFatal,
+        restored: false,
+      })
 
-      while (this.now() < deadline) {
-        checkJailerExitFatal("during boot")
-
-        if (
-          !isOwnedFirecrackerProcess(resolvedVmmPid, safeId, {
-            procDir: this.procDir,
-            firecrackerBin: this.config.firecrackerBin,
-            jailerBin: this.config.jailerBin,
-          })
-        ) {
-          const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
-          const detail = stderr ? `: ${stderr}` : ""
-          throw new Error(
-            `Firecracker VM "${safeId}" process (pid=${resolvedVmmPid}) exited during boot${detail}`,
-          )
-        }
-
-        const remaining = Math.max(1, deadline - this.now())
-        try {
-          const health = await healthClient.health({
-            timeoutMs: Math.min(2_000, remaining),
-          })
-          if (health.ok && health.ready) {
-            ready = true
-            log.info(
-              {
-                vm_id: safeId,
-                pid: resolvedVmmPid,
-                cid,
-                systemd_state: health.systemdState ?? null,
-                agent_version: health.agentVersion,
-              },
-              "firecracker.vm.ready",
-            )
-            break
-          }
-          lastHealthError = `guest systemd not ready (state=${health.systemdState ?? "unknown"})`
-        } catch (err: unknown) {
-          lastHealthError = err instanceof Error ? err.message : String(err)
-        }
-
-        const left = deadline - this.now()
-        if (left <= 0) break
-        await this.sleep(Math.min(this.healthPollMs, left))
-      }
-
-      if (!ready) {
-        throw new Error(
-          `Firecracker VM "${safeId}" failed to become ready within ${bootTimeoutMs}ms: ${lastHealthError}`,
-        )
-      }
-
-      if (typeof child.unref === "function") {
-        child.unref()
+      if (typeof spawned.child.unref === "function") {
+        spawned.child.unref()
       }
 
       return metadata
     } catch (err: unknown) {
-      this.reservedCids.delete(cid)
+      if (reservedCid) {
+        this.reservedCids.delete(cid)
+      }
       const finalVmmPid = vmmPid ?? readPidFile(pidFilePath) ?? undefined
       if (finalVmmPid !== undefined) {
         await this.terminatePidSafely(finalVmmPid, safeId)
@@ -861,6 +798,443 @@ export class FirecrackerJailer {
       }
       await this.removeVmDirectories(safeId)
       throw err
+    }
+  }
+
+  /**
+   * Restores a microVM from a warm cached Firecracker full snapshot:
+   *  - Reflink-clones `<snapshot>/rootfs.ext4` into `<chrootRoot>/rootfs.ext4`
+   *    (`chown`ed to `jailerUid:jailerGid`).
+   *  - Hardlinks (or copies) read-only (`root:root 0o444`, NEVER `chown`ed)
+   *    `snapshot.vmstate`, `snapshot.mem`, and `agent.ext4` into `<chrootRoot>`.
+   *  - Spawns jailed `firecracker` under identical isolation (`--new-pid-ns`,
+   *    cgroup v2 limits) and loads the snapshot via `PUT /snapshot/load` with
+   *    `resume_vm: true` so guest RAM is mapped `MAP_PRIVATE` on-demand.
+   *  - Waits for `vm-agent` `health` over `/v.sock` and syncs the guest
+   *    wall clock via best-effort `date -u -s @<epoch>` (bounded 3s timeout).
+   */
+  async restoreVm(params: RestoreVmParams): Promise<VmInstanceMetadata> {
+    const safeId = validateJailerId(params.id)
+    const bootTimeoutMs = params.bootTimeoutMs ?? this.config.bootTimeoutMs
+    const deadline = this.now() + bootTimeoutMs
+
+    if (!Number.isInteger(params.snapshot.cid) || params.snapshot.cid < 3) {
+      throw new Error(
+        `Invalid snapshot guest CID "${String(params.snapshot.cid)}": must be an integer >= 3`,
+      )
+    }
+
+    this.ensureDirectories()
+    const agentDiskPath = this.imageCache.ensureAgentDisk()
+
+    const instanceDir = this.getInstanceDir(safeId)
+    const chrootDir = this.getChrootDir(safeId)
+    const chrootRoot = path.join(chrootDir, "root")
+    const pidFilePath = path.join(chrootRoot, `${this.execBasename}.pid`)
+    const apiSocketPath = path.join(chrootRoot, "fc.sock")
+    const vsockPath = path.join(chrootRoot, "v.sock")
+    const cid = params.snapshot.cid
+
+    let childPid: number | undefined
+    let vmmPid: number | undefined
+
+    try {
+      fs.mkdirSync(instanceDir, { recursive: true, mode: 0o755 })
+      fs.mkdirSync(chrootRoot, { recursive: true, mode: 0o755 })
+      this.tryChown(chrootRoot, this.config.jailerUid, this.config.jailerGid)
+
+      // 1. Stage per-VM CoW clone of the warm snapshot rootfs (owned by jailerUid:jailerGid).
+      const stagedRootfs = path.join(chrootRoot, "rootfs.ext4")
+      await this.imageCache.cloneRootfs(
+        params.snapshot.rootfsPath,
+        stagedRootfs,
+      )
+      this.tryChown(stagedRootfs, this.config.jailerUid, this.config.jailerGid)
+
+      // 2. Stage shared read-only assets (NEVER chown shared host inodes!).
+      hardlinkOrCopyReadOnly(agentDiskPath, path.join(chrootRoot, "agent.ext4"))
+      hardlinkOrCopyReadOnly(
+        params.snapshot.vmstatePath,
+        path.join(chrootRoot, "snapshot.vmstate"),
+      )
+      hardlinkOrCopyReadOnly(
+        params.snapshot.memPath,
+        path.join(chrootRoot, "snapshot.mem"),
+      )
+
+      // 3. Spawn jailed Firecracker and wait for API socket + VMM PID
+      const spawned = await this.spawnAndWaitForApiSocket({
+        safeId,
+        cpusQuota: params.cpusQuota,
+        memMib: params.snapshot.memMib,
+        pidFilePath,
+        apiSocketPath,
+        deadline,
+        onChildPid: (pid) => {
+          childPid = pid
+        },
+        onVmmPid: (pid) => {
+          vmmPid = pid
+        },
+      })
+      const resolvedVmmPid = spawned.vmmPid
+
+      const metadata: VmInstanceMetadata = {
+        id: safeId,
+        pid: resolvedVmmPid,
+        cid,
+        mode: params.mode,
+        runtime: params.runtime,
+        image: params.image,
+        createdAtMs: this.now(),
+        ...(params.expiresAtMs !== undefined
+          ? { expiresAtMs: params.expiresAtMs }
+          : {}),
+        chrootDir,
+        chrootRoot,
+        apiSocketPath,
+        vsockPath,
+        vsockPort: this.config.vsockPort,
+        vcpus: params.snapshot.vcpus,
+        memMib: params.snapshot.memMib,
+      }
+      this.writeMetadataAtomic(safeId, metadata)
+
+      // 4. Load snapshot and resume immediately (`MAP_PRIVATE` file-backed guest RAM)
+      const api = this.createApiClient(apiSocketPath)
+      if (!api.loadSnapshot) {
+        throw new Error(
+          "Firecracker API client does not support loadSnapshot()",
+        )
+      }
+      await api.loadSnapshot({
+        snapshot_path: "/snapshot.vmstate",
+        mem_backend: {
+          backend_type: "File",
+          backend_path: "/snapshot.mem",
+        },
+        resume_vm: true,
+      })
+
+      // 5. Wait for guest `vm-agent` health over isolated per-VM `/v.sock`
+      const healthClient = this.createHealthClient(
+        vsockPath,
+        this.config.vsockPort,
+      )
+      await this.waitForAgentReady({
+        safeId,
+        resolvedVmmPid,
+        cid,
+        healthClient,
+        deadline,
+        bootTimeoutMs,
+        stderrChunks: spawned.stderrChunks,
+        checkJailerExitFatal: spawned.checkJailerExitFatal,
+        restored: true,
+      })
+
+      // 6. Best-effort bounded wall-clock sync so TLS certs / k3s leases / CronJobs
+      //    remain accurate when restoring from an older snapshot.
+      await this.syncRestoredClock(safeId, healthClient, deadline)
+
+      if (typeof spawned.child.unref === "function") {
+        spawned.child.unref()
+      }
+
+      return metadata
+    } catch (err: unknown) {
+      const finalVmmPid = vmmPid ?? readPidFile(pidFilePath) ?? undefined
+      if (finalVmmPid !== undefined) {
+        await this.terminatePidSafely(finalVmmPid, safeId)
+      }
+      if (childPid !== undefined && childPid !== finalVmmPid) {
+        await this.terminatePidSafely(childPid, safeId)
+      }
+      await this.removeVmDirectories(safeId)
+      throw err
+    }
+  }
+
+  /**
+   * Pauses a running microVM via `PATCH /vm { state: "Paused" }` and writes a
+   * Full Firecracker snapshot (`PUT /snapshot/create`) inside its chroot.
+   */
+  async pauseAndCreateSnapshot(
+    id: string,
+    opts?: {
+      snapshotPath?: string
+      memFilePath?: string
+      timeoutMs?: number
+    },
+  ): Promise<void> {
+    const safeId = validateJailerId(id)
+    const meta = this.getVmMetadata(safeId)
+    if (!meta) {
+      throw new Error(`Firecracker microVM "${safeId}" not found for snapshot`)
+    }
+    const api = this.createApiClient(meta.apiSocketPath)
+    if (!api.patchVmState || !api.createSnapshot) {
+      throw new Error(
+        "Firecracker API client does not support snapshot creation",
+      )
+    }
+    await api.patchVmState("Paused")
+    await api.createSnapshot(
+      {
+        snapshot_type: "Full",
+        snapshot_path: opts?.snapshotPath ?? "/snapshot.vmstate",
+        mem_file_path: opts?.memFilePath ?? "/snapshot.mem",
+      },
+      opts?.timeoutMs,
+    )
+  }
+
+  private async spawnAndWaitForApiSocket(args: {
+    safeId: string
+    cpusQuota: number
+    memMib: number
+    cgroupMemoryOverheadMib?: number
+    pidFilePath: string
+    apiSocketPath: string
+    deadline: number
+    onChildPid: (pid: number) => void
+    onVmmPid: (pid: number) => void
+  }): Promise<{
+    child: ChildProcess
+    childPid: number
+    vmmPid: number
+    stderrChunks: Buffer[]
+    checkJailerExitFatal: (phase: string) => void
+  }> {
+    const jailerArgs = buildJailerArgs({
+      id: args.safeId,
+      firecrackerBin: this.config.firecrackerBin,
+      uid: this.config.jailerUid,
+      gid: this.config.jailerGid,
+      chrootBaseDir: this.config.chrootBaseDir,
+      cpusQuota: args.cpusQuota,
+      memMib: args.memMib,
+      ...(args.cgroupMemoryOverheadMib !== undefined
+        ? { cgroupMemoryOverheadMib: args.cgroupMemoryOverheadMib }
+        : {}),
+      pidsMax: this.config.pidsMax,
+      newPidNs: this.config.newPidNs,
+    })
+
+    const child = this.spawnProcess(this.config.jailerBin, jailerArgs)
+    const stderrChunks: Buffer[] = []
+    let stderrBytes = 0
+    let earlyExit: {
+      code: number | null
+      signal: NodeJS.Signals | null
+    } | null = null
+    let spawnError: Error | null = null
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderrBytes >= MAX_JAILER_STDERR_BYTES) return
+      const remaining = MAX_JAILER_STDERR_BYTES - stderrBytes
+      const slice =
+        chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
+      stderrChunks.push(slice)
+      stderrBytes += slice.length
+    })
+    child.stdout?.resume()
+    child.on("error", (err) => {
+      spawnError = err
+    })
+    child.on("exit", (code, signal) => {
+      earlyExit = { code, signal }
+    })
+
+    if (!child.pid) {
+      await this.sleep(10)
+      throw (
+        spawnError ??
+        new Error(`jailer failed to start for VM "${args.safeId}" (no PID)`)
+      )
+    }
+    const childPid = child.pid
+    args.onChildPid(childPid)
+
+    const checkJailerExitFatal = (phase: string): void => {
+      if (!earlyExit) return
+      const exitInfo = earlyExit as {
+        code: number | null
+        signal: NodeJS.Signals | null
+      }
+      // With `--new-pid-ns`, Firecracker's `jailer` clones into a new PID
+      // namespace, writes the Firecracker child's host PID to
+      // `<chrootRoot>/<execBasename>.pid`, and the parent exits `0`.
+      if (
+        this.config.newPidNs &&
+        exitInfo.code === 0 &&
+        exitInfo.signal === null
+      ) {
+        return
+      }
+      const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
+      const detail = stderr ? `: ${stderr}` : ""
+      throw new Error(
+        `jailer exited ${phase} (code=${String(exitInfo.code)}, signal=${String(exitInfo.signal)})${detail}`,
+      )
+    }
+
+    let vmmPid: number | undefined
+    const apiDeadline = Math.min(
+      args.deadline,
+      this.now() + API_SOCKET_WAIT_MAX_MS,
+    )
+    while (true) {
+      if (spawnError) {
+        throw new Error(`jailer spawn error: ${(spawnError as Error).message}`)
+      }
+      checkJailerExitFatal("before API socket appeared")
+
+      const parsedPid = readPidFile(args.pidFilePath)
+      if (parsedPid !== null) {
+        vmmPid = parsedPid
+        args.onVmmPid(parsedPid)
+      }
+      const hasSocket = fs.existsSync(args.apiSocketPath)
+      const hasResolvedPid = this.config.newPidNs ? vmmPid !== undefined : true
+
+      if (hasSocket && hasResolvedPid) {
+        break
+      }
+      if (this.now() >= apiDeadline) {
+        if (!hasSocket) {
+          throw new Error(
+            `Firecracker API socket "${args.apiSocketPath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
+          )
+        }
+        throw new Error(
+          `Firecracker PID file "${args.pidFilePath}" did not appear within ${API_SOCKET_WAIT_MAX_MS}ms`,
+        )
+      }
+      await this.sleep(this.apiSocketPollMs)
+    }
+
+    // Fall back to `child.pid` ONLY when `newPidNs` is false.
+    const resolvedVmmPid = this.config.newPidNs ? vmmPid! : (vmmPid ?? childPid)
+    args.onVmmPid(resolvedVmmPid)
+
+    return {
+      child,
+      childPid,
+      vmmPid: resolvedVmmPid,
+      stderrChunks,
+      checkJailerExitFatal,
+    }
+  }
+
+  private async waitForAgentReady(args: {
+    safeId: string
+    resolvedVmmPid: number
+    cid: number
+    healthClient: VmAgentHealthClientLike
+    deadline: number
+    bootTimeoutMs: number
+    stderrChunks: Buffer[]
+    checkJailerExitFatal: (phase: string) => void
+    restored: boolean
+  }): Promise<void> {
+    let lastHealthError = "vm-agent did not report ready"
+    let ready = false
+
+    while (this.now() < args.deadline) {
+      args.checkJailerExitFatal(
+        args.restored ? "during restore" : "during boot",
+      )
+
+      if (
+        !isOwnedFirecrackerProcess(args.resolvedVmmPid, args.safeId, {
+          procDir: this.procDir,
+          firecrackerBin: this.config.firecrackerBin,
+          jailerBin: this.config.jailerBin,
+        })
+      ) {
+        const stderr = Buffer.concat(args.stderrChunks).toString("utf8").trim()
+        const detail = stderr ? `: ${stderr}` : ""
+        throw new Error(
+          `Firecracker VM "${args.safeId}" process (pid=${args.resolvedVmmPid}) exited ${args.restored ? "during restore" : "during boot"}${detail}`,
+        )
+      }
+
+      const remaining = Math.max(1, args.deadline - this.now())
+      try {
+        const health = await args.healthClient.health({
+          timeoutMs: Math.min(2_000, remaining),
+        })
+        if (health.ok && health.ready) {
+          ready = true
+          log.info(
+            {
+              vm_id: args.safeId,
+              pid: args.resolvedVmmPid,
+              cid: args.cid,
+              restored: args.restored,
+              systemd_state: health.systemdState ?? null,
+              agent_version: health.agentVersion,
+            },
+            args.restored ? "firecracker.vm.restored" : "firecracker.vm.ready",
+          )
+          break
+        }
+        lastHealthError = `guest systemd not ready (state=${health.systemdState ?? "unknown"})`
+      } catch (err: unknown) {
+        lastHealthError = err instanceof Error ? err.message : String(err)
+      }
+
+      const left = args.deadline - this.now()
+      if (left <= 0) break
+      await this.sleep(Math.min(this.healthPollMs, left))
+    }
+
+    if (!ready) {
+      throw new Error(
+        `Firecracker VM "${args.safeId}" failed to become ready within ${args.bootTimeoutMs}ms: ${lastHealthError}`,
+      )
+    }
+  }
+
+  private async syncRestoredClock(
+    safeId: string,
+    healthClient: VmAgentHealthClientLike,
+    deadline: number,
+  ): Promise<void> {
+    if (!healthClient.exec) return
+    const epochSec = Math.floor(this.now() / 1000)
+    const timeoutMs = Math.min(
+      CLOCK_SYNC_TIMEOUT_MS,
+      Math.max(500, deadline - this.now()),
+    )
+    try {
+      const res = await healthClient.exec({
+        command: "date",
+        args: ["-u", "-s", `@${epochSec}`],
+        cwd: "/",
+        timeoutMs,
+        closeStdin: true,
+      })
+      if (res.exitCode !== 0 || res.timedOut) {
+        log.warn(
+          {
+            vm_id: safeId,
+            exit_code: res.exitCode,
+            timed_out: res.timedOut,
+            stderr: res.stderr.trim().slice(0, 200),
+          },
+          "firecracker.snapshot.clock-sync-nonzero",
+        )
+      }
+    } catch (err: unknown) {
+      log.warn(
+        {
+          vm_id: safeId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        "firecracker.snapshot.clock-sync-failed",
+      )
     }
   }
 

@@ -151,6 +151,25 @@ describe("firecracker/jailer ID validation, args, CID, and /proc safety", () => 
     })
     expect(noPidNs).not.toContain("--new-pid-ns")
     expect(noPidNs).toContain("cpu.max=10000 100000")
+    expect(noPidNs).toContain(`memory.max=${(256 + 64) * 1024 * 1024}`)
+
+    // Snapshot builder override raises cgroup memory.max to 2 * memMib + 128 MiB
+    // while learner VMs omitting cgroupMemoryOverheadMib stay strictly at memMib + 64 MiB.
+    const builderArgs = buildJailerArgs({
+      id: "snap-builder-01",
+      firecrackerBin: "/usr/local/bin/firecracker",
+      uid: 1000,
+      gid: 1000,
+      chrootBaseDir: "/srv/jailer",
+      cpusQuota: 2,
+      memMib: 1024,
+      cgroupMemoryOverheadMib: 1024 + 128,
+      pidsMax: 64,
+      newPidNs: true,
+    })
+    expect(builderArgs).toContain(
+      `memory.max=${(2 * 1024 + 128) * 1024 * 1024}`,
+    )
   })
 
   it("verifies /proc/<pid>/cmdline before signaling so recycled PIDs are never killed", () => {
@@ -1020,5 +1039,265 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     expect(fs.existsSync(disk0)).toBe(false)
     expect(fs.existsSync(disk1)).toBe(false)
     expect(fs.existsSync(meta.chrootDir)).toBe(false)
+  })
+
+  it("restores from cached snapshot via PUT /snapshot/load, syncs wall clock, never chowns shared snapshot.mem/vmstate/agent, and cleans up on load failure", async () => {
+    const { root, config, imageCache, procDir, baseExt4Path } = setupHarness()
+
+    const snapDir = path.join(root, "snap-1")
+    fs.mkdirSync(snapDir, { recursive: true })
+    const vmstatePath = path.join(snapDir, "snapshot.vmstate")
+    const memPath = path.join(snapDir, "snapshot.mem")
+    const rootfsPath = path.join(snapDir, "rootfs.ext4")
+    const metaPath = path.join(snapDir, "meta.json")
+    fs.writeFileSync(vmstatePath, "vmstate-content")
+    fs.writeFileSync(memPath, "mem-content")
+    fs.writeFileSync(rootfsPath, "warm-rootfs-content")
+    fs.writeFileSync(metaPath, "{}")
+    for (const f of [vmstatePath, memPath, rootfsPath, metaPath]) {
+      fs.chmodSync(f, 0o444)
+    }
+
+    const chownedPaths: string[] = []
+    const apiCalls: Array<{ op: string; payload: unknown }> = []
+    const execCalls: Array<{ command: string; args?: readonly string[] }> = []
+
+    const apiMock: FirecrackerApiLike = {
+      putMachineConfig: vi.fn(async () => {
+        apiCalls.push({ op: "putMachineConfig", payload: null })
+      }),
+      putBootSource: vi.fn(async () => {
+        apiCalls.push({ op: "putBootSource", payload: null })
+      }),
+      putDrive: vi.fn(async () => {
+        apiCalls.push({ op: "putDrive", payload: null })
+      }),
+      putVsock: vi.fn(async () => {
+        apiCalls.push({ op: "putVsock", payload: null })
+      }),
+      startInstance: vi.fn(async () => {
+        apiCalls.push({ op: "startInstance", payload: null })
+      }),
+      patchVmState: vi.fn(async (state) => {
+        apiCalls.push({ op: "patchVmState", payload: state })
+      }),
+      createSnapshot: vi.fn(async (params) => {
+        apiCalls.push({ op: "createSnapshot", payload: params })
+      }),
+      loadSnapshot: vi.fn(async (params) => {
+        apiCalls.push({ op: "loadSnapshot", payload: params })
+      }),
+    }
+
+    const spawnedArgsById = new Map<string, readonly string[]>()
+    let nextPid = 9400
+    const jailer = new FirecrackerJailer(config, imageCache, {
+      chownFn: (filePath) => {
+        chownedPaths.push(filePath)
+      },
+      spawnProcess: (_cmd, args) => {
+        const vmId = args[args.indexOf("--id") + 1]!
+        spawnedArgsById.set(vmId, args)
+        const vmmPid = nextPid++
+        const child = makeFakeChild(vmmPid + 1000)
+        const chrootRoot = path.join(
+          config.chrootBaseDir,
+          "firecracker",
+          vmId,
+          "root",
+        )
+        writeFakeProcCmdline(procDir, vmmPid, [
+          "/usr/local/bin/firecracker",
+          "--id",
+          vmId,
+        ])
+        fs.writeFileSync(
+          path.join(chrootRoot, "firecracker.pid"),
+          `${vmmPid}\n`,
+        )
+        fs.writeFileSync(path.join(chrootRoot, "fc.sock"), "")
+        setImmediate(() => child.emit("exit", 0, null))
+        return child
+      },
+      killProcess: (pid) => {
+        fs.rmSync(path.join(procDir, String(pid)), {
+          recursive: true,
+          force: true,
+        })
+      },
+      createApiClient: () => apiMock,
+      createHealthClient: () => ({
+        health: vi.fn().mockResolvedValue({
+          ok: true,
+          agentVersion: "0.1.0",
+          pid: 12,
+          uptimeMs: 5000,
+          systemdState: "running",
+          ready: true,
+        }),
+        exec: vi.fn(async (req) => {
+          execCalls.push({ command: req.command, args: req.args })
+          return {
+            stdout: "",
+            stderr: "",
+            exitCode: 0,
+            timedOut: false,
+            truncated: false,
+            pid: 99,
+          }
+        }),
+      }),
+      now: () => 1_750_000_000_500,
+      procDir,
+      apiSocketPollMs: 5,
+      healthPollMs: 5,
+    })
+
+    const snapshot = {
+      cacheKey: "a".repeat(64),
+      dirPath: snapDir,
+      vmstatePath,
+      memPath,
+      rootfsPath,
+      metaPath,
+      vcpus: 2,
+      memMib: 1024,
+      cid: 3,
+    }
+
+    const meta = await jailer.restoreVm({
+      id: "vm-snap-restore-1",
+      mode: "session",
+      runtime: "k8s-cluster",
+      image: "easyshell-problems/ckad-pod-1",
+      snapshot,
+      cpusQuota: 2,
+      expiresAtMs: 1_800_000_000_000,
+    })
+
+    expect(meta.cid).toBe(3)
+    expect(meta.vcpus).toBe(2)
+    expect(meta.memMib).toBe(1024)
+
+    // ONLY PUT /snapshot/load was called (no cold-boot machine-config/boot-source/startInstance)
+    expect(apiCalls).toEqual([
+      {
+        op: "loadSnapshot",
+        payload: {
+          snapshot_path: "/snapshot.vmstate",
+          mem_backend: {
+            backend_type: "File",
+            backend_path: "/snapshot.mem",
+          },
+          resume_vm: true,
+        },
+      },
+    ])
+
+    // Wall clock sync ran `date -u -s @1750000000`
+    expect(execCalls).toEqual([
+      { command: "date", args: ["-u", "-s", "@1750000000"] },
+    ])
+
+    // CRITICAL security invariant: ONLY chrootRoot and per-VM rootfs.ext4 are chowned;
+    // shared snapshot.mem, snapshot.vmstate, and agent.ext4 are NEVER chowned!
+    expect(chownedPaths).toContain(meta.chrootRoot)
+    expect(chownedPaths).toContain(path.join(meta.chrootRoot, "rootfs.ext4"))
+    expect(chownedPaths).not.toContain(
+      path.join(meta.chrootRoot, "snapshot.mem"),
+    )
+    expect(chownedPaths).not.toContain(
+      path.join(meta.chrootRoot, "snapshot.vmstate"),
+    )
+    expect(chownedPaths).not.toContain(path.join(meta.chrootRoot, "agent.ext4"))
+    expect(fs.existsSync(path.join(meta.chrootRoot, "snapshot.mem"))).toBe(true)
+    expect(fs.existsSync(path.join(meta.chrootRoot, "snapshot.vmstate"))).toBe(
+      true,
+    )
+
+    // pauseAndCreateSnapshot pauses then creates a Full snapshot
+    apiCalls.length = 0
+    await jailer.pauseAndCreateSnapshot("vm-snap-restore-1")
+    expect(apiCalls).toEqual([
+      { op: "patchVmState", payload: "Paused" },
+      {
+        op: "createSnapshot",
+        payload: {
+          snapshot_type: "Full",
+          snapshot_path: "/snapshot.vmstate",
+          mem_file_path: "/snapshot.mem",
+        },
+      },
+    ])
+
+    // Rollback cleans up chroot/instance on loadSnapshot failure
+    vi.mocked(apiMock.loadSnapshot!).mockRejectedValueOnce(
+      new Error("snapshot version mismatch"),
+    )
+    await expect(
+      jailer.restoreVm({
+        id: "vm-snap-fail",
+        mode: "submission",
+        runtime: "k8s-cluster",
+        image: "easyshell-problems/ckad-pod-1",
+        snapshot,
+        cpusQuota: 2,
+      }),
+    ).rejects.toThrow(/snapshot version mismatch/)
+    expect(fs.existsSync(jailer.getChrootDir("vm-snap-fail"))).toBe(false)
+    expect(fs.existsSync(jailer.getInstanceDir("vm-snap-fail"))).toBe(false)
+
+    // Restored learner VM keeps strict memMib + 64 MiB cgroup memory ceiling
+    expect(spawnedArgsById.get("vm-snap-restore-1")).toContain(
+      `memory.max=${(1024 + 64) * 1024 * 1024}`,
+    )
+
+    // launchVm with fixedCid=3 + cgroupMemoryOverheadMib=memMib+128 uses CID 3
+    // and raises cgroup memory.max to 2 * memMib + 128 MiB for snapshot builds
+    const builderMeta = await jailer.launchVm({
+      id: "snap-builder-1",
+      mode: "submission",
+      runtime: "k8s-cluster",
+      image: "easyshell-problems/ckad-pod-1",
+      baseExt4Path,
+      vcpus: 2,
+      cpusQuota: 2,
+      memMib: 1024,
+      cgroupMemoryOverheadMib: 1024 + 128,
+      fixedCid: 3,
+    })
+    expect(builderMeta.cid).toBe(3)
+    expect(spawnedArgsById.get("snap-builder-1")).toContain(
+      `memory.max=${(2 * 1024 + 128) * 1024 * 1024}`,
+    )
+
+    // Normal learner launchVm without cgroupMemoryOverheadMib keeps strict memMib + 64 MiB
+    await jailer.launchVm({
+      id: "vm-learner-cold",
+      mode: "session",
+      runtime: "k8s-cluster",
+      image: "easyshell-problems/ckad-pod-1",
+      baseExt4Path,
+      vcpus: 2,
+      cpusQuota: 2,
+      memMib: 1024,
+    })
+    expect(spawnedArgsById.get("vm-learner-cold")).toContain(
+      `memory.max=${(1024 + 64) * 1024 * 1024}`,
+    )
+
+    await expect(
+      jailer.launchVm({
+        id: "snap-builder-bad-cid",
+        mode: "submission",
+        runtime: "k8s-cluster",
+        image: "img",
+        baseExt4Path,
+        vcpus: 1,
+        cpusQuota: 1,
+        memMib: 256,
+        fixedCid: 2,
+      }),
+    ).rejects.toThrow(/Invalid Firecracker fixedCid/)
   })
 })

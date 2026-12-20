@@ -1,9 +1,9 @@
 # Problem Statement
 
-You’ve got a bunch of `.mdx` files sitting in a directory, but your website is throwing a tantrum because it can’t deal with the MDX format. The good news? You don’t even use the MDX features anyway! Time to simplify things and rename all those `.mdx` files to `.md`. Let’s clean up this mess in one swoop!
+Convert all `.mdx` files in the current directory tree to `.md` files.
 
-# Instructions
+# Requirements
 
-1. Rename all `.mdx` files to `.md`, keeping their original filenames intact.
-
-2. Ensure no other filetypes are affected during the renaming process.
+- Recursively find every regular file ending in `.mdx` at any depth in the current directory tree.
+- Rename each file by changing only its trailing `.mdx` extension to `.md`, preserving its directory path, base filename, and contents.
+- Leave all other files and directories untouched.

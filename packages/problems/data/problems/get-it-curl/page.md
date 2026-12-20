@@ -1,15 +1,15 @@
 # Problem Statement
 
-Your Twitter clone’s backend is a treasure trove of data. Fetch the most recent post from the API and display it's content in the shell.
+Fetch the most recent post from the local API and print its content.
 
-# Instructions
+# Requirements
 
-1. Fetch the most recent post from `http://api:4000/most-recent-post` using a `GET` request.
-2. Display only the content of the post in the shell.
+- Send a `GET` request to `http://api:4000/most-recent-post`.
+- Parse the JSON response (which contains `id`, `content`, and `author` fields) and print only the `content` string value, without surrounding quotes.
 
 # Example
 
-A sample response from the API is as follows:
+Response:
 
 ```json
 {
@@ -19,7 +19,7 @@ A sample response from the API is as follows:
 }
 ```
 
-For this post, you should display
+Output:
 
 ```
 The weather is great today!

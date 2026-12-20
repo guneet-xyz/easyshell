@@ -1,37 +1,28 @@
 # Problem Statement
 
-After the boss's lecture about keeping your API token in `token.txt` ("EXCELLENT security, truly"), you finally signed up for a password manager. Today you're switching to a different one, so you exported everything from the old one into `vault.txt`.
+Extract all lines enclosed between `-----BEGIN SECRET-----` and `-----END SECRET-----` markers in `vault.txt`.
 
-The export is a sandwich. Your actual secrets are the filling, wrapped between `-----BEGIN SECRET-----` and `-----END SECRET-----` lines. The bread is pages of legal disclaimers, terms of service, and the occasional passive-aggressive reminder not to reuse passwords. (You reused passwords.)
+# Requirements
 
-You want the filling, not the bread.
-
-# Instructions
-
-1. A secret block starts at a line that is **exactly** `-----BEGIN SECRET-----` and ends at the next line that is **exactly** `-----END SECRET-----`.
-2. Print every line inside the blocks, in file order, **without** the marker lines themselves.
-3. There may be several blocks; print the contents of all of them. Some blocks may be empty, and lines inside a block (including blank lines) are printed as they are.
-4. A line that merely mentions `BEGIN`, `END` or `SECRET` but isn't exactly a marker line is ordinary text. Outside a block, it is not printed.
-5. Blocks are never nested, every `BEGIN` line has a matching `END` line, and marker lines never appear inside a block.
+- Read `vault.txt` in the current directory.
+- A secret block begins at a line equal to **exact** `-----BEGIN SECRET-----` and ends at the next line equal to **exact** `-----END SECRET-----` (blocks are never nested and every `BEGIN` has a matching `END`).
+- Print every line inside all blocks in file order, excluding the marker lines themselves.
+- Preserve lines inside blocks verbatim (including blank lines); ignore lines outside blocks even if they mention `BEGIN`, `END`, or `SECRET`.
 
 # Example
 
-For this `vault.txt`:
+Input (`vault.txt`):
 
 ```
-PassVault Pro(TM) export file
+Header text
 -----BEGIN SECRET-----
 email: hunter2
 -----END SECRET-----
-Please do not read this file aloud on a bus.
------BEGIN SECRET-----
-bank: 1234
------END SECRET-----
+Footer text
 ```
 
-you should print:
+Output:
 
 ```
 email: hunter2
-bank: 1234
 ```

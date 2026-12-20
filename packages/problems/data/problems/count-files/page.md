@@ -1,8 +1,9 @@
 # Problem Statement
 
-You need to find out how many files are in your current directory and all its subdirectories. Yes, count the hidden files too! Directories don’t count - just files.
+Count the total number of regular files in the current directory and all of its subdirectories.
 
-# Instructions
+# Requirements
 
-1. Find all the files in the current directory and all its subdirectories.
-2. Count and print the number of files found.
+- Count every regular file at any depth under the current directory, including hidden files and files inside hidden directories.
+- Do not count directories themselves.
+- Print only the total count as a single integer.

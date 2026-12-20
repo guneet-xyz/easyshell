@@ -1,9 +1,9 @@
 # Problem Statement
 
-Ever wondered what secrets your directory is hiding? In Unix-like systems, files and folders that start with a dot (.) are hidden by default. Your mission, should you choose to accept it, is to expose all these undercover files and folders lurking in your current directory. No more secrets!
+List all hidden files, hidden directories, and everything inside hidden directories under the current directory.
 
-# Instructions
+# Requirements
 
-1. List all hidden files and hidden folders (those starting with a dot) in the current directory.
-2. Make sure your command reveals the entire contents (recursively) of every hidden folder in the current directory, not just their names.
-3. Sort the output in alphabetical order.
+- Find every file and directory under the current directory whose path contains a hidden component (a name starting with `.`), including the hidden directory itself and all entries nested inside it recursively.
+- Print paths prefixed with `./` (for example, `./.config.json` or `./.hidden/data.txt`), one per line.
+- Sort the output in ASCII byte order.

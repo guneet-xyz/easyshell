@@ -1,34 +1,16 @@
 # Problem Statement
 
-It's 2 a.m. Your pager is screaming. Your Twitter clone at `api:4000` is either down, or Melon Usk has posted something so unhinged that the monitoring system fainted.
+Query the local health endpoint and print only its HTTP status code.
 
-You squint at your terminal with one eye open. You could load the health page in a browser and read a whole HTML essay about it, but you don't want an essay. You want **one number**:
+# Requirements
 
-- `200` means everything is fine, and you go back to sleep.
-- Anything else means coffee. Lots of coffee.
-
-The health endpoint is at `http://api:4000/health`. Its body is an HTML page that rambles on about hamsters and may even contain other numbers. Ignore it. Only the status code matters.
-
-# Instructions
-
-1. Send a `GET` (or `HEAD`) request to `http://api:4000/health`.
-2. Print **only** the HTTP status code of the response, as a 3-digit number (for example `200`). A trailing newline is fine.
-3. Don't print the response body or any headers.
-
-> **Note:** The status code is not always `200`. The body can contain numbers that look like status codes, so read the code from the response itself, not from the page.
+- Send a `GET` or `HEAD` request to `http://api:4000/health`.
+- Print **only** the 3-digit HTTP status code from the response line (e.g., `200`, `503`), with no headers or body.
+- Read the status code from the HTTP response itself rather than parsing numbers out of the HTML body.
 
 # Example
 
-If the server responds with:
-
-```
-HTTP/1.1 503 Service Unavailable
-Content-Type: text/html; charset=utf-8
-
-<h1>The hamster is taking a nap</h1>
-```
-
-you should print:
+For an `HTTP/1.1 503 Service Unavailable` response, output:
 
 ```
 503

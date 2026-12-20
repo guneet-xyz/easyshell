@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.22.0](https://github.com/guneet-xyz/easyshell/compare/v0.21.0...v0.22.0) (2026-12-20)
+
+
+### Features
+
+* **problems,website:** soft-retire 24 legacy labs, switch Tracks to many-to-many Series composition & reorganize into 19 topic series ([#679](https://github.com/guneet-xyz/easyshell/issues/679)) ([5d6fffb](https://github.com/guneet-xyz/easyshell/commit/5d6fffbe3ce6bd3fe5569670cdaf05165a09f913))
+* **problems:** add 5 airgapped k8s-cluster labs ([#180](https://github.com/guneet-xyz/easyshell/issues/180)-[#184](https://github.com/guneet-xyz/easyshell/issues/184)) ([#685](https://github.com/guneet-xyz/easyshell/issues/685)) ([e1078cf](https://github.com/guneet-xyz/easyshell/commit/e1078cf1d55b891ff87dd5f05d2be3cb06d697ef))
+* **problems:** add 5 airgapped k8s-cluster labs ([#185](https://github.com/guneet-xyz/easyshell/issues/185)-[#189](https://github.com/guneet-xyz/easyshell/issues/189)) ([#686](https://github.com/guneet-xyz/easyshell/issues/686)) ([a7683cf](https://github.com/guneet-xyz/easyshell/commit/a7683cffa2d11def81964e1d59e3d5883f6bf7f6))
+* **problems:** add 5 airgapped k8s-cluster labs ([#190](https://github.com/guneet-xyz/easyshell/issues/190)-[#194](https://github.com/guneet-xyz/easyshell/issues/194)) ([#684](https://github.com/guneet-xyz/easyshell/issues/684)) ([b1a547a](https://github.com/guneet-xyz/easyshell/commit/b1a547a782594f1f449454902bc4676c4428f411))
+
 ## [0.21.0](https://github.com/guneet-xyz/easyshell/compare/v0.20.0...v0.21.0) (2026-12-20)
 
 

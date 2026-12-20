@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getWikiPages } from "@/lib/server/wiki"
 import { getAllTracks } from "@/lib/tracks"
+import { groupStudyGuidesByTrack } from "@/lib/wiki-guides"
 
 import {
   WikiWalkthroughsBrowser,
@@ -17,19 +18,10 @@ import {
 export const metadata: Metadata = {
   title: "Wiki & Study Guides",
   description:
-    "Curated LFCS Linux study guides and searchable step-by-step shell solution walkthroughs paired with live browser terminals on easyshell.",
+    "LFCS Linux and CKAD Kubernetes study guides and searchable step-by-step solution walkthroughs paired with live browser terminals on easyshell.",
   alternates: {
     canonical: "/wiki",
   },
-}
-
-interface EnrichedGuide {
-  slug: string
-  title: string
-  lastEdited: Date
-  description: string
-  weight?: number
-  problemCount?: number
 }
 
 export default async function Page() {
@@ -44,44 +36,17 @@ export default async function Page() {
   const problemBySlug = new Map(
     allProblemInfos.map((info) => [info.slug, info]),
   )
+  const availableProblemSlugs = new Set(problemBySlug.keys())
 
-  const domainByGuideSlug = new Map<
-    string,
-    { description: string; weight: number; problemCount: number; order: number }
-  >()
-  let domainOrder = 0
-  for (const track of getAllTracks()) {
-    for (const domain of track.domains) {
-      if (domain.studyGuideSlug) {
-        domainByGuideSlug.set(domain.studyGuideSlug, {
-          description: domain.description,
-          weight: domain.weight,
-          problemCount: domain.problemSlugs.filter((slug) =>
-            problemBySlug.has(slug),
-          ).length,
-          order: domainOrder++,
-        })
-      }
-    }
-  }
-
-  const guides: Array<EnrichedGuide & { order: number }> = pages
-    .filter((page) => page.type === "guide")
-    .map((page) => {
-      const domainMeta = domainByGuideSlug.get(page.slug)
-      return {
-        slug: page.slug,
-        title: page.title,
-        lastEdited: page.lastEdited,
-        description:
-          domainMeta?.description ??
-          "Curated Linux command cheat sheet, workflows, and exam-ready reference notes.",
-        weight: domainMeta?.weight,
-        problemCount: domainMeta?.problemCount,
-        order: domainMeta?.order ?? 999,
-      }
-    })
-    .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title))
+  const studyGuideGroups = groupStudyGuidesByTrack(
+    pages,
+    getAllTracks(),
+    availableProblemSlugs,
+  )
+  const totalGuides = studyGuideGroups.reduce(
+    (sum, group) => sum + group.guides.length,
+    0,
+  )
 
   const walkthroughs: Array<WikiWalkthroughItem> = pages
     .filter((page) => page.type === "editorial")
@@ -116,7 +81,7 @@ export default async function Page() {
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-600/30 bg-emerald-100/80 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200">
             <BookOpen className="size-3.5" aria-hidden="true" />
             <span>
-              {guides.length} Study Guides · {walkthroughs.length} Solution
+              {totalGuides} Study Guides · {walkthroughs.length} Solution
               Walkthroughs
             </span>
           </div>
@@ -124,9 +89,9 @@ export default async function Page() {
             Wiki &amp; Study Guides
           </h1>
           <p className="max-w-2xl text-sm text-neutral-600 sm:text-base dark:text-emerald-200/80">
-            Curated Linux &amp; LFCS reference guides first, followed by
-            searchable step-by-step solution walkthroughs paired with live
-            sandbox terminals.
+            Linux (LFCS) and Kubernetes (CKAD) reference guides first, followed
+            by searchable step-by-step solution walkthroughs paired with live
+            container, Linux VM, and k3s terminals.
           </p>
         </div>
       </section>
@@ -150,65 +115,102 @@ export default async function Page() {
               </div>
               <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
                 High-frequency command cheat sheets and domain references mapped
-                to the official LFCS certification syllabus.
+                to the official LFCS and CKAD certification syllabi.
               </p>
             </div>
             <Link
-              href="/tracks/lfcs"
+              href="/tracks"
               prefetch={true}
               className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 underline-offset-4 transition-colors hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300"
             >
-              <span>Explore LFCS Track</span>
+              <span>Explore Certification Tracks</span>
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </Link>
           </div>
 
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            {guides.map((guide) => (
-              <Link
-                key={guide.slug}
-                href={`/wiki/${guide.slug}`}
-                prefetch={true}
-                className="group block focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+          <div className="mt-6 flex flex-col gap-8">
+            {studyGuideGroups.map((group) => (
+              <div
+                key={group.key}
+                data-study-guide-group={group.key}
+                className="flex flex-col gap-4"
               >
-                <Card className="flex h-full flex-col justify-between gap-4 border border-neutral-200/90 p-5 transition-colors group-hover:border-emerald-600/40 group-hover:bg-emerald-50/30 dark:border-neutral-800 dark:group-hover:border-emerald-500/40 dark:group-hover:bg-emerald-950/20">
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 py-0.5 font-clash-display text-[11px] font-semibold tracking-wide text-emerald-800 uppercase dark:border-emerald-500/35 dark:bg-emerald-950/70 dark:text-emerald-300">
-                        <BookOpen className="size-3" aria-hidden="true" />
-                        <span>Study Guide</span>
-                      </span>
-                      <div className="flex items-center gap-2 font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {guide.weight !== undefined ? (
-                          <span>{guide.weight}% exam weight</span>
-                        ) : null}
-                        {guide.problemCount !== undefined &&
-                        guide.problemCount > 0 ? (
-                          <span>· {guide.problemCount} labs</span>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <h3 className="font-clash-display text-lg leading-snug font-bold text-neutral-950 transition-colors group-hover:text-emerald-700 dark:text-neutral-50 dark:group-hover:text-emerald-300">
-                      {guide.title}
-                    </h3>
-
-                    <p className="line-clamp-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-                      {guide.description}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-neutral-200/70 pt-3 text-xs dark:border-neutral-800">
-                    <span className="text-neutral-500 dark:text-neutral-400">
-                      Updated {moment(guide.lastEdited).format("MMM D, YYYY")}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200/80 pb-2 dark:border-neutral-800">
+                  <h3 className="font-clash-display text-lg font-bold text-neutral-950 dark:text-neutral-50">
+                    {group.heading}{" "}
+                    <span className="font-geist-mono text-sm font-normal text-neutral-500 dark:text-neutral-400">
+                      ({group.guides.length})
                     </span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 transition-transform group-hover:translate-x-0.5 dark:text-emerald-400">
-                      <span>Read guide</span>
+                  </h3>
+                  {group.trackSlug ? (
+                    <Link
+                      href={`/tracks/${group.trackSlug}`}
+                      prefetch={true}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 underline-offset-4 transition-colors hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300"
+                    >
+                      <span>Explore {group.trackCode} Track</span>
                       <ArrowRight className="size-3.5" aria-hidden="true" />
-                    </span>
-                  </div>
-                </Card>
-              </Link>
+                    </Link>
+                  ) : null}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {group.guides.map((guide) => (
+                    <Link
+                      key={guide.slug}
+                      href={`/wiki/${guide.slug}`}
+                      prefetch={true}
+                      className="group block focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+                    >
+                      <Card className="flex h-full flex-col justify-between gap-4 border border-neutral-200/90 p-5 transition-colors group-hover:border-emerald-600/40 group-hover:bg-emerald-50/30 dark:border-neutral-800 dark:group-hover:border-emerald-500/40 dark:group-hover:bg-emerald-950/20">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 py-0.5 font-clash-display text-[11px] font-semibold tracking-wide text-emerald-800 uppercase dark:border-emerald-500/35 dark:bg-emerald-950/70 dark:text-emerald-300">
+                              <BookOpen className="size-3" aria-hidden="true" />
+                              <span>
+                                {guide.trackCode
+                                  ? `${guide.trackCode} Study Guide`
+                                  : "Study Guide"}
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-2 font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                              {guide.weight !== undefined ? (
+                                <span>{guide.weight}% exam weight</span>
+                              ) : null}
+                              {guide.problemCount !== undefined &&
+                              guide.problemCount > 0 ? (
+                                <span>· {guide.problemCount} labs</span>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          <h4 className="font-clash-display text-lg leading-snug font-bold text-neutral-950 transition-colors group-hover:text-emerald-700 dark:text-neutral-50 dark:group-hover:text-emerald-300">
+                            {guide.title}
+                          </h4>
+
+                          <p className="line-clamp-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+                            {guide.description}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-neutral-200/70 pt-3 text-xs dark:border-neutral-800">
+                          <span className="text-neutral-500 dark:text-neutral-400">
+                            Updated{" "}
+                            {moment(guide.lastEdited).format("MMM D, YYYY")}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 transition-transform group-hover:translate-x-0.5 dark:text-emerald-400">
+                            <span>Read guide</span>
+                            <ArrowRight
+                              className="size-3.5"
+                              aria-hidden="true"
+                            />
+                          </span>
+                        </div>
+                      </Card>
+                    </Link>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </section>

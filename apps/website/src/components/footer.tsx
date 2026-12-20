@@ -44,6 +44,12 @@ export function Footer({ className }: { className?: string }) {
             Tracks
           </Link>
           <Link
+            href="/exams"
+            className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            Exams
+          </Link>
+          <Link
             href="/wiki"
             className="transition-colors hover:text-neutral-900 dark:hover:text-neutral-100"
           >

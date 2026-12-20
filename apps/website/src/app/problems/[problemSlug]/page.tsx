@@ -66,7 +66,12 @@ export default async function Page({
   }
 
   const [
-    { id: problemId, terminal_mode: terminalMode, grading_mode: gradingMode },
+    {
+      id: problemId,
+      runtime,
+      terminal_mode: terminalMode,
+      grading_mode: gradingMode,
+    },
     session,
     testcases,
     allSeries,
@@ -195,6 +200,7 @@ export default async function Page({
         }
         testcaseIds={testcaseIds}
         submissions={submissions}
+        runtime={runtime}
         terminalMode={terminalMode}
         gradingMode={gradingMode}
         isAuthenticated={Boolean(user)}

@@ -3,7 +3,11 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect } from "react"
 
-import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+import type {
+  GradingMode,
+  ProblemRuntime,
+  TerminalMode,
+} from "@easyshell/problems/schema"
 
 import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { cn } from "@/lib/utils"
@@ -14,6 +18,7 @@ export function TestcaseTabs({
   problemId,
   problemSlug,
   testcases,
+  runtime = "alpine-shell",
   terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
@@ -23,6 +28,7 @@ export function TestcaseTabs({
   problemId: number
   problemSlug: string
   testcases: number[]
+  runtime?: ProblemRuntime
   terminalMode?: TerminalMode
   gradingMode?: GradingMode
   isAuthenticated: boolean
@@ -101,6 +107,7 @@ export function TestcaseTabs({
             problemId={problemId}
             problemSlug={problemSlug}
             testcase={testcase}
+            runtime={runtime}
             terminalMode={terminalMode}
             gradingMode={gradingMode}
             isAuthenticated={isAuthenticated}

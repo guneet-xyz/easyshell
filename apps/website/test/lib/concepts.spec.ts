@@ -18,6 +18,7 @@ const {
   getAllConcepts,
   getConceptBySlug,
   getConceptsForProblem,
+  getRelevantConceptsForProblem,
   isConceptSlug,
 } = await import("@/lib/concepts")
 const { serializeMdx } = await import("@/lib/server/mdx")
@@ -71,6 +72,32 @@ describe("concepts registry", () => {
 
     const emptyTagConcepts = getConceptsForProblem([])
     expect(emptyTagConcepts).toHaveLength(3)
+  })
+
+  it("skips unrelated shell-basics concepts on k8s-cluster, CKAD, and SRE labs", () => {
+    expect(
+      getRelevantConceptsForProblem({
+        slug: "ckad-pod-liveness-probe",
+        runtime: "k8s-cluster",
+        tags: ["kubernetes", "pods"],
+      }),
+    ).toEqual([])
+
+    expect(
+      getRelevantConceptsForProblem({
+        slug: "sre-nginx-502-bad-upstream",
+        runtime: "linux-container",
+        tags: ["nginx", "troubleshooting"],
+      }),
+    ).toEqual([])
+
+    expect(
+      getRelevantConceptsForProblem({
+        slug: "say-hello",
+        runtime: "alpine-shell",
+        tags: ["shell-basics"],
+      }),
+    ).toHaveLength(3)
   })
 
   it("failure path: rejects unknown, malformed, and prototype-property slugs safely", () => {

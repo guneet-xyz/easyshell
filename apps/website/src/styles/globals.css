@@ -452,6 +452,9 @@
   body {
     @apply bg-background text-foreground;
   }
+  .font-clash-display {
+    word-spacing: 0.05em;
+  }
 }
 
 @layer components {

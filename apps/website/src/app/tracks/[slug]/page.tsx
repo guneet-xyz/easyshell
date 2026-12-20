@@ -124,7 +124,7 @@ export default async function TrackDetailPage({
 
           <div className="mt-5 grid gap-8 lg:grid-cols-12 lg:items-start">
             {/* Track summary */}
-            <div className="lg:col-span-8">
+            <div className="min-w-0 lg:col-span-8">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                   <Award className="size-3.5" />
@@ -135,7 +135,7 @@ export default async function TrackDetailPage({
                 </span>
               </div>
 
-              <h1 className="mt-3 font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
+              <h1 className="mt-3 font-clash-display text-3xl font-semibold tracking-tight break-words text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
                 {track.title}
               </h1>
 
@@ -165,12 +165,12 @@ export default async function TrackDetailPage({
             </div>
 
             {/* Progress & Next Lab card */}
-            <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:col-span-4 dark:border-neutral-800 dark:bg-neutral-950/90">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
+            <div className="min-w-0 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:col-span-4 dark:border-neutral-800 dark:bg-neutral-950/90">
+              <div className="flex min-w-0 items-baseline justify-between gap-2">
+                <span className="min-w-0 font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
                   Track Progress
                 </span>
-                <span className="font-geist-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="shrink-0 font-geist-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
                   {progress.solved}/{progress.total} labs
                 </span>
               </div>
@@ -180,9 +180,9 @@ export default async function TrackDetailPage({
                 className="mt-3 h-2.5 bg-emerald-100 *:bg-emerald-600 dark:bg-emerald-950 dark:*:bg-emerald-500"
               />
 
-              <div className="mt-3 flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
-                <span>Weighted readiness</span>
-                <span className="font-geist-mono font-semibold text-neutral-900 dark:text-neutral-100">
+              <div className="mt-3 flex min-w-0 items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+                <span className="min-w-0 truncate">Weighted readiness</span>
+                <span className="shrink-0 font-geist-mono font-semibold text-neutral-900 dark:text-neutral-100">
                   {progress.weightedReadiness}%{" "}
                   <span className="font-normal text-neutral-400">
                     (pass: {track.exam.passingScore}%)
@@ -191,13 +191,13 @@ export default async function TrackDetailPage({
               </div>
 
               {nextLab ? (
-                <div className="mt-5 border-t border-neutral-200/80 pt-4 dark:border-neutral-800/80">
+                <div className="mt-5 min-w-0 border-t border-neutral-200/80 pt-4 dark:border-neutral-800/80">
                   <div className="font-geist-mono text-[11px] font-medium tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
                     {progress.solved > 0
                       ? "Continue Next Lab"
                       : "Start Next Lab"}
                   </div>
-                  <div className="mt-1 truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                  <div className="mt-1 min-w-0 truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
                     #{nextLab.id} {nextLab.title}
                   </div>
                   <Link
@@ -255,13 +255,13 @@ export default async function TrackDetailPage({
                 <a
                   key={domain.slug}
                   href={`#domain-${domain.slug}`}
-                  className="group flex items-center justify-between gap-2 rounded-xl border border-neutral-200/80 bg-white/80 px-3.5 py-2.5 transition-colors hover:border-emerald-500/60 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-emerald-500/50"
+                  className="group flex min-w-0 items-center justify-between gap-2 rounded-xl border border-neutral-200/80 bg-white/80 px-3.5 py-2.5 transition-colors hover:border-emerald-500/60 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-emerald-500/50"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-neutral-900 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
+                  <div className="min-w-0 flex-1">
+                    <div className="line-clamp-2 text-xs leading-snug font-semibold text-neutral-900 transition-colors group-hover:text-emerald-600 dark:text-neutral-100 dark:group-hover:text-emerald-400">
                       {domain.name}
                     </div>
-                    <div className="font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <div className="mt-0.5 font-geist-mono text-[11px] text-neutral-500 dark:text-neutral-400">
                       {dp?.solved ?? 0}/{dp?.total ?? 0} solved
                     </div>
                   </div>

@@ -184,7 +184,7 @@ export default async function Page({
 
           <div className="mt-5 grid gap-8 lg:grid-cols-12 lg:items-start">
             {/* Series Summary */}
-            <div className="lg:col-span-8">
+            <div className="min-w-0 lg:col-span-8">
               <div className="flex flex-wrap items-center gap-2">
                 <span
                   className={cn(
@@ -223,7 +223,7 @@ export default async function Page({
                 ) : null}
               </div>
 
-              <div className="mt-3 flex items-center gap-3.5">
+              <div className="mt-3 flex min-w-0 items-center gap-3.5">
                 <SeriesBadgeEmblem
                   icon={badgeDef.icon}
                   accent={badgeDef.accent}
@@ -232,7 +232,7 @@ export default async function Page({
                   size="lg"
                   showCheck={isCompleted}
                 />
-                <h1 className="font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
+                <h1 className="min-w-0 font-clash-display text-3xl font-semibold tracking-tight break-words text-neutral-950 sm:text-4xl lg:text-5xl dark:text-white">
                   {series.name}
                 </h1>
               </div>
@@ -265,12 +265,12 @@ export default async function Page({
             </div>
 
             {/* Progress & Next Unsolved CTA Card */}
-            <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:col-span-4 dark:border-neutral-800 dark:bg-neutral-950/90">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
+            <div className="min-w-0 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:col-span-4 dark:border-neutral-800 dark:bg-neutral-950/90">
+              <div className="flex min-w-0 items-baseline justify-between gap-2">
+                <span className="min-w-0 font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
                   {hasSession ? "Series Progress" : "Start This Series"}
                 </span>
-                <span className="font-geist-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="shrink-0 font-geist-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
                   {hasSession
                     ? `${progress.solved}/${progress.total} solved`
                     : `${progress.total} ${progress.total === 1 ? "problem" : "problems"}`}
@@ -299,6 +299,7 @@ export default async function Page({
               {nextProblem ? (
                 <div
                   className={cn(
+                    "min-w-0",
                     hasSession
                       ? "mt-5 border-t border-neutral-200/80 pt-4 dark:border-neutral-800/80"
                       : "mt-4",
@@ -307,8 +308,8 @@ export default async function Page({
                   <div className="font-geist-mono text-[11px] font-medium tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
                     {isInProgress ? "Up Next" : "First Problem"}
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <div className="min-w-0 truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                  <div className="mt-1 flex min-w-0 items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
                       #{nextProblem.id} {nextProblem.title}
                     </div>
                     <DifficultyBadge difficulty={nextProblem.difficulty} />
@@ -324,7 +325,7 @@ export default async function Page({
                     {isInProgress ? "Continue next unsolved" : "Start series"}
                   </Link>
 
-                  <div className="mt-3.5 flex items-center gap-2.5 rounded-xl border border-neutral-200/80 bg-neutral-50/70 px-3 py-2 text-xs dark:border-neutral-800 dark:bg-neutral-900/50">
+                  <div className="mt-3.5 flex min-w-0 items-center gap-2.5 rounded-xl border border-neutral-200/80 bg-neutral-50/70 px-3 py-2 text-xs dark:border-neutral-800 dark:bg-neutral-900/50">
                     <SeriesBadgeEmblem
                       icon={badgeDef.icon}
                       accent={badgeDef.accent}
@@ -332,7 +333,7 @@ export default async function Page({
                       tier={badgeDef.tier}
                       size="xs"
                     />
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 break-words">
                       <span className="font-medium text-neutral-800 dark:text-neutral-200">
                         {badgeDef.title}
                       </span>

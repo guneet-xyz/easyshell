@@ -134,7 +134,13 @@ export default async function DailyPage() {
 
               <div>
                 <h2 className="font-clash-display text-2xl font-bold md:text-3xl">
-                  {problem.title}
+                  <Link
+                    href={`/problems/${problem.slug}`}
+                    prefetch={true}
+                    className="transition-colors hover:text-emerald-700 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-emerald-500/60 focus-visible:outline-none dark:hover:text-emerald-400"
+                  >
+                    {problem.title}
+                  </Link>
                 </h2>
                 <p className="mt-1 text-sm text-neutral-600 md:text-base dark:text-neutral-400">
                   {problem.description}
@@ -155,12 +161,15 @@ export default async function DailyPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Button asChild className="gap-2">
+              <Button
+                asChild
+                className="gap-2 bg-emerald-700 font-semibold text-white shadow-sm hover:bg-emerald-800 dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
+              >
                 <Link href={`/problems/${problem.slug}`} prefetch={true}>
                   <span>
                     {solved ? "Review Challenge" : "Solve Today's Challenge"}
                   </span>
-                  <PiArrowRight className="size-4" />
+                  <PiArrowRight className="size-4" aria-hidden="true" />
                 </Link>
               </Button>
               <Button asChild variant="outline" className="gap-2">

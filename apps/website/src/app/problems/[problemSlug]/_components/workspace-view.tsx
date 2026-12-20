@@ -3,7 +3,11 @@
 import { useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
 
-import type { GradingMode, TerminalMode } from "@easyshell/problems/schema"
+import type {
+  GradingMode,
+  ProblemRuntime,
+  TerminalMode,
+} from "@easyshell/problems/schema"
 
 import { useIsDesktop } from "@/components/media"
 import type { getUserSubmissions } from "@/lib/server/queries"
@@ -17,6 +21,7 @@ export function WorkspaceView({
   problemContent,
   testcaseIds,
   submissions,
+  runtime = "alpine-shell",
   terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
@@ -27,6 +32,7 @@ export function WorkspaceView({
   problemContent: React.ReactNode
   testcaseIds: number[]
   submissions: Awaited<ReturnType<typeof getUserSubmissions>>
+  runtime?: ProblemRuntime
   terminalMode?: TerminalMode
   gradingMode?: GradingMode
   isAuthenticated: boolean
@@ -60,6 +66,7 @@ export function WorkspaceView({
         problemContent={problemContent}
         testcaseIds={testcaseIds}
         submissions={submissions}
+        runtime={runtime}
         terminalMode={terminalMode}
         gradingMode={gradingMode}
         isAuthenticated={effectiveIsAuthenticated}
@@ -76,6 +83,7 @@ export function WorkspaceView({
       problemContent={problemContent}
       testcaseIds={testcaseIds}
       submissions={submissions}
+      runtime={runtime}
       terminalMode={terminalMode}
       gradingMode={gradingMode}
       isAuthenticated={effectiveIsAuthenticated}

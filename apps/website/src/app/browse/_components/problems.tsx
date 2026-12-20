@@ -999,7 +999,9 @@ export function ProblemList({
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-400"
               />
               <Input
-                type="search"
+                type="text"
+                role="searchbox"
+                inputMode="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1016,7 +1018,7 @@ export function ProblemList({
                 }}
                 placeholder="Search by #ID, title, slug, tag, or series..."
                 aria-label="Search problems"
-                className="h-9 border-neutral-200 bg-neutral-50/80 pr-8 pl-9 text-sm text-neutral-900 placeholder:text-neutral-400 focus-visible:ring-2 focus-visible:ring-emerald-500/60 dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                className="h-9 border-neutral-200 bg-neutral-50/80 pr-8 pl-9 text-sm text-neutral-900 placeholder:text-neutral-400 focus-visible:ring-2 focus-visible:ring-emerald-500/60 dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-100 dark:placeholder:text-neutral-500 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
               />
               {searchInput.length > 0 ? (
                 <button
@@ -1166,6 +1168,7 @@ export function ProblemList({
           <Problems
             problems={pagination.items}
             showTags={effectiveState.showTags}
+            hasSession={hasSession}
             linkContext={linkContext}
             hasActiveFilters={hasAnyActiveFilter}
             onResetFilters={resetAllFilters}

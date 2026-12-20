@@ -22,6 +22,7 @@ import { toast } from "sonner"
 import type {
   GradingMode,
   LiveVerifyResult,
+  ProblemRuntime,
   TerminalMode,
 } from "@easyshell/problems/schema"
 
@@ -87,10 +88,65 @@ type TerminalState =
     }
   | { status: "error"; title?: string; message: string }
 
+export interface TerminalLaunchCopy {
+  heading: string
+  description: string
+  resetBanner: string
+  resetToast: string
+}
+
+export function getTerminalLaunchCopy(
+  runtime: ProblemRuntime = "alpine-shell",
+): TerminalLaunchCopy {
+  switch (runtime) {
+    case "k8s-cluster":
+      return {
+        heading: "Try it in a live Kubernetes sandbox",
+        description:
+          "Launch an isolated k3s Kubernetes VM for this lab and run kubectl or shell commands right in your browser — no sign-up required.",
+        resetBanner: "[Resetting sandbox Kubernetes VM...]",
+        resetToast: "Started a fresh Kubernetes VM.",
+      }
+    case "linux-systemd":
+      return {
+        heading: "Try it in a live Linux VM",
+        description:
+          "Launch an isolated Linux VM with real systemd for this lab and run commands right in your browser — no sign-up required.",
+        resetBanner: "[Resetting sandbox Linux VM...]",
+        resetToast: "Started a fresh Linux VM.",
+      }
+    case "docker-dind":
+      return {
+        heading: "Try it in a live Docker sandbox",
+        description:
+          "Launch an isolated Docker sandbox for this lab and run commands right in your browser — no sign-up required.",
+        resetBanner: "[Resetting sandbox environment...]",
+        resetToast: "Started a fresh sandbox.",
+      }
+    case "linux-container":
+    case "alpine-shell":
+    default:
+      return {
+        heading: "Try it in a live Linux sandbox",
+        description:
+          "Launch an isolated Linux container for this testcase and run shell commands right in your browser — no sign-up required.",
+        resetBanner: "[Resetting sandbox container...]",
+        resetToast: "Started a fresh container.",
+      }
+  }
+}
+
+export function getTerminalTabLabel(
+  gradingMode: GradingMode = "script",
+): string {
+  return gradingMode === "live_verify" ? "Terminal" : "Terminal & Tests"
+}
+
 export function TestcaseTerminal({
   problemId,
   problemSlug,
   testcase,
+  runtime = "alpine-shell",
   terminalMode = "pty",
   gradingMode = "script",
   isAuthenticated,
@@ -103,6 +159,7 @@ export function TestcaseTerminal({
   problemId: number
   problemSlug: string
   testcase: number
+  runtime?: ProblemRuntime
   terminalMode?: TerminalMode
   gradingMode?: GradingMode
   isAuthenticated: boolean
@@ -434,6 +491,7 @@ export function TestcaseTerminal({
       <LaunchLiveTerminal
         problemSlug={problemSlug}
         testcase={testcase}
+        runtime={runtime}
         launching={launching}
         onLaunch={() => void handleLaunchGuestTerminal()}
       />
@@ -509,6 +567,7 @@ export function TestcaseTerminal({
         problemSlug={problemSlug}
         testcase={testcase}
         session={state.session}
+        runtime={runtime}
         gradingMode={gradingMode}
         restarting={restarting}
         closing={closing}
@@ -549,16 +608,19 @@ export function TestcaseTerminal({
 function LaunchLiveTerminal({
   problemSlug,
   testcase,
+  runtime = "alpine-shell",
   launching,
   onLaunch,
 }: {
   problemSlug: string
   testcase: number
+  runtime?: ProblemRuntime
   launching: boolean
   onLaunch: () => void
 }) {
   const pathname = usePathname()
   const loginHref = pathname ? `/login?callback=${pathname}` : "/login"
+  const launchCopy = getTerminalLaunchCopy(runtime)
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-neutral-200 bg-[#fafafa] font-geist-mono shadow-xs dark:border-neutral-800 dark:bg-black">
@@ -571,11 +633,10 @@ function LaunchLiveTerminal({
             <TerminalIcon className="size-5" />
           </div>
           <p className="font-sans text-lg font-semibold text-neutral-900 dark:text-white">
-            Try it in a live Linux sandbox
+            {launchCopy.heading}
           </p>
           <p className="max-w-md font-sans text-sm text-neutral-600 dark:text-neutral-400">
-            Launch an isolated container for this testcase and run shell
-            commands right in your browser — no sign-up required.
+            {launchCopy.description}
           </p>
           <Button
             onClick={onLaunch}

@@ -54,7 +54,11 @@ export function ProblemPageTabs({
     >
       <TabsList className="w-full shrink-0">
         {tabs.map(({ title, value }) => (
-          <TabsTrigger key={value} value={value} className="text-md grow">
+          <TabsTrigger
+            key={value}
+            value={value}
+            className="grow text-xs sm:text-sm"
+          >
             {title}
           </TabsTrigger>
         ))}

@@ -67,7 +67,7 @@ export default async function SeriesPage() {
         />
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:py-16">
           <div className="grid gap-8 lg:grid-cols-12 lg:items-end">
-            <div className="lg:col-span-8">
+            <div className="min-w-0 lg:col-span-8">
               <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-geist-mono text-xs font-medium text-emerald-700 dark:text-emerald-300">
                 <Layers className="size-3.5" />
                 Practice Series
@@ -76,14 +76,14 @@ export default async function SeriesPage() {
                 Structured series to master the command line.
               </h1>
               <p className="mt-4 max-w-2xl text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
-                Follow curated problem sets from shell fundamentals to text
-                surgery, data wrangling, log forensics, and LFCS labs — all
-                verified in live Linux containers.
+                Follow structured problem sets from shell fundamentals to text
+                surgery, log forensics, systemd Linux VMs, and Kubernetes labs —
+                verified in live containers, VMs, and k3s clusters.
               </p>
             </div>
 
             {/* Right summary / progress card */}
-            <div className="lg:col-span-4">
+            <div className="min-w-0 lg:col-span-4">
               {hasSession ? (
                 <div className="rounded-2xl border border-neutral-200 bg-white/90 p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-950/80">
                   <div className="flex items-baseline justify-between gap-2">
@@ -145,7 +145,7 @@ export default async function SeriesPage() {
                       prefetch={true}
                       className="inline-flex items-center gap-1 font-medium text-emerald-600 transition-colors hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
                     >
-                      Looking for LFCS exam prep?
+                      Looking for LFCS &amp; CKAD exam prep?
                       <ArrowRight className="size-3.5" />
                     </Link>
                   </div>

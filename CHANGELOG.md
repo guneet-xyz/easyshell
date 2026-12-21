@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/guneet-xyz/easyshell/compare/v0.24.0...v0.25.0) (2026-12-21)
+
+
+### Features
+
+* **website:** harden GitHub, Google, and Discord OAuth linking and UX ([#699](https://github.com/guneet-xyz/easyshell/issues/699)) ([877d0da](https://github.com/guneet-xyz/easyshell/commit/877d0da7b87941619603109b750679620eeb9998))
+
 ## [0.24.0](https://github.com/guneet-xyz/easyshell/compare/v0.23.0...v0.24.0) (2026-12-21)
 
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.0](https://github.com/guneet-xyz/easyshell/compare/v0.22.0...v0.23.0) (2026-12-20)
+
+
+### Features
+
+* **website:** add workspace Practice Timer (stopwatch, countdown presets, hide toggle & auto-pause on solve) ([#689](https://github.com/guneet-xyz/easyshell/issues/689)) ([f05bf3d](https://github.com/guneet-xyz/easyshell/commit/f05bf3d06f1d6be98858ee08e828113be87b34d8))
+
+
+### Bug Fixes
+
+* **coordinator,website:** graceful SIGTERM HTTP/WS drain, queue-poller SKIP LOCKED & fast /healthz endpoint ([#690](https://github.com/guneet-xyz/easyshell/issues/690)) ([d3255b4](https://github.com/guneet-xyz/easyshell/commit/d3255b4c91be3fc825cab45934025a7963a6e20d))
+
 ## [0.22.0](https://github.com/guneet-xyz/easyshell/compare/v0.21.0...v0.22.0) (2026-12-20)
 
 

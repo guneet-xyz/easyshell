@@ -1,5 +1,5 @@
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm"
 
 import { runnerHeartbeats, runners } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
@@ -9,6 +9,8 @@ import { db } from "../db"
 import {
   DeregisterInputSchema,
   DeregisterOutputSchema,
+  DrainInputSchema,
+  DrainOutputSchema,
   HeartbeatInputSchema,
   HeartbeatOutputSchema,
 } from "../schemas"
@@ -57,12 +59,25 @@ export const runnersRouter = router({
 
       // The watchdog marks a silent runner stale; a heartbeat brings it back.
       // Without this a runner down for over 30s (or not started within 30s of
-      // being created) never received work again. Draining and deregistered
-      // runners stay as they are.
+      // being created) never received work again.
+      // A freshly booted runner sends `status: "active"` on its initial
+      // heartbeat so a runner that gracefully drained before restart reliably
+      // transitions `draining -> active`, while normal periodic heartbeats
+      // (without `status`) leave `draining` and `deregistered` runners untouched.
+      const reactivatableStatuses =
+        input.status === "active"
+          ? (["stale", "draining"] as const)
+          : (["stale"] as const)
       await db
         .update(runners)
         .set({ status: "active" })
-        .where(and(eq(runners.id, ctx.runnerId), eq(runners.status, "stale")))
+        .where(
+          and(
+            eq(runners.id, ctx.runnerId),
+            inArray(runners.status, [...reactivatableStatuses]),
+            isNull(runners.revokedAt),
+          ),
+        )
 
       await db
         .insert(runnerHeartbeats)
@@ -92,6 +107,24 @@ export const runnersRouter = router({
 
       log.debug({ runner_id: ctx.runnerId }, "runner.heartbeat")
       return { status: "ack" as const }
+    }),
+
+  drain: runnerProcedure
+    .input(DrainInputSchema)
+    .output(DrainOutputSchema)
+    .mutation(async ({ ctx }) => {
+      await db
+        .update(runners)
+        .set({ status: "draining" })
+        .where(
+          and(
+            eq(runners.id, ctx.runnerId),
+            isNull(runners.revokedAt),
+            ne(runners.status, "deregistered"),
+          ),
+        )
+      log.info({ runner_id: ctx.runnerId }, "runner.draining")
+      return { ok: true as const }
     }),
 
   deregister: runnerProcedure

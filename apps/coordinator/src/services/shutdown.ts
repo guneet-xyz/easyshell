@@ -4,6 +4,64 @@ import type { WebSocketServer } from "ws"
 import { closeCoordinatorPtyGateway } from "./pty-gateway"
 
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 15_000
+export const DEFAULT_DRAIN_DELAY_MS = 0
+export const HEALTHZ_PATH = "/healthz"
+
+export type CoordinatorRequestHandlerOptions = {
+  trpcHandler: http.RequestListener
+  isDraining: () => boolean
+  isReady?: () => boolean
+}
+
+/**
+ * Wraps the Coordinator tRPC HTTP handler to answer `GET`/`HEAD /healthz`
+ * directly with zero tRPC overhead:
+ * - `200 {"ok":true}` when ready and not draining.
+ * - `503 {"ok":false,"status":"draining"}` immediately once shutdown starts.
+ * - `503 {"ok":false,"status":"starting"}` if readiness has not been reached.
+ */
+export function createCoordinatorRequestHandler(
+  options: CoordinatorRequestHandlerOptions,
+): http.RequestListener {
+  return (req, res) => {
+    const rawUrl = req.url ?? "/"
+    const pathname = rawUrl.split("?", 1)[0]
+    if (pathname === HEALTHZ_PATH) {
+      const method = (req.method ?? "GET").toUpperCase()
+      if (method !== "GET" && method !== "HEAD") {
+        res.writeHead(405, {
+          "Content-Type": "text/plain; charset=utf-8",
+          Allow: "GET, HEAD",
+        })
+        res.end("Method Not Allowed\n")
+        return
+      }
+
+      const draining = options.isDraining()
+      const ready = !draining && (options.isReady ? options.isReady() : true)
+      const statusCode = ready ? 200 : 503
+      const body = ready
+        ? '{"ok":true}'
+        : draining
+          ? '{"ok":false,"status":"draining"}'
+          : '{"ok":false,"status":"starting"}'
+
+      res.writeHead(statusCode, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Length": String(Buffer.byteLength(body)),
+      })
+      if (method === "HEAD") {
+        res.end()
+      } else {
+        res.end(body)
+      }
+      return
+    }
+
+    options.trpcHandler(req, res)
+  }
+}
 
 export type ShutdownLogger = {
   info: (obj: Record<string, unknown>, msg?: string) => void
@@ -19,6 +77,8 @@ export type GracefulShutdownOptions = {
   pollerDone: Promise<unknown>
   closeDb: () => Promise<void>
   log: ShutdownLogger
+  drainDelayMs?: number
+  onDrainStart?: () => void
   timeoutMs?: number
   onExit?: (code: number) => void
 }
@@ -28,12 +88,18 @@ export type GracefulShutdownOptions = {
  *
  * Shutdown sequence:
  * 1. Guard against duplicate signals so teardown runs at most once.
- * 2. Stop background watchdog intervals and abort the queue poller.
- * 3. Close active PTY WebSocket connections with `1001 "Coordinator shutting down"`.
- * 4. Stop accepting new HTTP connections and close idle keep-alive sockets while
+ * 2. Synchronously invoke `onDrainStart()` so `/healthz` immediately returns
+ *    `503 {"ok":false,"status":"draining"}` for upstream load balancers.
+ * 3. Immediately stop background watchdog intervals and abort the queue poller
+ *    so no new jobs are claimed.
+ * 4. Wait `drainDelayMs` (default `0` ms in unit tests; `COORDINATOR_DRAIN_DELAY_MS`,
+ *    default `2000` ms, in production) while keeping HTTP open for requests
+ *    already in flight or routed during the load balancer's health-poll window.
+ * 5. Close active PTY WebSocket connections with `1001 "Coordinator shutting down"`,
+ *    stop accepting new HTTP connections and close idle keep-alive sockets while
  *    awaiting both in-flight HTTP requests (`server.close()`) and `pollerDone`,
  *    bounded by an unref'd safety timeout (`DEFAULT_SHUTDOWN_TIMEOUT_MS`).
- * 5. Close the PostgreSQL connection pool cleanly after all in-flight work has
+ * 6. Close the PostgreSQL connection pool cleanly after all in-flight work has
  *    drained (or timed out), then invoke `onExit(0)`.
  */
 export function createGracefulShutdown(
@@ -47,6 +113,8 @@ export function createGracefulShutdown(
     pollerDone,
     closeDb,
     log,
+    drainDelayMs = DEFAULT_DRAIN_DELAY_MS,
+    onDrainStart,
     timeoutMs = DEFAULT_SHUTDOWN_TIMEOUT_MS,
     onExit,
   } = options
@@ -54,10 +122,29 @@ export function createGracefulShutdown(
   let shutdownPromise: Promise<void> | null = null
 
   const runShutdown = async (signal: NodeJS.Signals): Promise<void> => {
-    log.info({ signal }, "coordinator shutting down")
+    onDrainStart?.()
+    log.info(
+      { signal, drain_delay_ms: drainDelayMs },
+      "coordinator shutting down",
+    )
 
     watchdog.stop()
     pollerController.abort()
+
+    // Attach catch handler immediately so a poller rejection during drainDelayMs
+    // never surfaces as an unhandled rejection.
+    const pollerSettled = pollerDone.catch((err: unknown) => {
+      log.error(
+        { error: err instanceof Error ? err.message : String(err) },
+        "coordinator.shutdown.poller-error",
+      )
+    })
+
+    if (drainDelayMs > 0) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, drainDelayMs)
+      })
+    }
 
     const httpClosed = new Promise<void>((resolve) => {
       server.close(() => resolve())
@@ -68,13 +155,6 @@ export function createGracefulShutdown(
       log.error(
         { error: err instanceof Error ? err.message : String(err) },
         "coordinator.shutdown.pty-close-error",
-      )
-    })
-
-    const pollerSettled = pollerDone.catch((err: unknown) => {
-      log.error(
-        { error: err instanceof Error ? err.message : String(err) },
-        "coordinator.shutdown.poller-error",
       )
     })
 

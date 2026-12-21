@@ -433,20 +433,26 @@ describe("workers/reconciliation", () => {
       vi.useRealTimers()
     })
 
-    it("returns synchronously and schedules an interval", () => {
+    it("returns a stop handle synchronously and schedules a 30s interval", () => {
       const setIntervalSpy = vi.spyOn(globalThis, "setInterval")
-      const result = startReconciliation()
-      expect(result).toBeUndefined()
+      const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval")
+      const handle = startReconciliation()
+      expect(typeof handle.stop).toBe("function")
       expect(setIntervalSpy).toHaveBeenCalledTimes(1)
       // The 2nd argument is the period in ms — should be 30_000.
       const period = setIntervalSpy.mock.calls[0]?.[1]
       expect(period).toBe(30_000)
+
+      handle.stop()
+      handle.stop() // idempotent
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
     })
 
     it("does not invoke scanOnce before the first interval fires", () => {
-      startReconciliation()
+      const handle = startReconciliation()
       // No timer advancement → no scan should have run.
       expect(dockerState.inspect).not.toHaveBeenCalled()
+      handle.stop()
     })
   })
 })

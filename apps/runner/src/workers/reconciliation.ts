@@ -239,10 +239,14 @@ async function tick(runtimeRegistry: RuntimeRegistry): Promise<void> {
   await sweepOrphanedManagedNetworks(db, runtimeRegistry)
 }
 
+export type ReconciliationHandle = {
+  stop: () => void
+}
+
 export function startReconciliation(
   runtimeRegistry: RuntimeRegistry = createDefaultRuntimeRegistry(),
-): void {
-  setInterval(() => {
+): ReconciliationHandle {
+  const timer = setInterval(() => {
     tick(runtimeRegistry).catch((err: unknown) => {
       log.error(
         { error: err instanceof Error ? err.message : String(err) },
@@ -251,4 +255,14 @@ export function startReconciliation(
     })
   }, SCAN_INTERVAL_MS)
   log.info({ interval_ms: SCAN_INTERVAL_MS }, "reconciliation.started")
+
+  let stopped = false
+  return {
+    stop() {
+      if (stopped) return
+      stopped = true
+      clearInterval(timer)
+      log.info("reconciliation.stopped")
+    },
+  }
 }

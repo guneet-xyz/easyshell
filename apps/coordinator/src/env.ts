@@ -9,6 +9,12 @@ export const env = createEnv({
     DATABASE_URL: z.url(),
     WEBSITE_TOKEN: z.string().min(1),
     COORDINATOR_PORT: z.coerce.number().int().positive().default(4100),
+    COORDINATOR_DRAIN_DELAY_MS: z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .max(60_000)
+      .default(2_000),
     MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
     MAX_IN_FLIGHT_DISPATCHES: z.coerce.number().int().positive().default(16),
     WATCHDOG_PING_INTERVAL_MS: z.coerce

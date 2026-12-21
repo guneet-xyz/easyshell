@@ -22,11 +22,31 @@ const INTERNAL_HOST = "127.0.0.1"
 const STARTUP_TIMEOUT_MS = 30_000
 const SHUTDOWN_TIMEOUT_MS = 10_000
 
+export const DEFAULT_WEBSITE_DRAIN_DELAY_MS = 2_000
+export const MAX_WEBSITE_DRAIN_DELAY_MS = 60_000
+
 function parsePositiveInt(raw: string | undefined): number | undefined {
   if (!raw) return undefined
   const parsed = Number.parseInt(raw, 10)
   if (!Number.isFinite(parsed) || parsed <= 0) return undefined
   return parsed
+}
+
+export function resolveWebsiteDrainDelayMs(
+  rawEnv: Record<string, string | undefined> = process.env,
+): number {
+  const raw = rawEnv.WEBSITE_DRAIN_DELAY_MS?.trim()
+  if (raw !== undefined && raw.length > 0) {
+    const parsed = Number(raw)
+    if (
+      Number.isInteger(parsed) &&
+      parsed >= 0 &&
+      parsed <= MAX_WEBSITE_DRAIN_DELAY_MS
+    ) {
+      return parsed
+    }
+  }
+  return rawEnv.NODE_ENV === "production" ? DEFAULT_WEBSITE_DRAIN_DELAY_MS : 0
 }
 
 function findFreePort(host: string): Promise<number> {
@@ -163,6 +183,141 @@ export function createStandaloneRequestHandler(
   }
 }
 
+export interface StandaloneShutdownChild {
+  exitCode: number | null
+  signalCode: NodeJS.Signals | null
+  kill: (signal?: NodeJS.Signals | number) => boolean
+  once: (event: "exit", listener: () => void) => unknown
+}
+
+export interface StandaloneShutdownOptions {
+  server: http.Server
+  wsProxy: { close: () => Promise<void> }
+  agent: Pick<http.Agent, "destroy">
+  nextChild: StandaloneShutdownChild
+  metricsServer?: http.Server | null
+  metricsCollector?: Pick<MetricsCollector, "close"> | null
+  drainDelayMs?: number
+  shutdownTimeoutMs?: number
+  onDrainStart: () => void
+  onExit: (code: number) => void
+  logError?: (message: string, err?: unknown) => void
+}
+
+/**
+ * Builds an idempotent graceful shutdown handler for the Website standalone
+ * server. On `SIGTERM`/`SIGINT`:
+ * 1. Synchronously calls `onDrainStart()` so `/healthz` immediately returns
+ *    `503 {"ok":false,"status":"draining"}`.
+ * 2. Waits `drainDelayMs` (`WEBSITE_DRAIN_DELAY_MS`, default `2000` ms in
+ *    production) while keeping the HTTP listener open so upstream proxies
+ *    (e.g. Caddy's 1s health check) remove this replica from rotation before
+ *    sockets stop being accepted.
+ * 3. Closes `wsProxy` (`1001`), drains in-flight HTTP via `server.close()` +
+ *    `server.closeIdleConnections()`, closes `metricsServer` & DB pool, and
+ *    terminates `nextChild` cleanly before calling `onExit(exitCode)`.
+ */
+export function createStandaloneShutdown(
+  options: StandaloneShutdownOptions,
+): (signal: NodeJS.Signals | null, exitCode: number) => Promise<void> {
+  const {
+    server,
+    wsProxy,
+    agent,
+    nextChild,
+    metricsServer = null,
+    metricsCollector = null,
+    drainDelayMs = 0,
+    shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS,
+    onDrainStart,
+    onExit,
+    logError = (message, err) => {
+      if (err !== undefined) console.error(message, err)
+      else console.error(message)
+    },
+  } = options
+
+  let shutdownPromise: Promise<void> | null = null
+
+  return (signal: NodeJS.Signals | null, exitCode: number): Promise<void> => {
+    if (shutdownPromise !== null) return shutdownPromise
+    onDrainStart()
+
+    shutdownPromise = (async () => {
+      if (signal !== null && drainDelayMs > 0) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, drainDelayMs)
+        })
+      }
+
+      await wsProxy.close().catch((err: unknown) => {
+        logError("[website-proxy] Failed to close WS proxy:", err)
+      })
+
+      let httpCloseTimer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          new Promise<void>((resolve) => {
+            server.close(() => resolve())
+            server.closeIdleConnections()
+          }),
+          new Promise<void>((resolve) => {
+            httpCloseTimer = setTimeout(() => {
+              logError(
+                `[website-proxy] Timed out draining HTTP connections after ${shutdownTimeoutMs}ms`,
+              )
+              server.closeAllConnections?.()
+              resolve()
+            }, shutdownTimeoutMs)
+            httpCloseTimer.unref()
+          }),
+        ])
+      } finally {
+        if (httpCloseTimer !== undefined) {
+          clearTimeout(httpCloseTimer)
+        }
+      }
+
+      if (metricsServer) {
+        const srv = metricsServer
+        await new Promise<void>((resolve) => {
+          srv.close(() => resolve())
+          srv.closeIdleConnections()
+        })
+      }
+
+      if (metricsCollector) {
+        await metricsCollector.close().catch((err: unknown) => {
+          logError("[website-metrics] Failed to close metrics DB pool:", err)
+        })
+      }
+
+      agent.destroy()
+
+      if (nextChild.exitCode === null && nextChild.signalCode === null) {
+        const waitChildExit = new Promise<void>((resolve) => {
+          nextChild.once("exit", () => resolve())
+        })
+        nextChild.kill(signal ?? "SIGTERM")
+
+        const killTimer = setTimeout(() => {
+          if (nextChild.exitCode === null && nextChild.signalCode === null) {
+            nextChild.kill("SIGKILL")
+          }
+        }, shutdownTimeoutMs)
+        killTimer.unref()
+
+        await waitChildExit
+        clearTimeout(killTimer)
+      }
+
+      onExit(exitCode)
+    })()
+
+    return shutdownPromise
+  }
+}
+
 async function main(): Promise<void> {
   const bootAbort = new AbortController()
   const onBootSignal = () => {
@@ -290,75 +445,41 @@ async function main(): Promise<void> {
     })
   }
 
-  const shutdown = (signal: NodeJS.Signals | null, exitCode: number) => {
-    if (shuttingDown) return
-    shuttingDown = true
-    nextReady = false
-
-    void (async () => {
-      await wsProxy.close().catch((err: unknown) => {
-        console.error("[website-proxy] Failed to close WS proxy:", err)
-      })
-
-      if (metricsServer) {
-        const srv = metricsServer
-        await new Promise<void>((resolve) => {
-          srv.close(() => resolve())
-          srv.closeIdleConnections()
-        })
-      }
-
-      if (metricsCollector) {
-        await metricsCollector.close().catch((err: unknown) => {
-          console.error(
-            "[website-metrics] Failed to close metrics DB pool:",
-            err,
-          )
-        })
-      }
-
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve())
-        server.closeIdleConnections()
-      })
-
-      agent.destroy()
-
-      if (nextChild.exitCode === null && nextChild.signalCode === null) {
-        const waitChildExit = new Promise<void>((resolve) => {
-          nextChild.once("exit", () => resolve())
-        })
-        nextChild.kill(signal ?? "SIGTERM")
-
-        const killTimer = setTimeout(() => {
-          if (nextChild.exitCode === null && nextChild.signalCode === null) {
-            nextChild.kill("SIGKILL")
-          }
-        }, SHUTDOWN_TIMEOUT_MS)
-        killTimer.unref()
-
-        await waitChildExit
-        clearTimeout(killTimer)
-      }
-
-      process.exit(exitCode)
-    })()
-  }
+  const shutdown = createStandaloneShutdown({
+    server,
+    wsProxy,
+    agent,
+    nextChild,
+    metricsServer,
+    metricsCollector,
+    drainDelayMs: resolveWebsiteDrainDelayMs(),
+    onDrainStart: () => {
+      shuttingDown = true
+      nextReady = false
+    },
+    onExit: (code) => {
+      process.exit(code)
+    },
+  })
 
   nextChild.once("exit", (code, signal) => {
     if (shuttingDown) return
     console.error(
       `[website-proxy] Next.js standalone server exited unexpectedly (code=${code}, signal=${signal})`,
     )
-    shutdown(null, code && code !== 0 ? code : 1)
+    void shutdown(null, code && code !== 0 ? code : 1)
   })
 
-  process.on("SIGTERM", () => shutdown("SIGTERM", 0))
-  process.on("SIGINT", () => shutdown("SIGINT", 0))
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM", 0)
+  })
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT", 0)
+  })
 
   server.on("error", (err) => {
     console.error("[website-proxy] HTTP server error:", err)
-    shutdown(null, 1)
+    void shutdown(null, 1)
   })
 
   await new Promise<void>((resolve) => {

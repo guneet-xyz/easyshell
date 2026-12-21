@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const {
   envState,
   heartbeatMutateMock,
+  drainMutateMock,
   createTRPCClientMock,
   httpBatchLinkMock,
 } = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ const {
     DOCKER_REGISTRY: undefined as string | undefined,
   },
   heartbeatMutateMock: vi.fn(),
+  drainMutateMock: vi.fn(),
   createTRPCClientMock: vi.fn(),
   httpBatchLinkMock: vi.fn(),
 }))
@@ -59,6 +61,7 @@ vi.mock("@trpc/client", () => ({
     return {
       runners: {
         heartbeat: { mutate: heartbeatMutateMock },
+        drain: { mutate: drainMutateMock },
       },
     }
   },
@@ -96,6 +99,7 @@ describe("workers/heartbeat", () => {
   beforeEach(() => {
     vi.resetModules()
     heartbeatMutateMock.mockReset()
+    drainMutateMock.mockReset()
     createTRPCClientMock.mockReset()
     httpBatchLinkMock.mockReset()
     envState.RUNNER_ID = undefined
@@ -264,5 +268,96 @@ describe("workers/heartbeat", () => {
       Authorization: "Bearer the-secret",
       "x-runner-id": "runner-1",
     })
+  })
+
+  it("stops cleanly when AbortSignal is aborted without sending additional heartbeats", async () => {
+    envState.RUNNER_ID = "runner-1"
+    envState.RUNNER_TOKEN = "secret"
+    heartbeatMutateMock.mockResolvedValue({ status: "ack" })
+
+    const controller = new AbortController()
+    const { heartbeatLoop } = await import("../../src/workers/heartbeat")
+    const loopPromise = heartbeatLoop(
+      () => DEFAULT_SNAPSHOT,
+      () => null,
+      { signal: controller.signal },
+    )
+
+    await tick(5_001)
+    expect(heartbeatMutateMock).toHaveBeenCalledTimes(1)
+
+    controller.abort()
+    await loopPromise
+
+    await tick(15_000)
+    expect(heartbeatMutateMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends status='active' immediately on boot when activateOnBoot=true, then omits status on subsequent ticks", async () => {
+    envState.RUNNER_ID = "runner-restarted"
+    envState.RUNNER_TOKEN = "secret"
+    heartbeatMutateMock
+      .mockRejectedValueOnce(new Error("transient coordinator blip"))
+      .mockResolvedValue({ status: "ack" })
+
+    const controller = new AbortController()
+    const { heartbeatLoop } = await import("../../src/workers/heartbeat")
+    const loopPromise = heartbeatLoop(
+      () => DEFAULT_SNAPSHOT,
+      () => null,
+      { signal: controller.signal, activateOnBoot: true },
+    )
+
+    // Immediate first attempt (0ms) carries status: "active"
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(heartbeatMutateMock).toHaveBeenCalledTimes(1)
+    expect(heartbeatMutateMock).toHaveBeenNthCalledWith(1, {
+      capacity: DEFAULT_SNAPSHOT,
+      status: "active",
+    })
+
+    // First attempt failed -> second tick retries status: "active" and succeeds
+    await tick(5_001)
+    expect(heartbeatMutateMock).toHaveBeenCalledTimes(2)
+    expect(heartbeatMutateMock).toHaveBeenNthCalledWith(2, {
+      capacity: DEFAULT_SNAPSHOT,
+      status: "active",
+    })
+
+    // Third tick omits status so periodic heartbeats never undo draining
+    await tick(5_001)
+    expect(heartbeatMutateMock).toHaveBeenCalledTimes(3)
+    expect(heartbeatMutateMock).toHaveBeenNthCalledWith(3, {
+      capacity: DEFAULT_SNAPSHOT,
+    })
+
+    controller.abort()
+    await loopPromise
+  })
+
+  it("notifyCoordinatorDrain calls runners.drain with auth headers and swallows failures best-effort", async () => {
+    envState.RUNNER_ID = "runner-drain"
+    envState.RUNNER_TOKEN = "drain-secret"
+    drainMutateMock.mockResolvedValueOnce({ ok: true })
+
+    const { notifyCoordinatorDrain } =
+      await import("../../src/workers/heartbeat")
+    expect(await notifyCoordinatorDrain({ timeoutMs: 1_000 })).toBe(true)
+    expect(drainMutateMock).toHaveBeenCalledWith({})
+
+    const opts = httpBatchLinkMock.mock.calls[0]?.[0] as {
+      url: string
+      headers: Record<string, string>
+      fetch?: unknown
+    }
+    expect(opts.url).toBe("http://localhost:4100")
+    expect(opts.headers).toEqual({
+      Authorization: "Bearer drain-secret",
+      "x-runner-id": "runner-drain",
+    })
+    expect(typeof opts.fetch).toBe("function")
+
+    drainMutateMock.mockRejectedValueOnce(new Error("coordinator offline"))
+    expect(await notifyCoordinatorDrain({ timeoutMs: 1_000 })).toBe(false)
   })
 })

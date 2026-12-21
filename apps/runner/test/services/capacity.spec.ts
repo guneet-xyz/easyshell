@@ -278,4 +278,37 @@ describe("services/capacity", () => {
     expect(snapshot.submission_max).toBe(4)
     expect(snapshot.session_max).toBe(64)
   })
+
+  describe("draining state", () => {
+    it("starts not draining and rejects new session and submission reservations when setDraining(true)", () => {
+      expect(cap.isDraining()).toBe(false)
+      expect(cap.tryReserveSession("alpine-shell", "sess-1")).toBe(true)
+      expect(cap.tryReserveSubmission("alpine-shell", "sub-1")).toBe(true)
+      expect(cap.getCapacity().session_used).toBe(1)
+      expect(cap.getCapacity().submission_used).toBe(1)
+
+      cap.setDraining(true)
+      expect(cap.isDraining()).toBe(true)
+
+      // Both new reservations AND retries while draining immediately return false.
+      expect(cap.tryReserveSession("alpine-shell", "sess-2")).toBe(false)
+      expect(cap.tryReserveSubmission("alpine-shell", "sub-2")).toBe(false)
+      expect(cap.tryReserveSession("k8s-cluster", "sess-3")).toBe(false)
+      expect(cap.tryReserveSubmission("k8s-cluster", "sub-3")).toBe(false)
+      expect(cap.getCapacity().session_used).toBe(1)
+      expect(cap.getCapacity().submission_used).toBe(1)
+
+      // Existing in-flight work can still finish and decrement slots to 0 cleanly.
+      cap.decrementSubmission("alpine-shell", "sub-1")
+      cap.decrementSession("alpine-shell", "sess-1")
+      expect(cap.getCapacity().submission_used).toBe(0)
+      expect(cap.getCapacity().session_used).toBe(0)
+
+      // Clearing draining restores reservations.
+      cap.setDraining(false)
+      expect(cap.isDraining()).toBe(false)
+      expect(cap.tryReserveSession("alpine-shell", "sess-4")).toBe(true)
+      expect(cap.tryReserveSubmission("alpine-shell", "sub-4")).toBe(true)
+    })
+  })
 })

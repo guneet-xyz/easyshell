@@ -51,7 +51,8 @@ const {
   PTY_SHUTDOWN_CLOSE_REASON,
 } = await import("../../src/services/pty-gateway")
 const { signClientPtyTicket } = await import("../../src/services/pty-ticket")
-const { createGracefulShutdown } = await import("../../src/services/shutdown")
+const { createCoordinatorRequestHandler, createGracefulShutdown } =
+  await import("../../src/services/shutdown")
 
 const openServers: Array<http.Server | WebSocketServer> = []
 const openSockets: WebSocket[] = []
@@ -377,5 +378,165 @@ describe("createGracefulShutdown", () => {
       "coordinator.shutdown.db-close-error",
     )
     expect(onExit).toHaveBeenCalledWith(0)
+  })
+
+  it("flips /healthz to 503 immediately via onDrainStart and waits drainDelayMs before closing server", async () => {
+    const events: string[] = []
+    let draining = false
+
+    const trpcHandler = vi.fn<http.RequestListener>((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ ok: true, path: req.url }))
+    })
+
+    const server = http.createServer(
+      createCoordinatorRequestHandler({
+        trpcHandler,
+        isDraining: () => draining,
+      }),
+    )
+    const wss = attachCoordinatorPtyGateway(server)
+    openServers.push(wss)
+    const port = await listenServer(server)
+
+    const origClose = server.close.bind(server)
+    vi.spyOn(server, "close").mockImplementation((cb) => {
+      events.push("server-close-called")
+      return origClose(cb)
+    })
+
+    // Before shutdown: /healthz returns 200 {"ok":true}
+    const beforeRes = await fetch(`http://127.0.0.1:${port}/healthz`)
+    expect(beforeRes.status).toBe(200)
+    expect(await beforeRes.json()).toEqual({ ok: true })
+
+    const pollerController = new AbortController()
+    const watchdogStop = vi.fn(() => {
+      events.push("watchdog-stopped")
+    })
+    const closeDb = vi.fn(async () => {
+      events.push("db-closed")
+    })
+    const onExit = vi.fn((code: number) => {
+      events.push(`exit-${code}`)
+    })
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+    const shutdown = createGracefulShutdown({
+      server,
+      wss,
+      watchdog: { stop: watchdogStop },
+      pollerController,
+      pollerDone: Promise.resolve(),
+      closeDb,
+      log,
+      drainDelayMs: 120,
+      onDrainStart: () => {
+        draining = true
+        events.push("drain-start")
+      },
+      onExit,
+    })
+
+    const shutdownPromise = shutdown("SIGTERM")
+
+    // Immediately after SIGTERM (before drainDelayMs finishes):
+    // 1. drain-start, watchdog stop, and poller abort already ran synchronously.
+    expect(draining).toBe(true)
+    expect(watchdogStop).toHaveBeenCalledTimes(1)
+    expect(pollerController.signal.aborted).toBe(true)
+    expect(events).not.toContain("server-close-called")
+
+    // 2. /healthz returns 503 {"ok":false,"status":"draining"}!
+    const drainingHealthz = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      headers: { connection: "close" },
+    })
+    expect(drainingHealthz.status).toBe(503)
+    expect(await drainingHealthz.json()).toEqual({
+      ok: false,
+      status: "draining",
+    })
+
+    // 3. Regular tRPC traffic still succeeds during the grace window!
+    const lateReq = await fetch(`http://127.0.0.1:${port}/health.ping`, {
+      headers: { connection: "close" },
+    })
+    expect(lateReq.status).toBe(200)
+    expect(await lateReq.json()).toEqual({ ok: true, path: "/health.ping" })
+    events.push("late-request-served")
+
+    await shutdownPromise
+
+    expect(onExit).toHaveBeenCalledWith(0)
+    expect(events.indexOf("drain-start")).toBe(0)
+    expect(events.indexOf("late-request-served")).toBeLessThan(
+      events.indexOf("server-close-called"),
+    )
+    expect(events.indexOf("server-close-called")).toBeLessThan(
+      events.indexOf("db-closed"),
+    )
+    expect(events.indexOf("db-closed")).toBeLessThan(events.indexOf("exit-0"))
+  })
+})
+
+describe("createCoordinatorRequestHandler (/healthz)", () => {
+  it("handles GET/HEAD /healthz states (starting, ready, draining), 405, and forwards tRPC paths", async () => {
+    let ready = false
+    let draining = false
+    const trpcHandler = vi.fn<http.RequestListener>((req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" })
+      res.end(`trpc:${req.url}`)
+    })
+
+    const server = http.createServer(
+      createCoordinatorRequestHandler({
+        trpcHandler,
+        isReady: () => ready,
+        isDraining: () => draining,
+      }),
+    )
+    const port = await listenServer(server)
+
+    const startingRes = await fetch(`http://127.0.0.1:${port}/healthz`)
+    expect(startingRes.status).toBe(503)
+    expect(startingRes.headers.get("cache-control")).toBe("no-store")
+    expect(await startingRes.json()).toEqual({ ok: false, status: "starting" })
+
+    ready = true
+    const readyRes = await fetch(`http://127.0.0.1:${port}/healthz?probe=caddy`)
+    expect(readyRes.status).toBe(200)
+    expect(await readyRes.json()).toEqual({ ok: true })
+
+    const headRes = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      method: "HEAD",
+    })
+    expect(headRes.status).toBe(200)
+    expect(await headRes.text()).toBe("")
+    expect(Number(headRes.headers.get("content-length"))).toBe(
+      '{"ok":true}'.length,
+    )
+
+    draining = true
+    const drainingRes = await fetch(`http://127.0.0.1:${port}/healthz`)
+    expect(drainingRes.status).toBe(503)
+    expect(await drainingRes.json()).toEqual({ ok: false, status: "draining" })
+
+    const drainingHead = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      method: "HEAD",
+    })
+    expect(drainingHead.status).toBe(503)
+    expect(await drainingHead.text()).toBe("")
+
+    const postRes = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      method: "POST",
+    })
+    expect(postRes.status).toBe(405)
+    expect(postRes.headers.get("allow")).toBe("GET, HEAD")
+    expect(trpcHandler).not.toHaveBeenCalled()
+
+    const trpcRes = await fetch(`http://127.0.0.1:${port}/health.ping`)
+    expect(trpcRes.status).toBe(200)
+    expect(await trpcRes.text()).toBe("trpc:/health.ping")
+    expect(trpcHandler).toHaveBeenCalledTimes(1)
   })
 })

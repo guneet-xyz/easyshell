@@ -8,12 +8,22 @@ type HookCtx = {
     session?: {
       user?: {
         id?: string
+        email?: string | null
+        emailVerified?: boolean | null
       }
     } | null
   }
 } | null
 
 type DatabaseHooksShape = {
+  account?: {
+    delete?: {
+      before?: (
+        account: { id: string; userId: string; providerId?: string },
+        ctx: HookCtx,
+      ) => Promise<unknown>
+    }
+  }
   user?: {
     create?: {
       before?: (user: Record<string, unknown>, ctx: HookCtx) => Promise<unknown>
@@ -23,6 +33,21 @@ type DatabaseHooksShape = {
       before?: (user: Record<string, unknown>, ctx: HookCtx) => Promise<unknown>
     }
   }
+}
+
+type CapturedBetterAuthOptions = {
+  onAPIError?: { errorURL?: string }
+  account?: {
+    accountLinking?: {
+      enabled?: boolean
+      trustedProviders?: string[]
+      allowDifferentEmails?: boolean
+      requireLocalEmailVerified?: boolean
+      allowUnlinkingAll?: boolean
+    }
+  }
+  socialProviders?: Record<string, { clientId: string; clientSecret: string }>
+  databaseHooks?: DatabaseHooksShape
 }
 
 const {
@@ -39,11 +64,15 @@ const {
     WEBSITE_TOKEN: "tok",
     ADMIN_EMAILS: "admin@easyshell.sh",
     EMAIL_FROM: undefined as string | undefined,
+    GITHUB_CLIENT_ID: undefined as string | undefined,
+    GITHUB_CLIENT_SECRET: undefined as string | undefined,
+    DISCORD_CLIENT_ID: undefined as string | undefined,
+    DISCORD_CLIENT_SECRET: undefined as string | undefined,
+    GOOGLE_CLIENT_ID: undefined as string | undefined,
+    GOOGLE_CLIENT_SECRET: undefined as string | undefined,
     TRUSTED_PROXIES: "127.0.0.1",
   },
-  capturedBetterAuthOptions: [] as Array<{
-    databaseHooks?: DatabaseHooksShape
-  }>,
+  capturedBetterAuthOptions: [] as CapturedBetterAuthOptions[],
   dbSelectLimitSpy: vi.fn(),
   recordServerTelemetryEventMock: vi.fn().mockResolvedValue(undefined),
 }))
@@ -52,7 +81,7 @@ const dbSelectFromSpy = vi.fn()
 const dbSelectWhereSpy = vi.fn()
 
 vi.mock("better-auth", () => ({
-  betterAuth: vi.fn((opts: { databaseHooks?: DatabaseHooksShape }) => {
+  betterAuth: vi.fn((opts: CapturedBetterAuthOptions) => {
     capturedBetterAuthOptions.push(opts)
     return { api: { getSession: vi.fn() } }
   }),
@@ -76,7 +105,12 @@ vi.mock("@/env", () => ({
 }))
 
 vi.mock("@easyshell/db/schema", () => ({
-  accounts: "accounts_table",
+  accounts: {
+    __table: "accounts_table",
+    id: "accounts.id",
+    providerId: "accounts.providerId",
+    userId: "accounts.userId",
+  },
   bookmarks: "bookmarks_table",
   examAttempts: "exam_attempts_table",
   images: {
@@ -97,6 +131,8 @@ vi.mock("@easyshell/db/schema", () => ({
     __table: "users_table",
     id: "users.id",
     username: "users.username",
+    email: "users.email",
+    emailVerified: "users.emailVerified",
   },
   verification: "verification_table",
 }))
@@ -138,8 +174,13 @@ vi.mock("@/lib/server/rate-limit", async (importOriginal) => {
   }
 })
 
-const { createAuthServer, extractSafeLocalAvatarImageName } =
-  await import("@/lib/server/auth")
+const {
+  buildSocialProviders,
+  createAuthServer,
+  extractSafeLocalAvatarImageName,
+  resolveLoginMethods,
+  validateAccountUnlink,
+} = await import("@/lib/server/auth")
 
 function getCapturedHooks() {
   createAuthServer()
@@ -147,10 +188,12 @@ function getCapturedHooks() {
   expect(hooks?.user?.update?.before).toBeTypeOf("function")
   expect(hooks?.user?.create?.before).toBeTypeOf("function")
   expect(hooks?.user?.create?.after).toBeTypeOf("function")
+  expect(hooks?.account?.delete?.before).toBeTypeOf("function")
   return {
     updateBefore: hooks!.user!.update!.before!,
     createBefore: hooks!.user!.create!.before!,
     createAfter: hooks!.user!.create!.after!,
+    accountDeleteBefore: hooks!.account!.delete!.before!,
   }
 }
 
@@ -158,6 +201,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   capturedBetterAuthOptions.length = 0
   dbSelectLimitSpy.mockResolvedValue([])
+  envState.EMAIL_FROM = undefined
+  envState.GITHUB_CLIENT_ID = undefined
+  envState.GITHUB_CLIENT_SECRET = undefined
+  envState.DISCORD_CLIENT_ID = undefined
+  envState.DISCORD_CLIENT_SECRET = undefined
+  envState.GOOGLE_CLIENT_ID = undefined
+  envState.GOOGLE_CLIENT_SECRET = undefined
 })
 
 describe("extractSafeLocalAvatarImageName", () => {
@@ -451,5 +501,201 @@ describe("Better Auth user.create.after signup telemetry", () => {
 
     await expect(createAfter({ id: "reg-user-err" })).resolves.toBeUndefined()
     expect(recordServerTelemetryEventMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("OAuth provider env gating (buildSocialProviders & resolveLoginMethods)", () => {
+  it("enables all three providers and email when every credential pair and EMAIL_FROM are configured", () => {
+    const fullEnv = {
+      GOOGLE_CLIENT_ID: "google-id",
+      GOOGLE_CLIENT_SECRET: "google-secret",
+      GITHUB_CLIENT_ID: "github-id",
+      GITHUB_CLIENT_SECRET: "github-secret",
+      DISCORD_CLIENT_ID: "discord-id",
+      DISCORD_CLIENT_SECRET: "discord-secret",
+      EMAIL_FROM: "easyshell <auth@easyshell.sh>",
+    }
+
+    expect(buildSocialProviders(fullEnv)).toEqual({
+      google: { clientId: "google-id", clientSecret: "google-secret" },
+      github: { clientId: "github-id", clientSecret: "github-secret" },
+      discord: { clientId: "discord-id", clientSecret: "discord-secret" },
+    })
+    expect(resolveLoginMethods(fullEnv)).toEqual({
+      social: ["google", "github", "discord"],
+      email: true,
+    })
+  })
+
+  it("keeps providers disabled when only CLIENT_ID, only CLIENT_SECRET, or whitespace is set", () => {
+    const partialEnv = {
+      GOOGLE_CLIENT_ID: "google-id-only",
+      GOOGLE_CLIENT_SECRET: undefined,
+      GITHUB_CLIENT_ID: undefined,
+      GITHUB_CLIENT_SECRET: "github-secret-only",
+      DISCORD_CLIENT_ID: "discord-id",
+      DISCORD_CLIENT_SECRET: "   ",
+      EMAIL_FROM: "   ",
+    }
+
+    expect(buildSocialProviders(partialEnv)).toEqual({})
+    expect(resolveLoginMethods(partialEnv)).toEqual({
+      social: [],
+      email: false,
+    })
+  })
+
+  it("returns empty social providers and email=false when nothing is configured", () => {
+    expect(buildSocialProviders({})).toEqual({})
+    expect(resolveLoginMethods({})).toEqual({
+      social: [],
+      email: false,
+    })
+  })
+})
+
+describe("Better Auth accountLinking & OAuth error redirect configuration", () => {
+  it("enforces verified-email account linking with trustedProviders=[], allowDifferentEmails=false, and onAPIError=/login", () => {
+    envState.GOOGLE_CLIENT_ID = "g-id"
+    envState.GOOGLE_CLIENT_SECRET = "g-sec"
+    envState.GITHUB_CLIENT_ID = "gh-id"
+    envState.GITHUB_CLIENT_SECRET = "gh-sec"
+    envState.DISCORD_CLIENT_ID = "d-id"
+    envState.DISCORD_CLIENT_SECRET = "d-sec"
+
+    createAuthServer()
+    const opts = capturedBetterAuthOptions.at(-1)
+
+    expect(opts?.onAPIError).toEqual({ errorURL: "/login" })
+    expect(opts?.account?.accountLinking).toEqual({
+      enabled: true,
+      trustedProviders: [],
+      allowDifferentEmails: false,
+      requireLocalEmailVerified: true,
+      allowUnlinkingAll: false,
+    })
+    expect(Object.keys(opts?.socialProviders ?? {})).toEqual([
+      "google",
+      "github",
+      "discord",
+    ])
+  })
+
+  it("enables allowUnlinkingAll only when EMAIL_FROM is set so verified magic-link users can unlink their last OAuth row", () => {
+    envState.EMAIL_FROM = "easyshell <auth@easyshell.sh>"
+
+    createAuthServer()
+    const opts = capturedBetterAuthOptions.at(-1)
+
+    expect(opts?.account?.accountLinking?.allowUnlinkingAll).toBe(true)
+  })
+})
+
+describe("Better Auth /unlink-account server-side lockout protection", () => {
+  const oauthEnv = {
+    GOOGLE_CLIENT_ID: "g-id",
+    GOOGLE_CLIENT_SECRET: "g-sec",
+    GITHUB_CLIENT_ID: "gh-id",
+    GITHUB_CLIENT_SECRET: "gh-sec",
+  }
+
+  it("allows unlinking when another enabled OAuth provider remains linked", async () => {
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      { id: "acc-google", providerId: "google" },
+      { id: "acc-github", providerId: "github" },
+    ])
+
+    await expect(
+      validateAccountUnlink({
+        accountId: "acc-google",
+        userId: "user-1",
+        sessionUser: { email: "alice@example.com", emailVerified: false },
+        source: oauthEnv,
+      }),
+    ).resolves.toBeUndefined()
+  })
+
+  it("blocks unlinking the last enabled OAuth provider when email sign-in is disabled", async () => {
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      { id: "acc-github", providerId: "github" },
+    ])
+
+    await expect(
+      validateAccountUnlink({
+        accountId: "acc-github",
+        userId: "user-1",
+        sessionUser: { email: "alice@example.com", emailVerified: true },
+        source: oauthEnv,
+      }),
+    ).rejects.toMatchObject({
+      status: "BAD_REQUEST",
+      statusCode: 400,
+      body: expect.objectContaining({ code: "FAILED_TO_UNLINK_LAST_ACCOUNT" }),
+    })
+  })
+
+  it("blocks unlinking the last enabled OAuth provider when email is enabled but user email is unverified", async () => {
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      { id: "acc-github", providerId: "github" },
+    ])
+
+    await expect(
+      validateAccountUnlink({
+        accountId: "acc-github",
+        userId: "user-1",
+        sessionUser: { email: "alice@example.com", emailVerified: false },
+        source: { ...oauthEnv, EMAIL_FROM: "easyshell <auth@easyshell.sh>" },
+      }),
+    ).rejects.toMatchObject({
+      status: "BAD_REQUEST",
+      statusCode: 400,
+      body: expect.objectContaining({ code: "FAILED_TO_UNLINK_LAST_ACCOUNT" }),
+    })
+  })
+
+  it("allows unlinking the last OAuth provider when email sign-in is enabled and user email is verified", async () => {
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      { id: "acc-github", providerId: "github" },
+    ])
+
+    await expect(
+      validateAccountUnlink({
+        accountId: "acc-github",
+        userId: "user-1",
+        sessionUser: { email: "alice@example.com", emailVerified: true },
+        source: { ...oauthEnv, EMAIL_FROM: "easyshell <auth@easyshell.sh>" },
+      }),
+    ).resolves.toBeUndefined()
+  })
+
+  it("runs lockout validation from databaseHooks.account.delete.before on /unlink-account", async () => {
+    envState.GITHUB_CLIENT_ID = "gh-id"
+    envState.GITHUB_CLIENT_SECRET = "gh-sec"
+    const { accountDeleteBefore } = getCapturedHooks()
+
+    dbSelectLimitSpy.mockResolvedValueOnce([
+      { id: "acc-github", providerId: "github" },
+    ])
+
+    await expect(
+      accountDeleteBefore(
+        { id: "acc-github", userId: "user-1", providerId: "github" },
+        {
+          path: "/unlink-account",
+          context: {
+            session: {
+              user: {
+                id: "user-1",
+                email: "alice@example.com",
+                emailVerified: true,
+              },
+            },
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: "BAD_REQUEST",
+      statusCode: 400,
+    })
   })
 })

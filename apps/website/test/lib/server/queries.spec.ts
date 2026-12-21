@@ -34,6 +34,7 @@ const allStatusesGroupBySpy = vi.fn()
 const firstTryGroupBySpy = vi.fn()
 const distinctOnWhereSpy = vi.fn()
 const submissionLookupLimitSpy = vi.fn()
+const userProvidersWhereSpy = vi.fn()
 
 vi.mock("@/db", () => ({
   db: {
@@ -65,30 +66,37 @@ vi.mock("@/db", () => ({
     select: vi.fn((cols: Record<string, unknown>) => {
       cteSelectSpy(cols)
       return {
-        from: vi.fn(() => ({
-          where: vi.fn(() => ({
-            limit: submissionLookupLimitSpy,
-            orderBy: vi.fn(() => ({
-              limit: vi.fn((n: number) => {
-                cteLimitSpy(n)
+        from: vi.fn((table: unknown) => {
+          if (table === schema.accounts) {
+            return {
+              where: userProvidersWhereSpy,
+            }
+          }
+          return {
+            where: vi.fn(() => ({
+              limit: submissionLookupLimitSpy,
+              orderBy: vi.fn(() => ({
+                limit: vi.fn((n: number) => {
+                  cteLimitSpy(n)
+                  return {
+                    offset: vi.fn((o: number) => {
+                      cteOffsetSpy(o)
+                      return { limit: n, offset: o }
+                    }),
+                  }
+                }),
+              })),
+            })),
+            leftJoin: vi.fn(() => ({
+              where: vi.fn((expr: unknown) => {
+                statusWhereSpy(expr)
                 return {
-                  offset: vi.fn((o: number) => {
-                    cteOffsetSpy(o)
-                    return { limit: n, offset: o }
-                  }),
+                  groupBy: statusGroupBySpy,
                 }
               }),
             })),
-          })),
-          leftJoin: vi.fn(() => ({
-            where: vi.fn((expr: unknown) => {
-              statusWhereSpy(expr)
-              return {
-                groupBy: statusGroupBySpy,
-              }
-            }),
-          })),
-        })),
+          }
+        }),
       }
     }),
     with: vi.fn((...ctes: Array<{ _alias?: string }>) => {
@@ -130,6 +138,7 @@ const {
   getAllUserProblemStatuses,
   getUserFirstTryProblemIds,
   getUserProblemStatuses,
+  getUserProviders,
   getUserSubmissions,
   isFirstTrySubmission,
 } = await import("@/lib/server/queries")
@@ -153,6 +162,7 @@ beforeEach(() => {
   allStatusesGroupBySpy.mockResolvedValue([])
   firstTryGroupBySpy.mockResolvedValue([])
   submissionLookupLimitSpy.mockResolvedValue([])
+  userProvidersWhereSpy.mockResolvedValue([])
 })
 
 describe("getUserSubmissions", () => {
@@ -724,5 +734,42 @@ describe("getUserFirstTryProblemIds & buildUserFirstTryProblemsQuery", () => {
     ])
 
     expect(result).toEqual(new Set([1, 3]))
+  })
+})
+
+describe("getUserProviders", () => {
+  it("returns all providers disconnected with empty accountIds when user has no linked rows", async () => {
+    userProvidersWhereSpy.mockResolvedValueOnce([])
+
+    const result = await getUserProviders("user-empty")
+
+    expect(result).toEqual({
+      github: false,
+      discord: false,
+      google: false,
+      accountIds: {},
+    })
+    const whereSql = renderSql(userProvidersWhereSpy.mock.calls[0]?.[0])
+    expect(whereSql.params).toEqual(["user-empty"])
+  })
+
+  it("maps linked google, github, and discord rows to booleans and Better Auth account primary keys while ignoring unknown providers", async () => {
+    userProvidersWhereSpy.mockResolvedValueOnce([
+      { id: "acc-google-1", provider: "google" },
+      { id: "acc-discord-2", provider: "discord" },
+      { id: "acc-credential-3", provider: "credential" },
+    ])
+
+    const result = await getUserProviders("user-42")
+
+    expect(result).toEqual({
+      github: false,
+      discord: true,
+      google: true,
+      accountIds: {
+        google: "acc-google-1",
+        discord: "acc-discord-2",
+      },
+    })
   })
 })

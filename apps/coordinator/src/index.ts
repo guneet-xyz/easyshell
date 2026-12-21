@@ -1,4 +1,5 @@
-import { createHTTPServer } from "@trpc/server/adapters/standalone"
+import http from "node:http"
+import { createHTTPHandler } from "@trpc/server/adapters/standalone"
 
 import { createLogger } from "@easyshell/logger"
 
@@ -11,7 +12,10 @@ import {
   assertMigrationsApplied,
   StartupProbeError,
 } from "./services/schema-check"
-import { createGracefulShutdown } from "./services/shutdown"
+import {
+  createCoordinatorRequestHandler,
+  createGracefulShutdown,
+} from "./services/shutdown"
 import { startQueuePoller } from "./workers/queue-poller"
 import { startWatchdog } from "./workers/watchdog"
 
@@ -36,7 +40,9 @@ async function main(): Promise<void> {
     process.off("SIGINT", onBootSignal)
   }
 
-  const server = createHTTPServer({
+  let draining = false
+
+  const trpcHandler = createHTTPHandler({
     router: appRouter,
     createContext,
     onError({ error, path }) {
@@ -46,6 +52,13 @@ async function main(): Promise<void> {
       log.error({ path, err: error }, "tRPC error")
     },
   })
+
+  const server = http.createServer(
+    createCoordinatorRequestHandler({
+      trpcHandler,
+      isDraining: () => draining,
+    }),
+  )
 
   const wss = attachCoordinatorPtyGateway(server)
 
@@ -69,6 +82,10 @@ async function main(): Promise<void> {
     pollerDone,
     closeDb,
     log,
+    drainDelayMs: env.COORDINATOR_DRAIN_DELAY_MS,
+    onDrainStart: () => {
+      draining = true
+    },
     onExit: (code) => {
       process.exit(code)
     },

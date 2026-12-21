@@ -243,3 +243,33 @@ describe("runner env — RUNNER_MIN_FREE_MEM_MB & RUNNER_MEM_WARMUP_TTL_MS parsi
     )
   })
 })
+
+describe("runner env — RUNNER_SHUTDOWN_DRAIN_MS parsing", () => {
+  it("defaults to 20000ms and accepts 0 or custom values up to 300000ms", async () => {
+    const { env: defaultEnv } = await import("../src/env")
+    expect(defaultEnv.RUNNER_SHUTDOWN_DRAIN_MS).toBe(20_000)
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_SHUTDOWN_DRAIN_MS", "0")
+    const { env: zeroEnv } = await import("../src/env")
+    expect(zeroEnv.RUNNER_SHUTDOWN_DRAIN_MS).toBe(0)
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_SHUTDOWN_DRAIN_MS", "45000")
+    const { env: customEnv } = await import("../src/env")
+    expect(customEnv.RUNNER_SHUTDOWN_DRAIN_MS).toBe(45_000)
+  })
+
+  it("rejects negative or excessively large RUNNER_SHUTDOWN_DRAIN_MS", async () => {
+    vi.stubEnv("RUNNER_SHUTDOWN_DRAIN_MS", "-1")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+
+    vi.resetModules()
+    vi.stubEnv("RUNNER_SHUTDOWN_DRAIN_MS", "300001")
+    await expect(import("../src/env")).rejects.toThrow(
+      /Invalid environment variables/,
+    )
+  })
+})

@@ -31,18 +31,19 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 
 ### Coordinator
 
-| Variable                   | Required         | Notes                                                                                                                                                                                            |
-| -------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`             | yes              | PostgreSQL connection string.                                                                                                                                                                    |
-| `WEBSITE_TOKEN`            | yes              | Bearer token used by the website. Must match website `WEBSITE_TOKEN`.                                                                                                                            |
-| `COORDINATOR_PORT`         | no               | Defaults to `4100`.                                                                                                                                                                              |
-| `MAX_ATTEMPTS`             | no               | Defaults to `3`.                                                                                                                                                                                 |
-| `MAX_IN_FLIGHT_DISPATCHES` | no               | Maximum concurrent in-flight queue-poller dispatches. Defaults to `16`.                                                                                                                          |
-| `STARTUP_PROBE_TIMEOUT_MS` | no               | Bounded startup probe window (ms) for PostgreSQL reachability retries before failing fast. Defaults to `15000` (15s).                                                                            |
-| `SKIP_STARTUP_PROBES`      | no               | Set to `true`/`1` to skip startup dependency probes (defaults to `false`; keep disabled in production).                                                                                          |
-| `LOG_LEVEL`                | no               | One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                                                                                                       |
-| `NODE_ENV`                 | no               | Use `production` for deployed services.                                                                                                                                                          |
-| `COORDINATOR_SECRET_KEY`   | yes (production) | 64 hex chars (32 bytes, e.g. `openssl rand -hex 32`). Required when `NODE_ENV=production`; enables AES-256-GCM storage for runner secrets and refuses plaintext envelopes. Optional in dev/test. |
+| Variable                     | Required         | Notes                                                                                                                                                                                                    |
+| ---------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`               | yes              | PostgreSQL connection string.                                                                                                                                                                            |
+| `WEBSITE_TOKEN`              | yes              | Bearer token used by the website. Must match website `WEBSITE_TOKEN`.                                                                                                                                    |
+| `COORDINATOR_PORT`           | no               | Defaults to `4100`.                                                                                                                                                                                      |
+| `COORDINATOR_DRAIN_DELAY_MS` | no               | Pre-close `/healthz` drain grace window (ms) on `SIGTERM`/`SIGINT` before `server.close()`, giving upstream proxies time to stop routing to the shutting-down replica. Defaults to `2000` (max `60000`). |
+| `MAX_ATTEMPTS`               | no               | Defaults to `3`.                                                                                                                                                                                         |
+| `MAX_IN_FLIGHT_DISPATCHES`   | no               | Maximum concurrent in-flight queue-poller dispatches. Defaults to `16`.                                                                                                                                  |
+| `STARTUP_PROBE_TIMEOUT_MS`   | no               | Bounded startup probe window (ms) for PostgreSQL reachability retries before failing fast. Defaults to `15000` (15s).                                                                                    |
+| `SKIP_STARTUP_PROBES`        | no               | Set to `true`/`1` to skip startup dependency probes (defaults to `false`; keep disabled in production).                                                                                                  |
+| `LOG_LEVEL`                  | no               | One of `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                                                                                                               |
+| `NODE_ENV`                   | no               | Use `production` for deployed services.                                                                                                                                                                  |
+| `COORDINATOR_SECRET_KEY`     | yes (production) | 64 hex chars (32 bytes, e.g. `openssl rand -hex 32`). Required when `NODE_ENV=production`; enables AES-256-GCM storage for runner secrets and refuses plaintext envelopes. Optional in dev/test.         |
 
 ### Runner
 
@@ -66,6 +67,7 @@ Publishing needs the GitHub `release` environment described in [Releases](releas
 | `FIRECRACKER_SNAPSHOT_MAX_ENTRIES` | no       | Maximum number of cached snapshot directories retained on disk before oldest-used (LRU) snapshots are evicted (positive integer, default `12`).                                                                         |
 | `FIRECRACKER_SNAPSHOT_DIR`         | no       | Optional directory override for cached Firecracker snapshots (defaults to `<FIRECRACKER_POOL_DIR>/snapshots`). Keep on the same XFS/reflink filesystem as `FIRECRACKER_CHROOT_BASE_DIR` for instant hardlinking.        |
 | `SESSION_IDLE_TIMEOUT_MS`          | no       | Idle inactivity timeout for terminal sessions in milliseconds. Defaults to `900000` (15 minutes).                                                                                                                       |
+| `RUNNER_SHUTDOWN_DRAIN_MS`         | no       | Maximum time (ms) on `SIGTERM`/`SIGINT` to wait for in-flight grading submissions (`submission_used === 0`) after calling `runners.drain` and flipping `/healthz` to `503`. Defaults to `20000` (max `300000`).         |
 | `RUNNER_LABELS`                    | no       | Optional JSON object of labels reported on heartbeat (defaults to `{}`; empty objects never overwrite admin-set labels).                                                                                                |
 | `RUNNER_RUNTIME_LABELS`            | no       | Optional comma-separated list of runtimes advertised as `labels.runtime` (e.g. `linux-systemd` or `alpine-shell,linux-systemd`).                                                                                        |
 | `RUNNER_MAX_MEMORY_MB`             | no       | Hard upper ceiling for per-container memory in MiB. Defaults to `256`. Incoming requests above this value are clamped.                                                                                                  |
@@ -119,6 +121,7 @@ A `10.200.0.0/16` pool sliced into `/29` subnets provides **8,192 concurrent iso
 | `TRUSTED_PROXIES`                             | no       | Comma-separated reverse-proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`) trusted for `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` IP resolution. **Set this in production behind a reverse proxy or Cloudflare**; when unset, forwarded headers are ignored and IP-based auth/guest/telemetry rate limits fail closed into a conservative shared fallback bucket. |
 | `STARTUP_PROBE_TIMEOUT_MS`                    | no       | Bounded startup probe window (ms) in the standalone server (`server.mjs`) for PostgreSQL (`SELECT 1`) and Coordinator (`/health.ping`) retries before failing fast. Defaults to `15000`.                                                                                                                                                                               |
 | `SKIP_STARTUP_PROBES`                         | no       | Set to `true`/`1` to skip standalone startup probes (defaults to `false`; only for isolated single-container smoke tests without a live Coordinator).                                                                                                                                                                                                                  |
+| `WEBSITE_DRAIN_DELAY_MS`                      | no       | Pre-close `/healthz` drain grace window (ms) in `standalone.ts` on `SIGTERM`/`SIGINT` before closing WebSockets and HTTP sockets, allowing upstream proxies (e.g. Caddy 1s health checks) to rotate traffic away cleanly. Defaults to `2000` when `NODE_ENV=production` (`0` otherwise; max `60000`).                                                                  |
 
 Configure at least one sign-in method (email or an OAuth provider). OAuth callback URLs are `${BETTER_AUTH_URL}/api/auth/callback/<provider>`.
 
@@ -265,10 +268,18 @@ Required `.env` values are the variables listed above. The default `compose.yml`
 Check service health:
 
 ```sh
-curl -fsS http://localhost:4100/health.ping
-curl -fsS http://localhost:4200/health.ping
-curl -fsS http://localhost:3000
+curl -fsS http://localhost:4100/healthz
+curl -fsS http://localhost:4200/healthz
+curl -fsS http://localhost:3000/healthz
 ```
+
+### Zero-downtime rolling updates
+
+All three long-running services expose an unauthenticated `GET`/`HEAD /healthz` endpoint returning `200 {"ok":true}` while ready and `503 {"ok":false,"status":"draining"}` immediately upon `SIGTERM`/`SIGINT`:
+
+- **Coordinator (`:4100`):** Immediately flips `/healthz` to `503`, stops the watchdog, and aborts the queue poller so no new jobs are claimed, then keeps HTTP open for `COORDINATOR_DRAIN_DELAY_MS` (default `2000` ms) so reverse proxies (e.g. Caddy `health_uri /healthz`, `health_interval 1s`) take the replica out of rotation before closing PTY WebSockets (`1001`), draining in-flight HTTP, and closing PostgreSQL.
+- **Website (`:3000`):** Immediately flips `/healthz` to `503`, waits `WEBSITE_DRAIN_DELAY_MS` (default `2000` ms in production) while serving late-routed HTTP requests, then closes WebSockets (`1001`), drains in-flight HTTP, closes metrics/DB pools, and stops Next.js cleanly.
+- **Runner (`:4200`):** Immediately flips `/healthz` to `503`, rejects any new session/submission reservations, stops periodic heartbeats, best-effort calls Coordinator `runners.drain` (2s bounded timeout), waits up to `RUNNER_SHUTDOWN_DRAIN_MS` (default `20000` ms) for in-flight grading submissions to finish, closes PTY WebSockets (`1001`) and HTTP cleanly, and stops reconciliation/push-retry timers. When the replacement runner boots and binds `:4200`, its initial boot heartbeat sends `status: "active"` to immediately transition `draining -> active`.
 
 ## Website rollout
 

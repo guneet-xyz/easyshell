@@ -373,6 +373,12 @@ export const env = createEnv({
       .int()
       .positive()
       .default(15 * 60 * 1000),
+    RUNNER_SHUTDOWN_DRAIN_MS: z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .max(300_000)
+      .default(20_000),
     RUNNER_DB_PATH: z.string().default("/var/lib/easyshell-runner/runner.db"),
     STARTUP_PROBE_TIMEOUT_MS: z.coerce
       .number()

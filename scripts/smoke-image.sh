@@ -131,6 +131,7 @@ coordinator)
     --env COORDINATOR_SECRET_KEY=0000000000000000000000000000000000000000000000000000000000000000 \
     --env NODE_ENV=production \
     "$image" >/dev/null
+  expect_http 4100 /healthz '"ok":true'
   expect_http 4100 '/health.ping?input=%7B%7D' '"ok":true'
   ;;
 runner)
@@ -156,6 +157,7 @@ runner)
     --env SKIP_STARTUP_PROBES=true \
     --env NODE_ENV=production \
     "$image" >/dev/null
+  expect_http 4200 /healthz '"ok":true'
   expect_http 4200 '/health.ping?input=%7B%7D' '"ok":true'
   # The runner drives user containers with the Docker CLI and mounts
   # /bin/busybox.static read-only for tamper-resistant verification.

@@ -57,10 +57,14 @@ export const HeartbeatInputSchema = z.object({
   }),
   labels: z.record(z.string(), z.string()).optional(),
   host_memory: HostMemoryReportSchema.optional(),
+  status: z.enum(["active"]).optional(),
 })
 export const HeartbeatOutputSchema = z.object({
   status: z.enum(["ack", "drain", "deregister"]),
 })
+
+export const DrainInputSchema = z.object({})
+export const DrainOutputSchema = z.object({ ok: z.literal(true) })
 
 export const DeregisterInputSchema = z.object({})
 export const DeregisterOutputSchema = z.object({ ok: z.literal(true) })

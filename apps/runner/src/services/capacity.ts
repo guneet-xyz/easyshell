@@ -25,12 +25,26 @@ import { env } from "../env"
 
 let submissionUsed = 0
 let sessionUsed = 0
+let draining = false
 
 const runtimeSessionUsed = new Map<string, number>()
 const runtimeSubmissionUsed = new Map<string, number>()
 
 const heldSessionSlots = new Map<string, string>()
 const heldSubmissionSlots = new Map<string, string>()
+
+/**
+ * Marks the runner as draining (or clears draining). While draining is `true`,
+ * `tryReserveSession` and `tryReserveSubmission` reject all new reservations
+ * immediately so late-arriving requests fail cleanly without starting new work.
+ */
+export function setDraining(value: boolean): void {
+  draining = value
+}
+
+export function isDraining(): boolean {
+  return draining
+}
 
 function normalizeRuntime(runtime?: string | null): string {
   const trimmed = runtime?.trim()
@@ -87,6 +101,9 @@ export function tryReserveSubmission(
   runtime?: string | null,
   slotKey?: string,
 ): boolean {
+  if (draining) {
+    return false
+  }
   const rt = normalizeRuntime(runtime)
   if (slotKey && heldSubmissionSlots.has(slotKey)) {
     return true
@@ -168,6 +185,9 @@ export function tryReserveSession(
   runtime?: string | null,
   slotKey?: string,
 ): boolean {
+  if (draining) {
+    return false
+  }
   const rt = normalizeRuntime(runtime)
   if (slotKey && heldSessionSlots.has(slotKey)) {
     return true

@@ -229,8 +229,16 @@ input = z.object({
       snapshot_runtimes: z.array(z.string()).optional(),
     })
     .optional(), // live host RAM sampled from /proc/meminfo; kept in Coordinator memory (30s TTL)
+  status: z.enum(["active"]).optional(), // sent on initial boot heartbeat to transition `draining -> active`
 })
 output = z.object({ status: z.enum(["ack", "drain", "deregister"]) })
+
+// runners.drain — auth: per-runner bearer; called best-effort on SIGTERM/SIGINT
+// Marks the runner `draining` (when not revoked or deregistered) so the picker
+// immediately stops routing new sessions/submissions to it while in-flight
+// grading submissions finish.
+input = z.object({})
+output = z.object({ ok: z.literal(true) })
 
 // runners.deregister — auth: per-runner bearer
 input = z.object({})
@@ -538,7 +546,9 @@ output = z.object({
 })
 ```
 
-**Coordinator router — `health.*`**
+**Coordinator router — `health.*` and `/healthz`**
+
+- `GET`/`HEAD /healthz` (unauthenticated, handled directly on Coordinator's HTTP server): returns `200 {"ok":true}` while ready and `503 {"ok":false,"status":"draining"}` immediately on `SIGTERM`/`SIGINT` during the `COORDINATOR_DRAIN_DELAY_MS` pre-close grace window (default `2000` ms) so reverse proxies remove the replica before `server.close()`.
 
 ```ts
 // health.ping — UNAUTH; for docker compose service_healthy + load balancers
@@ -768,7 +778,9 @@ For problems configured with `terminal_mode: "pty"`, the browser connects via `x
      - `{"type":"exit","code":0}` — emitted when the shell exits.
      - `{"type":"error","message":"..."}` — protocol/runtime diagnostic.
 
-**Runner router — `health.*`**
+**Runner router — `health.*` and `/healthz`**
+
+- `GET`/`HEAD /healthz` (unauthenticated, handled directly on Runner's HTTP server): returns `200 {"ok":true}` while ready and `503 {"ok":false,"status":"draining"}` immediately once draining starts (`SIGTERM`/`SIGINT` or coordinator drain response). On `SIGTERM`/`SIGINT`, the runner flips draining immediately (rejecting new reservations), stops periodic heartbeats, best-effort calls `runners.drain`, waits up to `RUNNER_SHUTDOWN_DRAIN_MS` (default `20000` ms) for in-flight submissions (`submission_used === 0`), closes PTY WebSockets (`1001`) and HTTP cleanly, and exits `0`.
 
 ```ts
 // health.ping — UNAUTH

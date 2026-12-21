@@ -151,3 +151,29 @@ describe("coordinator env — watchdog ping & PTY keepalive configuration", () =
     await expect(import("../src/env")).rejects.toThrow()
   })
 })
+
+describe("coordinator env — COORDINATOR_DRAIN_DELAY_MS validation", () => {
+  it("defaults to 2000ms and accepts 0 or custom values up to 60000ms", async () => {
+    const { env: defaultEnv } = await import("../src/env")
+    expect(defaultEnv.COORDINATOR_DRAIN_DELAY_MS).toBe(2_000)
+
+    vi.resetModules()
+    vi.stubEnv("COORDINATOR_DRAIN_DELAY_MS", "0")
+    const { env: zeroEnv } = await import("../src/env")
+    expect(zeroEnv.COORDINATOR_DRAIN_DELAY_MS).toBe(0)
+
+    vi.resetModules()
+    vi.stubEnv("COORDINATOR_DRAIN_DELAY_MS", "5000")
+    const { env: customEnv } = await import("../src/env")
+    expect(customEnv.COORDINATOR_DRAIN_DELAY_MS).toBe(5_000)
+  })
+
+  it("rejects negative or excessively large COORDINATOR_DRAIN_DELAY_MS", async () => {
+    vi.stubEnv("COORDINATOR_DRAIN_DELAY_MS", "-1")
+    await expect(import("../src/env")).rejects.toThrow()
+
+    vi.resetModules()
+    vi.stubEnv("COORDINATOR_DRAIN_DELAY_MS", "60001")
+    await expect(import("../src/env")).rejects.toThrow()
+  })
+})

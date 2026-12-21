@@ -1,3 +1,4 @@
+import { PgDialect } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // ── Mocks must come before the SUT import ──────────────────────────────────
@@ -130,7 +131,7 @@ describe("runners.heartbeat", () => {
     expect(setArg.lastSeenAt).toBeInstanceOf(Date)
   })
 
-  it("brings a stale runner back to active", async () => {
+  it("brings a stale runner back to active without touching draining runners on regular heartbeat", async () => {
     const caller = runnersRouter.createCaller({
       actor: "runner",
       runnerId: "runner-abc",
@@ -146,6 +147,45 @@ describe("runners.heartbeat", () => {
     // Second update: status stale -> active (filtered to stale rows only).
     expect(updateSetSpy.mock.calls[1]?.[0]).toEqual({ status: "active" })
     expect(updateWhereSpy).toHaveBeenCalledTimes(2)
+
+    const dialect = new PgDialect()
+    const whereSql = dialect.sqlToQuery(
+      updateWhereSpy.mock.calls[1]?.[0] as Parameters<
+        PgDialect["sqlToQuery"]
+      >[0],
+    )
+    expect(whereSql.params).toContain("stale")
+    expect(whereSql.params).not.toContain("draining")
+    expect(whereSql.sql).toContain('"revoked_at" is null')
+  })
+
+  it("transitions draining -> active on boot heartbeat when status='active' is provided", async () => {
+    const caller = runnersRouter.createCaller({
+      actor: "runner",
+      runnerId: "runner-restarted",
+    })
+    const result = await caller.heartbeat({
+      capacity: {
+        session_used: 0,
+        session_max: 24,
+        submission_used: 0,
+        submission_max: 4,
+      },
+      status: "active",
+    })
+    expect(result).toEqual({ status: "ack" })
+    expect(updateSetSpy.mock.calls[1]?.[0]).toEqual({ status: "active" })
+
+    const dialect = new PgDialect()
+    const whereSql = dialect.sqlToQuery(
+      updateWhereSpy.mock.calls[1]?.[0] as Parameters<
+        PgDialect["sqlToQuery"]
+      >[0],
+    )
+    expect(whereSql.params).toContain("stale")
+    expect(whereSql.params).toContain("draining")
+    expect(whereSql.params).not.toContain("deregistered")
+    expect(whereSql.sql).toContain('"revoked_at" is null')
   })
 
   it("merges advertised labels into runners.labels when provided on heartbeat", async () => {
@@ -230,6 +270,47 @@ describe("runners.heartbeat", () => {
         },
       }),
     ).rejects.toThrow()
+  })
+})
+
+describe("runners.drain", () => {
+  it("marks a non-revoked, non-deregistered runner as draining", async () => {
+    const caller = runnersRouter.createCaller({
+      actor: "runner",
+      runnerId: "runner-drain-1",
+    })
+
+    const result = await caller.drain({})
+    expect(result).toEqual({ ok: true })
+
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(updateSetSpy.mock.calls[0]?.[0]).toEqual({ status: "draining" })
+
+    const dialect = new PgDialect()
+    const whereSql = dialect.sqlToQuery(
+      updateWhereSpy.mock.calls[0]?.[0] as Parameters<
+        PgDialect["sqlToQuery"]
+      >[0],
+    )
+    expect(whereSql.params).toContain("runner-drain-1")
+    expect(whereSql.params).toContain("deregistered")
+    expect(whereSql.sql).toContain('"revoked_at" is null')
+    expect(whereSql.sql).toContain('"status" <>')
+  })
+
+  it("rejects without runner credentials", async () => {
+    const caller = runnersRouter.createCaller({ actor: "runner" })
+    await expect(caller.drain({})).rejects.toThrow(
+      /Runner credentials required|UNAUTHORIZED/,
+    )
+
+    const unauthCaller = runnersRouter.createCaller({
+      actor: "unauth",
+      runnerId: "runner-drain-1",
+    })
+    await expect(unauthCaller.drain({})).rejects.toThrow(
+      /Runner credentials required|UNAUTHORIZED/,
+    )
   })
 })
 

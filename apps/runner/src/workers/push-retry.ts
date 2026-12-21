@@ -210,19 +210,34 @@ async function pushOnce(): Promise<void> {
   }
 }
 
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
 /**
- * Long-running loop. Never resolves under normal operation.
+ * Long-running loop. Runs until `signal` aborts (or forever if omitted).
  *
  * Returns a promise so the caller can `.catch` on a fatal escape, but the
  * inner try/catch swallows per-iteration errors so a transient SQLite or
  * network failure never crashes the loop.
  */
-export async function pushRetryLoop(): Promise<void> {
+export async function pushRetryLoop(signal?: AbortSignal): Promise<void> {
   log.info({ interval_ms: LOOP_INTERVAL_MS }, "runner.push-retry.loop-started")
 
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    await new Promise((r) => setTimeout(r, getBackoffMs(LOOP_INTERVAL_MS)))
+  while (!signal?.aborted) {
+    await sleepAbortable(getBackoffMs(LOOP_INTERVAL_MS), signal)
+    if (signal?.aborted) break
     await emitBlockedStillLog()
     try {
       await pushOnce()

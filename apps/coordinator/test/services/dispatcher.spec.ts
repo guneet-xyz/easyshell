@@ -474,6 +474,24 @@ describe("dispatch — runner client throws", () => {
     const queueSet = updatesForTable(submissionTestcaseQueue)[0]?.set
     expect(queueSet?.lastError).toBe("boom-string")
   })
+
+  it("strips PostgreSQL NUL bytes from runner RPC error messages before persisting lastError and errorMessage", async () => {
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockRejectedValueOnce(
+      new Error("runner\u0000rpc\u0000failure"),
+    )
+
+    await expect(dispatch("job-1")).resolves.toBe(false)
+
+    const queueSet = updatesForTable(submissionTestcaseQueue)[0]?.set
+    expect(queueSet?.lastError).toBe("runnerrpcfailure")
+    expect(queueSet?.lastError as string).not.toContain("\u0000")
+
+    const jobSet = updatesForTable(executionJobs)[0]?.set
+    expect(jobSet?.errorMessage).toBe("runnerrpcfailure")
+    expect(jobSet?.errorMessage as string).not.toContain("\u0000")
+  })
 })
 
 describe("dispatch — decryption failure", () => {

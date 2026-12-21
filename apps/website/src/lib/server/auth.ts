@@ -384,24 +384,129 @@ export async function getUserByUsername(username: string) {
 
 export type SocialProvider = "github" | "discord" | "google"
 
-function oauth(clientId?: string, clientSecret?: string) {
-  return clientId && clientSecret ? { clientId, clientSecret } : undefined
+export type SocialProviderEnv = {
+  GITHUB_CLIENT_ID?: string
+  GITHUB_CLIENT_SECRET?: string
+  DISCORD_CLIENT_ID?: string
+  DISCORD_CLIENT_SECRET?: string
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
 }
 
-// Each provider is enabled only when both its client ID and secret are set.
-const socialProviders = {
-  github: oauth(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET),
-  discord: oauth(env.DISCORD_CLIENT_ID, env.DISCORD_CLIENT_SECRET),
-  google: oauth(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET),
+export type LoginMethodsEnv = SocialProviderEnv & {
+  EMAIL_FROM?: string
+}
+
+type OAuthCredentials = {
+  clientId: string
+  clientSecret: string
+}
+
+function oauth(
+  clientId?: string,
+  clientSecret?: string,
+): OAuthCredentials | undefined {
+  const id = clientId?.trim()
+  const secret = clientSecret?.trim()
+  return id && secret ? { clientId: id, clientSecret: secret } : undefined
+}
+
+/**
+ * Builds the Better Auth `socialProviders` map. Each provider is enabled
+ * strictly when both its client ID and client secret are non-empty.
+ */
+export function buildSocialProviders(
+  source: SocialProviderEnv = env,
+): Partial<Record<SocialProvider, OAuthCredentials>> {
+  const candidates: Record<SocialProvider, OAuthCredentials | undefined> = {
+    google: oauth(source.GOOGLE_CLIENT_ID, source.GOOGLE_CLIENT_SECRET),
+    github: oauth(source.GITHUB_CLIENT_ID, source.GITHUB_CLIENT_SECRET),
+    discord: oauth(source.DISCORD_CLIENT_ID, source.DISCORD_CLIENT_SECRET),
+  }
+
+  return Object.fromEntries(
+    Object.entries(candidates).filter(
+      (entry): entry is [SocialProvider, OAuthCredentials] =>
+        entry[1] !== undefined,
+    ),
+  )
+}
+
+/**
+ * Resolves configured sign-in methods from an environment object, for
+ * rendering `/login` and `/settings` UI and for unit tests.
+ */
+export function resolveLoginMethods(source: LoginMethodsEnv = env): {
+  social: SocialProvider[]
+  email: boolean
+} {
+  const providers = buildSocialProviders(source)
+  return {
+    social: Object.keys(providers) as SocialProvider[],
+    email: Boolean(source.EMAIL_FROM?.trim()),
+  }
 }
 
 /** Sign-in methods that are configured, for rendering login/settings UI. */
 export function getLoginMethods() {
-  return {
-    social: (Object.keys(socialProviders) as SocialProvider[]).filter(
-      (provider) => socialProviders[provider] !== undefined,
-    ),
-    email: !!env.EMAIL_FROM,
+  return resolveLoginMethods(env)
+}
+
+/**
+ * Prevents a user from disconnecting their last usable sign-in method via
+ * `/unlink-account`. When email magic-link login is enabled, a verified email
+ * address counts as a fallback sign-in method even though magic links do not
+ * create a row in `easyshell_account`.
+ */
+export async function validateAccountUnlink({
+  accountId,
+  userId,
+  sessionUser,
+  source = env,
+}: {
+  accountId: string
+  userId: string
+  sessionUser?: { email?: string | null; emailVerified?: boolean | null } | null
+  source?: LoginMethodsEnv
+}): Promise<void> {
+  const methods = resolveLoginMethods(source)
+  const enabledSocial = new Set<string>(methods.social)
+
+  const userAccounts = await db
+    .select({
+      id: accounts.id,
+      providerId: accounts.providerId,
+    })
+    .from(accounts)
+    .where(eq(accounts.userId, userId))
+    .limit(20)
+
+  const remainingEnabledOAuth = userAccounts.filter(
+    (acc) => acc.id !== accountId && enabledSocial.has(acc.providerId),
+  )
+  if (remainingEnabledOAuth.length > 0) return
+
+  let email = sessionUser?.email
+  let emailVerified = sessionUser?.emailVerified
+  if (email === undefined || emailVerified === undefined) {
+    const dbUser = (
+      await db
+        .select({ email: users.email, emailVerified: users.emailVerified })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1)
+    )[0]
+    email = dbUser?.email
+    emailVerified = dbUser?.emailVerified
+  }
+
+  const canUseEmailSignIn =
+    methods.email && Boolean(email && emailVerified === true)
+  if (!canUseEmailSignIn) {
+    throw new APIError("BAD_REQUEST", {
+      code: "FAILED_TO_UNLINK_LAST_ACCOUNT",
+      message: "You cannot disconnect your only sign-in method.",
+    })
   }
 }
 
@@ -484,6 +589,8 @@ export async function validateUserAvatarImageInput({
 
 export function createAuthServer() {
   const trustedProxies = parseTrustedProxies(env.TRUSTED_PROXIES)
+  const configuredSocialProviders = buildSocialProviders(env)
+  const emailEnabled = Boolean(env.EMAIL_FROM?.trim())
 
   return betterAuth({
     database: drizzleAdapter(db, {
@@ -495,6 +602,9 @@ export function createAuthServer() {
         verification,
       },
     }),
+    onAPIError: {
+      errorURL: "/login",
+    },
     advanced: {
       ipAddress:
         trustedProxies.length > 0
@@ -514,11 +624,30 @@ export function createAuthServer() {
         username: { type: "string", required: false, input: false },
       },
     },
-    socialProviders: Object.fromEntries(
-      Object.entries(socialProviders).filter(
-        ([, value]) => value !== undefined,
-      ),
-    ),
+    account: {
+      accountLinking: {
+        enabled: true,
+        // Intentionally empty: in Better Auth 1.7.18, `trustedProviders`
+        // bypasses `userInfo.emailVerified` during both implicit sign-in
+        // linking and `linkSocial` (`!isTrustedProvider && !userInfo.emailVerified`).
+        // Google (non-Gmail accounts), GitHub (`/user/emails`), and Discord
+        // (`/users/@me`) all provide accurate `emailVerified` flags and can
+        // return `false` for unverified emails. Keeping `trustedProviders: []`
+        // still auto-links verified Google, GitHub, and Discord accounts
+        // seamlessly while preventing unverified-email account takeover across
+        // all three providers.
+        trustedProviders: [],
+        allowDifferentEmails: false,
+        requireLocalEmailVerified: true,
+        // Magic-link login does not create a row in `easyshell_account`.
+        // Allow Better Auth to reach `databaseHooks.account.delete.before`
+        // when email login is configured so verified-email users can unlink
+        // their last OAuth provider while unverified/no-email users stay
+        // protected against lockout server-side.
+        allowUnlinkingAll: emailEnabled,
+      },
+    },
+    socialProviders: configuredSocialProviders,
     plugins: [
       anonymous({
         emailDomainName: "easyshell.invalid",
@@ -551,7 +680,7 @@ export function createAuthServer() {
           }
         },
       }),
-      ...(env.EMAIL_FROM
+      ...(emailEnabled
         ? [
             magicLink({
               expiresIn: 60 * 10,
@@ -585,6 +714,19 @@ export function createAuthServer() {
         : []),
     ],
     databaseHooks: {
+      account: {
+        delete: {
+          before: async (account, ctx) => {
+            if (ctx?.path === "/unlink-account") {
+              await validateAccountUnlink({
+                accountId: account.id,
+                userId: account.userId,
+                sessionUser: ctx.context?.session?.user,
+              })
+            }
+          },
+        },
+      },
       user: {
         create: {
           before: async (user, ctx) => {
@@ -654,6 +796,8 @@ export type Session = {
     username: string
     image?: string
     isAnonymous: boolean
+    email?: string
+    emailVerified?: boolean
   }
 }
 
@@ -666,6 +810,8 @@ export async function auth(): Promise<Session | null> {
   const sessionUser = session.user as typeof session.user & {
     username?: string | null
     isAnonymous?: boolean | null
+    email?: string | null
+    emailVerified?: boolean | null
   }
   let user = {
     id: sessionUser.id,
@@ -673,13 +819,22 @@ export async function auth(): Promise<Session | null> {
     username: sessionUser.username ?? "",
     image: sessionUser.image ?? undefined,
     isAnonymous: Boolean(sessionUser.isAnonymous),
+    email: sessionUser.email ?? undefined,
+    emailVerified: Boolean(sessionUser.emailVerified),
   }
   if (
     !(await isNameValid(user.name)).valid ||
     !(await isUsernameValid({ username: user.username, checkUnique: false }))
       .valid
   ) {
-    user = await fixUser(user.id)
+    const fixed = await fixUser(user.id)
+    user = {
+      ...user,
+      name: fixed.name,
+      username: fixed.username,
+      image: fixed.image,
+      isAnonymous: fixed.isAnonymous,
+    }
   }
   return {
     user: {
@@ -688,6 +843,8 @@ export async function auth(): Promise<Session | null> {
       username: user.username,
       image: user.image,
       isAnonymous: user.isAnonymous,
+      email: user.email,
+      emailVerified: user.emailVerified,
     },
   }
 }

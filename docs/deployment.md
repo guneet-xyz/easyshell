@@ -123,7 +123,7 @@ A `10.200.0.0/16` pool sliced into `/29` subnets provides **8,192 concurrent iso
 | `SKIP_STARTUP_PROBES`                         | no       | Set to `true`/`1` to skip standalone startup probes (defaults to `false`; only for isolated single-container smoke tests without a live Coordinator).                                                                                                                                                                                                                  |
 | `WEBSITE_DRAIN_DELAY_MS`                      | no       | Pre-close `/healthz` drain grace window (ms) in `standalone.ts` on `SIGTERM`/`SIGINT` before closing WebSockets and HTTP sockets, allowing upstream proxies (e.g. Caddy 1s health checks) to rotate traffic away cleanly. Defaults to `2000` when `NODE_ENV=production` (`0` otherwise; max `60000`).                                                                  |
 
-Configure at least one sign-in method (email or an OAuth provider). OAuth callback URLs are `${BETTER_AUTH_URL}/api/auth/callback/<provider>`.
+Configure at least one sign-in method (email or an OAuth provider). OAuth callback URLs are `${BETTER_AUTH_URL}/api/auth/callback/<provider>` (`google`, `github`, `discord`). Account linking matches verified emails across providers (`allowDifferentEmails: false`); unverified provider emails are never auto-linked to existing accounts.
 
 ### Startup fail-fast probes
 

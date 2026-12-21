@@ -1,5 +1,6 @@
 import { Metadata } from "next"
 import { redirect } from "next/navigation"
+import { Suspense } from "react"
 
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { auth, getLoginMethods } from "@/lib/server/auth"
@@ -12,9 +13,8 @@ import {
   PromptSettingsContextProvider,
 } from "./_components/prompt-settings"
 import {
-  DiscordCard,
-  GithubCard,
-  GoogleCard,
+  ProviderIntegrations,
+  SettingsOAuthErrorBanner,
 } from "./_components/provider-cards"
 import { TerminalFontSelector } from "./_components/terminal-font-selector"
 import { ThemeToggle } from "./_components/theme-toggle"
@@ -31,7 +31,10 @@ export default async function Page() {
   }
 
   const providers = await getUserProviders(user.id)
-  const enabledProviders = getLoginMethods().social
+  const loginMethods = getLoginMethods()
+  const enabledProviders = loginMethods.social
+  const canUseEmailSignIn =
+    loginMethods.email && Boolean(user.email && user.emailVerified)
 
   return (
     <div className="min-h-screen p-6">
@@ -84,18 +87,19 @@ export default async function Page() {
           <Card>
             <CardHeader>
               <h2 className="text-xl font-bold">Integrations</h2>
-              <p className="text-sm text-gray-500">Connect your accounts.</p>
+              <p className="text-sm text-gray-500">
+                Connect or disconnect sign-in providers linked to your account.
+              </p>
             </CardHeader>
-            <CardContent className="flex flex-wrap items-center justify-center gap-4 pb-8 lg:gap-8">
-              {enabledProviders.includes("discord") && (
-                <DiscordCard connected={providers.discord} />
-              )}
-              {enabledProviders.includes("github") && (
-                <GithubCard connected={providers.github} />
-              )}
-              {enabledProviders.includes("google") && (
-                <GoogleCard connected={providers.google} />
-              )}
+            <CardContent className="space-y-4 pb-8">
+              <Suspense fallback={null}>
+                <SettingsOAuthErrorBanner />
+              </Suspense>
+              <ProviderIntegrations
+                enabledProviders={enabledProviders}
+                providers={providers}
+                canUseEmailSignIn={canUseEmailSignIn}
+              />
             </CardContent>
           </Card>
         )}

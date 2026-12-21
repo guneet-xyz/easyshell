@@ -186,21 +186,40 @@ export async function isProblemBookmarked({
   return result.length > 0
 }
 
-export async function getUserProviders(userId: string) {
+export type UserProviders = {
+  github: boolean
+  discord: boolean
+  google: boolean
+  accountIds: Partial<Record<"github" | "discord" | "google", string>>
+}
+
+export async function getUserProviders(userId: string): Promise<UserProviders> {
   const results = await db
     .select({
+      id: accounts.id,
       provider: accounts.providerId,
     })
     .from(accounts)
     .where(eq(accounts.userId, userId))
 
-  const providers = {
-    github: results.some((result) => result.provider === "github"),
-    discord: results.some((result) => result.provider === "discord"),
-    google: results.some((result) => result.provider === "google"),
+  const accountIds: UserProviders["accountIds"] = {}
+  for (const result of results) {
+    if (
+      (result.provider === "github" ||
+        result.provider === "discord" ||
+        result.provider === "google") &&
+      accountIds[result.provider] === undefined
+    ) {
+      accountIds[result.provider] = result.id
+    }
   }
 
-  return providers
+  return {
+    github: accountIds.github !== undefined,
+    discord: accountIds.discord !== undefined,
+    google: accountIds.google !== undefined,
+    accountIds,
+  }
 }
 
 export function buildUserProblemStatusesQuery(

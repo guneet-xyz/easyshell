@@ -760,6 +760,71 @@ describe("jobs.reportResult — PostgreSQL NUL-byte sanitization", () => {
     expect(insertedRow.stdout).toBe("hello\n")
   })
 
+  it("grades expected_fs against raw runner output before NUL stripping so NUL-polluted files do not falsely pass", async () => {
+    findProblemEntryByIdSpy.mockResolvedValueOnce({
+      info: {
+        id: 59,
+        slug: "unwrap-the-present",
+        grading_mode: "script" as const,
+        testcases: [
+          {
+            id: 1,
+            expected_stdout: undefined,
+            expected_stderr: undefined,
+            expected_exit_code: undefined,
+            expected_fs: {
+              "card.txt": "HappyBirthday!\n",
+            },
+          },
+        ],
+      },
+    })
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-nul-fs-bypass",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 593,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 59,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-20T12:00:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-nul-fs-bypass",
+      outcome: {
+        ...successOutcome,
+        // After NUL stripping this equals expected_fs["card.txt"], so grading
+        // MUST evaluate raw fs first and reject it as passed: false.
+        fs: {
+          "card.txt": "Happy\u0000Birthday!\n",
+        },
+      },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.fs).toEqual({ "card.txt": "HappyBirthday!\n" })
+    expect(JSON.stringify(insertedRow.fs)).not.toContain("\\u0000")
+
+    const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(JSON.stringify(jobSet.result)).not.toContain("\\u0000")
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
   it("strips NUL bytes from failed outcome error before writing execution_job, queue, and synthetic fail rows", async () => {
     selectLimitSpy
       .mockResolvedValueOnce([

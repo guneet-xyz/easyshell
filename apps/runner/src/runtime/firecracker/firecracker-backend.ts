@@ -197,14 +197,8 @@ function parseSnapshotJson(raw: string): Record<string, string> {
     if (typeof val !== "string") {
       throw new Error(`snapshot entry "${key}" must be a string`)
     }
-    const sanitizedKey = key.includes("\u0000")
-      ? key.replaceAll("\u0000", "")
-      : key
-    const sanitizedVal = val.includes("\u0000")
-      ? val.replaceAll("\u0000", "")
-      : val
-    Object.defineProperty(out, sanitizedKey, {
-      value: sanitizedVal,
+    Object.defineProperty(out, key, {
+      value: val,
       enumerable: true,
       writable: true,
       configurable: true,

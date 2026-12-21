@@ -47,6 +47,7 @@ import {
   runnerHasSnapshotFor,
 } from "./runner-memory-state"
 import { pickRunner } from "./runner-picker"
+import { stripPostgresNulBytes } from "./sanitize-pg"
 import { decryptSecret } from "./secret"
 
 const log = createLogger("coordinator:dispatcher")
@@ -64,7 +65,7 @@ async function revertQueueRow(
       status: "pending",
       claimedAt: null,
       claimedBy: null,
-      lastError: reason,
+      lastError: stripPostgresNulBytes(reason),
       // Roll back the optimistic attempts++ done by the queue-poller.
       attempts: sql`GREATEST(${submissionTestcaseQueue.attempts} - 1, 0)`,
       updatedAt: new Date(),
@@ -82,7 +83,7 @@ async function markJobFailed(jobId: string, message: string): Promise<void> {
     .update(executionJobs)
     .set({
       status: "failed",
-      errorMessage: message,
+      errorMessage: stripPostgresNulBytes(message),
       finishedAt: new Date(),
     })
     .where(eq(executionJobs.id, jobId))

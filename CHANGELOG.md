@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.24.0](https://github.com/guneet-xyz/easyshell/compare/v0.23.0...v0.24.0) (2026-12-21)
+
+
+### Features
+
+* **coordinator,website,runner:** add /healthz drain grace and runner SIGTERM draining ([#697](https://github.com/guneet-xyz/easyshell/issues/697)) ([b5bdd8b](https://github.com/guneet-xyz/easyshell/commit/b5bdd8bea1ecabee75ae198a1ade1600e6c79d95))
+
+
+### Bug Fixes
+
+* **coordinator:** strip NUL bytes from fs snapshots, outputs, and errors before PostgreSQL jsonb/text insert ([#695](https://github.com/guneet-xyz/easyshell/issues/695)) ([b0acb90](https://github.com/guneet-xyz/easyshell/commit/b0acb9080468f44690120013babc9ad27c1f54ac))
+
 ## [0.23.0](https://github.com/guneet-xyz/easyshell/compare/v0.22.0...v0.23.0) (2026-12-20)
 
 

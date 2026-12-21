@@ -1410,4 +1410,89 @@ describe("terminalSessions.evaluate", () => {
     expect(insertTableSpy).not.toHaveBeenCalled()
     expect(onConflictDoUpdateSpy).not.toHaveBeenCalled()
   })
+
+  it("strips NUL bytes from stdout, stderr, and verificationResult before inserting submission_testcase", async () => {
+    const rawVerifyResult = {
+      passed: false,
+      score: 0,
+      max_score: 100,
+      checks: [
+        {
+          name: "binary\u0000check",
+          passed: false,
+          message: "unexpected\u0000byte in output",
+          weight: 100,
+        },
+      ],
+    }
+
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: 204,
+          userId: "u-1",
+          problemId: 1,
+          testcaseId: 1,
+          deletedAt: null,
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          terminalSessionId: 204,
+          runnerId: "r-1",
+          containerName: "easyshell-test-uuid",
+          executionJobId: "job-6",
+        },
+      ])
+      .mockResolvedValueOnce([{ status: "active", revokedAt: null }])
+
+    runnerClientVerifyMutate.mockResolvedValueOnce({
+      status: "success",
+      result: rawVerifyResult,
+      stdout: "out\u0000put\n",
+      stderr: "err\u0000or\n",
+      exit_code: 1,
+      started_at: "2026-12-20T10:00:00.000Z",
+      finished_at: "2026-12-20T10:00:01.000Z",
+    })
+    insertReturningSpy.mockResolvedValueOnce([
+      { id: 604, submittedAt: new Date("2026-12-20T10:00:02.000Z") },
+    ])
+
+    const caller = terminalSessionsRouter.createCaller(websiteCtx)
+    const res = await caller.evaluate({
+      terminal_session_id: 204,
+      user_id: "u-1",
+    })
+
+    const expectedSanitizedResult = {
+      passed: false,
+      score: 0,
+      max_score: 100,
+      checks: [
+        {
+          name: "binarycheck",
+          passed: false,
+          message: "unexpectedbyte in output",
+          weight: 100,
+        },
+      ],
+    }
+    expect(res).toEqual({
+      status: "success",
+      submission_id: 604,
+      testcase_id: 1,
+      result: expectedSanitizedResult,
+    })
+
+    const testcaseRow = insertValuesSpy.mock.calls[2]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(testcaseRow.stdout).toBe("output\n")
+    expect(testcaseRow.stderr).toBe("error\n")
+    expect(testcaseRow.verificationResult).toEqual(expectedSanitizedResult)
+    expect(JSON.stringify(testcaseRow)).not.toContain("\\u0000")
+  })
 })

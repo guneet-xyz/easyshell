@@ -461,7 +461,17 @@ export class TarHomeSnapshotParser {
           if (this.maxBytes > 0 && this.totalRawBytes > this.maxBytes) {
             throw new SnapshotTooLargeError()
           }
-          this.files.set(this.currentRelPath, data.toString("utf8"))
+          // Strip U+0000 (NUL) bytes from decoded file contents so binary
+          // files left in `/home` (e.g. `.tar.gz`, `.zip`, ELF) never emit
+          // PostgreSQL-incompatible `\u0000` in snapshot JSON while preserving
+          // the file entry key for presence/absence grading checks.
+          const content = data.toString("utf8")
+          this.files.set(
+            this.currentRelPath,
+            content.includes("\u0000")
+              ? content.replaceAll("\u0000", "")
+              : content,
+          )
         }
         break
       }

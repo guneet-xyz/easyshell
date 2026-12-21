@@ -42,6 +42,10 @@ import {
   findProblemEntryById,
   getSidecarForTestcase,
 } from "../services/problems"
+import {
+  sanitizeJsonForPostgres,
+  stripPostgresNulBytes,
+} from "../services/sanitize-pg"
 
 const log = createLogger("coordinator:jobs")
 
@@ -98,7 +102,7 @@ async function writeSyntheticFail(
       submissionId,
       testcaseId,
       stdout: "",
-      stderr: message,
+      stderr: stripPostgresNulBytes(message),
       exitCode: -1,
       startedAt: now,
       finishedAt: now,
@@ -312,13 +316,23 @@ export const jobsRouter = router({
           }
         }
 
+        // Sanitize all strings and JSONB payloads after grading so Postgres
+        // never rejects U+0000 in `text` (22021) or `jsonb` (22P05), while
+        // preserving every `fs` key (e.g. `present.tar.gz`) and keeping
+        // computePassed accurate against the raw runner output.
+        const sanitizedOutcome = sanitizeJsonForPostgres(outcome)
+        const sanitizedStdout = sanitizedOutcome.stdout
+        const sanitizedStderr = sanitizedOutcome.stderr
+        const sanitizedFs = sanitizedOutcome.fs
+        const sanitizedVerifyResult = sanitizedOutcome.verify_result
+
         let transitioned = false
         await db.transaction(async (tx) => {
           const updated = await tx
             .update(executionJobs)
             .set({
               status: "succeeded",
-              result: outcome,
+              result: sanitizedOutcome,
               lastPushAt: new Date(),
               finishedAt: new Date(outcome.finished_at),
             })
@@ -350,15 +364,15 @@ export const jobsRouter = router({
               .values({
                 submissionId: job.submissionId,
                 testcaseId: job.testcaseId,
-                stdout: outcome.stdout,
-                stderr: outcome.stderr,
+                stdout: sanitizedStdout,
+                stderr: sanitizedStderr,
                 exitCode: outcome.exit_code,
-                fs: outcome.fs,
+                fs: sanitizedFs,
                 startedAt,
                 finishedAt,
                 passed,
-                ...(outcome.verify_result !== undefined
-                  ? { verificationResult: outcome.verify_result }
+                ...(sanitizedVerifyResult !== undefined
+                  ? { verificationResult: sanitizedVerifyResult }
                   : {}),
               })
               .onConflictDoUpdate({
@@ -367,14 +381,14 @@ export const jobsRouter = router({
                   submissionTestcases.testcaseId,
                 ],
                 set: {
-                  stdout: outcome.stdout,
-                  stderr: outcome.stderr,
+                  stdout: sanitizedStdout,
+                  stderr: sanitizedStderr,
                   exitCode: outcome.exit_code,
-                  fs: outcome.fs,
+                  fs: sanitizedFs,
                   startedAt,
                   finishedAt,
                   passed,
-                  verificationResult: outcome.verify_result ?? null,
+                  verificationResult: sanitizedVerifyResult ?? null,
                 },
                 // Only overwrite a synthetic coordinator MAX_ATTEMPTS failure
                 // row (exitCode = -1, passed = false, coordinator stderr
@@ -443,12 +457,13 @@ export const jobsRouter = router({
           }
         }
       } else if (outcome.status === "failed") {
+        const sanitizedError = stripPostgresNulBytes(outcome.error)
         await db.transaction(async (tx) => {
           const updated = await tx
             .update(executionJobs)
             .set({
               status: "failed",
-              errorMessage: outcome.error,
+              errorMessage: sanitizedError,
               lastPushAt: new Date(),
               finishedAt: new Date(),
             })
@@ -478,13 +493,13 @@ export const jobsRouter = router({
                 tx,
                 job.submissionId,
                 job.testcaseId,
-                `coordinator: max attempts exceeded (${attempts}): ${outcome.error}`,
+                `coordinator: max attempts exceeded (${attempts}): ${sanitizedError}`,
               )
               await tx
                 .update(submissionTestcaseQueue)
                 .set({
                   status: "failed",
-                  lastError: outcome.error,
+                  lastError: sanitizedError,
                   updatedAt: new Date(),
                 })
                 .where(
@@ -509,7 +524,7 @@ export const jobsRouter = router({
                   status: "pending",
                   claimedAt: null,
                   claimedBy: null,
-                  lastError: outcome.error,
+                  lastError: sanitizedError,
                   updatedAt: new Date(),
                 })
                 .where(

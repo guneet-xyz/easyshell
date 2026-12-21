@@ -185,6 +185,41 @@ describe("services/home-snapshot", () => {
       })
     })
 
+    it("strips NUL bytes from binary files (e.g. gzip present.tar.gz) while preserving the file key and text files", () => {
+      const gzipBinary = Buffer.from([
+        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x4b, 0xcb,
+        0xcf, 0x07, 0x00, 0x21, 0x65, 0x73, 0x8c, 0x03, 0x00, 0x00, 0x00,
+      ])
+      const allNulBinary = Buffer.alloc(16, 0x00)
+      const tar = buildTarArchive([
+        { name: "home/", typeflag: "5" },
+        { name: "home/present.tar.gz", typeflag: "0", content: gzipBinary },
+        {
+          name: "home/present-link.tar.gz",
+          typeflag: "1",
+          linkname: "home/present.tar.gz",
+        },
+        { name: "home/zeros.bin", typeflag: "0", content: allNulBinary },
+        { name: "home/note.txt", typeflag: "0", content: "Happy Birthday!\n" },
+      ])
+
+      const fsMap = parseHomeTarBuffer(tar)
+      expect(Object.keys(fsMap)).toEqual([
+        "present.tar.gz",
+        "present-link.tar.gz",
+        "zeros.bin",
+        "note.txt",
+      ])
+      expect(fsMap["note.txt"]).toBe("Happy Birthday!\n")
+      expect(fsMap["zeros.bin"]).toBe("")
+      expect(fsMap["present.tar.gz"]).not.toContain("\u0000")
+      expect(fsMap["present-link.tar.gz"]).toBe(fsMap["present.tar.gz"])
+
+      const serialized = JSON.stringify(fsMap)
+      expect(serialized).not.toContain("\\u0000")
+      expect(serialized).not.toContain("\u0000")
+    })
+
     it("skips a symlinked /home root without leaking host or container files", () => {
       const tar = buildTarArchive([
         { name: "home", typeflag: "2", linkname: "/etc" },

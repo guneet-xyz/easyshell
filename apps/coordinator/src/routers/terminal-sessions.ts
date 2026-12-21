@@ -65,6 +65,10 @@ import {
   runnerHasSnapshotFor,
 } from "../services/runner-memory-state"
 import { pickRunnerWithReason } from "../services/runner-picker"
+import {
+  sanitizeJsonForPostgres,
+  stripPostgresNulBytes,
+} from "../services/sanitize-pg"
 
 const log = createLogger("coordinator:terminal-sessions")
 
@@ -246,7 +250,7 @@ export const terminalSessionsRouter = router({
           .update(executionJobs)
           .set({
             status: "failed",
-            errorMessage: msg,
+            errorMessage: stripPostgresNulBytes(msg),
             finishedAt: new Date(),
           })
           .where(eq(executionJobs.id, jobId))
@@ -737,7 +741,7 @@ export const terminalSessionsRouter = router({
           message: "Runner returned missing or invalid verification result",
         }
       }
-      const verifyResult = parsedVerifyResult.data
+      const verifyResult = sanitizeJsonForPostgres(parsedVerifyResult.data)
 
       const inserted = (
         await db
@@ -770,8 +774,8 @@ export const terminalSessionsRouter = router({
       await db.insert(submissionTestcases).values({
         submissionId: inserted.id,
         testcaseId: session.testcaseId,
-        stdout: verifyResp.stdout,
-        stderr: verifyResp.stderr,
+        stdout: stripPostgresNulBytes(verifyResp.stdout),
+        stderr: stripPostgresNulBytes(verifyResp.stderr),
         exitCode: verifyResp.exit_code,
         startedAt: new Date(verifyResp.started_at),
         finishedAt: new Date(verifyResp.finished_at),

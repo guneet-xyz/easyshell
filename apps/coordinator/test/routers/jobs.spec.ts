@@ -594,6 +594,208 @@ describe("jobs.reportResult — succeeded path", () => {
   })
 })
 
+describe("jobs.reportResult — PostgreSQL NUL-byte sanitization", () => {
+  it("strips NUL bytes from gzip fs snapshot, stdout, stderr, and verify_result while preserving present.tar.gz key and grading unwrap-the-present as passed: false", async () => {
+    const unwrapProblemEntry = {
+      info: {
+        id: 59,
+        slug: "unwrap-the-present",
+        grading_mode: "script" as const,
+        testcases: [
+          {
+            id: 1,
+            expected_stdout: undefined,
+            expected_stderr: undefined,
+            expected_exit_code: undefined,
+            expected_fs: {
+              "card.txt": "Happy Birthday!\n",
+              "box/socks.txt": "warm\n",
+            },
+          },
+        ],
+      },
+    }
+    findProblemEntryByIdSpy.mockResolvedValueOnce(unwrapProblemEntry)
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-gzip-nul",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 590,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 59,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-20T12:00:00.000Z"),
+        },
+      ])
+
+    const gzipBytes = Buffer.from([
+      0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x4b, 0xcb,
+      0xcf, 0x07, 0x00, 0x21, 0x65, 0x73, 0x8c, 0x03, 0x00, 0x00, 0x00,
+    ]).toString("utf8")
+    expect(gzipBytes).toContain("\u0000")
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-gzip-nul",
+      outcome: {
+        ...successOutcome,
+        stdout: "extracted\u0000ok\n",
+        stderr: "warn\u0000ing\n",
+        fs: {
+          "card.txt": "Happy Birthday!\n",
+          "box/socks.txt": "warm\n",
+          // Learner forgot `rm present.tar.gz` — archive binary remains in /home
+          "present.tar.gz": gzipBytes,
+        },
+        verify_result: {
+          passed: false,
+          score: 0,
+          max_score: 1,
+          checks: [
+            {
+              name: "archive removed",
+              passed: false,
+              message: "found present.tar.gz\u0000 still in /home",
+            },
+          ],
+        },
+      },
+    })
+
+    expect(res).toEqual({ acked: true })
+    expect(transactionSpy).toHaveBeenCalledTimes(1)
+
+    // Verify execution_job.result JSONB has zero NUL bytes and preserves present.tar.gz key
+    const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(jobSet.status).toBe("succeeded")
+    const serializedJobResult = JSON.stringify(jobSet.result)
+    expect(serializedJobResult).not.toContain("\\u0000")
+    expect(serializedJobResult).not.toContain("\u0000")
+    expect(
+      Object.keys((jobSet.result as { fs: Record<string, string> }).fs),
+    ).toContain("present.tar.gz")
+
+    // Verify submission_testcase insert values & onConflictDoUpdate set
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.stdout).toBe("extractedok\n")
+    expect(insertedRow.stderr).toBe("warning\n")
+    expect(Object.keys(insertedRow.fs as Record<string, string>)).toContain(
+      "present.tar.gz",
+    )
+    expect(JSON.stringify(insertedRow.fs)).not.toContain("\\u0000")
+    expect(JSON.stringify(insertedRow.verificationResult)).not.toContain(
+      "\\u0000",
+    )
+    expect(
+      (
+        insertedRow.verificationResult as {
+          checks: Array<{ message?: string }>
+        }
+      ).checks[0]?.message,
+    ).toBe("found present.tar.gz still in /home")
+
+    const conflictCfg = testcaseOnConflictDoUpdateSpy.mock.calls[0]?.[0] as {
+      set: Record<string, unknown>
+    }
+    expect(conflictCfg.set.stdout).toBe("extractedok\n")
+    expect(conflictCfg.set.stderr).toBe("warning\n")
+    expect(JSON.stringify(conflictCfg.set.fs)).not.toContain("\\u0000")
+    expect(JSON.stringify(conflictCfg.set.verificationResult)).not.toContain(
+      "\\u0000",
+    )
+
+    // Queue flipped cleanly to finished, no daily solve recorded
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet.status).toBe("finished")
+    expect(dailyActivityOnConflictDoUpdateSpy).not.toHaveBeenCalled()
+  })
+
+  it("grades stdout against raw runner output before NUL stripping so NUL-polluted stdout does not falsely pass", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-nul-stdout",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 591,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          problemId: 5,
+          userId: "user-1",
+          submittedAt: new Date("2026-12-20T12:00:00.000Z"),
+        },
+      ])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-nul-stdout",
+      outcome: {
+        ...successOutcome,
+        // Default testcase expects "hello\n" — NUL byte must fail computePassed!
+        stdout: "hel\u0000lo\n",
+      },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.passed).toBe(false)
+    expect(insertedRow.stdout).toBe("hello\n")
+  })
+
+  it("strips NUL bytes from failed outcome error before writing execution_job, queue, and synthetic fail rows", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-fail-nul",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 592,
+          testcaseId: 1,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([{ attempts: 3 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    const res = await caller.reportResult({
+      job_id: "job-fail-nul",
+      outcome: { status: "failed", error: "docker\u0000stderr\u0000boom" },
+    })
+
+    expect(res).toEqual({ acked: true })
+    const jobSet = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(jobSet.errorMessage).toBe("dockerstderrboom")
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet.lastError).toBe("dockerstderrboom")
+    const insertedRow = insertValuesSpy.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >
+    expect(insertedRow.stderr).toBe(
+      "coordinator: max attempts exceeded (3): dockerstderrboom",
+    )
+    expect(insertedRow.stderr as string).not.toContain("\u0000")
+  })
+})
+
 // Note (#602): jobs.reportResult must fail closed whenever a problem/testcase
 // requires verification (verify_script, sidecar.verify_via_admin_sock, or
 // grading_mode === "live_verify") and outcome.verify_result is missing.

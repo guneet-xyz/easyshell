@@ -54,7 +54,7 @@ import {
 import {
   AcceptJobInputSchema,
   AcceptJobOutputSchema,
-  AT_CAPACITY_ERROR_PREFIX,
+  AT_CAPACITY_EXIT_CODE,
   CancelJobInputSchema,
   CancelJobOutputSchema,
   GetJobInputSchema,
@@ -199,6 +199,27 @@ function recordLimitExceededResult(
       status='succeeded', finished_at=?, exit_code=?, stdout=?, stderr=?, fs=?, verify_result=?
       WHERE job_id=? AND status != 'cancelled'`,
   ).run(finishedAt, TIMED_OUT_EXIT_CODE, "", message, "{}", null, jobId)
+}
+
+/**
+ * The only writer of `status='failed'` for submissions. `atCapacity` must come
+ * from host admission code, never from `message`; `exit_code` is always written
+ * so no earlier value can be mistaken for the marker.
+ */
+function recordFailedResult(
+  db: ReturnType<typeof getDb>,
+  jobId: string,
+  message: string,
+  opts: { atCapacity: boolean } = { atCapacity: false },
+): void {
+  db.prepare(
+    "UPDATE accepted_job SET status='failed', finished_at=?, exit_code=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
+  ).run(
+    Date.now(),
+    opts.atCapacity ? AT_CAPACITY_EXIT_CODE : null,
+    message,
+    jobId,
+  )
 }
 
 function parseStoredVerifyResult(
@@ -422,19 +443,19 @@ function runSubmissionJob(params: {
       }
 
       if (startResult.exitCode !== 0) {
-        const finishedAt = Date.now()
+        const atCapacity = startResult.atCapacity === true
         const detail = startResult.stderr.slice(0, 500)
-        const errMsg = startResult.atCapacity
-          ? `${AT_CAPACITY_ERROR_PREFIX}${detail}`
-          : `docker run failed (exit ${startResult.exitCode}): ${detail}`
-        db.prepare(
-          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
-        ).run(finishedAt, errMsg, jobId)
+        recordFailedResult(
+          db,
+          jobId,
+          atCapacity
+            ? `runner at capacity: ${detail}`
+            : `docker run failed (exit ${startResult.exitCode}): ${detail}`,
+          { atCapacity },
+        )
         log.warn(
           { job_id: jobId, exit_code: startResult.exitCode },
-          startResult.atCapacity
-            ? "job.submission.at-capacity"
-            : "job.submission.failed",
+          atCapacity ? "job.submission.at-capacity" : "job.submission.failed",
         )
         return
       }
@@ -540,9 +561,7 @@ function runSubmissionJob(params: {
       }
 
       if (snapshotResult.status === "timeout") {
-        db.prepare(
-          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
-        ).run(Date.now(), "fs snapshot timed out", jobId)
+        recordFailedResult(db, jobId, "fs snapshot timed out")
         log.warn({ job_id: jobId }, "job.submission.snapshot-timeout")
         return
       }
@@ -552,10 +571,11 @@ function runSubmissionJob(params: {
           recordOomResult(db, jobId, Date.now())
           return
         }
-        const errMsg = `fs snapshot failed: ${snapshotResult.message.slice(0, 500)}`
-        db.prepare(
-          "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
-        ).run(Date.now(), errMsg, jobId)
+        recordFailedResult(
+          db,
+          jobId,
+          `fs snapshot failed: ${snapshotResult.message.slice(0, 500)}`,
+        )
         log.warn(
           { job_id: jobId, error: snapshotResult.message },
           "job.submission.snapshot-failed",
@@ -706,9 +726,7 @@ function runSubmissionJob(params: {
       )
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
-      db.prepare(
-        "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
-      ).run(Date.now(), message, jobId)
+      recordFailedResult(db, jobId, message)
       log.error({ job_id: jobId, error: message }, "job.submission.error")
     } finally {
       // Strict teardown order: ALWAYS remove learner + sidecar instances

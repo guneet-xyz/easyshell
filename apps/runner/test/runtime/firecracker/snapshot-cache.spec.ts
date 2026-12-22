@@ -100,6 +100,7 @@ function setupCacheFixture(opts?: {
   maxEntries?: number
   maxConcurrentBuilds?: number
   buildQueueTimeoutMs?: number
+  stuckBuilderSlotHoldMs?: number
 }) {
   const root = makeTempDir("fc-snap-cache")
   const snapshotsDir = path.join(root, "snapshots")
@@ -199,6 +200,10 @@ function setupCacheFixture(opts?: {
     ...(opts?.buildQueueTimeoutMs !== undefined
       ? { buildQueueTimeoutMs: opts.buildQueueTimeoutMs }
       : {}),
+    ...(opts?.stuckBuilderSlotHoldMs !== undefined
+      ? { stuckBuilderSlotHoldMs: opts.stuckBuilderSlotHoldMs }
+      : {}),
+    builderDestroyRetryMs: 5,
     chownFn: (filePath, uid, gid) => {
       chowned.push({ path: filePath, uid, gid })
     },
@@ -635,6 +640,132 @@ describe("firecracker/snapshot-cache", () => {
     await expect(
       cache.ensureSnapshot(buildParams(baseExt4Path, "2")),
     ).resolves.toMatchObject({ cached: false })
+  })
+
+  it("starts queued builds in the order they were requested", async () => {
+    const { cache, baseExt4Path, jailerMock, execClientMock } =
+      setupCacheFixture()
+    const gate = gateReadiness(execClientMock)
+    const order = ["3", "1", "4", "2"]
+
+    const pending = order.map((hexChar) =>
+      cache.ensureSnapshot(buildParams(baseExt4Path, hexChar)),
+    )
+    await vi.waitFor(() => expect(execClientMock.exec).toHaveBeenCalled())
+    gate.open()
+    await Promise.all(pending)
+
+    expect(
+      vi.mocked(jailerMock.launchVm).mock.calls.map(([params]) => params.image),
+    ).toEqual(order.map((hexChar) => `easyshell-problems/lab-${hexChar}`))
+  })
+
+  it("frees the build slot when a build times out waiting for another process's lock", async () => {
+    const { cache, snapshotsDir, baseExt4Path, jailerMock, advanceNow } =
+      setupCacheFixture()
+    cache.ensureDirectories()
+    const locked = buildParams(baseExt4Path, "1")
+    const lockPath = path.join(
+      snapshotsDir,
+      `.${cache.computeCacheKey(locked)}.lock`,
+    )
+    fs.writeFileSync(lockPath, `${process.pid}\n`)
+
+    const blocked = cache.ensureSnapshot(locked)
+    const queued = cache.ensureSnapshot(buildParams(baseExt4Path, "2"))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(jailerMock.launchVm).not.toHaveBeenCalled()
+    advanceNow(1_001)
+
+    await expect(blocked).rejects.toThrow(
+      /Timed out waiting for snapshot build lock/,
+    )
+    await expect(queued).resolves.toMatchObject({ cached: false })
+    expect(jailerMock.launchVm).toHaveBeenCalledTimes(1)
+    expect(getPendingWarmupMemoryMb()).toBe(0)
+    expect(fs.existsSync(lockPath)).toBe(true)
+  })
+
+  it.each(["succeeds", "fails"])(
+    "keeps the slot and memory of a builder that will not shut down until it is gone, when the build %s",
+    async (outcome) => {
+      const { cache, baseExt4Path, jailerMock, launchedIds } =
+        setupCacheFixture()
+      const destroy = vi.mocked(jailerMock.destroyVm).getMockImplementation()!
+      let stuck = true
+      vi.mocked(jailerMock.destroyVm).mockImplementation(async (id) => {
+        if (stuck) throw new Error("still running after SIGKILL")
+        await destroy(id)
+      })
+      if (outcome === "fails") {
+        vi.mocked(jailerMock.pauseAndCreateSnapshot).mockRejectedValueOnce(
+          new Error("snapshot failed"),
+        )
+      }
+
+      const first = cache.ensureSnapshot(buildParams(baseExt4Path, "1"))
+      if (outcome === "fails") {
+        await expect(first).rejects.toThrow("snapshot failed")
+      } else {
+        await expect(first).resolves.toMatchObject({ cached: false })
+      }
+
+      const second = cache.ensureSnapshot(buildParams(baseExt4Path, "2"))
+      await vi.waitFor(() =>
+        expect(
+          vi.mocked(jailerMock.destroyVm).mock.calls.length,
+        ).toBeGreaterThan(2),
+      )
+      expect(jailerMock.launchVm).toHaveBeenCalledTimes(1)
+      expect(getPendingWarmupMemoryMb(Date.now() + 60 * 60_000)).toBe(1_664)
+      expect(cache.isActiveBuilderVm(launchedIds[0]!)).toBe(true)
+
+      stuck = false
+      await expect(second).resolves.toMatchObject({ cached: false })
+      expect(getPendingWarmupMemoryMb()).toBe(0)
+      expect(cache.isActiveBuilderVm(launchedIds[0]!)).toBe(false)
+    },
+  )
+
+  it("gives up the slot, but not the memory, of a builder that never shuts down", async () => {
+    const {
+      cache,
+      baseExt4Path,
+      jailerMock,
+      execClientMock,
+      launchedIds,
+      advanceNow,
+    } = setupCacheFixture({ stuckBuilderSlotHoldMs: 300 })
+    const destroy = vi.mocked(jailerMock.destroyVm).getMockImplementation()!
+    let stuck = true
+    vi.mocked(jailerMock.destroyVm).mockImplementation(async (id) => {
+      if (stuck && id === launchedIds[0]) throw new Error("unkillable")
+      await destroy(id)
+    })
+    await cache.ensureSnapshot(buildParams(baseExt4Path, "1"))
+
+    const gate = gateReadiness(execClientMock)
+    const second = cache.ensureSnapshot(buildParams(baseExt4Path, "2"))
+    const third = cache.ensureSnapshot(buildParams(baseExt4Path, "3"))
+    advanceNow(301)
+    await vi.waitFor(() => expect(jailerMock.launchVm).toHaveBeenCalledTimes(2))
+    expect(getPendingWarmupMemoryMb()).toBe(2 * 1_664)
+
+    // The slot is handed back exactly once: the third build still queues.
+    await new Promise((r) => setTimeout(r, 30))
+    expect(jailerMock.launchVm).toHaveBeenCalledTimes(2)
+    gate.open()
+    await Promise.all([second, third])
+    expect(getPendingWarmupMemoryMb()).toBe(1_664)
+
+    // A build that does not fit next to the stuck builder is still refused.
+    setHostMemoryReader(() => ({ memTotalMb: 8_192, memAvailableMb: 3_072 }))
+    await expect(
+      cache.ensureSnapshot(buildParams(baseExt4Path, "4")),
+    ).rejects.toMatchObject({ reason: "insufficient_memory" })
+
+    stuck = false
+    await vi.waitFor(() => expect(getPendingWarmupMemoryMb()).toBe(0))
   })
 
   it("releases queued and waiting callers as soon as the runner drains", async () => {

@@ -64,6 +64,8 @@ const DEFAULT_LOCK_POLL_MS = 50
 const DEFAULT_BUILD_QUEUE_TIMEOUT_MS = 5 * 60 * 1000 // 5 minutes
 const DEFAULT_STALE_LOCK_TTL_MS = 10 * 60 * 1000 // 10 minutes
 const UNPARSEABLE_LOCK_GRACE_MS = 5_000
+const DEFAULT_BUILDER_DESTROY_RETRY_MS = 10_000
+const DEFAULT_STUCK_BUILDER_SLOT_HOLD_MS = 5 * 60 * 1000 // 5 minutes
 const DEFAULT_READINESS_POLL_MS = 250
 const DEFAULT_K8S_READINESS_TIMEOUT_MS = 60_000
 const DEFAULT_SYSTEMD_READINESS_TIMEOUT_MS = 30_000
@@ -165,6 +167,10 @@ export interface FirecrackerSnapshotCacheOptions {
   maxEntries?: number
   maxConcurrentBuilds?: number
   buildQueueTimeoutMs?: number
+  /** Delay between attempts to destroy a builder VM that would not shut down. */
+  builderDestroyRetryMs?: number
+  /** How long such a builder may keep its build slot (never its memory). */
+  stuckBuilderSlotHoldMs?: number
   chownFn?: ChownFn
   createExecClient?: (meta: VmInstanceMetadata) => SnapshotExecClientLike
   lockTimeoutMs?: number
@@ -276,6 +282,8 @@ export class FirecrackerSnapshotCache {
     meta: VmInstanceMetadata,
   ) => SnapshotExecClientLike
   private readonly buildQueueTimeoutMs: number
+  private readonly builderDestroyRetryMs: number
+  private readonly stuckBuilderSlotHoldMs: number
   private readonly lockTimeoutMs: number
   private readonly lockPollMs: number
   private readonly staleLockTtlMs: number
@@ -288,6 +296,7 @@ export class FirecrackerSnapshotCache {
   private readonly inFlightBuilds = new Map<string, Promise<CachedSnapshot>>()
   private readonly buildQueue: symbol[] = []
   private activeBuilds = 0
+  /** Builder VMs not yet confirmed gone; each holds its memory reservation. */
   private readonly activeBuilderVmIds = new Set<string>()
   private readonly fileHashMemo = new Map<string, string>()
 
@@ -315,6 +324,10 @@ export class FirecrackerSnapshotCache {
     )
     this.buildQueueTimeoutMs =
       opts.buildQueueTimeoutMs ?? DEFAULT_BUILD_QUEUE_TIMEOUT_MS
+    this.builderDestroyRetryMs =
+      opts.builderDestroyRetryMs ?? DEFAULT_BUILDER_DESTROY_RETRY_MS
+    this.stuckBuilderSlotHoldMs =
+      opts.stuckBuilderSlotHoldMs ?? DEFAULT_STUCK_BUILDER_SLOT_HOLD_MS
     this.chownFn = opts.chownFn ?? fs.chownSync
     this.createExecClient =
       opts.createExecClient ??
@@ -525,11 +538,66 @@ export class FirecrackerSnapshotCache {
     params: EnsureSnapshotParams,
   ): Promise<CachedSnapshot> {
     await this.acquireBuildSlot()
+    const builderId = `snap-${cacheKey.slice(0, 12)}-${crypto.randomBytes(4).toString("hex")}`
     try {
-      return await this.buildSnapshotWithLock(cacheKey, params)
+      return await this.buildSnapshotWithLock(cacheKey, builderId, params)
     } finally {
-      this.activeBuilds -= 1
+      if (this.isActiveBuilderVm(builderId)) {
+        void this.recoverStuckBuilder(builderId)
+      } else {
+        this.activeBuilds -= 1
+      }
     }
+  }
+
+  /**
+   * Takes over the slot and memory of a builder VM that could not be destroyed
+   * and retries until it is gone. The memory stays reserved for as long as the
+   * VM may be using it. The slot is given up after `stuckBuilderSlotHoldMs` so
+   * that one unkillable process cannot stop every later build; those builds
+   * still have to fit next to the stuck builder's reservation.
+   */
+  private async recoverStuckBuilder(builderId: string): Promise<void> {
+    const slotDeadline = this.now() + this.stuckBuilderSlotHoldMs
+    let holdsSlot = true
+    let gone = false
+    while (!gone) {
+      await this.sleep(this.builderDestroyRetryMs)
+      gone = await this.destroyBuilder(builderId)
+      if (holdsSlot && (gone || this.now() >= slotDeadline)) {
+        holdsSlot = false
+        this.activeBuilds -= 1
+        if (!gone) {
+          log.error(
+            { builder_vm_id: builderId },
+            "firecracker.snapshot-cache.stuck-builder-slot-released",
+          )
+        }
+      }
+    }
+    log.info(
+      { builder_vm_id: builderId },
+      "firecracker.snapshot-cache.stuck-builder-recovered",
+    )
+  }
+
+  /** Returns whether the VM is gone; only then is its memory released. */
+  private async destroyBuilder(builderId: string): Promise<boolean> {
+    try {
+      await this.jailer.destroyVm(builderId)
+    } catch (err: unknown) {
+      log.warn(
+        {
+          builder_vm_id: builderId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        "firecracker.snapshot-cache.builder-cleanup-failed",
+      )
+      return false
+    }
+    this.activeBuilderVmIds.delete(builderId)
+    releaseWarmupMemory(builderId)
+    return true
   }
 
   /**
@@ -587,6 +655,7 @@ export class FirecrackerSnapshotCache {
 
   private async buildSnapshotWithLock(
     cacheKey: string,
+    builderId: string,
     params: EnsureSnapshotParams,
   ): Promise<CachedSnapshot> {
     const lockPath = path.join(this.snapshotsDir, `.${cacheKey}.lock`)
@@ -632,7 +701,8 @@ export class FirecrackerSnapshotCache {
         return hitAfterLock
       }
 
-      return await this.buildSnapshotWithMemory(cacheKey, params)
+      this.reserveBuilderMemory(cacheKey, builderId, params)
+      return await this.buildSnapshotAtomically(cacheKey, builderId, params)
     } finally {
       try {
         fs.unlinkSync(lockPath)
@@ -643,20 +713,18 @@ export class FirecrackerSnapshotCache {
   }
 
   /**
-   * Holds the builder's full footprint for the whole build. The reservation is
-   * not reduced as guest pages fault in, so `MemAvailable` and the reservation
-   * overlap mid-build: other admissions see less free RAM than there is, never
-   * more.
+   * Reserves the builder's full footprint until `destroyBuilder` confirms the VM
+   * is gone. The reservation is not reduced as guest pages fault in, so
+   * `MemAvailable` and the reservation overlap mid-build: other admissions see
+   * less free RAM than there is, never more.
    */
-  private async buildSnapshotWithMemory(
+  private reserveBuilderMemory(
     cacheKey: string,
+    builderId: string,
     params: EnsureSnapshotParams,
-  ): Promise<CachedSnapshot> {
-    const reservationKey = `snapshot-build:${cacheKey}`
+  ): void {
     const requiredMb = estimateSnapshotBuildMemoryMb(params.memMib)
-    if (
-      !tryReserveMemory(reservationKey, requiredMb, Number.POSITIVE_INFINITY)
-    ) {
+    if (!tryReserveMemory(builderId, requiredMb, Number.POSITIVE_INFINITY)) {
       log.warn(
         { cache_key: cacheKey, image: params.image, required_mb: requiredMb },
         "firecracker.snapshot-cache.insufficient-memory",
@@ -666,11 +734,7 @@ export class FirecrackerSnapshotCache {
         INSUFFICIENT_MEMORY_MESSAGE,
       )
     }
-    try {
-      return await this.buildSnapshotAtomically(cacheKey, params)
-    } finally {
-      releaseWarmupMemory(reservationKey)
-    }
+    this.activeBuilderVmIds.add(builderId)
   }
 
   private tryReclaimStaleLock(lockPath: string): boolean {
@@ -727,10 +791,10 @@ export class FirecrackerSnapshotCache {
 
   private async buildSnapshotAtomically(
     cacheKey: string,
+    builderId: string,
     params: EnsureSnapshotParams,
   ): Promise<CachedSnapshot> {
     const nonce = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`
-    const builderId = `snap-${cacheKey.slice(0, 12)}-${crypto.randomBytes(4).toString("hex")}`
     const buildDir = path.join(this.snapshotsDir, `.build-${cacheKey}-${nonce}`)
     const finalDir = path.join(this.snapshotsDir, cacheKey)
     let renamed = false
@@ -749,7 +813,6 @@ export class FirecrackerSnapshotCache {
       "firecracker.snapshot-cache.build-start",
     )
 
-    this.activeBuilderVmIds.add(builderId)
     try {
       // 1. Boot builder VM once with deterministic CID=3 and fixed chroot paths.
       //    During `PUT /snapshot/create`, Firecracker holds `~memMib` guest anon
@@ -894,22 +957,7 @@ export class FirecrackerSnapshotCache {
           // Best-effort temp build directory cleanup.
         }
       }
-      try {
-        await this.jailer.destroyVm(builderId)
-      } catch (destroyErr: unknown) {
-        log.warn(
-          {
-            builder_vm_id: builderId,
-            error:
-              destroyErr instanceof Error
-                ? destroyErr.message
-                : String(destroyErr),
-          },
-          "firecracker.snapshot-cache.builder-cleanup-failed",
-        )
-      } finally {
-        this.activeBuilderVmIds.delete(builderId)
-      }
+      await this.destroyBuilder(builderId)
     }
   }
 

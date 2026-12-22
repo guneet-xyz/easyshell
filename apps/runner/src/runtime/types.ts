@@ -78,6 +78,7 @@ export interface StartInstanceResult {
   /**
    * The start failed only because the runner is out of capacity right now;
    * the workload never ran and must be retried, not reported as a failure.
+   * Set only by host admission code, never from anything a guest returned.
    */
   atCapacity?: boolean
   /** Whether a host-staged `:ro` trusted shell was mounted into this instance. */

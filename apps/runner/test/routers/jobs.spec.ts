@@ -28,6 +28,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ProblemRuntime } from "@easyshell/problems/schema"
 
 import { migrate } from "../../src/db/migrations"
+import { AT_CAPACITY_EXIT_CODE } from "../../src/schemas"
 
 const {
   TEST_WORKING_DIR,
@@ -683,7 +684,7 @@ describe("routers/jobs", () => {
         expect.objectContaining({ memoryReservationKey: "j-late" }),
       )
       expect(row.status).toBe("failed")
-      expect(row.exit_code).toBeNull()
+      expect(row.exit_code).toBe(AT_CAPACITY_EXIT_CODE)
       expect(row.error_message).toBe(
         "runner at capacity: runner insufficient free memory",
       )

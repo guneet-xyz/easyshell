@@ -1262,7 +1262,19 @@ export class FirecrackerJailer {
     const meta = this.getVmMetadata(safeId)
     if (meta) {
       this.reservedCids.delete(meta.cid)
-      await this.terminatePidSafely(meta.pid, safeId)
+    }
+    // A launch that failed before writing metadata may still have a live VMM.
+    const pid =
+      meta?.pid ??
+      readPidFile(
+        path.join(
+          this.getChrootDir(safeId),
+          "root",
+          `${this.execBasename}.pid`,
+        ),
+      )
+    if (pid !== null) {
+      await this.terminatePidSafely(pid, safeId)
     }
     await this.removeVmDirectories(safeId)
   }
@@ -1400,6 +1412,14 @@ export class FirecrackerJailer {
       attempts += 1
       await this.sleep(
         Math.min(KILL_POLL_MS, Math.max(1, reapDeadline - this.now())),
+      )
+    }
+
+    // Callers treat a normal return as "gone" and drop the VM's metadata, after
+    // which nothing could find a surviving process again.
+    if (isOwned()) {
+      throw new Error(
+        `Firecracker VM "${id}" process (pid=${pid}) is still running after SIGKILL`,
       )
     }
   }

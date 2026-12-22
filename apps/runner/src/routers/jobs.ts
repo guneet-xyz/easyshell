@@ -54,6 +54,7 @@ import {
 import {
   AcceptJobInputSchema,
   AcceptJobOutputSchema,
+  AT_CAPACITY_ERROR_PREFIX,
   CancelJobInputSchema,
   CancelJobOutputSchema,
   GetJobInputSchema,
@@ -412,6 +413,7 @@ function runSubmissionJob(params: {
         inputPath,
         managedNetwork: networkName,
         timeoutMs: startTimeoutMs,
+        memoryReservationKey: jobId,
       })
 
       if (isJobCancelled(db, jobId)) {
@@ -421,16 +423,18 @@ function runSubmissionJob(params: {
 
       if (startResult.exitCode !== 0) {
         const finishedAt = Date.now()
-        const errMsg = `docker run failed (exit ${startResult.exitCode}): ${startResult.stderr.slice(
-          0,
-          500,
-        )}`
+        const detail = startResult.stderr.slice(0, 500)
+        const errMsg = startResult.atCapacity
+          ? `${AT_CAPACITY_ERROR_PREFIX}${detail}`
+          : `docker run failed (exit ${startResult.exitCode}): ${detail}`
         db.prepare(
           "UPDATE accepted_job SET status='failed', finished_at=?, error_message=? WHERE job_id=? AND status != 'cancelled'",
         ).run(finishedAt, errMsg, jobId)
         log.warn(
           { job_id: jobId, exit_code: startResult.exitCode },
-          "job.submission.failed",
+          startResult.atCapacity
+            ? "job.submission.at-capacity"
+            : "job.submission.failed",
         )
         return
       }

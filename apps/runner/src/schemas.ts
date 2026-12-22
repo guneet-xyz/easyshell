@@ -39,6 +39,11 @@ export const RunnerResourceLimitsInputSchema = z.object({
 export const OOM_EXIT_CODE = 137
 /** Clear stderr note recorded when a submission container is OOM-killed. */
 export const OOM_STDERR_MESSAGE = "Process killed: out of memory (exit 137)"
+/**
+ * `accepted_job.error_message` prefix for an accepted job that never ran because
+ * the runner was out of capacity; pushed as `reason: "at_capacity"`.
+ */
+export const AT_CAPACITY_ERROR_PREFIX = "runner at capacity: "
 /** Maximum UTF-8 byte length for a host-piped verification script. */
 export const MAX_VERIFY_SCRIPT_BYTES = 65_536
 

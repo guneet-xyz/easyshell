@@ -42,6 +42,8 @@ export interface StartSubmissionInstanceParams {
   /** Optional runner-managed isolated network (when a sidecar is active). */
   managedNetwork?: string | null
   timeoutMs?: number
+  /** Host memory reservation held by the caller (defaults to `instanceName`). */
+  memoryReservationKey?: string
 }
 
 export interface StartSessionInstanceParams {
@@ -57,6 +59,10 @@ export interface StartSessionInstanceParams {
   /** Optional runner-managed isolated network (when a sidecar is active). */
   managedNetwork?: string | null
   timeoutMs?: number
+  /** Host memory reservation held by the caller (defaults to `instanceName`). */
+  memoryReservationKey?: string
+  /** Epoch milliseconds by which the synchronous create call must answer. */
+  startDeadlineAtMs?: number
 }
 
 export type StartInstanceParams =
@@ -69,6 +75,11 @@ export interface StartInstanceResult {
   timedOut?: boolean
   outputTooLarge?: boolean
   oomKilled?: boolean
+  /**
+   * The start failed only because the runner is out of capacity right now;
+   * the workload never ran and must be retried, not reported as a failure.
+   */
+  atCapacity?: boolean
   /** Whether a host-staged `:ro` trusted shell was mounted into this instance. */
   hasTrustedShell: boolean
 }

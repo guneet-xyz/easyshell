@@ -87,6 +87,7 @@ describe("firecracker/config runtime rootfsSizeMb & bootTimeoutMs bounds", () =>
     expect(config.snapshotEnabled).toBe(false)
     expect(config.snapshotRuntimes).toEqual(["k8s-cluster"])
     expect(config.snapshotMaxEntries).toBe(12)
+    expect(config.snapshotMaxConcurrentBuilds).toBe(1)
     expect(config.snapshotDir).toBe("/mnt/fc-pool/snapshots")
 
     const custom = resolveFirecrackerConfig({
@@ -94,11 +95,13 @@ describe("firecracker/config runtime rootfsSizeMb & bootTimeoutMs bounds", () =>
       snapshotEnabled: true,
       snapshotRuntimes: ["k8s-cluster", "linux-systemd"],
       snapshotMaxEntries: 24,
+      snapshotMaxConcurrentBuilds: 2,
       snapshotDir: "/mnt/fast-nvme/snapshots",
     })
     expect(custom.snapshotEnabled).toBe(true)
     expect(custom.snapshotRuntimes).toEqual(["k8s-cluster", "linux-systemd"])
     expect(custom.snapshotMaxEntries).toBe(24)
+    expect(custom.snapshotMaxConcurrentBuilds).toBe(2)
     expect(custom.snapshotDir).toBe("/mnt/fast-nvme/snapshots")
   })
 })

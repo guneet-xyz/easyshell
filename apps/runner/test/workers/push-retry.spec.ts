@@ -287,6 +287,25 @@ describe("workers/push-retry", () => {
     })
   })
 
+  it('flags a job that never ran for lack of capacity with reason "at_capacity"', async () => {
+    const error = "runner at capacity: runner insufficient free memory"
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-capacity",
+      status: "failed",
+      error_message: error,
+    })
+    reportResultMock.mockResolvedValue({ acked: true })
+
+    const { pushRetryLoop } = await import("../../src/workers/push-retry")
+    void pushRetryLoop().catch(() => {})
+    await tick(10_001)
+
+    expect(reportResultMock).toHaveBeenCalledWith({
+      job_id: "job-capacity",
+      outcome: { status: "failed", error, reason: "at_capacity" },
+    })
+  })
+
   it("pushes a lost job as failed so the coordinator retries it", async () => {
     seedTerminalJob(dbHolder.db!, {
       job_id: "job-lost",

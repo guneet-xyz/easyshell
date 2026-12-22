@@ -19,6 +19,8 @@
 //   - Atomic `.build-<key>-<nonce>` staging + `renameSync` guarantees readers
 //     never observe half-written snapshot files.
 //   - Bounded disk usage via configurable LRU eviction (`maxEntries`, default 12).
+//   - At most `maxConcurrentBuilds` (default 1) builder VMs run at once across
+//     all images, each holding a host RAM reservation for its full footprint.
 // ==========================================
 
 import crypto from "node:crypto"
@@ -28,7 +30,16 @@ import path from "node:path"
 import { createLogger } from "@easyshell/logger"
 import type { ProblemRuntime } from "@easyshell/problems/schema"
 
+import { isDraining } from "../../services/capacity"
 import {
+  estimateSnapshotBuildMemoryMb,
+  INSUFFICIENT_MEMORY_MESSAGE,
+  releaseWarmupMemory,
+  SNAPSHOT_BUILD_OVERHEAD_MEM_MB,
+  tryReserveMemory,
+} from "../../services/host-memory"
+import {
+  DEFAULT_FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS,
   DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES,
   type FirecrackerConfig,
 } from "./config"
@@ -50,6 +61,7 @@ export const SNAPSHOT_DEFAULT_CID = 3
 const SAFE_SNAPSHOT_KEY_RE = /^[a-f0-9]{64}$/
 const DEFAULT_LOCK_TIMEOUT_MS = 180_000
 const DEFAULT_LOCK_POLL_MS = 50
+const DEFAULT_BUILD_QUEUE_TIMEOUT_MS = 5 * 60 * 1000 // 5 minutes
 const DEFAULT_STALE_LOCK_TTL_MS = 10 * 60 * 1000 // 10 minutes
 const UNPARSEABLE_LOCK_GRACE_MS = 5_000
 const DEFAULT_READINESS_POLL_MS = 250
@@ -69,6 +81,23 @@ function defaultIsPidAlive(pid: number): boolean {
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export type SnapshotUnavailableReason =
+  "insufficient_memory" | "queue_timeout" | "wait_timeout" | "draining"
+
+/**
+ * The snapshot could not be provided right now because of runner load, not
+ * because the image or its build is broken. Always safe to retry.
+ */
+export class SnapshotUnavailableError extends Error {
+  constructor(
+    readonly reason: SnapshotUnavailableReason,
+    message: string,
+  ) {
+    super(message)
+    this.name = "SnapshotUnavailableError"
+  }
 }
 
 export interface SnapshotMetadata {
@@ -110,6 +139,11 @@ export interface EnsureSnapshotParams {
   rootfsSizeMb: number
   bootTimeoutMs?: number
   readinessTimeoutMs?: number
+  /**
+   * How long this caller waits for the build. The build itself keeps going
+   * after the caller gives up, so a retry can use the finished snapshot.
+   */
+  waitTimeoutMs?: number
 }
 
 export interface SnapshotExecClientLike {
@@ -129,6 +163,8 @@ export interface SnapshotJailerLike {
 export interface FirecrackerSnapshotCacheOptions {
   snapshotsDir: string
   maxEntries?: number
+  maxConcurrentBuilds?: number
+  buildQueueTimeoutMs?: number
   chownFn?: ChownFn
   createExecClient?: (meta: VmInstanceMetadata) => SnapshotExecClientLike
   lockTimeoutMs?: number
@@ -228,6 +264,7 @@ function moveOrCopyFile(src: string, dst: string): void {
 export class FirecrackerSnapshotCache {
   readonly snapshotsDir: string
   readonly maxEntries: number
+  readonly maxConcurrentBuilds: number
 
   private readonly config: Pick<
     FirecrackerConfig,
@@ -238,6 +275,7 @@ export class FirecrackerSnapshotCache {
   private readonly createExecClient: (
     meta: VmInstanceMetadata,
   ) => SnapshotExecClientLike
+  private readonly buildQueueTimeoutMs: number
   private readonly lockTimeoutMs: number
   private readonly lockPollMs: number
   private readonly staleLockTtlMs: number
@@ -248,6 +286,8 @@ export class FirecrackerSnapshotCache {
   private readonly now: () => number
 
   private readonly inFlightBuilds = new Map<string, Promise<CachedSnapshot>>()
+  private readonly buildQueue: symbol[] = []
+  private activeBuilds = 0
   private readonly activeBuilderVmIds = new Set<string>()
   private readonly fileHashMemo = new Map<string, string>()
 
@@ -266,6 +306,15 @@ export class FirecrackerSnapshotCache {
       1,
       Math.floor(opts.maxEntries ?? DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES),
     )
+    this.maxConcurrentBuilds = Math.max(
+      1,
+      Math.floor(
+        opts.maxConcurrentBuilds ??
+          DEFAULT_FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS,
+      ),
+    )
+    this.buildQueueTimeoutMs =
+      opts.buildQueueTimeoutMs ?? DEFAULT_BUILD_QUEUE_TIMEOUT_MS
     this.chownFn = opts.chownFn ?? fs.chownSync
     this.createExecClient =
       opts.createExecClient ??
@@ -402,7 +451,10 @@ export class FirecrackerSnapshotCache {
   /**
    * Returns a cached warm snapshot for the given `(imageDigest, kernel,
    * agentDisk, runtime, vcpus, memMib, rootfsSizeMb)`, building it once via a
-   * singleflight + cross-process lockfile if absent.
+   * singleflight + global build slot + cross-process lockfile if absent.
+   *
+   * Rejects with `SnapshotUnavailableError` when runner load (memory, a full
+   * build queue, draining) prevents serving the snapshot now.
    */
   async ensureSnapshot(params: EnsureSnapshotParams): Promise<CachedSnapshot> {
     this.ensureDirectories()
@@ -423,19 +475,91 @@ export class FirecrackerSnapshotCache {
 
     const existingBuild = this.inFlightBuilds.get(cacheKey)
     if (existingBuild) {
-      const built = await existingBuild
+      const built = await this.waitForBuild(existingBuild, params.waitTimeoutMs)
       this.touchSnapshotMeta(built.metaPath)
       return { ...built, cached: true }
     }
 
-    const buildPromise = this.buildSnapshotWithLock(cacheKey, params)
-    this.inFlightBuilds.set(cacheKey, buildPromise)
-    try {
-      return await buildPromise
-    } finally {
-      if (this.inFlightBuilds.get(cacheKey) === buildPromise) {
-        this.inFlightBuilds.delete(cacheKey)
+    // Cleared when the build settles rather than when its first caller returns:
+    // that caller may give up while the build is still running.
+    const build = this.buildSnapshotWithSlot(cacheKey, params).finally(() => {
+      this.inFlightBuilds.delete(cacheKey)
+    })
+    this.inFlightBuilds.set(cacheKey, build)
+    return this.waitForBuild(build, params.waitTimeoutMs)
+  }
+
+  private async waitForBuild(
+    build: Promise<CachedSnapshot>,
+    waitTimeoutMs = Number.POSITIVE_INFINITY,
+  ): Promise<CachedSnapshot> {
+    const deadline = this.now() + waitTimeoutMs
+    let settled = false
+    const result = build.finally(() => {
+      settled = true
+    })
+    const giveUp = async (): Promise<CachedSnapshot> => {
+      while (!settled) {
+        this.throwIfDraining()
+        if (this.now() >= deadline) {
+          throw new SnapshotUnavailableError(
+            "wait_timeout",
+            `snapshot was not ready within ${waitTimeoutMs}ms`,
+          )
+        }
+        await this.sleep(this.lockPollMs)
       }
+      return result
+    }
+    return Promise.race([result, giveUp()])
+  }
+
+  private throwIfDraining(): void {
+    if (isDraining()) {
+      throw new SnapshotUnavailableError("draining", "runner is draining")
+    }
+  }
+
+  private async buildSnapshotWithSlot(
+    cacheKey: string,
+    params: EnsureSnapshotParams,
+  ): Promise<CachedSnapshot> {
+    await this.acquireBuildSlot()
+    try {
+      return await this.buildSnapshotWithLock(cacheKey, params)
+    } finally {
+      this.activeBuilds -= 1
+    }
+  }
+
+  /**
+   * Waits in FIFO order for one of `maxConcurrentBuilds` slots. Taken before the
+   * per-key lockfile so a queued build never ages a lock towards its stale TTL.
+   */
+  private async acquireBuildSlot(): Promise<void> {
+    const deadline = this.now() + this.buildQueueTimeoutMs
+    const ticket = Symbol("snapshot-build")
+    this.buildQueue.push(ticket)
+    try {
+      while (true) {
+        this.throwIfDraining()
+        if (
+          this.buildQueue[0] === ticket &&
+          this.activeBuilds < this.maxConcurrentBuilds
+        ) {
+          this.activeBuilds += 1
+          return
+        }
+        if (this.now() >= deadline) {
+          throw new SnapshotUnavailableError(
+            "queue_timeout",
+            `no snapshot build slot became free within ${this.buildQueueTimeoutMs}ms`,
+          )
+        }
+        await this.sleep(this.lockPollMs)
+      }
+    } finally {
+      this.buildQueue.splice(this.buildQueue.indexOf(ticket), 1)
     }
   }
 
@@ -508,13 +632,44 @@ export class FirecrackerSnapshotCache {
         return hitAfterLock
       }
 
-      return await this.buildSnapshotAtomically(cacheKey, params)
+      return await this.buildSnapshotWithMemory(cacheKey, params)
     } finally {
       try {
         fs.unlinkSync(lockPath)
       } catch {
         // Ignore lock cleanup failure.
       }
+    }
+  }
+
+  /**
+   * Holds the builder's full footprint for the whole build. The reservation is
+   * not reduced as guest pages fault in, so `MemAvailable` and the reservation
+   * overlap mid-build: other admissions see less free RAM than there is, never
+   * more.
+   */
+  private async buildSnapshotWithMemory(
+    cacheKey: string,
+    params: EnsureSnapshotParams,
+  ): Promise<CachedSnapshot> {
+    const reservationKey = `snapshot-build:${cacheKey}`
+    const requiredMb = estimateSnapshotBuildMemoryMb(params.memMib)
+    if (
+      !tryReserveMemory(reservationKey, requiredMb, Number.POSITIVE_INFINITY)
+    ) {
+      log.warn(
+        { cache_key: cacheKey, image: params.image, required_mb: requiredMb },
+        "firecracker.snapshot-cache.insufficient-memory",
+      )
+      throw new SnapshotUnavailableError(
+        "insufficient_memory",
+        INSUFFICIENT_MEMORY_MESSAGE,
+      )
+    }
+    try {
+      return await this.buildSnapshotAtomically(cacheKey, params)
+    } finally {
+      releaseWarmupMemory(reservationKey)
     }
   }
 
@@ -610,7 +765,7 @@ export class FirecrackerSnapshotCache {
         vcpus: params.vcpus,
         cpusQuota: params.vcpus,
         memMib: params.memMib,
-        cgroupMemoryOverheadMib: params.memMib + 128,
+        cgroupMemoryOverheadMib: params.memMib + SNAPSHOT_BUILD_OVERHEAD_MEM_MB,
         ...(params.bootTimeoutMs !== undefined
           ? { bootTimeoutMs: params.bootTimeoutMs }
           : {}),

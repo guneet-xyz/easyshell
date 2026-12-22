@@ -64,6 +64,14 @@ const {
   VmAgentRpcError,
   VmAgentTimeoutError,
 } = await import("../../../src/runtime")
+const { SnapshotUnavailableError } =
+  await import("../../../src/runtime/firecracker/snapshot-cache")
+const {
+  clearWarmupReservations,
+  getPendingWarmupMemoryMb,
+  reserveWarmupMemory,
+  setHostMemoryReader,
+} = await import("../../../src/services/host-memory")
 
 const tempDirs: string[] = []
 
@@ -113,6 +121,8 @@ function makeFakeHealthFs(opts: {
 beforeEach(() => {
   vi.clearAllMocks()
   envState.RUNNER_BACKENDS = "docker"
+  clearWarmupReservations()
+  setHostMemoryReader(() => ({ memTotalMb: 32_768, memAvailableMb: 28_672 }))
 })
 
 afterEach(() => {
@@ -285,6 +295,7 @@ describe("firecracker/FirecrackerBackend lifecycle, verifyLive fail-closed, snap
         snapshotEnabled: false,
         snapshotRuntimes: ["k8s-cluster"],
         snapshotMaxEntries: 12,
+        snapshotMaxConcurrentBuilds: 1,
         snapshotDir: path.join(poolDir, "snapshots"),
         workingDir: workDir,
       },
@@ -988,5 +999,193 @@ describe("firecracker/FirecrackerBackend lifecycle, verifyLive fail-closed, snap
     expect(observedActiveCheck?.("snap-builder-crashed")).toBe(false)
     expect(isActiveBuilderSpy).toHaveBeenCalled()
     db.close()
+  })
+})
+
+describe("firecracker/FirecrackerBackend start-time memory admission (#692)", () => {
+  const KEY = "job-1"
+
+  function createSnapshotBackend() {
+    const dir = makeTempDir("fc-mem")
+    const image = "easyshell-problems/ckad-pod-1"
+    const kernelPath = path.join(dir, "vmlinux")
+    const agentDiskPath = path.join(dir, "agent.ext4")
+    const inputPath = path.join(dir, "input.sh")
+    for (const file of [kernelPath, agentDiskPath, inputPath]) {
+      fs.writeFileSync(file, "x")
+    }
+    const backend = new FirecrackerBackend({
+      poolDir: path.join(dir, "pool"),
+      chrootBaseDir: path.join(dir, "jailer"),
+      kernelPath,
+      agentDiskPath,
+      workingDir: path.join(dir, "work"),
+      snapshotEnabled: true,
+      snapshotRuntimes: ["k8s-cluster"],
+      createVmAgentClient: () =>
+        ({
+          exec: vi.fn().mockResolvedValue({
+            stdout: "",
+            stderr: "",
+            exitCode: 0,
+            timedOut: false,
+            truncated: false,
+            pid: 1,
+          }),
+        }) as unknown as VmAgentClientLike,
+    })
+    const internals = backend as unknown as {
+      imageCache: InstanceType<typeof FirecrackerImageCache>
+      jailer: InstanceType<typeof FirecrackerJailer>
+      snapshotCache: InstanceType<typeof FirecrackerSnapshotCache>
+    }
+    vi.spyOn(internals.imageCache, "getPreparedImageForRef").mockReturnValue({
+      imageRef: image,
+      fullImageRef: image,
+      digest: "a".repeat(64),
+      ext4Path: path.join(dir, "base.ext4"),
+      cached: true,
+    })
+    const vm = { id: "vm-1" } as VmInstanceMetadata
+    const launchVm = vi
+      .spyOn(internals.jailer, "launchVm")
+      .mockResolvedValue(vm)
+    const restoreVm = vi
+      .spyOn(internals.jailer, "restoreVm")
+      .mockResolvedValue(vm)
+    const ensureSnapshot = vi
+      .spyOn(internals.snapshotCache, "ensureSnapshot")
+      .mockResolvedValue({} as never)
+
+    const limits = { memoryMb: 768, cpus: 2, networkMode: "none" as const }
+    const startSubmission = () =>
+      backend.startInstance({
+        mode: "submission",
+        instanceName: "vm-1",
+        image,
+        runtime: "k8s-cluster",
+        limits,
+        inputPath,
+        memoryReservationKey: KEY,
+      })
+    const startSession = (startDeadlineAtMs: number) =>
+      backend.startInstance({
+        mode: "session",
+        instanceName: "vm-1",
+        image,
+        runtime: "k8s-cluster",
+        limits,
+        sessionDir: dir,
+        expiresAtMs: Date.now() + 60_000,
+        startDeadlineAtMs,
+      })
+    return {
+      launchVm,
+      restoreVm,
+      ensureSnapshot,
+      startSubmission,
+      startSession,
+    }
+  }
+
+  const refuseBuild = () =>
+    new SnapshotUnavailableError("insufficient_memory", "no memory")
+
+  it("raises the workload's own 256 MiB reservation to the real cold-boot cost instead of charging both", async () => {
+    const { ensureSnapshot, launchVm, startSubmission } =
+      createSnapshotBackend()
+    ensureSnapshot.mockRejectedValue(new Error("builder crashed"))
+    // Exactly 832 MiB schedulable (768 + 64), 256 of it already held by the job.
+    setHostMemoryReader(() => ({ memTotalMb: 8_192, memAvailableMb: 1_344 }))
+    reserveWarmupMemory(KEY, 256)
+    launchVm.mockImplementation(async () => {
+      expect(getPendingWarmupMemoryMb(Date.now() + 60 * 60_000)).toBe(832)
+      return { id: "vm-1" } as VmInstanceMetadata
+    })
+
+    const result = await startSubmission()
+
+    expect(result.exitCode).toBe(0)
+    expect(launchVm).toHaveBeenCalledTimes(1)
+    expect(getPendingWarmupMemoryMb()).toBe(832)
+    // Once booted it decays like any other warmup reservation.
+    expect(getPendingWarmupMemoryMb(Date.now() + 15_001)).toBe(0)
+  })
+
+  it("cold-boots when only the build is refused, and reports at-capacity when the cold boot does not fit either", async () => {
+    const { ensureSnapshot, launchVm, startSubmission } =
+      createSnapshotBackend()
+    ensureSnapshot.mockRejectedValue(refuseBuild())
+    setHostMemoryReader(() => ({ memTotalMb: 8_192, memAvailableMb: 1_344 }))
+    expect((await startSubmission()).exitCode).toBe(0)
+    expect(launchVm).toHaveBeenCalledTimes(1)
+
+    clearWarmupReservations()
+    launchVm.mockClear()
+    setHostMemoryReader(() => ({ memTotalMb: 8_192, memAvailableMb: 1_343 }))
+    reserveWarmupMemory(KEY, 256)
+    expect(await startSubmission()).toMatchObject({
+      exitCode: 1,
+      atCapacity: true,
+      stderr: "runner insufficient free memory",
+    })
+    expect(launchVm).not.toHaveBeenCalled()
+    expect(getPendingWarmupMemoryMb()).toBe(0)
+  })
+
+  it("re-checks memory before a restore whose admission reservation expired during the build", async () => {
+    const { restoreVm, launchVm, startSubmission } = createSnapshotBackend()
+    setHostMemoryReader(() => ({ memTotalMb: 8_192, memAvailableMb: 700 }))
+    expect(await startSubmission()).toMatchObject({ atCapacity: true })
+    expect(restoreVm).not.toHaveBeenCalled()
+    expect(launchVm).not.toHaveBeenCalled()
+
+    // Still within its admission reservation: not charged or refused again.
+    reserveWarmupMemory(KEY, 256)
+    expect((await startSubmission()).exitCode).toBe(0)
+    expect(getPendingWarmupMemoryMb()).toBe(256)
+  })
+
+  it("never cold-boots around a busy build queue or a draining runner", async () => {
+    const { ensureSnapshot, launchVm, startSubmission } =
+      createSnapshotBackend()
+    for (const reason of [
+      "queue_timeout",
+      "wait_timeout",
+      "draining",
+    ] as const) {
+      ensureSnapshot.mockRejectedValueOnce(
+        new SnapshotUnavailableError(reason, reason),
+      )
+      expect(await startSubmission()).toMatchObject({
+        exitCode: 1,
+        atCapacity: true,
+        stderr: reason,
+      })
+    }
+    expect(launchVm).not.toHaveBeenCalled()
+    expect(getPendingWarmupMemoryMb()).toBe(0)
+  })
+
+  it("keeps boot failures distinct from capacity and releases their reservation", async () => {
+    const { restoreVm, launchVm, startSubmission } = createSnapshotBackend()
+    restoreVm.mockRejectedValue(new Error("corrupt vmstate"))
+    launchVm.mockRejectedValue(new Error("kvm busy"))
+    const result = await startSubmission()
+    expect(result).toMatchObject({ exitCode: 1, stderr: "kvm busy" })
+    expect(result.atCapacity).toBeUndefined()
+    expect(getPendingWarmupMemoryMb()).toBe(0)
+  })
+
+  it("limits only sessions, whose create call is synchronous, to the time left before their deadline", async () => {
+    const { ensureSnapshot, startSession, startSubmission } =
+      createSnapshotBackend()
+    await startSession(Date.now() + 120_000)
+    const waitTimeoutMs = ensureSnapshot.mock.calls[0]![0].waitTimeoutMs!
+    expect(waitTimeoutMs).toBeLessThanOrEqual(75_000)
+    expect(waitTimeoutMs).toBeGreaterThan(70_000)
+
+    await startSubmission()
+    expect(ensureSnapshot.mock.calls[1]![0]).not.toHaveProperty("waitTimeoutMs")
   })
 })

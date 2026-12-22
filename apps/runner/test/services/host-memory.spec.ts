@@ -14,6 +14,7 @@ vi.mock("../../src/env", () => ({ env: envState }))
 const {
   clearWarmupReservations,
   estimateRuntimeMemoryMb,
+  estimateSnapshotBuildMemoryMb,
   getHostMemoryStats,
   getPendingWarmupMemoryMb,
   hasMemoryHeadroom,
@@ -22,6 +23,7 @@ const {
   releaseWarmupMemory,
   reserveWarmupMemory,
   setHostMemoryReader,
+  tryReserveMemory,
 } = await import("../../src/services/host-memory")
 
 const SAMPLE_MEMINFO = [
@@ -198,5 +200,36 @@ describe("getHostMemoryStats, warmup reservations & hasMemoryHeadroom", () => {
     setHostMemoryReader(() => null)
     expect(getHostMemoryStats()).toBeNull()
     expect(hasMemoryHeadroom(4_096)).toBe(true)
+  })
+})
+
+describe("tryReserveMemory", () => {
+  it("claims free memory at most once and counts what the key already holds", () => {
+    // 1,000 MiB schedulable above the 512 MiB floor.
+    setHostMemoryReader(() => ({ memTotalMb: 4_096, memAvailableMb: 1_512 }))
+
+    expect(tryReserveMemory("a", 256)).toBe(true)
+    expect(tryReserveMemory("b", 745)).toBe(false)
+    expect(getPendingWarmupMemoryMb()).toBe(256)
+
+    expect(tryReserveMemory("a", 1_001)).toBe(false)
+    expect(getPendingWarmupMemoryMb()).toBe(256)
+    expect(tryReserveMemory("a", 1_000)).toBe(true)
+    expect(getPendingWarmupMemoryMb()).toBe(1_000)
+
+    // A smaller requirement never shrinks the reservation or needs headroom.
+    setHostMemoryReader(() => ({ memTotalMb: 4_096, memAvailableMb: 0 }))
+    expect(tryReserveMemory("a", 256)).toBe(true)
+    expect(getPendingWarmupMemoryMb()).toBe(1_000)
+  })
+
+  it("holds an Infinity reservation until it is released", () => {
+    setHostMemoryReader(() => ({ memTotalMb: 8_192, memAvailableMb: 8_192 }))
+    const footprint = estimateSnapshotBuildMemoryMb(768)
+    expect(footprint).toBe(1_664)
+    expect(tryReserveMemory("build", footprint, Infinity)).toBe(true)
+    expect(getPendingWarmupMemoryMb(Date.now() + 24 * 60 * 60_000)).toBe(1_664)
+    releaseWarmupMemory("build")
+    expect(getPendingWarmupMemoryMb()).toBe(0)
   })
 })

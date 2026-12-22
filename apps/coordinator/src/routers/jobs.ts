@@ -16,7 +16,7 @@
 // ==========================================
 
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq, inArray, isNull, like } from "drizzle-orm"
+import { and, eq, inArray, isNull, like, sql } from "drizzle-orm"
 
 import { recordSubmissionDailySolveIfPassed } from "@easyshell/db/daily-activity"
 import {
@@ -458,6 +458,7 @@ export const jobsRouter = router({
         }
       } else if (outcome.status === "failed") {
         const sanitizedError = stripPostgresNulBytes(outcome.error)
+        const atCapacity = outcome.reason === "at_capacity"
         await db.transaction(async (tx) => {
           const updated = await tx
             .update(executionJobs)
@@ -488,7 +489,7 @@ export const jobsRouter = router({
               job.testcaseId,
             )
 
-            if (attempts >= env.MAX_ATTEMPTS) {
+            if (!atCapacity && attempts >= env.MAX_ATTEMPTS) {
               await writeSyntheticFail(
                 tx,
                 job.submissionId,
@@ -525,6 +526,13 @@ export const jobsRouter = router({
                   claimedAt: null,
                   claimedBy: null,
                   lastError: sanitizedError,
+                  // The learner's script never ran, so give the attempt back
+                  // as the dispatcher does for an `at_capacity` accept.
+                  ...(atCapacity
+                    ? {
+                        attempts: sql`GREATEST(${submissionTestcaseQueue.attempts} - 1, 0)`,
+                      }
+                    : {}),
                   updatedAt: new Date(),
                 })
                 .where(
@@ -539,6 +547,7 @@ export const jobsRouter = router({
                   submission_id: job.submissionId,
                   testcase_id: job.testcaseId,
                   attempts,
+                  at_capacity: atCapacity,
                 },
                 "reportResult.failed.requeued",
               )

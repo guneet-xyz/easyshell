@@ -1524,6 +1524,42 @@ describe("jobs.reportResult — failed path", () => {
     expectInFlightRunnerGuard(updateWhereSpy.mock.calls[0]?.[0], "r-1")
   })
 
+  it("requeues an at-capacity failure without using an attempt, even at MAX_ATTEMPTS (#692)", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-capacity",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 7,
+          testcaseId: 2,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([{ attempts: 3 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-capacity",
+      outcome: {
+        status: "failed",
+        error: "runner at capacity: runner insufficient free memory",
+        reason: "at_capacity",
+      },
+    })
+
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet).toMatchObject({
+      status: "pending",
+      claimedAt: null,
+      claimedBy: null,
+    })
+    expect(renderWhere(queueSet.attempts).sql).toMatch(
+      /GREATEST\(.*"attempts" - 1, 0\)/,
+    )
+  })
+
   it("writes synthetic fail + sets queue → failed at MAX_ATTEMPTS", async () => {
     selectLimitSpy
       .mockResolvedValueOnce([

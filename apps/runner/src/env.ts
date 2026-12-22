@@ -332,6 +332,12 @@ export const env = createEnv({
       .positive()
       .max(1_000)
       .default(12),
+    FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(16)
+      .default(1),
     FIRECRACKER_SNAPSHOT_DIR: z.preprocess(
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
       z.string().trim().min(1).optional(),

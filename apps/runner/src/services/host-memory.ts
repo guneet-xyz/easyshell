@@ -7,6 +7,8 @@
 //      zero-swap stability (e.g. 6144 MiB on 0-swap hosts).
 //   2. Short-TTL warmup reservations (`RUNNER_MEM_WARMUP_TTL_MS`, default 15s)
 //      for newly-admitted containers/microVMs whose pages are still faulting in.
+//   3. Reservations held for the full duration of a Firecracker snapshot build
+//      or VM start (`tryReserveMemory`), released explicitly by the caller.
 //
 // `hasMemoryHeadroom(requiredMb)` provides a local defense-in-depth admission
 // gate inside `terminalSessions.create` and `jobs.accept` so a stale 5s
@@ -24,6 +26,9 @@ export const DEFAULT_MEM_WARMUP_TTL_MS = 15_000
 export const WARM_K8S_SNAPSHOT_MEM_MB = 256
 export const SYSTEMD_WARMUP_BASE_CAP_MB = 256
 export const VM_OVERHEAD_MEM_MB = 64
+export const SNAPSHOT_BUILD_OVERHEAD_MEM_MB = 128
+/** Matched by the coordinator to classify a runner error as at-capacity. */
+export const INSUFFICIENT_MEMORY_MESSAGE = "runner insufficient free memory"
 
 export type RawHostMemory = {
   memTotalMb: number
@@ -222,6 +227,14 @@ export function estimateRuntimeMemoryMb(
   }
 }
 
+/**
+ * Peak host RAM of a snapshot builder VM: guest RAM plus an equally large
+ * `snapshot.mem` page-cache copy plus VMM overhead (its cgroup `memory.max`).
+ */
+export function estimateSnapshotBuildMemoryMb(memMib: number): number {
+  return 2 * memMib + SNAPSHOT_BUILD_OVERHEAD_MEM_MB
+}
+
 function pruneExpiredWarmupReservations(nowMs: number): void {
   for (const [key, entry] of warmupReservations.entries()) {
     if (entry.expiresAt <= nowMs) {
@@ -232,7 +245,8 @@ function pruneExpiredWarmupReservations(nowMs: number): void {
 
 /**
  * Records a short-TTL host RAM warmup reservation for a newly admitted
- * workload whose guest/container pages are still faulting in.
+ * workload whose guest/container pages are still faulting in. Pass
+ * `ttlMs: Infinity` to hold it until `releaseWarmupMemory`.
  */
 export function reserveWarmupMemory(
   slotKey: string,
@@ -250,7 +264,7 @@ export function reserveWarmupMemory(
     return
   }
   const effectiveTtlMs =
-    ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+    ttlMs !== undefined && ttlMs > 0
       ? Math.round(ttlMs)
       : getConfiguredWarmupTtlMs()
   warmupReservations.set(slotKey, {
@@ -332,4 +346,27 @@ export function hasMemoryHeadroom(
   const safeRequired =
     Number.isFinite(requiredMb) && requiredMb > 0 ? Math.round(requiredMb) : 0
   return stats.effective_free_mem_mb >= safeRequired
+}
+
+/**
+ * Checks headroom and reserves `requiredMb` for `slotKey` in one synchronous
+ * step, so concurrent callers can never both claim the same free RAM. Memory
+ * `slotKey` already holds counts towards the requirement, which lets a workload
+ * admitted at its warm-restore estimate grow to its cold-boot cost without being
+ * charged twice. Returns `false`, leaving any existing reservation untouched,
+ * when the additional memory does not fit.
+ */
+export function tryReserveMemory(
+  slotKey: string,
+  requiredMb: number,
+  ttlMs?: number,
+  nowMs: number = Date.now(),
+): boolean {
+  pruneExpiredWarmupReservations(nowMs)
+  const heldMb = warmupReservations.get(slotKey)?.memMb ?? 0
+  if (requiredMb > heldMb && !hasMemoryHeadroom(requiredMb - heldMb, nowMs)) {
+    return false
+  }
+  reserveWarmupMemory(slotKey, Math.max(requiredMb, heldMb), ttlMs, nowMs)
+  return true
 }

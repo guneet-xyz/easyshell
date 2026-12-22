@@ -95,7 +95,12 @@ export const ReportResultInputSchema = z.object({
       started_at: z.string(),
       finished_at: z.string(),
     }),
-    z.object({ status: z.literal("failed"), error: z.string() }),
+    z.object({
+      status: z.literal("failed"),
+      error: z.string(),
+      /** The job never ran for lack of runner capacity: requeue, not an attempt. */
+      reason: z.literal("at_capacity").optional(),
+    }),
     z.object({ status: z.literal("cancelled") }),
   ]),
 })

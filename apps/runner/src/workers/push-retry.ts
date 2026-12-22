@@ -27,6 +27,7 @@ import type { LiveVerifyResult } from "@easyshell/problems/schema"
 import { getDb } from "../db/sqlite"
 import { env } from "../env"
 import {
+  AT_CAPACITY_ERROR_PREFIX,
   LiveVerifyResultSchema,
   OOM_EXIT_CODE,
   OOM_STDERR_MESSAGE,
@@ -58,7 +59,7 @@ type ReportResultPayload =
       started_at: string
       finished_at: string
     }
-  | { status: "failed"; error: string }
+  | { status: "failed"; error: string; reason?: "at_capacity" }
   | { status: "cancelled" }
 
 type ReportResultClient = {
@@ -155,7 +156,14 @@ function rowToPayload(row: PendingRow): ReportResultPayload {
   }
   if (row.status === "cancelled") return { status: "cancelled" }
   // status === "failed" (or any other terminal we don't recognize → failed)
-  return { status: "failed", error: row.error_message ?? "unknown error" }
+  const error = row.error_message ?? "unknown error"
+  return {
+    status: "failed",
+    error,
+    ...(error.startsWith(AT_CAPACITY_ERROR_PREFIX)
+      ? { reason: "at_capacity" }
+      : {}),
+  }
 }
 
 async function pushOnce(): Promise<void> {

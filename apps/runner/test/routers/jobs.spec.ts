@@ -28,6 +28,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ProblemRuntime } from "@easyshell/problems/schema"
 
 import { migrate } from "../../src/db/migrations"
+import { AT_CAPACITY_EXIT_CODE } from "../../src/schemas"
 
 const {
   TEST_WORKING_DIR,
@@ -645,6 +646,51 @@ describe("routers/jobs", () => {
       }
       throw new Error("job did not finish")
     }
+
+    it("marks a start refused for capacity after acceptance as retryable and frees its slot and memory (#692)", async () => {
+      const { createJobsRouter } = await import("../../src/routers/jobs")
+      const { RuntimeRegistry } = await import("../../src/runtime")
+      const { getPendingWarmupMemoryMb } =
+        await import("../../src/services/host-memory")
+      const startInstance = vi.fn().mockResolvedValue({
+        stdout: "",
+        stderr: "runner insufficient free memory",
+        exitCode: 1,
+        atCapacity: true,
+        hasTrustedShell: false,
+      })
+      const registry = new RuntimeRegistry([
+        {
+          name: "firecracker",
+          supportedRuntimes: ["k8s-cluster"],
+          prepareImage: vi.fn().mockResolvedValue(undefined),
+          startInstance,
+          destroyInstance: vi.fn().mockResolvedValue({ networkRemoved: true }),
+        } as never,
+      ])
+      const caller = createJobsRouter(registry).createCaller({
+        actor: "coordinator",
+      })
+
+      expect(
+        await caller.accept({
+          ...buildInput({ job_id: "j-late", container_name: "cnt-late" }),
+          runtime: "k8s-cluster",
+        }),
+      ).toEqual({ status: "accepted" })
+      const row = await settle("j-late")
+
+      expect(startInstance).toHaveBeenCalledWith(
+        expect.objectContaining({ memoryReservationKey: "j-late" }),
+      )
+      expect(row.status).toBe("failed")
+      expect(row.exit_code).toBe(AT_CAPACITY_EXIT_CODE)
+      expect(row.error_message).toBe(
+        "runner at capacity: runner insufficient free memory",
+      )
+      await vi.waitFor(() => expect(capacityState.submission_used).toBe(0))
+      expect(getPendingWarmupMemoryMb()).toBe(0)
+    })
 
     it("starts detached -mode hold with /input.sh:ro (zero /output.json), runs alpine-shell unprivileged, snapshots /home from host via docker cp, and always removes container", async () => {
       dockerState.run.mockResolvedValue({

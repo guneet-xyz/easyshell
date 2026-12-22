@@ -19,6 +19,13 @@ import {
 
 import { isSafeVerifyCommand } from "../../docker/cli"
 import type { HomeSnapshotResult } from "../../services/home-snapshot"
+import {
+  estimateRuntimeMemoryMb,
+  getHostMemoryStats,
+  INSUFFICIENT_MEMORY_MESSAGE,
+  releaseWarmupMemory,
+  tryReserveMemory,
+} from "../../services/host-memory"
 import { parseLiveVerifyOutput } from "../../services/live-verify"
 import { sidecarSocketDir } from "../../services/sidecar-verify"
 import {
@@ -59,7 +66,10 @@ import {
   isSafeJailerId,
   type VmInstanceMetadata,
 } from "./jailer"
-import { FirecrackerSnapshotCache } from "./snapshot-cache"
+import {
+  FirecrackerSnapshotCache,
+  SnapshotUnavailableError,
+} from "./snapshot-cache"
 import {
   VmAgentClient,
   VmAgentRpcError,
@@ -207,6 +217,16 @@ function parseSnapshotJson(raw: string): Record<string, string> {
   return out
 }
 
+function atCapacityResult(message: string): StartInstanceResult {
+  return {
+    stdout: "",
+    stderr: message,
+    exitCode: 1,
+    atCapacity: true,
+    hasTrustedShell: false,
+  }
+}
+
 function findNearestExistingDir(
   targetPath: string,
   hfs: HealthFs,
@@ -262,6 +282,7 @@ export class FirecrackerBackend implements RuntimeBackend {
       new FirecrackerSnapshotCache(this.config, this.jailer, {
         snapshotsDir: this.config.snapshotDir,
         maxEntries: this.config.snapshotMaxEntries,
+        maxConcurrentBuilds: this.config.snapshotMaxConcurrentBuilds,
         createExecClient: this.createVmAgentClient,
       })
   }
@@ -380,6 +401,8 @@ export class FirecrackerBackend implements RuntimeBackend {
   async startInstance(
     params: StartInstanceParams,
   ): Promise<StartInstanceResult> {
+    const reservationKey = params.memoryReservationKey ?? params.instanceName
+    let started = false
     try {
       const runtime = params.runtime ?? "linux-systemd"
       const rootfsSizeMb = resolveRootfsSizeMbForRuntime(
@@ -426,6 +449,31 @@ export class FirecrackerBackend implements RuntimeBackend {
         this.config.snapshotRuntimes.includes(runtime) &&
         !hasExtraDisks
 
+      // Admission may have charged this workload at its warm-restore estimate,
+      // and that short reservation may have expired during an image pull or
+      // snapshot build. Re-check the real cost right before each VM start.
+      const reserveForStart = (snapshotEnabled: boolean): boolean => {
+        const requiredMb = estimateRuntimeMemoryMb(runtime, memMib, {
+          snapshotEnabled,
+        })
+        if (
+          tryReserveMemory(reservationKey, requiredMb, Number.POSITIVE_INFINITY)
+        ) {
+          return true
+        }
+        const hostMemory = getHostMemoryStats()
+        log.warn(
+          {
+            instance_name: params.instanceName,
+            runtime,
+            required_mb: requiredMb,
+            ...(hostMemory ? { host_memory: hostMemory } : {}),
+          },
+          "firecracker.start-instance.insufficient-memory",
+        )
+        return false
+      }
+
       let meta: VmInstanceMetadata | undefined
       if (useSnapshot) {
         try {
@@ -438,7 +486,20 @@ export class FirecrackerBackend implements RuntimeBackend {
             memMib,
             rootfsSizeMb,
             bootTimeoutMs,
+            // Leave room for the restore (or cold boot) that still follows.
+            ...(params.mode === "session" &&
+            params.startDeadlineAtMs !== undefined
+              ? {
+                  waitTimeoutMs: Math.max(
+                    0,
+                    params.startDeadlineAtMs - Date.now() - bootTimeoutMs,
+                  ),
+                }
+              : {}),
           })
+          if (!reserveForStart(true)) {
+            return atCapacityResult(INSUFFICIENT_MEMORY_MESSAGE)
+          }
           meta = await this.jailer.restoreVm({
             id: params.instanceName,
             mode: params.mode,
@@ -452,6 +513,23 @@ export class FirecrackerBackend implements RuntimeBackend {
             bootTimeoutMs,
           })
         } catch (snapshotErr: unknown) {
+          // A build refused for memory may still fit as a (smaller) cold boot;
+          // the other reasons mean "retry later".
+          if (
+            snapshotErr instanceof SnapshotUnavailableError &&
+            snapshotErr.reason !== "insufficient_memory"
+          ) {
+            log.warn(
+              {
+                instance_name: params.instanceName,
+                runtime,
+                image: params.image,
+                reason: snapshotErr.reason,
+              },
+              "firecracker.snapshot.unavailable",
+            )
+            return atCapacityResult(snapshotErr.message)
+          }
           log.warn(
             {
               instance_name: params.instanceName,
@@ -468,6 +546,9 @@ export class FirecrackerBackend implements RuntimeBackend {
       }
 
       if (!meta) {
+        if (!reserveForStart(false)) {
+          return atCapacityResult(INSUFFICIENT_MEMORY_MESSAGE)
+        }
         meta = await this.jailer.launchVm({
           id: params.instanceName,
           mode: params.mode,
@@ -514,6 +595,9 @@ export class FirecrackerBackend implements RuntimeBackend {
         }
       }
 
+      // The VM is up: keep the reservation only while its pages fault in.
+      tryReserveMemory(reservationKey, 0)
+      started = true
       return {
         stdout: "",
         stderr: "",
@@ -533,6 +617,10 @@ export class FirecrackerBackend implements RuntimeBackend {
         stderr: message,
         exitCode: 1,
         hasTrustedShell: false,
+      }
+    } finally {
+      if (!started) {
+        releaseWarmupMemory(reservationKey)
       }
     }
   }

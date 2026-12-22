@@ -826,6 +826,60 @@ describe("routers/terminal-sessions", () => {
       ])
     })
 
+    it("returns the retryable capacity error when the runner runs out of memory while starting (#692)", async () => {
+      const { createTerminalSessionsRouter } =
+        await import("../../src/routers/terminal-sessions")
+      const { RuntimeRegistry } = await import("../../src/runtime")
+      const { clearWarmupReservations, getPendingWarmupMemoryMb } =
+        await import("../../src/services/host-memory")
+      clearWarmupReservations()
+      const startInstance = vi.fn().mockResolvedValue({
+        stdout: "",
+        stderr: "runner insufficient free memory",
+        exitCode: 1,
+        atCapacity: true,
+        hasTrustedShell: false,
+      })
+      const destroyInstance = vi
+        .fn()
+        .mockResolvedValue({ networkRemoved: true })
+      const registry = new RuntimeRegistry([
+        {
+          name: "firecracker",
+          supportedRuntimes: ["k8s-cluster"],
+          prepareImage: vi.fn().mockResolvedValue(undefined),
+          startInstance,
+          destroyInstance,
+        } as never,
+      ])
+      const caller = createTerminalSessionsRouter(registry).createCaller({
+        actor: "coordinator",
+      })
+
+      const before = Date.now()
+      await expect(
+        caller.create({
+          container_name: "easyshell-sess-late-mem",
+          image: "easyshell-problems/ckad-pod-1",
+          runtime: "k8s-cluster",
+        }),
+      ).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        message: "runner insufficient free memory",
+      })
+
+      const deadline = startInstance.mock.calls[0]![0].startDeadlineAtMs
+      expect(deadline).toBeGreaterThanOrEqual(before + 120_000)
+      expect(deadline).toBeLessThan(before + 125_000)
+      expect(destroyInstance).toHaveBeenCalled()
+      expect(getPendingWarmupMemoryMb()).toBe(0)
+      expect(
+        dbHolder
+          .db!.prepare("SELECT status FROM accepted_job WHERE container_name=?")
+          .get("easyshell-sess-late-mem"),
+      ).toEqual({ status: "failed" })
+    })
+
     it("ensures learner and sidecar images once via ensureImageAvailable and passes pull:false to dockerRun (no double-pull)", async () => {
       dockerState.ensureImageAvailable
         .mockResolvedValueOnce({ source: "cache" })

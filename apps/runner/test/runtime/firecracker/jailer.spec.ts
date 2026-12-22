@@ -820,6 +820,38 @@ describe("firecracker/jailer launch, kill, OOM check, and orphan reaping", () =>
     expect(await healthTimeoutJailer.killVm("vm-missing")).toEqual({ ok: true })
   })
 
+  it("refuses to report a VM destroyed while its process survives SIGKILL, and finishes on a later attempt", async () => {
+    const { config, imageCache, procDir } = setupHarness()
+    const signals: string[] = []
+    const jailer = new FirecrackerJailer(config, imageCache, {
+      killProcess: (_pid, sig) => {
+        signals.push(String(sig))
+      },
+      procDir,
+      killGraceMs: 10,
+    })
+    jailer.ensureDirectories()
+
+    // Only the jailer's PID file exists: the launch failed before metadata.
+    const chrootDir = jailer.getChrootDir("vm-stuck")
+    fs.mkdirSync(path.join(chrootDir, "root"), { recursive: true })
+    fs.writeFileSync(
+      path.join(chrootDir, "root", `${jailer.getExecBasename()}.pid`),
+      "8301",
+    )
+    writeFakeProcCmdline(procDir, 8301, ["firecracker", "--id", "vm-stuck"])
+
+    await expect(jailer.destroyVm("vm-stuck")).rejects.toThrow(
+      /pid=8301\) is still running after SIGKILL/,
+    )
+    expect(signals).toEqual(["SIGTERM", "SIGKILL"])
+    expect(fs.existsSync(chrootDir)).toBe(true)
+
+    fs.rmSync(path.join(procDir, "8301"), { recursive: true })
+    await jailer.destroyVm("vm-stuck")
+    expect(fs.existsSync(chrootDir)).toBe(false)
+  })
+
   it("waits for kernel reaping after SIGKILL and retries EBUSY when removing cgroup v2 directory", async () => {
     const { config, imageCache, procDir, cgroupRootDir } = setupHarness()
     const vmId = "vm-reap-cgroup"

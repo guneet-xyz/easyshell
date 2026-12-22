@@ -39,6 +39,7 @@ export const DEFAULT_FIRECRACKER_SNAPSHOT_ENABLED = false
 export const DEFAULT_FIRECRACKER_SNAPSHOT_RUNTIMES: readonly ProblemRuntime[] =
   ["k8s-cluster"] as const
 export const DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES = 12
+export const DEFAULT_FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS = 1
 
 export interface FirecrackerConfig {
   firecrackerBin: string
@@ -66,6 +67,7 @@ export interface FirecrackerConfig {
   snapshotEnabled: boolean
   snapshotRuntimes: readonly ProblemRuntime[]
   snapshotMaxEntries: number
+  snapshotMaxConcurrentBuilds: number
   snapshotDir: string
   dockerRegistry?: string
   workingDir: string
@@ -213,6 +215,10 @@ export function resolveFirecrackerConfig(
       overrides.snapshotMaxEntries ??
       e.FIRECRACKER_SNAPSHOT_MAX_ENTRIES ??
       DEFAULT_FIRECRACKER_SNAPSHOT_MAX_ENTRIES,
+    snapshotMaxConcurrentBuilds:
+      overrides.snapshotMaxConcurrentBuilds ??
+      e.FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS ??
+      DEFAULT_FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS,
     snapshotDir:
       overrides.snapshotDir ??
       e.FIRECRACKER_SNAPSHOT_DIR ??

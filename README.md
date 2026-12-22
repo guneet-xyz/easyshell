@@ -235,41 +235,42 @@ All service environment variables are validated with `@t3-oss/env-core` and Zod.
 
 ### Runner (`apps/runner/src/env.ts`)
 
-| Variable                           | Required | Description                                                                                                                   |
-| ---------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `RUNNER_ID`                        | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                                         |
-| `RUNNER_TOKEN`                     | Yes      | Server-issued bearer token (shown once on creation or rotation)                                                               |
-| `RUNNER_NAME`                      | Yes      | Human-readable runner label                                                                                                   |
-| `RUNNER_PUBLIC_URL`                | Yes      | URL the coordinator uses to call this runner                                                                                  |
-| `COORDINATOR_URL`                  | Yes      | Coordinator HTTP API URL                                                                                                      |
-| `RUNNER_HOST`                      | No       | Bind address for the HTTP/WebSocket server (e.g. `100.106.99.23` to bind only a Tailscale interface; defaults to wildcard)    |
-| `RUNNER_PORT`                      | No       | Listen port (default: `4200`)                                                                                                 |
-| `RUNNER_REGION`                    | No       | Optional region tag reported to the coordinator                                                                               |
-| `RUNNER_LABELS`                    | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                                            |
-| `RUNNER_RUNTIME_LABELS`            | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`)                     |
-| `RUNNER_MAX_MEMORY_MB`             | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                                                   |
-| `RUNNER_MIN_FREE_MEM_MB`           | No       | Minimum host free RAM floor in MiB reserved for host stability before admitting workloads (non-negative int, default: `512`)  |
-| `RUNNER_MEM_WARMUP_TTL_MS`         | No       | Short TTL in ms for runner warmup memory reservations on newly admitted workloads (positive int, default: `15000`)            |
-| `RUNNER_MAX_CPUS`                  | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                                              |
-| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS` | No       | Max submission timeout in ms (default: `120000`)                                                                              |
-| `RUNNER_MAX_EXEC_TIMEOUT_MS`       | No       | Max terminal exec timeout in ms (default: `30000`)                                                                            |
-| `RUNNER_ALLOW_BRIDGE_NETWORK`      | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                                       |
-| `DOCKER_REGISTRY`                  | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                                    |
-| `WORKING_DIR`                      | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                                        |
-| `SUBMISSION_MAX_CONCURRENCY`       | No       | Max concurrent submission containers (default: `4`)                                                                           |
-| `SESSION_MAX_CONCURRENCY`          | No       | Max concurrent terminal session containers (default: `64`)                                                                    |
-| `RUNNER_RUNTIME_SESSION_CAPS`      | No       | Optional JSON map of per-runtime session concurrency caps, e.g. `'{"k8s-cluster": 6}'` (default: `{}`)                        |
-| `RUNNER_RUNTIME_SUBMISSION_CAPS`   | No       | Optional JSON map of per-runtime submission concurrency caps, e.g. `'{"k8s-cluster": 2}'` (default: `{}`)                     |
-| `FIRECRACKER_SNAPSHOT_ENABLED`     | No       | Enable Firecracker warm VM snapshot caching and fast restore (`true`/`false`, default: `false`)                               |
-| `FIRECRACKER_SNAPSHOT_RUNTIMES`    | No       | Comma-separated Firecracker runtimes eligible for VM snapshots (`k8s-cluster` and/or `linux-systemd`, default: `k8s-cluster`) |
-| `FIRECRACKER_SNAPSHOT_MAX_ENTRIES` | No       | Max cached Firecracker snapshot entries retained under LRU eviction (positive integer, default: `12`)                         |
-| `FIRECRACKER_SNAPSHOT_DIR`         | No       | Optional directory override for cached Firecracker snapshots (default: `<FIRECRACKER_POOL_DIR>/snapshots`)                    |
-| `SESSION_IDLE_TIMEOUT_MS`          | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                                             |
-| `RUNNER_DB_PATH`                   | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                                         |
-| `STARTUP_PROBE_TIMEOUT_MS`         | No       | Bounded startup probe window in ms for Docker daemon and Coordinator retries before failing fast (`15000`)                    |
-| `SKIP_STARTUP_PROBES`              | No       | Set to `true` or `1` to skip startup probes in isolated single-container smoke tests (default: `false`)                       |
-| `LOG_LEVEL`                        | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                                       |
-| `NODE_ENV`                         | No       | `development`, `production`, or `test` (default: `development`)                                                               |
+| Variable                                     | Required | Description                                                                                                                   |
+| -------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `RUNNER_ID`                                  | Yes      | Server-issued runner ID from `/admin/runners` (or `dev:seed-runners`)                                                         |
+| `RUNNER_TOKEN`                               | Yes      | Server-issued bearer token (shown once on creation or rotation)                                                               |
+| `RUNNER_NAME`                                | Yes      | Human-readable runner label                                                                                                   |
+| `RUNNER_PUBLIC_URL`                          | Yes      | URL the coordinator uses to call this runner                                                                                  |
+| `COORDINATOR_URL`                            | Yes      | Coordinator HTTP API URL                                                                                                      |
+| `RUNNER_HOST`                                | No       | Bind address for the HTTP/WebSocket server (e.g. `100.106.99.23` to bind only a Tailscale interface; defaults to wildcard)    |
+| `RUNNER_PORT`                                | No       | Listen port (default: `4200`)                                                                                                 |
+| `RUNNER_REGION`                              | No       | Optional region tag reported to the coordinator                                                                               |
+| `RUNNER_LABELS`                              | No       | JSON object of custom labels reported on heartbeat (default: `{}`)                                                            |
+| `RUNNER_RUNTIME_LABELS`                      | No       | Comma-separated runtimes advertised on heartbeat (e.g. `alpine-shell,linux-container` or `linux-systemd`)                     |
+| `RUNNER_MAX_MEMORY_MB`                       | No       | Hard per-container memory ceiling in MiB (default: `256`, range `32–65536`)                                                   |
+| `RUNNER_MIN_FREE_MEM_MB`                     | No       | Minimum host free RAM floor in MiB reserved for host stability before admitting workloads (non-negative int, default: `512`)  |
+| `RUNNER_MEM_WARMUP_TTL_MS`                   | No       | Short TTL in ms for runner warmup memory reservations on newly admitted workloads (positive int, default: `15000`)            |
+| `RUNNER_MAX_CPUS`                            | No       | Hard per-container CPU ceiling (default: `0.5`, range `0.05–64`)                                                              |
+| `RUNNER_MAX_SUBMISSION_TIMEOUT_MS`           | No       | Max submission timeout in ms (default: `120000`)                                                                              |
+| `RUNNER_MAX_EXEC_TIMEOUT_MS`                 | No       | Max terminal exec timeout in ms (default: `30000`)                                                                            |
+| `RUNNER_ALLOW_BRIDGE_NETWORK`                | No       | Allow containers to request `network_mode: "bridge"` (`true`/`false`, default: `false`)                                       |
+| `DOCKER_REGISTRY`                            | No       | Image registry prefix (e.g. `cr.guneet.dev`); uses local images when unset                                                    |
+| `WORKING_DIR`                                | No       | Scratch directory for sessions/submissions (default: `/tmp/easyshell`)                                                        |
+| `SUBMISSION_MAX_CONCURRENCY`                 | No       | Max concurrent submission containers (default: `4`)                                                                           |
+| `SESSION_MAX_CONCURRENCY`                    | No       | Max concurrent terminal session containers (default: `64`)                                                                    |
+| `RUNNER_RUNTIME_SESSION_CAPS`                | No       | Optional JSON map of per-runtime session concurrency caps, e.g. `'{"k8s-cluster": 6}'` (default: `{}`)                        |
+| `RUNNER_RUNTIME_SUBMISSION_CAPS`             | No       | Optional JSON map of per-runtime submission concurrency caps, e.g. `'{"k8s-cluster": 2}'` (default: `{}`)                     |
+| `FIRECRACKER_SNAPSHOT_ENABLED`               | No       | Enable Firecracker warm VM snapshot caching and fast restore (`true`/`false`, default: `false`)                               |
+| `FIRECRACKER_SNAPSHOT_RUNTIMES`              | No       | Comma-separated Firecracker runtimes eligible for VM snapshots (`k8s-cluster` and/or `linux-systemd`, default: `k8s-cluster`) |
+| `FIRECRACKER_SNAPSHOT_MAX_ENTRIES`           | No       | Max cached Firecracker snapshot entries retained under LRU eviction (positive integer, default: `12`)                         |
+| `FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS` | No       | Max Firecracker snapshot builder VMs running at once across all images (`1`-`16`, default: `1`)                               |
+| `FIRECRACKER_SNAPSHOT_DIR`                   | No       | Optional directory override for cached Firecracker snapshots (default: `<FIRECRACKER_POOL_DIR>/snapshots`)                    |
+| `SESSION_IDLE_TIMEOUT_MS`                    | No       | Idle inactivity reaper timeout in ms (default: `900000` / 15 min)                                                             |
+| `RUNNER_DB_PATH`                             | No       | Embedded SQLite path (default: `/var/lib/easyshell-runner/runner.db`)                                                         |
+| `STARTUP_PROBE_TIMEOUT_MS`                   | No       | Bounded startup probe window in ms for Docker daemon and Coordinator retries before failing fast (`15000`)                    |
+| `SKIP_STARTUP_PROBES`                        | No       | Set to `true` or `1` to skip startup probes in isolated single-container smoke tests (default: `false`)                       |
+| `LOG_LEVEL`                                  | No       | `trace`, `debug`, `info`, `warn`, `error`, or `fatal` (default: `info`)                                                       |
+| `NODE_ENV`                                   | No       | `development`, `production`, or `test` (default: `development`)                                                               |
 
 ### Problems CLI (`packages/problems/env.ts`)
 

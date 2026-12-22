@@ -15,6 +15,7 @@ import Database from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { migrate } from "../../src/db/migrations"
+import { AT_CAPACITY_EXIT_CODE } from "../../src/schemas"
 
 const {
   envState,
@@ -285,6 +286,65 @@ describe("workers/push-retry", () => {
       job_id: "job-fail",
       outcome: { status: "failed", error: "exit 137" },
     })
+  })
+
+  it('flags a job that never ran for lack of capacity with reason "at_capacity"', async () => {
+    const error = "runner at capacity: runner insufficient free memory"
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-capacity",
+      status: "failed",
+      exit_code: AT_CAPACITY_EXIT_CODE,
+      error_message: error,
+    })
+    reportResultMock.mockResolvedValue({ acked: true })
+
+    const { pushRetryLoop } = await import("../../src/workers/push-retry")
+    void pushRetryLoop().catch(() => {})
+    await tick(10_001)
+
+    expect(reportResultMock).toHaveBeenCalledWith({
+      job_id: "job-capacity",
+      outcome: { status: "failed", error, reason: "at_capacity" },
+    })
+  })
+
+  it("never derives the at-capacity reason from the message or from another status", async () => {
+    const error = "runner at capacity: runner insufficient free memory"
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-forged",
+      status: "failed",
+      error_message: error,
+      finished_at: 1,
+    })
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-lost-75",
+      status: "lost",
+      exit_code: AT_CAPACITY_EXIT_CODE,
+      error_message: error,
+      finished_at: 2,
+    })
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-exit-75",
+      status: "succeeded",
+      exit_code: AT_CAPACITY_EXIT_CODE,
+      stderr: error,
+      finished_at: 3,
+    })
+    reportResultMock.mockResolvedValue({ acked: true })
+
+    const { pushRetryLoop } = await import("../../src/workers/push-retry")
+    void pushRetryLoop().catch(() => {})
+    await tick(10_001)
+
+    const outcomes = reportResultMock.mock.calls.map(
+      ([arg]) => (arg as { outcome: Record<string, unknown> }).outcome,
+    )
+    expect(outcomes).toEqual([
+      { status: "failed", error },
+      { status: "failed", error },
+      expect.objectContaining({ status: "succeeded", exit_code: 75 }),
+    ])
+    expect(outcomes[2]).not.toHaveProperty("reason")
   })
 
   it("pushes a lost job as failed so the coordinator retries it", async () => {

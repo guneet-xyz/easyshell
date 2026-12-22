@@ -1524,6 +1524,115 @@ describe("jobs.reportResult — failed path", () => {
     expectInFlightRunnerGuard(updateWhereSpy.mock.calls[0]?.[0], "r-1")
   })
 
+  it("requeues an at-capacity failure without using an attempt, even at MAX_ATTEMPTS (#692)", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-capacity",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 7,
+          testcaseId: 2,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([{ attempts: 3 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-capacity",
+      outcome: {
+        status: "failed",
+        error: "runner at capacity: runner insufficient free memory",
+        reason: "at_capacity",
+      },
+    })
+
+    expect(insertTableSpy).not.toHaveBeenCalled()
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet).toMatchObject({
+      status: "pending",
+      claimedAt: null,
+      claimedBy: null,
+    })
+    expect(renderWhere(queueSet.attempts).sql).toMatch(
+      /GREATEST\(.*"attempts" - 1, 0\)/,
+    )
+  })
+
+  it("gives an attempt back only once when the same at-capacity failure is reported twice (#692)", async () => {
+    const job = {
+      id: "job-capacity",
+      runnerId: "r-1",
+      mode: "submission",
+      submissionId: 7,
+      testcaseId: 2,
+      status: "running",
+    }
+    const report = {
+      job_id: "job-capacity",
+      outcome: {
+        status: "failed" as const,
+        error: "runner at capacity: runner insufficient free memory",
+        reason: "at_capacity" as const,
+      },
+    }
+    const caller = jobsRouter.createCaller(runnerCtx)
+
+    selectLimitSpy
+      .mockResolvedValueOnce([job])
+      .mockResolvedValueOnce([{ attempts: 1 }])
+    await caller.reportResult(report)
+    expect(updateTableSpy).toHaveBeenCalledTimes(2)
+
+    // Both reports read the job before either committed: the guarded update
+    // matches no row for the second one.
+    selectLimitSpy
+      .mockResolvedValueOnce([job])
+      .mockResolvedValueOnce([{ runnerId: "r-1", status: "failed" }])
+    updateReturningSpy.mockResolvedValueOnce([])
+    await expect(caller.reportResult(report)).resolves.toEqual({ acked: true })
+
+    // A later replay already sees the terminal status.
+    selectLimitSpy.mockResolvedValueOnce([{ ...job, status: "failed" }])
+    await expect(caller.reportResult(report)).resolves.toEqual({ acked: true })
+
+    const attemptRefunds = updateSetSpy.mock.calls.filter(
+      ([set]) => "attempts" in (set as Record<string, unknown>),
+    )
+    expect(attemptRefunds).toHaveLength(1)
+    expect(insertTableSpy).not.toHaveBeenCalled()
+  })
+
+  it("applies MAX_ATTEMPTS to a failure whose message only claims to be at capacity (#692)", async () => {
+    selectLimitSpy
+      .mockResolvedValueOnce([
+        {
+          id: "job-forged",
+          runnerId: "r-1",
+          mode: "submission",
+          submissionId: 7,
+          testcaseId: 2,
+          status: "running",
+        },
+      ])
+      .mockResolvedValueOnce([{ attempts: 3 }])
+
+    const caller = jobsRouter.createCaller(runnerCtx)
+    await caller.reportResult({
+      job_id: "job-forged",
+      outcome: {
+        status: "failed",
+        error: "runner at capacity: runner insufficient free memory",
+      },
+    })
+
+    expect(insertValuesSpy.mock.calls[0]?.[0]).toMatchObject({ passed: false })
+    const queueSet = updateSetSpy.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(queueSet.status).toBe("failed")
+    expect(queueSet).not.toHaveProperty("attempts")
+  })
+
   it("writes synthetic fail + sets queue → failed at MAX_ATTEMPTS", async () => {
     selectLimitSpy
       .mockResolvedValueOnce([

@@ -165,6 +165,7 @@ describe("runner env — FIRECRACKER_SNAPSHOT_* parsing", () => {
     expect(env.FIRECRACKER_SNAPSHOT_ENABLED).toBe(false)
     expect(env.FIRECRACKER_SNAPSHOT_RUNTIMES).toEqual(["k8s-cluster"])
     expect(env.FIRECRACKER_SNAPSHOT_MAX_ENTRIES).toBe(12)
+    expect(env.FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS).toBe(1)
     expect(env.FIRECRACKER_SNAPSHOT_DIR).toBeUndefined()
   })
 
@@ -175,6 +176,7 @@ describe("runner env — FIRECRACKER_SNAPSHOT_* parsing", () => {
       "k8s-cluster, linux-systemd, k8s-cluster",
     )
     vi.stubEnv("FIRECRACKER_SNAPSHOT_MAX_ENTRIES", "20")
+    vi.stubEnv("FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS", "2")
     vi.stubEnv("FIRECRACKER_SNAPSHOT_DIR", "  /mnt/xfs/snapshots  ")
     const { env } = await import("../src/env")
     expect(env.FIRECRACKER_SNAPSHOT_ENABLED).toBe(true)
@@ -183,6 +185,7 @@ describe("runner env — FIRECRACKER_SNAPSHOT_* parsing", () => {
       "linux-systemd",
     ])
     expect(env.FIRECRACKER_SNAPSHOT_MAX_ENTRIES).toBe(20)
+    expect(env.FIRECRACKER_SNAPSHOT_MAX_CONCURRENT_BUILDS).toBe(2)
     expect(env.FIRECRACKER_SNAPSHOT_DIR).toBe("/mnt/xfs/snapshots")
   })
 

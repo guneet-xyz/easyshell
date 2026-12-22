@@ -70,6 +70,7 @@ import {
   estimateRuntimeMemoryMb,
   getHostMemoryStats,
   hasMemoryHeadroom,
+  INSUFFICIENT_MEMORY_MESSAGE,
   releaseWarmupMemory,
   reserveWarmupMemory,
 } from "../services/host-memory"
@@ -272,7 +273,7 @@ export function createTerminalSessionsRouter(
             )
             throw new TRPCError({
               code: "TOO_MANY_REQUESTS",
-              message: "runner insufficient free memory",
+              message: INSUFFICIENT_MEMORY_MESSAGE,
             })
           }
           reserveWarmupMemory(input.container_name, requiredMemoryMb)
@@ -503,6 +504,8 @@ export function createTerminalSessionsRouter(
                 expiresAtMs: now + SESSION_LIFETIME_MS,
                 managedNetwork: networkName,
                 timeoutMs: SESSION_START_TIMEOUT_MS,
+                memoryReservationKey: input.container_name,
+                startDeadlineAtMs: now + SESSION_START_TIMEOUT_MS,
               })
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : String(err)
@@ -514,6 +517,22 @@ export function createTerminalSessionsRouter(
               throw new TRPCError({
                 code: "INTERNAL_SERVER_ERROR",
                 message: `docker run failed: ${msg}`,
+              })
+            }
+
+            if (result.atCapacity) {
+              await rollbackFailedCreate(result.stderr)
+              log.warn(
+                {
+                  container_name: input.container_name,
+                  runtime: input.runtime ?? "alpine-shell",
+                  error: result.stderr,
+                },
+                "terminal-session.start-at-capacity",
+              )
+              throw new TRPCError({
+                code: "TOO_MANY_REQUESTS",
+                message: result.stderr,
               })
             }
 

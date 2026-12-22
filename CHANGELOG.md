@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.25.1](https://github.com/guneet-xyz/easyshell/compare/v0.25.0...v0.25.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **runner:** bound and memory-check Firecracker snapshot builds ([#692](https://github.com/guneet-xyz/easyshell/issues/692)) ([#704](https://github.com/guneet-xyz/easyshell/issues/704)) ([f1f0414](https://github.com/guneet-xyz/easyshell/commit/f1f04146e742648cf5090244a7dcdecdff859445))
+* **website:** exempt Better Auth /ok health endpoint from rate limiting ([#702](https://github.com/guneet-xyz/easyshell/issues/702)) ([a43b255](https://github.com/guneet-xyz/easyshell/commit/a43b255a67fe0ab69be6c269afcf32bd7b59ff7a)), closes [#701](https://github.com/guneet-xyz/easyshell/issues/701)
+
 ## [0.25.0](https://github.com/guneet-xyz/easyshell/compare/v0.24.0...v0.25.0) (2026-12-21)
 
 

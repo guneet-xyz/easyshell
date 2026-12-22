@@ -23,6 +23,7 @@ import {
 
 import { db } from "@/db"
 import { env } from "@/env"
+import { AUTH_RATE_LIMIT } from "@/lib/server/auth-rate-limit"
 import { sendEmail } from "@/lib/server/email"
 import {
   AUTH_IP_ADDRESS_HEADERS,
@@ -605,6 +606,7 @@ export function createAuthServer() {
     onAPIError: {
       errorURL: "/login",
     },
+    rateLimit: AUTH_RATE_LIMIT,
     advanced: {
       ipAddress:
         trustedProxies.length > 0

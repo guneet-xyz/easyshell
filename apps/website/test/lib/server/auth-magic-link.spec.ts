@@ -106,6 +106,16 @@ describe("auth magic-link configuration and rate limiting", () => {
     })
   })
 
+  // #701: the stateless /ok health endpoint is exempt from Better Auth's
+  // in-memory request limiter so rollout and uptime probes never see 429s.
+  it("passes AUTH_RATE_LIMIT to Better Auth, exempting /ok", () => {
+    createAuthServer()
+
+    expect(capturedBetterAuthOptions[0]?.rateLimit).toEqual({
+      customRules: { "/ok": false },
+    })
+  })
+
   // #524: When TRUSTED_PROXIES is unset or contains only malformed IP/CIDR
   // entries, disable forwarded IP headers so Better Auth cannot fail open and
   // trust spoofed X-Forwarded-For / X-Real-IP values.

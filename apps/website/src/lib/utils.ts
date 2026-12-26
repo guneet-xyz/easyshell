@@ -42,3 +42,8 @@ export function max(...numbers: number[]): number {
 
 export const HTTP_STATUS_LOCKED = 423
 export const HTTP_STATUS_INTERNAL_SERVER_ERROR = 500
+
+/** Phones often type curly quotes, so searches treat them as straight ones. */
+export function straightenQuotes(text: string): string {
+  return text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+}

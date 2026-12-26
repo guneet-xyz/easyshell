@@ -71,6 +71,17 @@ describe("searchWikiText", () => {
     expect(await searchWikiText("backupops crontab nightly")).toEqual([])
   })
 
+  it("treats curly and straight quotes as the same", async () => {
+    const slug = "exit-stage-left"
+    expect(await searchWikiText("please don't ship it")).toContain(slug)
+    expect(await searchWikiText("please don’t ship it")).toContain(slug)
+
+    const straight = await searchWikiText('"')
+    expect(straight.length).toBeGreaterThan(0)
+    expect(await searchWikiText("“")).toEqual(straight)
+    expect(await searchWikiText("”")).toEqual(straight)
+  })
+
   it("does not match link addresses", async () => {
     expect(await searchWikiText("](/problems/")).toEqual([])
     expect(await searchWikiText("/tracks/lfcs")).toEqual([])
@@ -88,7 +99,9 @@ describe("searchWikiText", () => {
 
   it("ignores empty, oversized and invalid queries", async () => {
     expect(await searchWikiTextAction("  ")).toEqual([])
-    expect(await searchWikiTextAction("e".repeat(201))).toEqual([])
+    // Trailing spaces don't affect matching, so only the limit rejects these.
+    expect(await searchWikiTextAction("crontab".padEnd(200))).not.toEqual([])
+    expect(await searchWikiTextAction("crontab".padEnd(201))).toEqual([])
     expect(
       await searchWikiTextAction({ toString: () => "e" } as unknown as string),
     ).toEqual([])

@@ -260,11 +260,18 @@ export function attachPtyWebSocketServer(
     const onUpgradeSocketClose = (): void => {
       upgradeSocketClosed = true
     }
+    // The client can leave while attachPty() waits for a starting container.
+    const onUpgradeSocketEnd = (): void => {
+      upgradeSocketClosed = true
+      socket.destroy()
+    }
     socket.on("error", onUpgradeSocketError)
+    socket.once("end", onUpgradeSocketEnd)
     socket.once("close", onUpgradeSocketClose)
 
     const detachUpgradeSocketListeners = (): void => {
       socket.off("error", onUpgradeSocketError)
+      socket.off("end", onUpgradeSocketEnd)
       socket.off("close", onUpgradeSocketClose)
     }
 
@@ -284,6 +291,7 @@ export function attachPtyWebSocketServer(
           attachment = await backend.attachPty({
             instanceName: containerName,
             sessionSocketPath: row.socket_path,
+            isCancelled: () => socket.destroyed || upgradeSocketClosed,
           })
         } catch (err: unknown) {
           log.warn(
@@ -322,7 +330,6 @@ export function attachPtyWebSocketServer(
         wss.handleUpgrade(req, socket, head, (ws) => {
           upgraded = true
           bridgePtyStreams(ws, activeAttachment.stream, containerName, {
-            onConnect: activeAttachment.onConnect,
             onCleanup: () => activeAttachment.close(),
             limits,
           })
@@ -353,7 +360,6 @@ export function attachPtyWebSocketServer(
 }
 
 export interface BridgePtyStreamsOptions {
-  onConnect?: () => void
   onCleanup?: () => void
   limits?: Partial<PtyWsLimits>
 }
@@ -643,10 +649,7 @@ export function bridgePtyStreams(
     }
   }
 
-  ptyConn.on("connect", () => {
-    options?.onConnect?.()
-    log.info({ container_name: containerName }, "pty-ws.connected")
-  })
+  log.info({ container_name: containerName }, "pty-ws.connected")
 
   ptyConn.on("data", onPtyData)
 

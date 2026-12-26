@@ -1,3 +1,4 @@
+import { once } from "node:events"
 import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
@@ -74,6 +75,9 @@ const log = createLogger("runner:docker-backend")
 
 /** Upper bound for one exec response from a session daemon over `main.sock`. */
 const MAX_EXEC_RESPONSE_BYTES = 1024 * 1024
+/** How long an attach waits for a starting container to accept PTY connections. */
+const PTY_READY_TIMEOUT_MS = 10_000
+const PTY_READY_POLL_MS = 50
 // Linux O_PATH (not exported by node:fs); same value on x86_64 and arm64.
 const O_PATH = 0o10000000
 /** Safe single-path-segment instance/container name regex (mirrors docker/cli.ts). */
@@ -119,6 +123,49 @@ function openUnixSocketNoFollow(socketPath: string): number | null {
     }
     return null
   }
+}
+
+/**
+ * Connects to a container's PTY socket, or returns `null` while the socket is
+ * missing or bound but not listening yet. A refused connection never reaches
+ * the PTY server, so retrying cannot displace another client.
+ */
+async function connectPtySocket(
+  socketPath: string,
+): Promise<net.Socket | null> {
+  const fd = openUnixSocketNoFollow(socketPath)
+  if (fd === null) return null
+  const conn = net.createConnection({ path: `/proc/self/fd/${fd}` })
+  try {
+    await once(conn, "connect")
+    return conn
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ECONNREFUSED") return null
+    throw err
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * `docker run -d` returns before the entrypoint has run the lab's boot scripts
+ * and bound pty.sock, so an attach right after create has to wait for it.
+ */
+async function waitForPtySocket(
+  socketPath: string,
+  params: AttachPtyParams,
+): Promise<net.Socket | null> {
+  const deadline = Date.now() + PTY_READY_TIMEOUT_MS
+  // Checked before connecting: a new PTY client replaces the current one.
+  while (!params.isCancelled?.()) {
+    const conn = await connectPtySocket(socketPath)
+    if (conn !== null) return conn
+    if (Date.now() >= deadline) return null
+    const inspect = await dockerInspect(params.instanceName)
+    if (!inspect.exists || !inspect.running) return null
+    await new Promise((r) => setTimeout(r, PTY_READY_POLL_MS))
+  }
+  return null
 }
 
 function execViaSessionSocket(
@@ -520,45 +567,25 @@ export class DockerBackend implements RuntimeBackend {
           params.instanceName,
           "pty.sock",
         )
-    const fd = openUnixSocketNoFollow(ptySocketPath)
-    if (fd === null) {
-      return null
-    }
+    const stream = await waitForPtySocket(ptySocketPath, params)
+    if (stream === null) return null
 
     let closed = false
-    let fdClosed = false
-    const closeFd = (): void => {
-      if (!fdClosed) {
-        fdClosed = true
-        try {
-          fs.closeSync(fd)
-        } catch {
-          // Ignore close errors.
-        }
-      }
-    }
-
-    const ptyConn = net.createConnection({ path: `/proc/self/fd/${fd}` })
-    // Prevent uncaught 'error' events if pty.sock rejects/drops before a caller
-    // attaches its own listener or after close() tears down the stream. While
-    // active, genuine runtime errors still propagate to bridgePtyStreams.
-    const onStreamErrorGuard = (): void => {
-      if (closed) {
-        closeFd()
-      }
-    }
-    ptyConn.on("error", onStreamErrorGuard)
+    // Prevent uncaught 'error' events before a caller attaches its own listener
+    // or after close() tears down the stream. While active, genuine runtime
+    // errors still propagate to bridgePtyStreams.
+    const onStreamErrorGuard = (): void => {}
+    stream.on("error", onStreamErrorGuard)
 
     return {
-      stream: ptyConn,
-      onConnect: closeFd,
+      stream,
       writeInput(data: string): boolean {
-        if (closed || ptyConn.destroyed) return false
-        return ptyConn.write(`${JSON.stringify({ type: "input", data })}\n`)
+        if (closed || stream.destroyed) return false
+        return stream.write(`${JSON.stringify({ type: "input", data })}\n`)
       },
       resize(cols: number, rows: number): boolean {
-        if (closed || ptyConn.destroyed) return false
-        return ptyConn.write(
+        if (closed || stream.destroyed) return false
+        return stream.write(
           `${JSON.stringify({
             type: "resize",
             cols: Math.trunc(cols),
@@ -569,12 +596,11 @@ export class DockerBackend implements RuntimeBackend {
       close(): void {
         if (closed) return
         closed = true
-        closeFd()
-        if (ptyConn.listenerCount("error") === 0) {
-          ptyConn.on("error", onStreamErrorGuard)
+        if (stream.listenerCount("error") === 0) {
+          stream.on("error", onStreamErrorGuard)
         }
-        if (!ptyConn.destroyed) {
-          ptyConn.destroy()
+        if (!stream.destroyed) {
+          stream.destroy()
         }
       },
     }

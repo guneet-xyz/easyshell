@@ -165,13 +165,13 @@ export interface AttachPtyParams {
   instanceName: string
   /** Session control socket path from SQLite (used by DockerBackend to locate sibling `pty.sock`). */
   sessionSocketPath?: string
+  /** Optional check that stops waiting for a PTY that is still starting. */
+  isCancelled?: () => boolean
 }
 
 export interface PtyAttachment {
   /** Bidirectional stream speaking newline-delimited EasyShell PTY JSON frames. */
   readonly stream: Duplex
-  /** Optional hook invoked once the underlying transport connects. */
-  onConnect?(): void
   /** Writes terminal input data into the attached PTY. */
   writeInput(data: string): boolean
   /** Sends a terminal resize event to the attached PTY. */
@@ -301,7 +301,8 @@ export interface RuntimeBackend {
 
   /**
    * Attaches a bidirectional PTY stream to a running interactive session for
-   * WebSocket bridging, or returns `null` if the PTY endpoint is unavailable.
+   * WebSocket bridging, waiting for an instance that is still starting, or
+   * returns `null` if the PTY endpoint is unavailable. The stream is connected.
    */
   attachPty(params: AttachPtyParams): Promise<PtyAttachment | null>
 

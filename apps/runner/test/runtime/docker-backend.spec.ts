@@ -708,7 +708,11 @@ describe("runtime/DockerBackend", () => {
 
       const backend = new DockerBackend({ workingDir: workDir })
 
-      // Missing socket returns null
+      // Missing socket of a container that is gone returns null
+      dockerMocks.inspect.mockResolvedValueOnce({
+        exists: false,
+        running: false,
+      })
       expect(
         await backend.attachPty({ instanceName: "nonexistent" }),
       ).toBeNull()
@@ -723,7 +727,6 @@ describe("runtime/DockerBackend", () => {
       expect(attachment).not.toBeNull()
 
       const serverConn = await connPromise
-      attachment!.onConnect?.()
       expect(attachment!.writeInput("echo hi\r")).toBe(true)
       expect(attachment!.resize(120.9, 40.2)).toBe(true)
 
@@ -741,6 +744,78 @@ describe("runtime/DockerBackend", () => {
       serverConn.destroy()
       expect(attachment!.writeInput("after-close")).toBe(false)
       expect(attachment!.resize(80, 24)).toBe(false)
+    })
+
+    it("waits for a starting container to bind and listen on pty.sock (#709)", async () => {
+      const workDir = makeTempDir("docker-be-pty-wait")
+      const sessionDir = path.join(workDir, "sessions", "sess-wait")
+      fs.mkdirSync(sessionDir, { recursive: true })
+      const ptySock = path.join(sessionDir, "pty.sock")
+      const backend = new DockerBackend({ workingDir: workDir })
+
+      let attached = false
+      const attaching = backend
+        .attachPty({ instanceName: "sess-wait" })
+        .finally(() => {
+          attached = true
+        })
+
+      // No socket yet: the entrypoint is still running boot scripts.
+      await vi.waitFor(() =>
+        expect(dockerMocks.inspect.mock.calls.length).toBeGreaterThan(1),
+      )
+      expect(attached).toBe(false)
+
+      // Socket file exists but refuses connections, as between bind and listen.
+      const boundSock = path.join(sessionDir, "bound.sock")
+      const boundServer = net.createServer()
+      await new Promise<void>((resolve) =>
+        boundServer.listen(boundSock, resolve),
+      )
+      fs.renameSync(boundSock, ptySock)
+      await new Promise<void>((resolve) => boundServer.close(() => resolve()))
+      const callsWhenBound = dockerMocks.inspect.mock.calls.length
+      await vi.waitFor(() =>
+        expect(dockerMocks.inspect.mock.calls.length).toBeGreaterThan(
+          callsWhenBound + 1,
+        ),
+      )
+      expect(attached).toBe(false)
+
+      const readySock = path.join(sessionDir, "ready.sock")
+      const connections: net.Socket[] = []
+      const readyServer = net.createServer((conn) => connections.push(conn))
+      openServers.push(readyServer)
+      await new Promise<void>((resolve) =>
+        readyServer.listen(readySock, resolve),
+      )
+      fs.renameSync(readySock, ptySock)
+
+      const attachment = await attaching
+      expect(attachment).not.toBeNull()
+      await vi.waitFor(() => expect(connections).toHaveLength(1))
+      attachment!.close()
+      connections[0]!.destroy()
+    })
+
+    it("stops waiting for pty.sock when the container exits or the client leaves (#709)", async () => {
+      const backend = new DockerBackend({
+        workingDir: makeTempDir("docker-be-pty-stop"),
+      })
+
+      dockerMocks.inspect
+        .mockResolvedValueOnce({ exists: true, running: true })
+        .mockResolvedValueOnce({ exists: true, running: false })
+      expect(await backend.attachPty({ instanceName: "sess-exit" })).toBeNull()
+      expect(dockerMocks.inspect).toHaveBeenCalledTimes(2)
+
+      let cancelled = false
+      const attaching = backend.attachPty({
+        instanceName: "sess-left",
+        isCancelled: () => cancelled,
+      })
+      cancelled = true
+      expect(await attaching).toBeNull()
     })
   })
 

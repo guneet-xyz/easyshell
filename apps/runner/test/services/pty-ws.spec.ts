@@ -1098,6 +1098,47 @@ describe("services/pty-ws attachPtyWebSocketServer integration", () => {
     }
   })
 
+  it("cancels a pending attachPty when the client disconnects (#709)", async () => {
+    const containerName = "easyshell-client-left"
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
+
+    let isCancelled: (() => boolean) | undefined
+    let resolveAttach!: (att: PtyAttachment | null) => void
+    const registry = makeMockPtyRegistry((params) => {
+      isCancelled = params.isCancelled
+      return new Promise((resolve) => {
+        resolveAttach = resolve
+      })
+    })
+
+    const httpServer = http.createServer()
+    const wss = attachPtyWebSocketServer(httpServer, undefined, registry)
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, "127.0.0.1", resolve),
+    )
+    const { port } = httpServer.address() as net.AddressInfo
+
+    try {
+      const { token } = signRunnerPtyToken(
+        envState.RUNNER_TOKEN,
+        containerName,
+        60_000,
+      )
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${port}/ws/terminal/${containerName}?token=${encodeURIComponent(token)}`,
+      )
+      ws.on("error", () => {})
+      await vi.waitFor(() => expect(isCancelled?.()).toBe(false))
+
+      ws.terminate()
+      await vi.waitFor(() => expect(isCancelled?.()).toBe(true))
+      resolveAttach(null)
+    } finally {
+      wss.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+    }
+  })
+
   it("invokes attachment.close() on normal WebSocket teardown", async () => {
     const containerName = "easyshell-normal-close"
     seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")

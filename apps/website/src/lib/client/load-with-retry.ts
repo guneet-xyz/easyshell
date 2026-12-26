@@ -1,3 +1,5 @@
+import { unstable_isUnrecognizedActionError } from "next/navigation"
+
 import { sleep } from "@/lib/utils"
 
 const FIRST_RETRY_MS = 1_000
@@ -12,8 +14,8 @@ function isServerError(error: unknown) {
 /**
  * Calls `load` until it succeeds, so a dropped connection doesn't stop a page
  * that is waiting for a result. Waits longer after each failure. Rethrows once
- * cancelled, or when the server keeps answering with an error, because more
- * requests won't help then.
+ * cancelled, or when more requests won't help: the server keeps answering with
+ * an error, or the website was updated and no longer knows this page's action.
  */
 export async function loadWithRetry<T>(
   load: () => Promise<T>,
@@ -25,6 +27,7 @@ export async function loadWithRetry<T>(
     try {
       return await load()
     } catch (error) {
+      if (unstable_isUnrecognizedActionError(error)) throw error
       if (isServerError(error)) serverErrors++
       if (isCancelled() || serverErrors >= MAX_SERVER_ERRORS) throw error
       await sleep(delay)

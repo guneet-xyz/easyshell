@@ -230,6 +230,9 @@ export function ReportBugButton({
   return (
     <>
       {trigger}
+      {summary || description || expectedBehavior ? (
+        <span hidden data-unsent-draft />
+      ) : null}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>

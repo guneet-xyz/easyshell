@@ -20,8 +20,8 @@ function hasTypedText(): boolean {
 }
 
 /**
- * Reloads at most once per submission: old and new websites run side by side
- * during a rollout, so the next page may be out of date too.
+ * Reloads at most once per submission, in case the next page is out of date
+ * too. Some browsers ignore writes to storage, so check that it was saved.
  */
 function reloadOnce(submissionId: number): boolean {
   if (hasTypedText()) return false
@@ -29,6 +29,7 @@ function reloadOnce(submissionId: number): boolean {
     const key = `${RELOADED_KEY_PREFIX}${submissionId}`
     if (window.sessionStorage.getItem(key)) return false
     window.sessionStorage.setItem(key, "1")
+    if (window.sessionStorage.getItem(key) !== "1") return false
   } catch {
     return false
   }

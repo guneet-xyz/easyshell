@@ -178,6 +178,7 @@ export function Submission({
     let cancelled = false
     let sawInProgress = isNewlyCreatedSubmission(submissionId)
     let cleanupCelebration: (() => void) | null = null
+    let outdated = false
     setProblem(null)
 
     void (async () => {
@@ -187,6 +188,9 @@ export function Submission({
           newInfo = await loadWithRetry(
             () => getSubmissionInfo({ submissionId }),
             () => cancelled,
+            () => {
+              outdated = true
+            },
           )
         } catch (error) {
           if (cancelled) return
@@ -222,7 +226,8 @@ export function Submission({
               notifyProblemStatusChange(problemSlug, "attempted")
             }
 
-            if (!hasSubmissionRefreshed(submissionId)) {
+            // During an update, a refresh would load the whole page too early.
+            if (!outdated && !hasSubmissionRefreshed(submissionId)) {
               markSubmissionRefreshed(submissionId)
               router.refresh()
             }

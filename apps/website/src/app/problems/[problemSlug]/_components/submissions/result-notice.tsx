@@ -15,7 +15,7 @@ const MESSAGES: Record<ResultProblem, { title: string; description: string }> =
     "signed-out": {
       title: "You're signed out",
       description:
-        "Sign in with the same account, then open this submission from the Submissions tab to see your result.",
+        "Sign in with the same account, then open this submission from the Submissions tab to see your result. Guest results can't be recovered after signing out.",
     },
     error: {
       title: "Couldn't load your result",

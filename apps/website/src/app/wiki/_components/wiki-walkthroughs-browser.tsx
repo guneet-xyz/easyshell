@@ -13,7 +13,7 @@ import Link from "next/link"
 import { useMemo, useRef, useState } from "react"
 
 import { useWikiTextSearch } from "@/lib/client/wiki-text-search"
-import { cn } from "@/lib/utils"
+import { cn, straightenQuotes } from "@/lib/utils"
 
 export type WalkthroughDifficultyFilter = "all" | "easy" | "medium" | "hard"
 
@@ -55,7 +55,8 @@ export function filterWikiWalkthroughs(
     textMatches?: ReadonlyArray<string> | null
   },
 ): Array<WikiWalkthroughItem> {
-  const normalizedQuery = filters.query.trim().toLowerCase()
+  const normalize = (text: string) => straightenQuotes(text).toLowerCase()
+  const normalizedQuery = normalize(filters.query.trim())
   const numericQuery = normalizedQuery.startsWith("#")
     ? normalizedQuery.slice(1)
     : normalizedQuery
@@ -67,7 +68,7 @@ export function filterWikiWalkthroughs(
   if (!normalizedQuery) return candidates.filter((item) => !item.isGuide)
 
   const matchesDetails = (item: WikiWalkthroughItem) => {
-    if (item.title.toLowerCase().includes(normalizedQuery)) return true
+    if (normalize(item.title).includes(normalizedQuery)) return true
     if (item.slug.toLowerCase().includes(normalizedQuery)) return true
     if (
       item.problemId !== null &&
@@ -75,8 +76,13 @@ export function filterWikiWalkthroughs(
     ) {
       return true
     }
-    if (item.description?.toLowerCase().includes(normalizedQuery)) return true
-    if (item.tags.some((tag) => tag.toLowerCase().includes(normalizedQuery))) {
+    if (
+      item.description &&
+      normalize(item.description).includes(normalizedQuery)
+    ) {
+      return true
+    }
+    if (item.tags.some((tag) => normalize(tag).includes(normalizedQuery))) {
       return true
     }
     return false

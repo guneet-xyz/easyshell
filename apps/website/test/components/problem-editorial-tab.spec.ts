@@ -648,4 +648,20 @@ describe("/wiki hub filterWikiWalkthroughs", () => {
       search("nginx", ["say-hello", "lfcs-guide-networking"], "easy"),
     ).toEqual(["say-hello"])
   })
+  it("treats curly and straight quotes as the same", () => {
+    const quoted = [
+      { ...items[0]!, slug: "title", title: "Don't Panic" },
+      { ...items[0]!, slug: "summary", description: "Please don’t panic." },
+      { ...items[0]!, slug: "tag", tags: ["don't panic"] },
+      { ...items[0]!, slug: "other" },
+    ]
+    for (const query of ["don't panic", "don’t panic", "DON‘T PANIC"]) {
+      expect(
+        filterWikiWalkthroughs(quoted, { query, difficulty: "all" }).map(
+          ({ slug }) => slug,
+        ),
+        query,
+      ).toEqual(["title", "summary", "tag"])
+    }
+  })
 })

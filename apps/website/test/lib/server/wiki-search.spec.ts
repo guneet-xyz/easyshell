@@ -71,6 +71,17 @@ describe("searchWikiText", () => {
     expect(await searchWikiText("backupops crontab nightly")).toEqual([])
   })
 
+  it("treats curly and straight quotes as the same", async () => {
+    const slug = "exit-stage-left"
+    expect(await searchWikiText("please don't ship it")).toContain(slug)
+    expect(await searchWikiText("please don’t ship it")).toContain(slug)
+
+    const straight = await searchWikiText('"')
+    expect(straight.length).toBeGreaterThan(0)
+    expect(await searchWikiText("“")).toEqual(straight)
+    expect(await searchWikiText("”")).toEqual(straight)
+  })
+
   it("does not match link addresses", async () => {
     expect(await searchWikiText("](/problems/")).toEqual([])
     expect(await searchWikiText("/tracks/lfcs")).toEqual([])

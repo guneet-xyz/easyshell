@@ -99,7 +99,9 @@ describe("searchWikiText", () => {
 
   it("ignores empty, oversized and invalid queries", async () => {
     expect(await searchWikiTextAction("  ")).toEqual([])
-    expect(await searchWikiTextAction("e".repeat(201))).toEqual([])
+    // Trailing spaces don't affect matching, so only the limit rejects these.
+    expect(await searchWikiTextAction("crontab".padEnd(200))).not.toEqual([])
+    expect(await searchWikiTextAction("crontab".padEnd(201))).toEqual([])
     expect(
       await searchWikiTextAction({ toString: () => "e" } as unknown as string),
     ).toEqual([])

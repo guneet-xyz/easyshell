@@ -158,10 +158,10 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     ).toBeVisible()
 
     const walkthroughSearch = page.getByRole("textbox", {
-      name: "Search solution walkthroughs",
+      name: "Search guides and walkthroughs",
     })
     const clearWalkthroughSearch = page.getByRole("button", {
-      name: "Clear walkthrough search",
+      name: "Clear wiki search",
     })
     await expect(walkthroughSearch).toBeVisible()
     await expect(async () => {
@@ -206,6 +206,94 @@ test.describe("easyshell browser E2E — learner journeys", () => {
 
     expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
     expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("wiki search looks through page text without showing it", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const search = page.getByRole("textbox", {
+      name: "Search guides and walkthroughs",
+    })
+    const results = page.locator("#walkthroughs li")
+    const phrase = "crontab -u backupops"
+    const responses: string[] = []
+    page.on("response", (response) => {
+      if (response.request().headers()["next-action"]) {
+        void response.text().then((text) => responses.push(text))
+      }
+    })
+
+    // The page doesn't carry the text or ask for it before a search.
+    const html = await (await page.request.get(`${websiteUrl}/wiki`)).text()
+    expect(html).toContain("lfcs-cron-backup-schedule")
+    expect(html).not.toContain(phrase)
+    await gotoExpect200(page, `${websiteUrl}/wiki`)
+    await expect(results.first()).toBeVisible()
+    expect(responses).toEqual([])
+
+    await search.pressSequentially(phrase, { delay: 20 })
+    await expect(results).toHaveCount(1)
+    await expect(
+      results.locator('a[href="/wiki/lfcs-cron-backup-schedule"]').first(),
+    ).toBeVisible()
+    await expect(results.getByText("Spoilers")).toBeVisible()
+    await expect(results).not.toContainText(phrase)
+    await expect.poll(() => responses.length).toBeGreaterThan(0)
+    expect(responses.join("\n")).not.toContain("crontab")
+
+    // Study guides are found too.
+    await search.fill("kubectl rollout")
+    await expect(
+      results.filter({ hasText: "Study Guide" }).first(),
+    ).toBeVisible()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("wiki search falls back to titles, summaries and tags when text search fails", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const search = page.getByRole("textbox", {
+      name: "Search guides and walkthroughs",
+    })
+    const results = page.locator("#walkthroughs li")
+    let failing = true
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.route("**/wiki", async (route) => {
+      if (!route.request().headers()["next-action"] || !failing) {
+        return route.continue()
+      }
+      await held
+      await route.abort()
+    })
+
+    await gotoExpect200(page, `${websiteUrl}/wiki`)
+    await search.fill("Say Hello")
+    const titleMatch = results.locator('a[href="/wiki/say-hello"]').first()
+    await expect(titleMatch).toBeVisible()
+    await expect(page.getByText("Searching page text…").first()).toBeAttached()
+    release()
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Couldn't search" }),
+    ).toBeVisible()
+    await expect(titleMatch).toBeVisible()
+
+    failing = false
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Couldn't search" }),
+    ).toBeHidden()
+    await expect(search).toBeFocused()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
   })
 
   test("problem workspace (say-hello): Description/Editorial tabs, inline spoiler shield, and Hints confirmation modal", async ({

@@ -48,6 +48,19 @@ export default async function Page() {
     0,
   )
 
+  const searchableGuides: Array<WikiWalkthroughItem> = studyGuideGroups
+    .flatMap((group) => group.guides)
+    .map((guide) => ({
+      slug: guide.slug,
+      title: guide.title,
+      lastEditedIso: guide.lastEdited.toISOString(),
+      problemId: null,
+      difficulty: null,
+      description: guide.description,
+      tags: [],
+      isGuide: true,
+    }))
+
   const walkthroughs: Array<WikiWalkthroughItem> = pages
     .filter((page) => page.type === "editorial")
     .map((page) => {
@@ -241,7 +254,9 @@ export default async function Page() {
             </p>
           </div>
 
-          <WikiWalkthroughsBrowser items={walkthroughs} />
+          <WikiWalkthroughsBrowser
+            items={[...searchableGuides, ...walkthroughs]}
+          />
         </section>
       </main>
 

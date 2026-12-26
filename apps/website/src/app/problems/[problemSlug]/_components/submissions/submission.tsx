@@ -26,6 +26,7 @@ import {
   isSubmissionInProgress,
 } from "@/lib/client/celebration"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
+import { loadWithRetry } from "@/lib/client/load-with-retry"
 import {
   clearSubmissionRefreshed,
   hasSubmissionRefreshed,
@@ -174,7 +175,16 @@ export function Submission({
 
     void (async () => {
       while (!cancelled) {
-        const newInfo = await getSubmissionInfo({ submissionId })
+        let newInfo: Awaited<ReturnType<typeof getSubmissionInfo>>
+        try {
+          newInfo = await loadWithRetry(
+            () => getSubmissionInfo({ submissionId }),
+            () => cancelled,
+          )
+        } catch (error) {
+          if (cancelled) return
+          throw error
+        }
         if (cancelled) return
         setInfo(newInfo)
 

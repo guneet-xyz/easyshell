@@ -41,11 +41,28 @@ test.afterAll(async () => {
   await sql.end()
 })
 
-test.beforeEach(async ({ context }) => {
-  // The page waits up to 15 seconds before it gives up.
-  test.setTimeout(60_000)
+test.beforeEach(async ({ context, page }) => {
   await context.addCookies(signedIn.cookies)
+  // The page waits up to 15 seconds before it gives up or reloads. `eventually`
+  // moves its clock forward instead of waiting.
+  await page.clock.install()
 })
+
+/** Moves the page's clock forward a second at a time until `check` passes. */
+async function eventually(page: Page, check: () => Promise<void>) {
+  await expect(async () => {
+    await page.clock.fastForward(1_000)
+    await check()
+  }).toPass({ intervals: [100], timeout: 25_000 })
+}
+
+/** Gives the page `seconds` to do something that it shouldn't. */
+async function letTimePass(page: Page, seconds: number) {
+  for (let second = 0; second < seconds; second++) {
+    await page.clock.fastForward(1_000)
+    await page.waitForTimeout(50)
+  }
+}
 
 async function storePass(submissionId: number) {
   await sql`
@@ -82,34 +99,69 @@ async function openRunningSubmission(page: Page) {
 }
 
 /**
- * Answers like a website that was updated after this page loaded. With
- * `untilReload`, the next page load gets the new website.
+ * Updates the website under an open page, which the new website then rejects.
+ *
+ * The old website keeps answering every other request for `overlap` checks, as
+ * both run side by side during a rollout. A page loaded in that time gets its
+ * scripts from either, and each only has its own. With `newPageIsOld`, pages
+ * loaded after the update are rejected too.
  */
-async function updateWebsite(page: Page, { untilReload = true } = {}) {
+async function updateWebsite(
+  page: Page,
+  { overlap = 0, newPageIsOld = false } = {},
+) {
+  const update = { rejected: 0, overlapping: overlap > 0 }
+  let checks = 0
+  let scripts = 0
   let outdated = true
-  await page.route(
-    (url) => url.pathname === PROBLEM_PATH,
-    async (route) => {
-      const request = route.request()
-      if (request.isNavigationRequest() && untilReload) outdated = false
-      if (!request.headers()["next-action"] || !outdated) {
-        return route.continue()
-      }
-      await route.fulfill({
-        status: 409,
-        headers: { "x-nextjs-action-not-found": "1" },
-        contentType: "text/plain",
-        body: "Server action not found.",
-      })
-    },
-  )
+  let mixedPage = false
+  await page.route("**/*", async (route) => {
+    const request = route.request()
+    const { pathname } = new URL(request.url())
+    if (request.isNavigationRequest()) {
+      mixedPage = update.overlapping
+      outdated = newPageIsOld
+    }
+    if (mixedPage && pathname.startsWith("/_next/static/")) {
+      return ++scripts % 2
+        ? route.fulfill({ status: 404, body: "" })
+        : route.continue()
+    }
+    if (update.overlapping && request.headers().rsc) {
+      // Next.js loads the whole page if a refresh is answered by another build.
+      return route.fulfill({ contentType: "text/html", body: "" })
+    }
+    if (!request.headers()["next-action"]) return route.continue()
+
+    checks++
+    update.overlapping = checks < overlap
+    if (!outdated || (checks <= overlap && checks % 2 === 0)) {
+      return route.continue()
+    }
+    update.rejected++
+    await route.fulfill({
+      status: 409,
+      headers: { "x-nextjs-action-not-found": "1" },
+      contentType: "text/plain",
+      body: "Server action not found.",
+    })
+  })
+  return update
 }
 
 const verdict = (page: Page) => page.getByTestId("submission-verdict-bar")
 const notice = (page: Page) => page.getByTestId("submission-result-notice")
 
+async function expectPassed(page: Page) {
+  await eventually(page, () =>
+    expect(verdict(page)).toContainText("Passed", { timeout: 200 }),
+  )
+}
+
 async function expectNotice(page: Page, title: string) {
-  await expect(notice(page)).toContainText(title, { timeout: 30_000 })
+  await eventually(page, () =>
+    expect(notice(page)).toContainText(title, { timeout: 200 }),
+  )
   await expect(notice(page)).toHaveRole("alert")
   await expect(notice(page)).not.toContainText(/fail/i)
   await expect(verdict(page)).toBeHidden()
@@ -134,51 +186,101 @@ test("a dropped connection doesn't stop the page from showing the result", async
   )
   await storePass(id)
 
-  await expect(verdict(page)).toContainText("Passed", { timeout: 20_000 })
+  await expectPassed(page)
   expect(dropped).toBe(3)
   expect(seen.pageLoads).toBe(1)
   expect(seen.pageErrors).toEqual([])
 })
 
-test("a page left open while the website is updated reloads once and shows the result", async ({
+test("a page waits for a rolling update to end before it reloads", async ({
   page,
 }) => {
   const { id, seen } = await openRunningSubmission(page)
-  await updateWebsite(page)
+  // Longer than the page's own wait, which must start again each time the old
+  // website answers.
+  const update = await updateWebsite(page, { overlap: 23 })
+  await eventually(page, async () => expect(update.overlapping).toBe(false))
+  expect(seen.pageLoads).toBe(1)
   await storePass(id)
 
-  await expect(verdict(page)).toContainText("Passed", { timeout: 20_000 })
+  await expectPassed(page)
   expect(seen.pageLoads).toBe(2)
+  expect(update.rejected).toBeGreaterThanOrEqual(12 + 15)
   expect(seen.pageErrors).toEqual([])
+})
+
+test("a result that arrives during a rolling update is shown without loading the page again", async ({
+  page,
+}) => {
+  const { id, seen } = await openRunningSubmission(page)
+  const update = await updateWebsite(page, { overlap: 1_000 })
+  await eventually(page, async () => expect(update.rejected).toBeGreaterThan(1))
+  await storePass(id)
+
+  await expectPassed(page)
+  await letTimePass(page, 5)
+  expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+})
+
+test("a page doesn't reload after the learner leaves the result", async ({
+  page,
+}) => {
+  const { id, seen } = await openRunningSubmission(page)
+  const update = await updateWebsite(page)
+  await storePass(id)
+  await eventually(page, async () => expect(update.rejected).toBeGreaterThan(3))
+  expect(seen.pageLoads).toBe(1)
+
+  await page.getByRole("link", { name: "Back" }).click()
+  await expect(
+    page.getByRole("textbox", { name: "Shell command submission" }),
+  ).toBeVisible()
+  const { checks } = seen
+  await letTimePass(page, 25)
+  expect(seen).toMatchObject({ pageLoads: 1, checks, pageErrors: [] })
 })
 
 test("a page that is still out of date after reloading asks the learner to reload", async ({
   page,
 }) => {
   const { seen } = await openRunningSubmission(page)
-  await updateWebsite(page, { untilReload: false })
+  await updateWebsite(page, { newPageIsOld: true })
 
   await expectNotice(page, "easyshell was just updated")
   expect(seen.pageLoads).toBe(2)
 
   // It has stopped asking, and doesn't reload again.
   const { checks } = seen
-  await page.waitForTimeout(3_000)
-  expect(seen).toEqual({ pageLoads: 2, checks, pageErrors: [] })
+  await letTimePass(page, 25)
+  expect(seen).toMatchObject({ pageLoads: 2, checks, pageErrors: [] })
 })
 
-test("an unsent bug report isn't lost when the website is updated", async ({
+test("a page never reloads by itself when the browser doesn't save that it did", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {}
+  })
+  const { seen } = await openRunningSubmission(page)
+  await updateWebsite(page, { newPageIsOld: true })
+
+  await expectNotice(page, "easyshell was just updated")
+  expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+})
+
+test("a bug report started while the website is updated isn't lost", async ({
   page,
 }) => {
   const { id, seen } = await openRunningSubmission(page)
+  const update = await updateWebsite(page)
+  await storePass(id)
+  await eventually(page, async () => expect(update.rejected).toBeGreaterThan(3))
   const draft = page.getByRole("dialog").getByRole("textbox").first()
   await page.getByTestId("navbar-report-bug-btn").click()
   await draft.fill("My draft")
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toBeHidden()
 
-  await updateWebsite(page)
-  await storePass(id)
   await expectNotice(page, "easyshell was just updated")
   expect(seen.pageLoads).toBe(1)
   await page.getByTestId("navbar-report-bug-btn").click()
@@ -186,7 +288,7 @@ test("an unsent bug report isn't lost when the website is updated", async ({
   await page.keyboard.press("Escape")
 
   await notice(page).getByRole("button", { name: "Reload page" }).click()
-  await expect(verdict(page)).toContainText("Passed")
+  await expectPassed(page)
   expect(seen.pageErrors).toEqual([])
 })
 
@@ -199,6 +301,7 @@ test("a learner whose login expired is asked to sign in again", async ({
   await storePass(id)
 
   await expectNotice(page, "You're signed out")
+  await expect(notice(page)).toContainText("Guest results can't be recovered")
   expect(seen.pageLoads).toBe(1)
   expect(seen.pageErrors).toEqual([])
   await notice(page).getByRole("link", { name: "Sign in" }).click()

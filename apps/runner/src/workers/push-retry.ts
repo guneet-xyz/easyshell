@@ -1,6 +1,9 @@
 // ==========================================
 // push-retry worker
 //
+// `pushGradedResult` sends a graded submission as soon as it is stored. The
+// loop below is the safety net for everything else and for failed pushes.
+//
 // Every 10s, scans the SQLite `accepted_job` table for terminal-status rows
 // (succeeded|failed|cancelled) that have not yet been ack'd by the
 // Coordinator (push_acked=0), and replays them via jobs.reportResult.
@@ -35,6 +38,7 @@ import {
 import {
   emitBlockedStillLog,
   getBackoffMs,
+  isAuthBlocked,
   onAuthReject,
   onAuthSuccess,
   onNonAuthError,
@@ -165,14 +169,49 @@ function rowToPayload(row: PendingRow): ReportResultPayload {
   }
 }
 
-async function pushOnce(): Promise<void> {
-  const client = getCoordinatorClient()
+const PENDING_ROW_COLUMNS = `job_id, status, stdout, stderr, exit_code, fs, verify_result,
+              error_message, started_at, finished_at`
 
+/** Pushes one row and records the outcome. Returns false on an auth reject. */
+async function pushRow(row: PendingRow): Promise<boolean> {
   const db = getDb(env.RUNNER_DB_PATH)
-  const pending = db
+  try {
+    const payload = rowToPayload(row)
+    await getCoordinatorClient().jobs.reportResult.mutate({
+      job_id: row.job_id,
+      outcome: payload,
+    })
+    db.prepare("UPDATE accepted_job SET push_acked=1 WHERE job_id=?").run(
+      row.job_id,
+    )
+    onAuthSuccess()
+    log.info({ job_id: row.job_id }, "push.acked")
+  } catch (err: unknown) {
+    if (is401(err)) {
+      // Do NOT bump push_attempts on this row: auth-backoff is a credential
+      // concern, not a per-row retry-exhaustion concern.
+      await onAuthReject()
+      return false
+    }
+    onNonAuthError()
+    db.prepare(
+      "UPDATE accepted_job SET push_attempts=push_attempts+1, last_push_at=? WHERE job_id=?",
+    ).run(Date.now(), row.job_id)
+    log.warn(
+      {
+        job_id: row.job_id,
+        error: err instanceof Error ? err.message : String(err),
+      },
+      "push.failed",
+    )
+  }
+  return true
+}
+
+async function pushOnce(): Promise<void> {
+  const pending = getDb(env.RUNNER_DB_PATH)
     .prepare(
-      `SELECT job_id, status, stdout, stderr, exit_code, fs, verify_result,
-              error_message, started_at, finished_at
+      `SELECT ${PENDING_ROW_COLUMNS}
          FROM accepted_job
         WHERE status IN ('succeeded','failed','cancelled','lost')
           AND push_acked=0
@@ -182,38 +221,41 @@ async function pushOnce(): Promise<void> {
     .all(BATCH_SIZE) as PendingRow[]
 
   for (const row of pending) {
-    try {
-      const payload = rowToPayload(row)
-      await client.jobs.reportResult.mutate({
-        job_id: row.job_id,
-        outcome: payload,
-      })
-      db.prepare("UPDATE accepted_job SET push_acked=1 WHERE job_id=?").run(
-        row.job_id,
+    // A 401 aborts the batch: subsequent rows would all 401 too.
+    if (!(await pushRow(row))) return
+  }
+}
+
+/**
+ * Pushes a graded submission right away so the learner does not wait for the
+ * next loop tick. Never throws; a failed push is left for the loop.
+ *
+ * Only `succeeded` rows are sent. A `failed` row makes the coordinator requeue
+ * the testcase, so it stays on the loop: pushing it at once would burn every
+ * attempt within seconds of a brief fault.
+ *
+ * May overlap a loop tick for the same row. That is safe because
+ * `jobs.reportResult` is idempotent.
+ */
+export async function pushGradedResult(jobId: string): Promise<void> {
+  if (isAuthBlocked()) return
+  try {
+    const row = getDb(env.RUNNER_DB_PATH)
+      .prepare(
+        `SELECT ${PENDING_ROW_COLUMNS}
+         FROM accepted_job
+        WHERE job_id=? AND status='succeeded' AND push_acked=0`,
       )
-      onAuthSuccess()
-      log.info({ job_id: row.job_id }, "push.acked")
-    } catch (err: unknown) {
-      if (is401(err)) {
-        // 401 aborts the batch: (a) do NOT bump push_attempts on this row
-        // (auth-backoff is a credential concern, not a per-row retry-exhaustion
-        // concern), (b) do NOT attempt subsequent rows (they'd all 401 too and
-        // would spuriously bump every row's push_attempts counter).
-        await onAuthReject()
-        return
-      }
-      onNonAuthError()
-      db.prepare(
-        "UPDATE accepted_job SET push_attempts=push_attempts+1, last_push_at=? WHERE job_id=?",
-      ).run(Date.now(), row.job_id)
-      log.warn(
-        {
-          job_id: row.job_id,
-          error: err instanceof Error ? err.message : String(err),
-        },
-        "push.failed",
-      )
-    }
+      .get(jobId) as PendingRow | undefined
+    if (row) await pushRow(row)
+  } catch (err: unknown) {
+    log.error(
+      {
+        job_id: jobId,
+        error: err instanceof Error ? err.message : String(err),
+      },
+      "push.immediate-error",
+    )
   }
 }
 

@@ -96,6 +96,7 @@ import {
   combineVerifyResults,
   DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS,
 } from "../services/sidecar-verify"
+import { pushGradedResult } from "../workers/push-retry"
 
 const log = createLogger("runner:jobs")
 
@@ -275,7 +276,8 @@ async function waitForSubmissionContainerReady(
 // Kicks off the detached submission pipeline in an async IIFE. Does NOT await
 // — the tRPC handler returns "accepted" immediately and this work continues
 // in the background. All terminal state is written to SQLite; the push-retry
-// worker is responsible for relaying it to the coordinator.
+// worker is responsible for relaying it to the coordinator (graded results
+// straight away, everything else on its next tick).
 
 function runSubmissionJob(params: {
   backend: RuntimeBackend
@@ -729,6 +731,8 @@ function runSubmissionJob(params: {
       recordFailedResult(db, jobId, message)
       log.error({ job_id: jobId, error: message }, "job.submission.error")
     } finally {
+      // Not awaited: teardown must not delay the result, or the reverse.
+      void pushGradedResult(jobId)
       // Strict teardown order: ALWAYS remove learner + sidecar instances
       // BEFORE removing the managed `--internal` network and temp dirs.
       try {

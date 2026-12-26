@@ -187,6 +187,10 @@ pnpm --filter @easyshell/coordinator run dev
 pnpm --filter @easyshell/runner run dev
 ```
 
+### Published Images
+
+Each release publishes application images for the website, coordinator, runner and migrator. Only the latest 2 versions of each application image stay available on `cr.guneet.dev`. See [Releases](docs/releases.md#application-images) for the tags and how to build an older version, and [Deployment](docs/deployment.md) for how to run them.
+
 ---
 
 ## Environment Variables

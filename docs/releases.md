@@ -42,6 +42,18 @@ Each image is built natively on `ubuntu-24.04` (`linux/amd64`) and `ubuntu-24.04
 
 There are no other tags (no `edge`, `sha-…` or unprefixed versions). `vX.Y`, `vX` and `latest` only move when the release is the repository's latest GitHub Release, so re-running an older release never moves them back. The run summary lists each image's index digest.
 
+Only the latest 2 versions of each application image stay available on `cr.guneet.dev`. If you pin a version, upgrade before it is removed, or build that version from its Git tag. When a version is removed, its digest goes too, and so does an alias that still points to it, such as an old `vX.Y`.
+
+To build an old version, use the image's Dockerfile from the table above. For example, for the website:
+
+```sh
+git clone --depth 1 --branch vX.Y.Z https://github.com/guneet-xyz/easyshell.git
+cd easyshell
+docker build --file apps/website/Dockerfile --tag easyshell/website:vX.Y.Z .
+```
+
+The image you build has a different digest from the published one.
+
 Deployments pin `vX.Y.Z@sha256:…` (or a digest), never `latest` or an alias. Publishing a release doesn't change a running deployment; upgrading one is a separate change in its deployment repository.
 
 The website image compiles in `NEXT_PUBLIC_POSTHOG_KEY` and `POSTHOG_HOST` from the GitHub variables of the same names (repository or `release` environment variables). Both are optional and public; without them analytics are off.
@@ -55,6 +67,8 @@ Each problem testcase has its own image, `cr.guneet.dev/easyshell-problems/<prob
 
 They are otherwise published like the application images, in the same release run (`.github/workflows/publish-problem-images.yml`): built natively for `linux/amd64` and `linux/arm64`, pushed by digest with SBOM and provenance attestations, pulled back, and tested with that problem's tests before `latest` moves to the new multi-architecture index. The changed problems are split into at most 12 batches, built for both architectures with at most 12 jobs at a time.
 
+Problem images have no versions. Their `latest` tag stays available while the live EasyShell version, or the version deployed before it, uses the problem.
+
 Moving `latest` changes what new sessions and submissions use as soon as the release finishes, without a deployment. Only the repository's latest release moves problem images, so re-running an older release can't overwrite newer ones.
 
 ### Which problem images are rebuilt
@@ -66,7 +80,7 @@ Moving `latest` changes what new sessions and submissions use as soon as the rel
 - Nothing else (the apps, the wiki and series, docs) rebuilds problem images. A release without such changes builds none.
 - Without a previous release, as for `v0.1.0`, every problem image is built.
 
-Images of deleted problems or testcases stay in the registry; delete them there if needed.
+Releases don't remove the images of deleted problems or testcases. How long those stay is described under [Problem images](#problem-images).
 
 ## One-time setup
 

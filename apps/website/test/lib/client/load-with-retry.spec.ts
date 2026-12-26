@@ -1,3 +1,4 @@
+import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { loadWithRetry } from "@/lib/client/load-with-retry"
@@ -40,6 +41,13 @@ describe("loadWithRetry", () => {
 
     await loaded
     expect(load).toHaveBeenCalledTimes(5)
+  })
+
+  it("gives up at once when the website was updated and no longer knows the action", async () => {
+    const load = vi.fn().mockRejectedValue(new UnrecognizedActionError("old"))
+
+    await expect(loadWithRetry(load, () => false)).rejects.toThrow("old")
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   it("sends nothing more once the page has moved on", async () => {

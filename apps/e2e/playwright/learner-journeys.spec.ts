@@ -231,6 +231,67 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
   })
 
+  test("problem workspace (say-hello): Prompt settings dialog opens, closes, and saves the multi-line prompt", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    await gotoExpect200(
+      page,
+      `${websiteUrl}/problems/say-hello?tab=submissions`,
+    )
+
+    const trigger = page.getByRole("button", { name: "Prompt settings" })
+    const prompt = page.getByRole("textbox", {
+      name: "Shell command submission",
+    })
+    const dialog = page.getByRole("dialog", { name: "Prompt Settings" })
+    const multilineSwitch = dialog.getByRole("switch", {
+      name: "Multi-Line Submission Prompt",
+    })
+
+    // 1. Single-line by default: Enter does not add a line.
+    await prompt.fill("echo one")
+    await prompt.press("Enter")
+    await expect(prompt).toHaveValue("echo one")
+
+    // 2. Mouse: open -> Close button returns focus to the trigger.
+    await trigger.click()
+    await expect(dialog).toBeVisible()
+    await expect(multilineSwitch).not.toBeChecked()
+    await dialog.getByRole("button", { name: "Close" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+
+    // 3. Keyboard: open -> turn on multi-line -> Escape returns focus.
+    await trigger.press("Enter")
+    await expect(dialog).toBeVisible()
+    await multilineSwitch.press("Space")
+    await expect(multilineSwitch).toBeChecked()
+    // While the trigger's tooltip fades out, Escape goes to it instead.
+    await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+
+    // 4. The setting applies straight away and keeps the typed command.
+    await prompt.press("End")
+    await prompt.press("Enter")
+    await prompt.pressSequentially("echo two")
+    await expect(prompt).toHaveValue("echo one\necho two")
+
+    // 5. The setting survives a reload.
+    await page.reload()
+    await prompt.fill("echo one")
+    await prompt.press("Enter")
+    await expect(prompt).toHaveValue("echo one\n")
+    await trigger.press("Space")
+    await expect(multilineSwitch).toBeChecked()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
   test("admin auth gate redirects unauthenticated visitors from /admin/runners to /login?callback=%2Fadmin%2Frunners", async ({
     page,
     websiteUrl,

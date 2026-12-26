@@ -14,7 +14,7 @@ Releases publish every image to `cr.guneet.dev`; see [Releases](releases.md) for
 | runner         | `cr.guneet.dev/easyshell/runner:vX.Y.Z`                                                                | `apps/runner/Dockerfile`             | Executes jobs through Docker. Owns Docker socket access and embedded SQLite state.                        |
 | problem images | `cr.guneet.dev/easyshell-problems/{problemSlug}-{testcaseId}:latest` (plus optional `-sidecar:latest`) | `packages/problems/scripts/build.ts` | Testcase containers and optional isolated sidecar containers, pulled by the runner at run time.           |
 
-Application images are multi-architecture (`linux/amd64`, `linux/arm64`) and tagged `vX.Y.Z`, `vX.Y`, `vX` (from 1.0) and `latest`. Deploy all four at the same version, pinned as `vX.Y.Z@sha256:…`. Problem images only have `latest`, which a release moves when the problem changes.
+Application images are multi-architecture (`linux/amd64`, `linux/arm64`) and tagged `vX.Y.Z`, `vX.Y`, `vX` (from 1.0) and `latest`. Deploy all four at the same version, pinned as `vX.Y.Z@sha256:…`. Only the latest 2 versions stay available; see [Releases](releases.md#application-images). Problem images only have `latest`, which a release moves when the problem changes.
 
 The local Compose stack in `compose.yml` starts `migrator`, `coordinator`, and `website` by default. `runner` and `runner-2` sit behind the `runners` Compose profile and are started explicitly (either directly with `docker compose --profile runners up -d runner runner-2`, or via `pnpm run docker:up:full`, which also seeds the two dev runner rows so their fixed tokens work). `session-manager` and `submission-manager` are legacy-profile placeholders only.
 
@@ -330,7 +330,7 @@ For production smoke tests, set `DATABASE_URL`, `COORDINATOR_URL`, and `WEBSITE_
 
 Website rollback is an image rollback:
 
-1. Re-point the deployment to the previous release's `website` image (`vX.Y.Z@sha256:…`).
+1. Re-point the deployment to the previous release's `website` image (`vX.Y.Z@sha256:…`). If it is no longer on `cr.guneet.dev`, [build it from its Git tag](releases.md#application-images).
 2. Restart the website service.
 3. Verify `COORDINATOR_URL` and `WEBSITE_TOKEN` still match the running coordinator.
 

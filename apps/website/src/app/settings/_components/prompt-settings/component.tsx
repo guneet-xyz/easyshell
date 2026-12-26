@@ -1,23 +1,31 @@
 "use client"
 
-import { createContext, useContext, useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useId, useState } from "react"
 
 import { Switch } from "@/components/ui/switch"
 import type { SetState } from "@/lib/client"
 
 export function PromptSettings() {
   const { multiline, setMultiline } = usePromptSettingsContext()
+  const labelId = useId()
   return (
     <div className="flex items-center justify-between">
       <div>
-        <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+        <p
+          id={labelId}
+          className="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
           Multi-Line Submission Prompt
         </p>
         <p className="text-sm text-gray-500">
           Give yourself more space to write your submission commands.
         </p>
       </div>
-      <Switch checked={multiline} onCheckedChange={setMultiline} />
+      <Switch
+        checked={multiline}
+        onCheckedChange={setMultiline}
+        aria-labelledby={labelId}
+      />
     </div>
   )
 }

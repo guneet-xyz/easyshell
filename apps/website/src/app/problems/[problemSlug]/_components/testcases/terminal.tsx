@@ -1559,7 +1559,7 @@ function LoadedTestcaseTerminal({
           </button>
         </EasyTooltip>
         <Dialog open={settingsOpen} onOpenChange={handleSettingsOpenChange}>
-          <EasyTooltip tip="Terminal Settings">
+          <EasyTooltip dontInterceptClick tip="Terminal Settings">
             <DialogTrigger asChild>
               <button
                 type="button"

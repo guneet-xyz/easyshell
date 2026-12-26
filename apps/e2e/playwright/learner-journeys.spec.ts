@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test as base, expect, type Page } from "@playwright/test"
+import postgres from "postgres"
 
 const BROWSER_STATE_PATH = path.join(
   os.tmpdir(),
@@ -143,6 +144,66 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
   })
 
+  test("browse status and bookmark icons show a tooltip and open the problem", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const signIn = await page.request.post(
+      `${websiteUrl}/api/auth/sign-in/anonymous`,
+      { headers: { origin: websiteUrl }, data: {} },
+    )
+    expect(signIn.status()).toBe(200)
+    const { user } = (await signIn.json()) as { user: { id: string } }
+
+    // Problem 1 is solved and bookmarked, problem 3 is attempted.
+    const sql = postgres(readBrowserState().databaseUrl, { max: 1 })
+    try {
+      await sql`insert into easyshell_bookmark (user_id, problem_id) values (${user.id}, 1)`
+      for (const { problemId, passed } of [
+        { problemId: 1, passed: true },
+        { problemId: 3, passed: false },
+      ]) {
+        const [submission] = await sql<Array<{ id: number }>>`
+          insert into easyshell_submissions (user_id, problem_id, input)
+          values (${user.id}, ${problemId}, 'true') returning id`
+        await sql`
+          insert into easyshell_submission_testcase
+            (submission_id, testcase_id, stdout, stderr, exit_code, started_at, finished_at, success)
+          values (${submission!.id}, 1, '', '', 0, now(), now(), ${passed})`
+      }
+    } finally {
+      await sql.end()
+    }
+
+    const problems = page.getByRole("region", { name: "Problems" })
+    for (const label of ["Unsolved", "Attempted", "Solved", "Bookmarked"]) {
+      await test.step(label, async () => {
+        await gotoExpect200(page, `${websiteUrl}/browse`)
+        const row = problems
+          .getByRole("link")
+          .filter({ has: page.getByLabel(label, { exact: true }) })
+          .first()
+        const href = await row.getAttribute("href")
+        const icon = row.getByLabel(label, { exact: true })
+
+        // The tooltip only appears once the page is interactive.
+        await expect(async () => {
+          await page.mouse.move(0, 0)
+          await icon.hover()
+          await expect(page.getByRole("tooltip", { name: label })).toBeAttached(
+            { timeout: 1_000 },
+          )
+        }).toPass({ timeout: 10_000 })
+
+        await icon.click()
+        await expect(page).toHaveURL(`${websiteUrl}${href}`)
+      })
+    }
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+  })
+
   test("wiki index search and editorial spoiler gate unblur/inert workflow", async ({
     page,
     websiteUrl,
@@ -158,10 +219,10 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     ).toBeVisible()
 
     const walkthroughSearch = page.getByRole("textbox", {
-      name: "Search solution walkthroughs",
+      name: "Search guides and walkthroughs",
     })
     const clearWalkthroughSearch = page.getByRole("button", {
-      name: "Clear walkthrough search",
+      name: "Clear wiki search",
     })
     await expect(walkthroughSearch).toBeVisible()
     await expect(async () => {
@@ -206,6 +267,94 @@ test.describe("easyshell browser E2E — learner journeys", () => {
 
     expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
     expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("wiki search looks through page text without showing it", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const search = page.getByRole("textbox", {
+      name: "Search guides and walkthroughs",
+    })
+    const results = page.locator("#walkthroughs li")
+    const phrase = "crontab -u backupops"
+    const responses: string[] = []
+    page.on("response", (response) => {
+      if (response.request().headers()["next-action"]) {
+        void response.text().then((text) => responses.push(text))
+      }
+    })
+
+    // The page doesn't carry the text or ask for it before a search.
+    const html = await (await page.request.get(`${websiteUrl}/wiki`)).text()
+    expect(html).toContain("lfcs-cron-backup-schedule")
+    expect(html).not.toContain(phrase)
+    await gotoExpect200(page, `${websiteUrl}/wiki`)
+    await expect(results.first()).toBeVisible()
+    expect(responses).toEqual([])
+
+    await search.pressSequentially(phrase, { delay: 20 })
+    await expect(results).toHaveCount(1)
+    await expect(
+      results.locator('a[href="/wiki/lfcs-cron-backup-schedule"]').first(),
+    ).toBeVisible()
+    await expect(results.getByText("Spoilers")).toBeVisible()
+    await expect(results).not.toContainText(phrase)
+    await expect.poll(() => responses.length).toBeGreaterThan(0)
+    expect(responses.join("\n")).not.toContain("crontab")
+
+    // Study guides are found too.
+    await search.fill("kubectl rollout")
+    await expect(
+      results.filter({ hasText: "Study Guide" }).first(),
+    ).toBeVisible()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("wiki search falls back to titles, summaries and tags when text search fails", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const search = page.getByRole("textbox", {
+      name: "Search guides and walkthroughs",
+    })
+    const results = page.locator("#walkthroughs li")
+    let failing = true
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.route("**/wiki", async (route) => {
+      if (!route.request().headers()["next-action"] || !failing) {
+        return route.continue()
+      }
+      await held
+      await route.abort()
+    })
+
+    await gotoExpect200(page, `${websiteUrl}/wiki`)
+    await search.fill("Say Hello")
+    const titleMatch = results.locator('a[href="/wiki/say-hello"]').first()
+    await expect(titleMatch).toBeVisible()
+    await expect(page.getByText("Searching page text…").first()).toBeAttached()
+    release()
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Couldn't search" }),
+    ).toBeVisible()
+    await expect(titleMatch).toBeVisible()
+
+    failing = false
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Couldn't search" }),
+    ).toBeHidden()
+    await expect(search).toBeFocused()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
   })
 
   test("problem workspace (say-hello): Description/Editorial tabs, inline spoiler shield, and Hints confirmation modal", async ({
@@ -260,6 +409,67 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     await expect(hint1Trigger).toContainText("Viewed")
     await expect(hint2Trigger).toBeEnabled()
     await expect(page.getByText(/echo/i).first()).toBeVisible()
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+    expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
+  })
+
+  test("problem workspace (say-hello): Prompt settings dialog opens, closes, and saves the multi-line prompt", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    await gotoExpect200(
+      page,
+      `${websiteUrl}/problems/say-hello?tab=submissions`,
+    )
+
+    const trigger = page.getByRole("button", { name: "Prompt settings" })
+    const prompt = page.getByRole("textbox", {
+      name: "Shell command submission",
+    })
+    const dialog = page.getByRole("dialog", { name: "Prompt Settings" })
+    const multilineSwitch = dialog.getByRole("switch", {
+      name: "Multi-Line Submission Prompt",
+    })
+
+    // 1. Single-line by default: Enter does not add a line.
+    await prompt.fill("echo one")
+    await prompt.press("Enter")
+    await expect(prompt).toHaveValue("echo one")
+
+    // 2. Mouse: open -> Close button returns focus to the trigger.
+    await trigger.click()
+    await expect(dialog).toBeVisible()
+    await expect(multilineSwitch).not.toBeChecked()
+    await dialog.getByRole("button", { name: "Close" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+
+    // 3. Keyboard: open -> turn on multi-line -> Escape returns focus.
+    await trigger.press("Enter")
+    await expect(dialog).toBeVisible()
+    await multilineSwitch.press("Space")
+    await expect(multilineSwitch).toBeChecked()
+    // While the trigger's tooltip fades out, Escape goes to it instead.
+    await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+
+    // 4. The setting applies straight away and keeps the typed command.
+    await prompt.press("End")
+    await prompt.press("Enter")
+    await prompt.pressSequentially("echo two")
+    await expect(prompt).toHaveValue("echo one\necho two")
+
+    // 5. The setting survives a reload.
+    await page.reload()
+    await prompt.fill("echo one")
+    await prompt.press("Enter")
+    await expect(prompt).toHaveValue("echo one\n")
+    await trigger.press("Space")
+    await expect(multilineSwitch).toBeChecked()
 
     expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
     expect(errors.consoleErrors, "Expected zero console errors").toEqual([])

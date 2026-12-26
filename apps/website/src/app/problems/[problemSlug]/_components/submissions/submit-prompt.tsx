@@ -194,7 +194,7 @@ export function SubmitPrompt({
 
         <div className="ml-auto flex items-center gap-2">
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <EasyTooltip tip="Prompt settings">
+            <EasyTooltip dontInterceptClick tip="Prompt settings">
               <DialogTrigger asChild>
                 <Button
                   type="button"

@@ -250,6 +250,8 @@ export function spawnCoordinatorProcess(opts: {
   websiteToken: string
   coordinatorSecretKey: string
   logLevel?: string
+  /** File that receives stdout, where the coordinator writes its logs. */
+  logPath?: string
 }): ChildProcess {
   const stderrChunks: string[] = []
   const proc = spawn(process.execPath, [opts.bundlePath], {
@@ -263,7 +265,11 @@ export function spawnCoordinatorProcess(opts: {
       NODE_ENV: "production",
       COORDINATOR_PORT: String(opts.port),
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [
+      "ignore",
+      opts.logPath ? fs.openSync(opts.logPath, "a") : "pipe",
+      "pipe",
+    ],
   })
   proc.stderr?.on("data", (chunk: Buffer) => {
     const text = chunk.toString("utf8")

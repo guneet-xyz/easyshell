@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import postgres from "postgres"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import WebSocket from "ws"
 
 import { createCoordinatorClient } from "@easyshell/coordinator/client"
@@ -25,6 +25,8 @@ type SharedState = {
   problemImage: string
   workingDir: string
   trustedShellPath: string
+  coordinatorLogPath: string
+  runnerLogPath: string
 }
 
 let state: SharedState
@@ -80,6 +82,22 @@ beforeAll(() => {
     token: state.coordinatorToken,
   })
   sql = postgres(state.databaseUrl, { max: 4 })
+})
+
+beforeEach(({ onTestFailed }) => {
+  const logs = [
+    { service: "coordinator", logPath: state.coordinatorLogPath },
+    { service: "runner", logPath: state.runnerLogPath },
+  ].map((log) => ({ ...log, startOffset: fs.statSync(log.logPath).size }))
+
+  onTestFailed(() => {
+    for (const { service, logPath, startOffset } of logs) {
+      const text = fs.readFileSync(logPath).subarray(startOffset).toString()
+      process.stderr.write(
+        `e2e: ${service} logs from the failed test:\n${text}\n`,
+      )
+    }
+  })
 })
 
 afterAll(async () => {

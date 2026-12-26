@@ -9,6 +9,7 @@ import { isSafeContainerName } from "../docker/cli"
 import { env } from "../env"
 import {
   createDefaultRuntimeRegistry,
+  PtyReplacedError,
   type PtyAttachment,
   type RuntimeRegistry,
 } from "../runtime"
@@ -185,7 +186,20 @@ export function attachPtyWebSocketServer(
     maxPayload: MAX_WS_PAYLOAD_BYTES,
   })
 
+  // Attaches that have no WebSocket yet, so closing `wss` does not reach them.
+  const pendingAttaches = new Set<AbortController>()
+  let closed = false
+  wss.once("close", () => {
+    closed = true
+    for (const pending of pendingAttaches) pending.abort()
+  })
+
   httpServer.on("upgrade", (req, socket, head) => {
+    if (closed) {
+      rejectUpgrade(socket, "503 Service Unavailable")
+      return
+    }
+
     const rawUrl = req.url ?? ""
     let url: URL
     try {
@@ -246,6 +260,9 @@ export function attachPtyWebSocketServer(
       return
     }
 
+    const pendingAttach = new AbortController()
+    pendingAttaches.add(pendingAttach)
+
     let upgradeSocketClosed = false
     const onUpgradeSocketError = (err: Error): void => {
       upgradeSocketClosed = true
@@ -253,18 +270,28 @@ export function attachPtyWebSocketServer(
         { container_name: containerName, error: err.message },
         "pty-ws.upgrade-socket-error",
       )
+      pendingAttach.abort()
       if (!socket.destroyed) {
         socket.destroy()
       }
     }
     const onUpgradeSocketClose = (): void => {
       upgradeSocketClosed = true
+      pendingAttach.abort()
+    }
+    // The client can leave while attachPty() waits for a starting container.
+    const onUpgradeSocketEnd = (): void => {
+      upgradeSocketClosed = true
+      pendingAttach.abort()
+      socket.destroy()
     }
     socket.on("error", onUpgradeSocketError)
+    socket.once("end", onUpgradeSocketEnd)
     socket.once("close", onUpgradeSocketClose)
 
     const detachUpgradeSocketListeners = (): void => {
       socket.off("error", onUpgradeSocketError)
+      socket.off("end", onUpgradeSocketEnd)
       socket.off("close", onUpgradeSocketClose)
     }
 
@@ -284,8 +311,21 @@ export function attachPtyWebSocketServer(
           attachment = await backend.attachPty({
             instanceName: containerName,
             sessionSocketPath: row.socket_path,
+            signal: pendingAttach.signal,
           })
         } catch (err: unknown) {
+          if (err instanceof PtyReplacedError) {
+            log.info({ container_name: containerName }, "pty-ws.replaced")
+            if (!socket.destroyed && !upgradeSocketClosed) {
+              detachUpgradeSocketListeners()
+              // Ends the same way as replacing a connected terminal.
+              wss.handleUpgrade(req, socket, head, (ws) => {
+                ws.on("error", () => {})
+                safeCloseWs(ws, 1000, "PTY closed")
+              })
+            }
+            return
+          }
           log.warn(
             {
               container_name: containerName,
@@ -322,13 +362,13 @@ export function attachPtyWebSocketServer(
         wss.handleUpgrade(req, socket, head, (ws) => {
           upgraded = true
           bridgePtyStreams(ws, activeAttachment.stream, containerName, {
-            onConnect: activeAttachment.onConnect,
             onCleanup: () => activeAttachment.close(),
             limits,
           })
           activeAttachment.stream.off("error", onPreBridgeStreamError)
         })
       } finally {
+        pendingAttaches.delete(pendingAttach)
         detachUpgradeSocketListeners()
         if (attachment && !upgraded) {
           attachment.close()
@@ -353,7 +393,6 @@ export function attachPtyWebSocketServer(
 }
 
 export interface BridgePtyStreamsOptions {
-  onConnect?: () => void
   onCleanup?: () => void
   limits?: Partial<PtyWsLimits>
 }
@@ -643,10 +682,7 @@ export function bridgePtyStreams(
     }
   }
 
-  ptyConn.on("connect", () => {
-    options?.onConnect?.()
-    log.info({ container_name: containerName }, "pty-ws.connected")
-  })
+  log.info({ container_name: containerName }, "pty-ws.connected")
 
   ptyConn.on("data", onPtyData)
 

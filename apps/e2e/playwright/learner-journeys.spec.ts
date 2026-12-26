@@ -314,6 +314,56 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
   })
 
+  test("wiki search announces the result count once a search settles", async ({
+    page,
+    websiteUrl,
+  }) => {
+    const search = page.getByRole("textbox", {
+      name: "Search guides and walkthroughs",
+    })
+    const status = page.locator("#walkthroughs").getByRole("status")
+    await gotoExpect200(page, `${websiteUrl}/wiki`)
+    await expect(status).toBeEmpty()
+
+    await search.fill("cront")
+    await expect(status).toHaveText(/^\d+ pages found for “cront”$/)
+    await search.fill("crontab")
+    await expect(status).toHaveText(/^\d+ pages found for “crontab”$/)
+
+    // Both searches are already loaded, so typing back and forth between them
+    // settles at once each time. Only the last one may be announced.
+    await status.evaluate((element) => {
+      const announced: string[] = []
+      Object.assign(window, { announced })
+      new MutationObserver(() =>
+        announced.push(element.textContent ?? ""),
+      ).observe(element, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      })
+    })
+    await search.press("End")
+    for (const key of ["Backspace", "Backspace", "a", "b"]) {
+      await search.press(key)
+    }
+    await search.press("Backspace")
+    await search.press("Backspace")
+    await expect(status).toHaveText(/^\d+ pages found for “cront”$/)
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { announced: string[] }).announced,
+      ),
+    ).toHaveLength(1)
+
+    await search.fill("zzqqxx")
+    await expect(status).toHaveText(
+      "No matching guides or walkthroughs for “zzqqxx”",
+    )
+    await search.fill("")
+    await expect(status).toBeEmpty()
+  })
+
   test("wiki search falls back to titles, summaries and tags when text search fails", async ({
     page,
     websiteUrl,

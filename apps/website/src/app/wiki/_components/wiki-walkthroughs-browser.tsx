@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react"
 import Link from "next/link"
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import { useWikiTextSearch } from "@/lib/client/wiki-text-search"
 import { cn, straightenQuotes } from "@/lib/utils"
@@ -30,6 +30,7 @@ export interface WikiWalkthroughItem {
 }
 
 const PAGE_SIZE = 24
+const ANNOUNCE_DELAY_MS = 500
 
 function difficultyBadgeClass(difficulty: "easy" | "medium" | "hard"): string {
   switch (difficulty) {
@@ -135,6 +136,28 @@ export function WikiWalkthroughsBrowser({
   const resultNoun = filtered.some((item) => item.isGuide)
     ? "page"
     : "walkthrough"
+  const resultCount = `${filtered.length} ${resultNoun}${filtered.length === 1 ? "" : "s"}`
+
+  const trimmedQuery = query.trim()
+  let searchStatus = ""
+  if (textSearch.status === "loading") {
+    searchStatus = "Searching page text…"
+  } else if (trimmedQuery) {
+    searchStatus =
+      filtered.length === 0
+        ? `No matching guides or walkthroughs for “${trimmedQuery}”`
+        : `${resultCount} found for “${trimmedQuery}”`
+  }
+
+  // Wait for a pause so screen readers don't hear every keystroke.
+  const [announcement, setAnnouncement] = useState("")
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setAnnouncement(searchStatus),
+      ANNOUNCE_DELAY_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [searchStatus, trimmedQuery])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -171,7 +194,7 @@ export function WikiWalkthroughsBrowser({
             />
           )}
           <span role="status" className="sr-only">
-            {textSearch.status === "loading" ? "Searching page text…" : ""}
+            {announcement}
           </span>
           <input
             ref={searchInputRef}
@@ -367,8 +390,7 @@ export function WikiWalkthroughsBrowser({
             <span className="font-geist-mono tabular-nums">
               Showing {startIndex + 1}–
               {Math.min(startIndex + PAGE_SIZE, filtered.length)} of{" "}
-              {filtered.length}{" "}
-              {filtered.length === 1 ? resultNoun : `${resultNoun}s`}
+              {resultCount}
             </span>
             {totalPages > 1 ? (
               <div className="flex items-center gap-1.5">

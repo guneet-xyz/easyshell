@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.26.0](https://github.com/guneet-xyz/easyshell/compare/v0.25.1...v0.26.0) (2026-12-26)
+
+
+### Features
+
+* **website:** search the full text of wiki pages ([2871846](https://github.com/guneet-xyz/easyshell/commit/2871846e341a0275703fa5bffa11b5fbc87958be))
+
+
+### Bug Fixes
+
+* **problems:** shorten problem summaries to one plain sentence ([8368f41](https://github.com/guneet-xyz/easyshell/commit/8368f41fc6964d3b63471fa388319d433dc79873))
+* **runner:** wait for a starting container's terminal before connecting ([9150dfe](https://github.com/guneet-xyz/easyshell/commit/9150dfe1893880be575668302774a25402acbe9f)), closes [#709](https://github.com/guneet-xyz/easyshell/issues/709)
+* **website:** announce the number of wiki search results to screen readers ([6bc3ccc](https://github.com/guneet-xyz/easyshell/commit/6bc3ccc87ae38505adf7907411ea94cbf49d17f3))
+* **website:** keep filters reset on slow pages and correct the empty browse hint ([19a2a74](https://github.com/guneet-xyz/easyshell/commit/19a2a7489a46c76ded73d2c7f211bea291bbe43f))
+* **website:** make switches easier to see when off ([ca77742](https://github.com/guneet-xyz/easyshell/commit/ca77742ad84e18f2fd692d6d9fe7fcad853147b2))
+* **website:** match curly and straight quotes in wiki search ([63e05c8](https://github.com/guneet-xyz/easyshell/commit/63e05c89ec46d17bafda97b3953b431169ecc42b))
+* **website:** open the problem when a Browse row icon is clicked ([e4dbda0](https://github.com/guneet-xyz/easyshell/commit/e4dbda05923b0b38928718e76c79f83f2847e1f2)), closes [#714](https://github.com/guneet-xyz/easyshell/issues/714)
+* **website:** open the Prompt settings dialog from the Submissions tab ([b96380c](https://github.com/guneet-xyz/easyshell/commit/b96380c7e0f6bd3284ff40e1092d90e3f6e13e9a))
+
 ## [0.25.1](https://github.com/guneet-xyz/easyshell/compare/v0.25.0...v0.25.1) (2026-12-22)
 
 

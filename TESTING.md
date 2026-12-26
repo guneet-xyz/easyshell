@@ -256,7 +256,7 @@ The e2e suite lives in `apps/e2e/` and uses Vitest's `globalSetup` to boot a rea
 pnpm test:e2e
 ```
 
-Requires Docker to be running. The suite boots the full stack, runs tests, then tears everything down.
+Requires Docker to be running. The suite boots the full stack, runs tests, then tears everything down. When a test fails, the coordinator and runner logs from that test are printed.
 
 ### Adding an e2e scenario
 

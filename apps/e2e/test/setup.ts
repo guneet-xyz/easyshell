@@ -131,6 +131,7 @@ function spawnRunnerProcess(opts: {
   coordinatorUrl: string
   workingDir: string
   trustedShellPath: string
+  logPath: string
 }): ChildProcess {
   const stderrChunks: string[] = []
   const proc = spawn(process.execPath, [opts.bundlePath], {
@@ -148,10 +149,10 @@ function spawnRunnerProcess(opts: {
       TRUSTED_SHELL_PATH: opts.trustedShellPath,
       SUBMISSION_MAX_CONCURRENCY: "4",
       SESSION_MAX_CONCURRENCY: "64",
-      LOG_LEVEL: "error",
+      LOG_LEVEL: "info",
       NODE_ENV: "production",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", fs.openSync(opts.logPath, "a"), "pipe"],
   })
   proc.stderr?.on("data", (chunk: Buffer) => {
     const text = chunk.toString("utf8")
@@ -193,6 +194,8 @@ export async function setup(): Promise<void> {
   const runnerPublicUrl = `http://127.0.0.1:${runnerPort}`
   const websiteToken = `e2e-website-${randomBytes(16).toString("hex")}`
   const coordinatorSecretKey = randomBytes(32).toString("hex")
+  const coordinatorLogPath = path.join(workingDir, "coordinator.log")
+  const runnerLogPath = path.join(workingDir, "runner.log")
 
   // 4. Boot Postgres 18 (matching production) + run real Drizzle migrations.
   pgContainer = await new PostgreSqlContainer("postgres:18-alpine")
@@ -223,6 +226,8 @@ export async function setup(): Promise<void> {
     port: coordinatorPort,
     websiteToken,
     coordinatorSecretKey,
+    logLevel: "info",
+    logPath: coordinatorLogPath,
   })
   await waitForHttpHealth(
     `${coordinatorUrl}/health.ping?input=${encodeURIComponent("{}")}`,
@@ -239,6 +244,7 @@ export async function setup(): Promise<void> {
     coordinatorUrl,
     workingDir,
     trustedShellPath,
+    logPath: runnerLogPath,
   })
   await waitForHttpHealth(
     `${runnerPublicUrl}/health.ping?input=${encodeURIComponent("{}")}`,
@@ -259,6 +265,8 @@ export async function setup(): Promise<void> {
       problemImage: PROBLEM_IMAGE,
       workingDir,
       trustedShellPath,
+      coordinatorLogPath,
+      runnerLogPath,
     }),
   )
 }

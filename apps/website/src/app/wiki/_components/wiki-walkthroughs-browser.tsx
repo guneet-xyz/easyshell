@@ -4,13 +4,15 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  LoaderCircle,
   Search,
   Terminal,
   X,
 } from "lucide-react"
 import Link from "next/link"
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 
+import { useWikiTextSearch } from "@/lib/client/wiki-text-search"
 import { cn } from "@/lib/utils"
 
 export type WalkthroughDifficultyFilter = "all" | "easy" | "medium" | "hard"
@@ -23,6 +25,8 @@ export interface WikiWalkthroughItem {
   difficulty: "easy" | "medium" | "hard" | null
   description: string | null
   tags: Array<string>
+  /** Study guides have their own section, so they are listed only in searches. */
+  isGuide?: boolean
 }
 
 const PAGE_SIZE = 24
@@ -38,11 +42,17 @@ function difficultyBadgeClass(difficulty: "easy" | "medium" | "hard"): string {
   }
 }
 
+/**
+ * Pages matching by title, slug, number, summary or tag keep their order and
+ * come first. Pages found only by their text (`textMatches`) follow, so common
+ * words don't bury the obvious page.
+ */
 export function filterWikiWalkthroughs(
   items: ReadonlyArray<WikiWalkthroughItem>,
   filters: {
     query: string
     difficulty: WalkthroughDifficultyFilter
+    textMatches?: ReadonlyArray<string> | null
   },
 ): Array<WikiWalkthroughItem> {
   const normalizedQuery = filters.query.trim().toLowerCase()
@@ -50,16 +60,13 @@ export function filterWikiWalkthroughs(
     ? normalizedQuery.slice(1)
     : normalizedQuery
 
-  return items.filter((item) => {
-    if (
-      filters.difficulty !== "all" &&
-      item.difficulty !== filters.difficulty
-    ) {
-      return false
-    }
+  const candidates = items.filter(
+    (item) =>
+      filters.difficulty === "all" || item.difficulty === filters.difficulty,
+  )
+  if (!normalizedQuery) return candidates.filter((item) => !item.isGuide)
 
-    if (!normalizedQuery) return true
-
+  const matchesDetails = (item: WikiWalkthroughItem) => {
     if (item.title.toLowerCase().includes(normalizedQuery)) return true
     if (item.slug.toLowerCase().includes(normalizedQuery)) return true
     if (
@@ -73,7 +80,15 @@ export function filterWikiWalkthroughs(
       return true
     }
     return false
-  })
+  }
+
+  const textMatches = new Set(filters.textMatches)
+  return [
+    ...candidates.filter(matchesDetails),
+    ...candidates.filter(
+      (item) => !matchesDetails(item) && textMatches.has(item.slug),
+    ),
+  ]
 }
 
 export function WikiWalkthroughsBrowser({
@@ -85,23 +100,35 @@ export function WikiWalkthroughsBrowser({
   const [difficulty, setDifficulty] =
     useState<WalkthroughDifficultyFilter>("all")
   const [page, setPage] = useState(1)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const textSearch = useWikiTextSearch(query.trim().toLowerCase())
 
   const counts = useMemo(() => {
     let easy = 0
     let medium = 0
     let hard = 0
+    let all = 0
     for (const item of items) {
+      if (!item.isGuide) all += 1
       if (item.difficulty === "easy") easy += 1
       else if (item.difficulty === "medium") medium += 1
       else if (item.difficulty === "hard") hard += 1
     }
-    return { all: items.length, easy, medium, hard }
+    return { all, easy, medium, hard }
   }, [items])
 
   const filtered = useMemo(
-    () => filterWikiWalkthroughs(items, { query, difficulty }),
-    [items, query, difficulty],
+    () =>
+      filterWikiWalkthroughs(items, {
+        query,
+        difficulty,
+        textMatches: textSearch.slugs,
+      }),
+    [items, query, difficulty, textSearch.slugs],
   )
+  const resultNoun = filtered.some((item) => item.isGuide)
+    ? "page"
+    : "walkthrough"
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -124,25 +151,38 @@ export function WikiWalkthroughsBrowser({
       {/* Search + Difficulty Filter Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 sm:max-w-md">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-500 dark:text-neutral-400"
-            aria-hidden="true"
-          />
+          {textSearch.status === "loading" ? (
+            <span className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-500 dark:text-neutral-400">
+              <LoaderCircle
+                className="size-4 animate-spin"
+                aria-hidden="true"
+              />
+            </span>
+          ) : (
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-500 dark:text-neutral-400"
+              aria-hidden="true"
+            />
+          )}
+          <span role="status" className="sr-only">
+            {textSearch.status === "loading" ? "Searching page text…" : ""}
+          </span>
           <input
+            ref={searchInputRef}
             type="text"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
               setPage(1)
             }}
-            placeholder="Search walkthroughs by title, #number, slug, or tag..."
-            aria-label="Search solution walkthroughs"
+            placeholder="Search all guides and walkthroughs..."
+            aria-label="Search guides and walkthroughs"
             className="h-9 w-full rounded-lg border border-neutral-300 bg-background py-1.5 pr-9 pl-9 text-sm text-neutral-900 placeholder:text-neutral-500 focus-visible:border-emerald-600 focus-visible:ring-2 focus-visible:ring-emerald-600/30 focus-visible:outline-none dark:border-neutral-700 dark:text-neutral-100 dark:placeholder:text-neutral-400 dark:focus-visible:border-emerald-400 dark:focus-visible:ring-emerald-400/30"
           />
           {query.length > 0 ? (
             <button
               type="button"
-              aria-label="Clear walkthrough search"
+              aria-label="Clear wiki search"
               onClick={() => {
                 setQuery("")
                 setPage(1)
@@ -194,15 +234,41 @@ export function WikiWalkthroughsBrowser({
         </div>
       </div>
 
+      {textSearch.status === "error" ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 text-xs text-amber-800 dark:text-amber-300"
+        >
+          <span>
+            Couldn&apos;t search the page text. Showing title, summary and tag
+            matches only.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              textSearch.retry()
+              searchInputRef.current?.focus()
+            }}
+            className="cursor-pointer rounded font-semibold underline underline-offset-4 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+
       {/* Results List */}
       {filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 px-6 py-12 text-center dark:border-neutral-800">
           <p className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            No matching solution walkthroughs
+            {textSearch.status === "loading"
+              ? "Searching page text…"
+              : "No matching guides or walkthroughs"}
           </p>
-          <p className="max-w-sm text-xs text-neutral-600 dark:text-neutral-400">
-            Try clearing your search query or switching the difficulty filter.
-          </p>
+          {textSearch.status === "loading" ? null : (
+            <p className="max-w-sm text-xs text-neutral-600 dark:text-neutral-400">
+              Try clearing your search query or switching the difficulty filter.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -248,9 +314,15 @@ export function WikiWalkthroughsBrowser({
                           {item.difficulty}
                         </span>
                       ) : null}
-                      <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
-                        Spoilers
-                      </span>
+                      {item.isGuide ? (
+                        <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-100/80 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                          Study Guide
+                        </span>
+                      ) : (
+                        <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                          Spoilers
+                        </span>
+                      )}
                     </div>
                     {item.description ? (
                       <p className="line-clamp-1 text-xs text-neutral-600 dark:text-neutral-400">
@@ -266,16 +338,18 @@ export function WikiWalkthroughsBrowser({
                       className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-300 bg-background px-2.5 text-xs font-medium text-neutral-800 transition-colors hover:border-emerald-600/40 hover:bg-emerald-50/70 hover:text-emerald-900 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-emerald-500/40 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-200"
                     >
                       <BookOpen className="size-3.5" aria-hidden="true" />
-                      <span>Walkthrough</span>
+                      <span>{item.isGuide ? "Read guide" : "Walkthrough"}</span>
                     </Link>
-                    <Link
-                      href={`/problems/${item.slug}`}
-                      prefetch={false}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-700 px-2.5 text-xs font-medium text-white transition-colors hover:bg-emerald-800 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-emerald-700 dark:hover:bg-emerald-600"
-                    >
-                      <Terminal className="size-3.5" aria-hidden="true" />
-                      <span>Practice</span>
-                    </Link>
+                    {item.isGuide ? null : (
+                      <Link
+                        href={`/problems/${item.slug}`}
+                        prefetch={false}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-700 px-2.5 text-xs font-medium text-white transition-colors hover:bg-emerald-800 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                      >
+                        <Terminal className="size-3.5" aria-hidden="true" />
+                        <span>Practice</span>
+                      </Link>
+                    )}
                   </div>
                 </li>
               ))}
@@ -288,7 +362,7 @@ export function WikiWalkthroughsBrowser({
               Showing {startIndex + 1}–
               {Math.min(startIndex + PAGE_SIZE, filtered.length)} of{" "}
               {filtered.length}{" "}
-              {filtered.length === 1 ? "walkthrough" : "walkthroughs"}
+              {filtered.length === 1 ? resultNoun : `${resultNoun}s`}
             </span>
             {totalPages > 1 ? (
               <div className="flex items-center gap-1.5">

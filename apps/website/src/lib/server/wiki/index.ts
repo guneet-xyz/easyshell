@@ -61,3 +61,37 @@ export async function getWikiFull(slug: string) {
   if (!info) return null
   return info
 }
+
+/** Lowercase text as a reader sees it, without Markdown links and emphasis. */
+function normalizeSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/`|\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+const searchTextBySlug = new Map<string, string>()
+
+/**
+ * Slugs of the listed pages whose text contains `query`.
+ *
+ * Returns slugs only: editorials are spoilers, so callers must not get
+ * excerpts or matched words.
+ */
+export async function searchWikiText(query: string): Promise<Array<string>> {
+  const normalizedQuery = normalizeSearchText(query)
+  if (!normalizedQuery) return []
+
+  return (await getWikiPages())
+    .filter(({ slug }) => {
+      let text = searchTextBySlug.get(slug)
+      if (text === undefined) {
+        text = normalizeSearchText(parsedData[slug]!.body)
+        searchTextBySlug.set(slug, text)
+      }
+      return text.includes(normalizedQuery)
+    })
+    .map(({ slug }) => slug)
+}

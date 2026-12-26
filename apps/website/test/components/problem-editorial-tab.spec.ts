@@ -605,4 +605,47 @@ describe("/wiki hub filterWikiWalkthroughs", () => {
       }),
     ).toHaveLength(0)
   })
+  it("adds text matches after the other matches and lists guides only in searches", () => {
+    const guide = {
+      slug: "lfcs-guide-networking",
+      title: "LFCS Networking Study Guide",
+      lastEditedIso: "2026-12-17T00:00:00.000Z",
+      problemId: null,
+      difficulty: null,
+      description: "Interfaces, DNS and firewalls.",
+      tags: [],
+      isGuide: true,
+    }
+    const search = (
+      query: string,
+      textMatches: Array<string> | null,
+      difficulty: "all" | "easy" = "all",
+    ) =>
+      filterWikiWalkthroughs([guide, ...items], {
+        query,
+        difficulty,
+        textMatches,
+      }).map(({ slug }) => slug)
+
+    expect(search("", null)).toEqual([
+      "say-hello",
+      "sre-nginx-502-bad-upstream",
+    ])
+    expect(search("networking", null)).toEqual(["lfcs-guide-networking"])
+    expect(
+      search("nginx", [
+        "say-hello",
+        "lfcs-guide-networking",
+        "sre-nginx-502-bad-upstream",
+        "not-listed",
+      ]),
+    ).toEqual([
+      "sre-nginx-502-bad-upstream",
+      "lfcs-guide-networking",
+      "say-hello",
+    ])
+    expect(
+      search("nginx", ["say-hello", "lfcs-guide-networking"], "easy"),
+    ).toEqual(["say-hello"])
+  })
 })

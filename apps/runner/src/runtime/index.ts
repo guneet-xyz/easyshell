@@ -139,6 +139,7 @@ export {
   UnsupportedRuntimeError,
   type ExpiredSessionEntry,
 } from "./registry"
+export { PtyReplacedError } from "./types"
 export type {
   AttachPtyParams,
   DestroyInstanceParams,

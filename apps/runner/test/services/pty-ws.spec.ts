@@ -10,6 +10,7 @@ import { WebSocket, type RawData } from "ws"
 
 import { migrate } from "../../src/db/migrations"
 import {
+  PtyReplacedError,
   RuntimeRegistry,
   type PtyAttachment,
   type RuntimeBackend,
@@ -1102,10 +1103,10 @@ describe("services/pty-ws attachPtyWebSocketServer integration", () => {
     const containerName = "easyshell-client-left"
     seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
 
-    let isCancelled: (() => boolean) | undefined
+    let signal: AbortSignal | undefined
     let resolveAttach!: (att: PtyAttachment | null) => void
     const registry = makeMockPtyRegistry((params) => {
-      isCancelled = params.isCancelled
+      signal = params.signal
       return new Promise((resolve) => {
         resolveAttach = resolve
       })
@@ -1128,14 +1129,94 @@ describe("services/pty-ws attachPtyWebSocketServer integration", () => {
         `ws://127.0.0.1:${port}/ws/terminal/${containerName}?token=${encodeURIComponent(token)}`,
       )
       ws.on("error", () => {})
-      await vi.waitFor(() => expect(isCancelled?.()).toBe(false))
+      await vi.waitFor(() => expect(signal?.aborted).toBe(false))
 
       ws.terminate()
-      await vi.waitFor(() => expect(isCancelled?.()).toBe(true))
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true))
       resolveAttach(null)
     } finally {
       wss.close()
       await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+    }
+  })
+
+  it("closes a waiting client like a replaced terminal when a newer one takes over (#709)", async () => {
+    const containerName = "easyshell-replaced"
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
+    const registry = makeMockPtyRegistry(
+      vi.fn().mockRejectedValue(new PtyReplacedError()),
+    )
+
+    const httpServer = http.createServer()
+    const wss = attachPtyWebSocketServer(httpServer, undefined, registry)
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, "127.0.0.1", resolve),
+    )
+    const { port } = httpServer.address() as net.AddressInfo
+
+    try {
+      const { token } = signRunnerPtyToken(
+        envState.RUNNER_TOKEN,
+        containerName,
+        60_000,
+      )
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${port}/ws/terminal/${containerName}?token=${encodeURIComponent(token)}`,
+      )
+      const closed = await new Promise<{ code: number; reason: string }>(
+        (resolve, reject) => {
+          ws.once("close", (code, reason) =>
+            resolve({ code, reason: reason.toString("utf8") }),
+          )
+          ws.once("error", reject)
+        },
+      )
+      expect(closed).toEqual({ code: 1000, reason: "PTY closed" })
+    } finally {
+      wss.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+    }
+  })
+
+  it("ends a pending attachPty when the server closes (#709)", async () => {
+    const containerName = "easyshell-server-closes"
+    seedSession(dbHolder.db!, containerName, "/tmp/fake/main.sock")
+
+    let attaching = false
+    const registry = makeMockPtyRegistry(({ signal }) => {
+      attaching = true
+      return new Promise((resolve) => {
+        signal?.addEventListener("abort", () => resolve(null))
+      })
+    })
+
+    const httpServer = http.createServer()
+    const wss = attachPtyWebSocketServer(httpServer, undefined, registry)
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, "127.0.0.1", resolve),
+    )
+    const { port } = httpServer.address() as net.AddressInfo
+
+    const { token } = signRunnerPtyToken(
+      envState.RUNNER_TOKEN,
+      containerName,
+      60_000,
+    )
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/ws/terminal/${containerName}?token=${encodeURIComponent(token)}`,
+    )
+    ws.on("error", () => {})
+    await vi.waitFor(() => expect(attaching).toBe(true))
+
+    let closed = false
+    wss.close()
+    httpServer.close(() => {
+      closed = true
+    })
+    try {
+      await vi.waitFor(() => expect(closed).toBe(true))
+    } finally {
+      ws.terminate()
     }
   })
 

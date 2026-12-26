@@ -165,8 +165,16 @@ export interface AttachPtyParams {
   instanceName: string
   /** Session control socket path from SQLite (used by DockerBackend to locate sibling `pty.sock`). */
   sessionSocketPath?: string
-  /** Optional check that stops waiting for a PTY that is still starting. */
-  isCancelled?: () => boolean
+  /** Stops waiting for a PTY that is still starting. */
+  signal?: AbortSignal
+}
+
+/** A newer client took over the terminal before this attach was connected. */
+export class PtyReplacedError extends Error {
+  constructor() {
+    super("replaced by a newer terminal connection")
+    this.name = "PtyReplacedError"
+  }
 }
 
 export interface PtyAttachment {
@@ -303,6 +311,7 @@ export interface RuntimeBackend {
    * Attaches a bidirectional PTY stream to a running interactive session for
    * WebSocket bridging, waiting for an instance that is still starting, or
    * returns `null` if the PTY endpoint is unavailable. The stream is connected.
+   * Throws `PtyReplacedError` if a newer attach took over while waiting.
    */
   attachPty(params: AttachPtyParams): Promise<PtyAttachment | null>
 

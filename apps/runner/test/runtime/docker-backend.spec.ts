@@ -761,9 +761,7 @@ describe("runtime/DockerBackend", () => {
         })
 
       // No socket yet: the entrypoint is still running boot scripts.
-      await vi.waitFor(() =>
-        expect(dockerMocks.inspect.mock.calls.length).toBeGreaterThan(1),
-      )
+      await new Promise((r) => setTimeout(r, 150))
       expect(attached).toBe(false)
 
       // Socket file exists but refuses connections, as between bind and listen.
@@ -774,12 +772,7 @@ describe("runtime/DockerBackend", () => {
       )
       fs.renameSync(boundSock, ptySock)
       await new Promise<void>((resolve) => boundServer.close(() => resolve()))
-      const callsWhenBound = dockerMocks.inspect.mock.calls.length
-      await vi.waitFor(() =>
-        expect(dockerMocks.inspect.mock.calls.length).toBeGreaterThan(
-          callsWhenBound + 1,
-        ),
-      )
+      await new Promise((r) => setTimeout(r, 150))
       expect(attached).toBe(false)
 
       const readySock = path.join(sessionDir, "ready.sock")
@@ -803,19 +796,91 @@ describe("runtime/DockerBackend", () => {
         workingDir: makeTempDir("docker-be-pty-stop"),
       })
 
-      dockerMocks.inspect
-        .mockResolvedValueOnce({ exists: true, running: true })
-        .mockResolvedValueOnce({ exists: true, running: false })
+      dockerMocks.inspect.mockResolvedValue({ exists: true, running: false })
       expect(await backend.attachPty({ instanceName: "sess-exit" })).toBeNull()
-      expect(dockerMocks.inspect).toHaveBeenCalledTimes(2)
 
-      let cancelled = false
+      dockerMocks.inspect.mockResolvedValue({ exists: true, running: true })
+      const client = new AbortController()
       const attaching = backend.attachPty({
         instanceName: "sess-left",
-        isCancelled: () => cancelled,
+        signal: client.signal,
       })
-      cancelled = true
+      client.abort()
       expect(await attaching).toBeNull()
+    })
+
+    it("lets only the newest attach wait, and gives it the terminal (#709)", async () => {
+      const workDir = makeTempDir("docker-be-pty-newest")
+      const sessionDir = path.join(workDir, "sessions", "sess-newest")
+      fs.mkdirSync(sessionDir, { recursive: true })
+      const backend = new DockerBackend({ workingDir: workDir })
+
+      const endedEarly: string[] = []
+      const attaches = Array.from({ length: 20 }, () => {
+        const attaching = backend.attachPty({ instanceName: "sess-newest" })
+        attaching.catch((err: Error) => endedEarly.push(err.name))
+        return attaching
+      })
+      const newest = attaches.pop()!
+
+      // Every older attach ends while the socket is still missing.
+      await new Promise((r) => setTimeout(r, 150))
+      expect(endedEarly).toEqual(Array(19).fill("PtyReplacedError"))
+
+      const connections: net.Socket[] = []
+      const server = net.createServer((conn) => connections.push(conn))
+      openServers.push(server)
+      await new Promise<void>((resolve) =>
+        server.listen(path.join(sessionDir, "pty.sock"), resolve),
+      )
+
+      const attachment = await newest
+      expect(attachment).not.toBeNull()
+      await new Promise((r) => setTimeout(r, 100))
+      expect(connections).toHaveLength(1)
+      attachment!.close()
+      connections[0]!.destroy()
+    })
+
+    it("checks a container about once a second however many attaches come and go (#709)", async () => {
+      const backend = new DockerBackend({
+        workingDir: makeTempDir("docker-be-pty-checks"),
+      })
+      let running = 0
+      let mostRunning = 0
+      const startedAt: number[] = []
+      dockerMocks.inspect.mockImplementation(async () => {
+        startedAt.push(Date.now())
+        mostRunning = Math.max(mostRunning, ++running)
+        await new Promise((r) => setTimeout(r, 200))
+        running--
+        return { exists: true, running: true }
+      })
+
+      // Clients that connect and leave again, several at a time.
+      const attaches: Promise<unknown>[] = []
+      const until = Date.now() + 1_500
+      while (Date.now() < until) {
+        for (let i = 0; i < 5; i++) {
+          const client = new AbortController()
+          attaches.push(
+            backend
+              .attachPty({
+                instanceName: "sess-checks",
+                signal: client.signal,
+              })
+              .catch(() => null),
+          )
+          setTimeout(() => client.abort(), 20)
+        }
+        await new Promise((r) => setTimeout(r, 30))
+      }
+
+      expect(attaches.length).toBeGreaterThan(100)
+      expect(mostRunning).toBe(1)
+      expect(startedAt).toHaveLength(2)
+      expect(startedAt[1]! - startedAt[0]!).toBeGreaterThanOrEqual(1_000)
+      await Promise.all(attaches)
     })
   })
 

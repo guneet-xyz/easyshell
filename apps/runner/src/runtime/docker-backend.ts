@@ -3,6 +3,7 @@ import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 
 import { createLogger } from "@easyshell/logger"
 import type { ProblemRuntime } from "@easyshell/problems/schema"
@@ -45,30 +46,31 @@ import {
   TRUSTED_SHELL_MOUNT_DIR,
   type HardenedVerifyOutcome,
 } from "../services/verify-hardening"
-import type {
-  AttachPtyParams,
-  DestroyInstanceParams,
-  DestroyInstanceResult,
-  ExecParams,
-  ExecResult,
-  ExecSessionCommandParams,
-  HealthCheckOptions,
-  InstanceInspectResult,
-  KillInstanceResult,
-  PrepareImageOptions,
-  PtyAttachment,
-  RecoverOrphansContext,
-  RecoverOrphansResult,
-  RuntimeBackend,
-  SessionExecResult,
-  SnapshotHomeOptions,
-  StartInstanceParams,
-  StartInstanceResult,
-  StartSidecarParams,
-  StartSidecarResult,
-  VerifyLiveParams,
-  VerifySidecarParams,
-  WorkingDirKind,
+import {
+  PtyReplacedError,
+  type AttachPtyParams,
+  type DestroyInstanceParams,
+  type DestroyInstanceResult,
+  type ExecParams,
+  type ExecResult,
+  type ExecSessionCommandParams,
+  type HealthCheckOptions,
+  type InstanceInspectResult,
+  type KillInstanceResult,
+  type PrepareImageOptions,
+  type PtyAttachment,
+  type RecoverOrphansContext,
+  type RecoverOrphansResult,
+  type RuntimeBackend,
+  type SessionExecResult,
+  type SnapshotHomeOptions,
+  type StartInstanceParams,
+  type StartInstanceResult,
+  type StartSidecarParams,
+  type StartSidecarResult,
+  type VerifyLiveParams,
+  type VerifySidecarParams,
+  type WorkingDirKind,
 } from "./types"
 
 const log = createLogger("runner:docker-backend")
@@ -78,6 +80,8 @@ const MAX_EXEC_RESPONSE_BYTES = 1024 * 1024
 /** How long an attach waits for a starting container to accept PTY connections. */
 const PTY_READY_TIMEOUT_MS = 10_000
 const PTY_READY_POLL_MS = 50
+/** Pause between checks that a container with a waiting attach still runs. */
+const PTY_CONTAINER_CHECK_INTERVAL_MS = 1_000
 // Linux O_PATH (not exported by node:fs); same value on x86_64 and arm64.
 const O_PATH = 0o10000000
 /** Safe single-path-segment instance/container name regex (mirrors docker/cli.ts). */
@@ -128,7 +132,7 @@ function openUnixSocketNoFollow(socketPath: string): number | null {
 /**
  * Connects to a container's PTY socket, or returns `null` while the socket is
  * missing or bound but not listening yet. A refused connection never reaches
- * the PTY server, so retrying cannot displace another client.
+ * the PTY server, so retrying cannot replace another client.
  */
 async function connectPtySocket(
   socketPath: string,
@@ -145,27 +149,6 @@ async function connectPtySocket(
   } finally {
     fs.closeSync(fd)
   }
-}
-
-/**
- * `docker run -d` returns before the entrypoint has run the lab's boot scripts
- * and bound pty.sock, so an attach right after create has to wait for it.
- */
-async function waitForPtySocket(
-  socketPath: string,
-  params: AttachPtyParams,
-): Promise<net.Socket | null> {
-  const deadline = Date.now() + PTY_READY_TIMEOUT_MS
-  // Checked before connecting: a new PTY client replaces the current one.
-  while (!params.isCancelled?.()) {
-    const conn = await connectPtySocket(socketPath)
-    if (conn !== null) return conn
-    if (Date.now() >= deadline) return null
-    const inspect = await dockerInspect(params.instanceName)
-    if (!inspect.exists || !inspect.running) return null
-    await new Promise((r) => setTimeout(r, PTY_READY_POLL_MS))
-  }
-  return null
 }
 
 function execViaSessionSocket(
@@ -316,6 +299,13 @@ export class DockerBackend implements RuntimeBackend {
     DOCKER_SUPPORTED_RUNTIMES
 
   private readonly workingDirOverride?: string
+  /** The one attach per container that is still connecting to its PTY. */
+  private readonly ptyWaits = new Map<
+    string,
+    { replaced: AbortController; connecting: Promise<net.Socket | null> }
+  >()
+  /** Container checks that are running or happened within the last interval. */
+  private readonly ptyContainerChecks = new Map<string, { stopped: boolean }>()
 
   constructor(opts: DockerBackendOptions = {}) {
     this.workingDirOverride = opts.workingDir
@@ -567,7 +557,7 @@ export class DockerBackend implements RuntimeBackend {
           params.instanceName,
           "pty.sock",
         )
-    const stream = await waitForPtySocket(ptySocketPath, params)
+    const stream = await this.waitForPtySocket(ptySocketPath, params)
     if (stream === null) return null
 
     let closed = false
@@ -604,6 +594,102 @@ export class DockerBackend implements RuntimeBackend {
         }
       },
     }
+  }
+
+  /**
+   * `docker run -d` returns before the entrypoint has run the lab's boot
+   * scripts and bound pty.sock, so an attach right after create has to wait.
+   *
+   * The PTY server gives the terminal to its newest client, so a newer attach
+   * also takes over from one that is still waiting. It starts only once the
+   * older one has let go, otherwise the older one could connect last and win.
+   */
+  private async waitForPtySocket(
+    socketPath: string,
+    { instanceName, signal }: AttachPtyParams,
+  ): Promise<net.Socket | null> {
+    const older = this.ptyWaits.get(instanceName)
+    older?.replaced.abort()
+
+    const replaced = new AbortController()
+    const stop = signal
+      ? AbortSignal.any([signal, replaced.signal])
+      : replaced.signal
+    const connecting = (async () => {
+      await older?.connecting.catch(() => {})
+      return this.pollPtySocket(socketPath, instanceName, stop)
+    })()
+    const wait = { replaced, connecting }
+    this.ptyWaits.set(instanceName, wait)
+
+    try {
+      const conn = await connecting
+      if (conn === null && replaced.signal.aborted) throw new PtyReplacedError()
+      return conn
+    } finally {
+      if (this.ptyWaits.get(instanceName) === wait) {
+        this.ptyWaits.delete(instanceName)
+      }
+    }
+  }
+
+  private async pollPtySocket(
+    socketPath: string,
+    instanceName: string,
+    stop: AbortSignal,
+  ): Promise<net.Socket | null> {
+    const deadline = Date.now() + PTY_READY_TIMEOUT_MS
+    while (!stop.aborted) {
+      const conn = await connectPtySocket(socketPath)
+      if (conn !== null) {
+        if (!stop.aborted) return conn
+        conn.destroy()
+        return null
+      }
+      if (Date.now() >= deadline || this.hasContainerStopped(instanceName)) {
+        return null
+      }
+      await sleep(PTY_READY_POLL_MS, undefined, { signal: stop }).catch(
+        () => {},
+      )
+    }
+    return null
+  }
+
+  /**
+   * Reports the last known answer without waiting for Docker. Each check starts
+   * a `docker` process, so its result is kept for the whole interval, even if
+   * the attach that asked is gone: reconnecting cannot cause more checks.
+   */
+  private hasContainerStopped(instanceName: string): boolean {
+    const known = this.ptyContainerChecks.get(instanceName)
+    if (known) return known.stopped
+
+    const check = { stopped: false }
+    this.ptyContainerChecks.set(instanceName, check)
+    void dockerInspect(instanceName)
+      .then(
+        ({ running }) => {
+          check.stopped = !running
+        },
+        (err: unknown) => {
+          // Docker did not answer, which says nothing about the container.
+          log.warn(
+            {
+              container_name: instanceName,
+              error: err instanceof Error ? err.message : String(err),
+            },
+            "docker.pty-container-check-failed",
+          )
+        },
+      )
+      .then(() => {
+        setTimeout(
+          () => this.ptyContainerChecks.delete(instanceName),
+          PTY_CONTAINER_CHECK_INTERVAL_MS,
+        ).unref()
+      })
+    return false
   }
 
   async inspectInstance(instanceName: string): Promise<InstanceInspectResult> {

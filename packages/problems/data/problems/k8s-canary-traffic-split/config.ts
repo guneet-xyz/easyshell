@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Canary Traffic Split Across Shared Kubernetes Service Selectors",
   description:
-    "In namespace release-canary with pre-staged Deployment checkout-stable (4 replicas, app=checkout, track=stable, serving v1-stable) and Service checkout-svc (selector app=checkout), deploy checkout-canary (1 replica, app=checkout, track=canary, nginx:1.27-alpine, serving v2-canary) so checkout-svc balances across all 5 pods.",
+    "Send about a fifth of live traffic to a new version running beside the stable one.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

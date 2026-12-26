@@ -9,7 +9,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Triage Nginx 502 Bad Gateway",
   description:
-    "Users report HTTP 502 Bad Gateway errors from the checkout reverse proxy on 127.0.0.1:8080. Inspect Nginx logs and configuration, fix the broken upstream port pointing at the isolated backend service, reload Nginx, and verify live traffic.",
+    "Find out why checkout is down behind Nginx and get live traffic flowing again.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

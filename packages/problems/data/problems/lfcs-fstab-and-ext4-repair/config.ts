@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Diagnose and Repair Broken /etc/fstab and Dirty ext4 Filesystem",
   description:
-    "An existing archive volume on /dev/vdc failed to mount: its /etc/fstab entry has a wrong UUID and invalid mount options, its /mnt/archive mountpoint is missing, and its ext4 filesystem is flagged with errors. Diagnose with findmnt --verify, blkid, and dumpe2fs, repair the ext4 filesystem with e2fsck -fy, fix /etc/fstab, mount cleanly at /mnt/archive, and confirm /mnt/archive/manifest.json is intact.",
+    "Get a damaged archive disk mounted again without losing the files on it.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

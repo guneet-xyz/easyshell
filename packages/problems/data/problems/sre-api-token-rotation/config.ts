@@ -10,7 +10,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Recover Inventory Sync After API Token Rotation",
   description:
-    "The scheduled inventory sync script /usr/local/bin/sync-inventory.sh is failing with HTTP 401 Unauthorized after an API token rotation, and /etc/inventory/api.env has overly permissive 0644 permissions. Rotate API_TOKEN using /etc/inventory/new-token.secret, lock api.env to 0600, and execute a verified sync to api:4000.",
+    "Get a failing sync working with its new token, and keep that token private.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

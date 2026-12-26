@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Extend an LVM Volume Group and Grow an ext4 Logical Volume Online",
   description:
-    "An existing 128 MiB LVM logical volume (vg_store/lv_media on /dev/vdc) mounted at /srv/media is running low on space and contains critical data (/srv/media/keep.txt). Initialize the newly attached /dev/vdd disk, extend vg_store, and grow lv_media and its ext4 filesystem online to at least 300 MiB without unmounting or losing data.",
+    "Make a media volume bigger with a new disk while it stays mounted and keeps its files.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

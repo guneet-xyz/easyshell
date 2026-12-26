@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Repair Failing tcpSocket Readiness and exec Liveness Probes",
   description:
-    "Deployment tcp-worker in namespace probes-lab (nginx:1.27-alpine) fails readiness because tcpSocket checks port 8081 instead of 80, and crashes repeatedly because its exec livenessProbe checks /tmp/healthy which container startup never creates. Fix the tcpSocket readinessProbe to port 80, preserve both probe types, ensure startup creates /tmp/healthy, and confirm Ready=True with 0 restarts and HTTP 200.",
+    "Fix a worker that keeps restarting and is never ready, without removing its probes.",
   difficulty: "hard",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

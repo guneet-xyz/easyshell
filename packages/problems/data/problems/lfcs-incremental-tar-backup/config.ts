@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Incremental Tar Backups & Ordered Restore",
   description:
-    "Create a GNU tar Level-0 backup of /srv/docs using a .snar snapshot, apply staged document changes, create a Level-1 incremental backup, and restore both archives in order into /srv/restored/docs so deleted files are cleanly removed.",
+    "Take a full backup, then a smaller one of just the changes, and restore from both.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

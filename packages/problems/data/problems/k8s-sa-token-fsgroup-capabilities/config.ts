@@ -8,7 +8,7 @@ const config: ProblemConfig = {
   title:
     "Disable ServiceAccount Token Automount and Configure fsGroup & Linux Capabilities",
   description:
-    "In namespace hardened, create ServiceAccount edge-sa with automountServiceAccountToken disabled, and deploy Pod edge-pod (busybox:1.36 or alpine:3.21) using edge-sa, Pod fsGroup 2000 on an emptyDir mounted at /data, runAsUser 1000, dropping ALL capabilities and adding only NET_BIND_SERVICE.",
+    "Run a Pod with no API token, no root user and only one special privilege.",
   difficulty: "hard",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

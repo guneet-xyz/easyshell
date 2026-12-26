@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Swap Partition, Swapfile, Priorities, and vm.swappiness",
   description:
-    "Create and activate a 128 MiB swap partition (/dev/vdc1, priority 10) and a 64 MiB swapfile (/swapfile, mode 0600, priority 5), persist both in /etc/fstab, and configure vm.swappiness=20 both persistently in /etc/sysctl.d/99-swap.conf and live in /proc/sys/vm/swappiness.",
+    "Add two kinds of swap space, choose which is used first and make it all survive a reboot.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Lock and Offboard a User",
   description:
-    "Offboard user former by locking the account, setting /usr/sbin/nologin, removing sudo membership, and archiving /home/former/work to /srv/archive/former owned by archive:archive.",
+    "Shut off a departing user's access without deleting the account, and archive their work.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

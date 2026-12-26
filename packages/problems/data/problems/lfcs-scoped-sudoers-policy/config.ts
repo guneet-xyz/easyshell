@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Scoped Sudoers Policy",
   description:
-    "Create the ops group and user omar, then write a validated /etc/sudoers.d/ops drop-in granting %ops passwordless sudo strictly for /usr/bin/systemctl restart nginx and /usr/bin/journalctl.",
+    "Let the ops team restart Nginx and read logs as root, and nothing else.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure System and User Cron Schedules",
   description:
-    "Make /usr/local/bin/run-backup.sh executable, schedule it daily at 02:30 as backupops in /etc/cron.d/nightly-backup (0644 root:root), and add a 15-minute health-ping job to backupops's user crontab.",
+    "Schedule a nightly backup and a health check every 15 minutes with cron.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

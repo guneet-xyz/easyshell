@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Repair and Deploy a Production Kustomize Overlay",
   description:
-    "Repair the pre-staged broken Kustomize overlay under /opt/kustomize/{base,overlays/prod} targeting namespace kustomize-prod by fixing the imagePullPolicy to Never, adding namePrefix: prod-, patching replicas to 3, adding a configMapGenerator with APP_TIER=prod, and deploying via kustomize build / kubectl apply -k.",
+    "Give production its own name prefix, replica count and settings, then deploy it.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

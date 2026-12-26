@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Fix Nginx TLS Certificate & Key Mismatch",
   description:
-    "Nginx fails to start on HTTPS port 8443 due to a TLS certificate and private key mismatch. Inspect the candidate certificates under /etc/ssl/sre/ with openssl, point Nginx to the valid matching pair for app.sre.internal, harden the private key to 0600, start Nginx, and verify HTTPS 200 and SAN.",
+    "Find the right certificate and key to bring an HTTPS site back after a bad renewal.",
   difficulty: "hard",
   runtime: "linux-container",
   terminal_mode: "pty",

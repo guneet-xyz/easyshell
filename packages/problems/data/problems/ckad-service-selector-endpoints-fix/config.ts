@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Repair Broken ClusterIP and NodePort Service Selectors & Endpoints",
   description:
-    "Namespace net-lab runs a healthy 2-replica nginx Deployment (app=catalog, tier=backend, port 80) behind two broken Services: ClusterIP catalog-svc (wrong selector app=catalogue and targetPort 8080) and NodePort catalog-np (wrong selector tier=frontend). Fix both Services without deleting the Deployment and verify populated Endpoints plus live HTTP 200 on both ClusterIP and NodePort.",
+    "Reconnect a healthy app to the two Services that have lost track of it.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

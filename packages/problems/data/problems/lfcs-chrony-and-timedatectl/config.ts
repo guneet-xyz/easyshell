@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure System Timezone and Chrony NTP Time Synchronization",
   description:
-    "This host is currently configured for America/New_York with chrony disabled and unconfigured. Switch the system timezone to UTC using timedatectl, configure /etc/chrony/chrony.conf with pool 0.pool.ntp.org iburst, local stratum 10, and allow 10.0.0.0/8, validate with chronyd -p, enable and start chrony.service, and verify chronyc tracking responds cleanly.",
+    "Switch a server to UTC, keep its clock in sync and share the time with other machines.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

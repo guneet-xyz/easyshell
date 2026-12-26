@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Shell Script Target Health Monitor",
   description:
-    "Write an executable Bash health-monitoring script at /usr/local/bin/check-targets.sh that validates configured files against minimum byte sizes, prints OK/FAIL statuses, appends log summaries, and exits 0 or 1.",
+    "Write a Bash script that checks a list of files, logs the result and reports any failures.",
   difficulty: "hard",
   runtime: "linux-container",
   terminal_mode: "pty",

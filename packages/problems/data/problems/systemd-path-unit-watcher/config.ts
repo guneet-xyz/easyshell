@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Auto-Reload a Daemon on Config Changes with a Systemd Path Unit",
   description:
-    "Configure automatic zero-downtime config reloads for app-router.service by authoring /etc/systemd/system/app-router-reload.path (PathModified=/etc/app-router/routes.conf) and /etc/systemd/system/app-router-reload.service (Type=oneshot running /usr/local/bin/reload-router), enabling the path unit, and verifying live reload on file modification.",
+    "Make a router pick up config changes by itself, without restarting.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

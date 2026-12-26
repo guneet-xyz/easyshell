@@ -8,7 +8,7 @@ const config: ProblemConfig = {
   title:
     "Configure Static Addressing and Routes Live with Netplan & systemd-networkd",
   description:
-    "An unconfigured interface veth-srv is connected to peer namespace peer (10.73.0.10/24, with target subnet 10.73.99.0/24 reachable via 10.73.0.10). Author /etc/netplan/01-static.yaml (mode 0600, renderer: networkd) to assign 10.73.0.2/24, static route 10.73.99.0/24 via 10.73.0.10, and nameserver 10.73.0.10 to veth-srv, then run netplan apply and verify live connectivity.",
+    "Give an unconfigured network interface a fixed address and a route to a second network.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

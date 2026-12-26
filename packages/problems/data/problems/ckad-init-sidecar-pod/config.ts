@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Multi-Container Pod with Init Container and Sidecar",
   description:
-    "In namespace app-design, deploy a multi-container Pod named web-bundle sharing an emptyDir volume across an initContainer (busybox:1.36) that writes /work/index.html, a main nginx:1.27-alpine container serving it on port 80, and a busybox:1.36 sidecar reading the shared volume — all airgapped with imagePullPolicy: Never.",
+    "Build a Pod where one container writes a web page, one serves it and one reads it.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Troubleshoot Local HTTP Service and Health Checker",
   description:
-    "Diagnose a broken health check using ss, nc, and curl, fix the misconfigured /etc/hosts alias for metrics.local and /etc/healthcheck/targets.conf, and save the passing check output.",
+    "Find out why a health check fails against a service that's running fine, and fix it.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

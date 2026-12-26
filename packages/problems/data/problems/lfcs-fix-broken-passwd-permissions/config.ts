@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Repair Broken Account and Orphaned File Permissions",
   description:
-    "Audit and remediate insecure permissions on /etc/passwd, /etc/shadow, /etc/gshadow, and /home/dana, and reassign orphaned files under /srv/data to dana:dana.",
+    "Undo a bad recovery script by securing account files and giving stray files an owner.",
   difficulty: "hard",
   runtime: "linux-container",
   terminal_mode: "pty",

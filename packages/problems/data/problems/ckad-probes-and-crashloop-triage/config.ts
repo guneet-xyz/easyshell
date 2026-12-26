@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Triage Failing Liveness & Readiness Probes and Add a Startup Probe",
   description:
-    "Deployment health-api in namespace observability is stuck restarting due to misconfigured livenessProbe (port 8080 instead of 80) and readinessProbe (path /nonexistent instead of /). Diagnose with kubectl describe pod and logs, fix both probes to HTTP GET / on port 80, add an HTTP startupProbe, and confirm Ready=True with zero restarts on the new pod.",
+    "Fix the health checks that keep restarting an app, and give it time to start up.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

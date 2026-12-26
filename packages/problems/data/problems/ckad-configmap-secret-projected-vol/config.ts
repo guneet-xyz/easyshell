@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Inject ConfigMap via envFrom and Mount Read-Only 0400 Secret Volume",
   description:
-    "In namespace config-lab, create ConfigMap app-config (APP_ENV=production, LOG_LEVEL=info), Secret db-creds (DB_USER=appuser, DB_PASS=s3cr3t-k8s), and deploy Pod/Deployment config-demo (busybox:1.36, imagePullPolicy: Never) injecting app-config via envFrom and mounting db-creds read-only at /etc/db-creds with mode 0400.",
+    "Give a Pod its settings as environment variables and its credentials as read-only files.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Hard and Soft Links",
   description:
-    "Create a hard link, configure a release symlink, prune broken symlinks safely, and record the shared inode number.",
+    "Link up a new release, clear out broken symlinks and note the shared inode number.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

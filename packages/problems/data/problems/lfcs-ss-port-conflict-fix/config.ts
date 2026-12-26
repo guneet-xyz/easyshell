@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Resolve TCP Port Conflict with ss",
   description:
-    "Use ss or lsof to identify and stop a rogue listener occupying TCP 127.0.0.1:8085, start the real billing API via /usr/local/bin/start-api.sh, and verify /status.",
+    "Clear whatever is using the billing API's port and start the real service.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

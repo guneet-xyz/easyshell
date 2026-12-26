@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "System-Wide Umask and Default Permissions",
   description:
-    "Configure a system-wide default umask of 0027 in /etc/login.defs and /etc/profile.d/umask.sh and verify login shells create files as 640 and directories as 750.",
+    "Change the defaults so that new files and folders are never open to everyone.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

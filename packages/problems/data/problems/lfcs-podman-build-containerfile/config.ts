@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Build and Run a Non-Root OCI Image Offline with Podman Containerfile",
   description:
-    "An offline alpine:3.21 base image is pre-cached in local Podman storage and a lightweight HTTP health script lives at /root/app/server.sh. Author /root/app/Containerfile starting FROM alpine:3.21, copying server.sh (0755), exposing 8089, and setting USER 1000, build localhost/custom-api:1.0 offline with podman build --pull=never, and run it as container custom-api on 127.0.0.1:8089.",
+    "Working offline, package a small web service so that it doesn't run as root, then run it.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

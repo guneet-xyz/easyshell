@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Archive & Restore with ACLs and Permissions",
   description:
-    "Archive /srv/project into /srv/backups/project.tar.gz preserving ownership, SGID permissions, and POSIX ACLs, then restore cleanly into /srv/restored/project.",
+    "Back up a project and restore it with every owner, permission and ACL intact.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

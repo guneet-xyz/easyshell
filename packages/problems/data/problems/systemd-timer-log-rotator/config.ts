@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Schedule an Audit Snapshot with a Systemd Timer",
   description:
-    "Author /etc/systemd/system/audit-snapshot.service (Type=oneshot running /usr/local/bin/audit-snapshot) and /etc/systemd/system/audit-snapshot.timer (every 15 minutes via OnCalendar=*:0/15, Persistent=true), validate with systemd-analyze verify, enable and start the timer, and verify live execution and journald logs.",
+    "Run a snapshot script every 15 minutes, and catch up if the machine was off.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

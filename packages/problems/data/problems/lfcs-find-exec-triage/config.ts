@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Find & Exec Filesystem Triage",
   description:
-    "Audit /srv/audit using find predicates for SUID files, oversized files, legacy-owned files, and stale logs, writing sorted reports and pruning expired logs.",
+    "Find risky, oversized and leftover files, then delete the old logs.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

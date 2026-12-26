@@ -6,8 +6,7 @@ const config: ProblemConfig = {
   id: 91,
   slug: SLUG,
   title: "Fix Broken Nginx Site",
-  description:
-    "Diagnose and repair a broken Nginx virtual host configuration, enable the site, start Nginx, and verify the health endpoint on port 8080.",
+  description: "Get a small website serving its health page again.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

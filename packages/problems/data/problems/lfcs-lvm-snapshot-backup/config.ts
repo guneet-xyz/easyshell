@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Create an LVM Snapshot for Consistent Backup and Clean Up",
   description:
-    "An active database volume vg_db/lv_pg is mounted at /var/lib/pgdata. Create a 64 MiB LVM snapshot lv_pg_snap, mount it read-only, archive its contents to /var/backups/pgdata-snap.tar.gz with matching dataset checksums, then cleanly unmount and remove the snapshot while keeping /var/lib/pgdata healthy.",
+    "Back up a live database volume from a frozen copy, then remove that copy.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

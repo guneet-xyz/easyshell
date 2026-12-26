@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Inode & File Metadata Forensics",
   description:
-    "Investigate /srv/forensics using file, stat, and find -inum to identify a disguised script, all hardlink aliases of anchor.dat, and the newest regular file.",
+    "Unmask a disguised script, find every hard link to a file and spot the newest file.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

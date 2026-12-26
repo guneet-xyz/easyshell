@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Analyze Packet Capture with tcpdump",
   description:
-    "Inspect /srv/captures/incident.pcap with tcpdump to identify the top source IP, targeted destination port, and matching packet count, and write the findings to /srv/captures/report.txt.",
+    "Work out who sent a flood of traffic, which port they hit and how many packets they sent.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

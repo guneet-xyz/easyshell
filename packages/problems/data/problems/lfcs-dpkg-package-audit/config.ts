@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Install a Local .deb Package and Audit with dpkg",
   description:
-    "Install the pre-staged /srv/packages/ops-diag_1.2.0_all.deb package with dpkg -i, verify its binary runs, and write package ownership, version, and installed file audit data to /srv/ops/pkg-audit.txt.",
+    "Install a package without the internet, check that it works and list what it added.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

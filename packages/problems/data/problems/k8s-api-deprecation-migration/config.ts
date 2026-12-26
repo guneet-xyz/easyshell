@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Migrate Deprecated Kubernetes Manifests to Stable API Versions",
   description:
-    "Legacy manifests under /opt/manifests/legacy/ target removed beta APIs (extensions/v1beta1 Deployment, batch/v1beta1 CronJob, policy/v1beta1 PodDisruptionBudget) for namespace api-migrate. Migrate all three to apps/v1, batch/v1, and policy/v1 under /opt/manifests/migrated/ and apply them cleanly to the live cluster.",
+    "Update three old manifests that use removed APIs, then deploy them.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

@@ -9,7 +9,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Fix Dropped Reverse Proxy Headers",
   description:
-    "The upstream portal API at app:8080 rejects proxied requests with HTTP 403 because Nginx rewrites Host and drops X-Real-IP, X-Forwarded-For, and X-Forwarded-Proto. Repair the reverse proxy headers, reload Nginx, and verify live end-to-end traffic.",
+    "Find out why an API rejects every request that comes through Nginx, and fix it.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Process Signals, Renice, and Reporting",
   description:
-    "Gracefully terminate a runaway worker process with SIGTERM, renice a running batch worker to priority 10, and record its PID and final nice value in /srv/ops/process-report.txt.",
+    "Stop a runaway worker cleanly and lower another's CPU priority without restarting it.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

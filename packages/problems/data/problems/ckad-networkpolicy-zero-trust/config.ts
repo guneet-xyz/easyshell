@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Enforce Zero-Trust Pod Ingress with Kubernetes NetworkPolicies",
   description:
-    "Namespace payments runs db (nginx:1.27-alpine, app=db, Service db-svc:80), api (busybox:1.36, app=api), and rogue (busybox:1.36, app=rogue). Apply a default-deny-ingress NetworkPolicy and an allow-api-to-db NetworkPolicy permitting ONLY app=api to reach app=db on TCP port 80, verified live inside the kube-router cluster.",
+    "Block all traffic into a payments namespace, except from the API to its database.",
   difficulty: "hard",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

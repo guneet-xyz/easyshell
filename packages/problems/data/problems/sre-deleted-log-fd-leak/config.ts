@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Reclaim Deleted Log File Descriptor Without Killing Sibling Daemon",
   description:
-    "Disk usage alerts fired even though /var/log/ingest/events.log was deleted. Use lsof +L1 or /proc/<pid>/fd to locate the daemon holding the deleted 16 MiB log file open, trigger a clean log reopen via SIGHUP (or controlled restart per the runbook), and keep the healthy sibling payments-worker daemon untouched.",
+    "Clear a disk alert that stayed on after a log was deleted, and keep logging working.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

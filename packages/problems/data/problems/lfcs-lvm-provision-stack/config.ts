@@ -8,7 +8,7 @@ const config: ProblemConfig = {
   title:
     "Provision an LVM Storage Stack (PV, VG, LV) with Persistent ext4 Mount",
   description:
-    "Initialize /dev/vdc and /dev/vdd as LVM Physical Volumes, combine them into Volume Group vg_data, create a 300 MiB Logical Volume lv_app, format it as ext4, and mount it persistently at /srv/app-data via /etc/fstab.",
+    "Pool two disks into one volume for app data that stays mounted after a reboot.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure /etc/hosts and /etc/nsswitch.conf",
   description:
-    "Add static internal host mappings in /etc/hosts, replace a stale api.internal entry, and configure /etc/nsswitch.conf so local files resolve before DNS.",
+    "Make internal names resolve locally first, and fix one that points to the wrong server.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

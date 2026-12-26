@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Multi-Port, ExternalName Services, and Prefix Ingress",
   description:
-    "In namespace edge-routing (pre-staged api-backend and web-backend Deployments), create multi-port ClusterIP Service api-svc (http 80->80, metrics 9090->80), ClusterIP Service web-svc (80->80), ExternalName Service legacy-db (db.internal.local), and Ingress shop-ingress routing shop.easyshell.local /api and /web.",
+    "Route one hostname to two apps by path, and give an outside database an internal name.",
   difficulty: "hard",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

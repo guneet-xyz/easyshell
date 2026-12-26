@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Live Packet & Socket Triage with tcpdump, ss, and nftables",
   description:
-    "A periodic health probe from peer namespace probe (10.74.0.2/24 -> 10.74.0.1:8888/health over veth-mon) is failing. Use tcpdump and ss to diagnose BOTH faults—a hidden nftables drop rule blocking port 8888 on veth-mon and telemetry-api.service bound only to 127.0.0.1 in /etc/telemetry-api.conf—fix both issues, and capture live verified port-8888 traffic to /var/tmp/fixed.pcap.",
+    "Fix two separate faults behind failing health checks and capture the proof.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

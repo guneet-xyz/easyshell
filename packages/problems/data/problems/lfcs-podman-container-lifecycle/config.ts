@@ -8,7 +8,7 @@ const config: ProblemConfig = {
   title:
     "Run and Configure a Detached Podman Container with Read-Only Bind Mount",
   description:
-    "An offline nginx:1.27-alpine image is pre-cached in local Podman storage and static site content lives in /srv/web-content/index.html. Launch a detached Podman container named web-edge publishing 127.0.0.1:8088:80, bind-mounting /srv/web-content to /usr/share/nginx/html read-only, and setting ENV_TIER=prod, then verify live HTTP responses on http://127.0.0.1:8088/.",
+    "Serve a small website from a container that can read its files but not change them.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

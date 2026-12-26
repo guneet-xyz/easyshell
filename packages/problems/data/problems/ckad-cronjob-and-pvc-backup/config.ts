@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Scheduled CronJob Writing to a PersistentVolumeClaim",
   description:
-    "In namespace backups, provision a 100Mi ReadWriteOnce PersistentVolumeClaim named backup-pvc (using the default local-path StorageClass) and a CronJob named nightly-backup (schedule '*/15 * * * *', concurrencyPolicy: Forbid, successfulJobsHistoryLimit: 3, backoffLimit: 2) running busybox:1.36 (imagePullPolicy: Never) to write /data/backup.ok.",
+    "Back up to a persistent volume every 15 minutes with a CronJob.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

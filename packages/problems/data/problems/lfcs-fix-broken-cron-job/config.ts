@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Troubleshoot and Repair a Broken Cron Job",
   description:
-    "Diagnose and repair a broken /etc/cron.d/report-sync schedule and /usr/local/bin/report-sync.sh script (missing username, CRLF line endings, non-executable mode, missing PATH, and wrong /var/spool/reports ownership), then run it as reportbot.",
+    "Find everything stopping a scheduled report and get it running again.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

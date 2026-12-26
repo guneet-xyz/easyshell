@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure System-Wide Environment and Login Profile",
   description:
-    "Configure persistent system-wide environment variables via /etc/profile.d/ops-env.sh (adding /opt/ops-tools/bin to PATH, OPS_ENV=production, EDITOR=/usr/bin/vim) and /etc/environment (APP_REGION=us-east-1), verified in a fresh login shell.",
+    "Give every login session the same tools, environment variables and default editor.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

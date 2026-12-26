@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Debug a Multi-Container Deployment via Container Logs",
   description:
-    "Multi-container Deployment order-processor (proxy + worker) in namespace triage is failing because worker cannot find QUEUE_MODE=active in ConfigMap processor-cfg. Inspect container logs with kubectl logs -c worker, fix ConfigMap processor-cfg, restart the Deployment, and verify both containers Ready with worker logging WORKER_READY mode=active.",
+    "Read the logs to see why one of two containers keeps crashing, and get both running.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

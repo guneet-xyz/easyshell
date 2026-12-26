@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Syslog Incident Triage and JSON Summary",
   description:
-    "Analyze multi-service logs in /var/log/incidents/app.log and /var/log/incidents/auth.log using standard CLI tools and write a structured triage summary to /srv/triage/summary.json.",
+    "Sum up a bad night of logs: the top error source, failed logins and a killed process.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Team Shared Directory",
   description:
-    "Provision a local devops group, team user accounts, an SGID shared directory with default POSIX ACLs, and scoped passwordless sudo access.",
+    "Set up a shared folder for two engineers and give one of them limited sudo access.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

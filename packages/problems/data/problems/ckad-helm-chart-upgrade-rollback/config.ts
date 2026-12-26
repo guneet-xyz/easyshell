@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Install and Upgrade an Offline Helm Chart Release",
   description:
-    "Install or upgrade the local offline Helm chart at /opt/charts/web-app as release checkout in namespace shop with replicaCount=2 and bannerText='v2-live' (100% airgapped using nginx:1.27-alpine and imagePullPolicy: Never), then verify Helm release status, computed values, 2/2 ready pods, and live Service HTTP response.",
+    "Deploy a shop from a local Helm chart, changing its replica count and banner.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

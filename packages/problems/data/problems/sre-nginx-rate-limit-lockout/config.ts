@@ -9,7 +9,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Tune Overzealous Nginx Rate Limiting",
   description:
-    "An overzealous Nginx limit_req_zone (1r/m, no burst) is causing HTTP 503 lockouts during normal 5-request page loads against /api/items. Inspect the error logs, tune the rate limit to a healthy sustained rate with burst and nodelay while keeping rate limiting active, reload Nginx, and verify bursts succeed.",
+    "Loosen a rate limit that's blocking ordinary page loads, without turning it off.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

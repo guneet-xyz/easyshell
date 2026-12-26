@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Diagnose and Roll Back a Stalled Deployment Rollout",
   description:
-    "Deployment storefront in namespace release is stuck mid-rollout on a broken revision 2 (maxSurge=1, maxUnavailable=0). Diagnose with kubectl rollout status and rollout history, roll back or repair it to healthy nginx:1.27-alpine with 3 ready replicas, preserve the zero-downtime RollingUpdate strategy, and verify live HTTP 200.",
+    "Get a storefront stuck halfway through a release healthy again, with no downtime.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

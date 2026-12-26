@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Config File Surgery",
   description:
-    "Back up a messy /etc/app/service.conf, strip comments and duplicate keys, update service settings, and remove the deprecated [legacy] section.",
+    "Back up a messy service config, then trim it to one clean set of settings.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

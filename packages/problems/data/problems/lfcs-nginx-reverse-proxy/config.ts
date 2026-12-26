@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Nginx Reverse Proxy",
   description:
-    "Configure an Nginx reverse proxy at /etc/nginx/sites-available/app-proxy listening on 127.0.0.1:8080, forwarding /api/ with Host and X-Forwarded-For headers to http://127.0.0.1:9000.",
+    "Put Nginx in front of an app and pass along who made each request.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

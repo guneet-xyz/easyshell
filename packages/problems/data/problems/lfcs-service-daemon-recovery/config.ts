@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Recover a Broken Local Service Daemon",
   description:
-    "Diagnose and fix four planted defects preventing /usr/local/bin/inventory-daemon from starting (invalid port config, stale lockfile, wrong log directory ownership, and non-executable helper script), start it as invsvc, and verify http://127.0.0.1:18080/health.",
+    "Fix the four faults that stop an inventory service from starting.",
   difficulty: "hard",
   runtime: "linux-container",
   terminal_mode: "pty",

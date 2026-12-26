@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Author and Persist an nftables inet Filter Ruleset",
   description:
-    "A peer namespace (client, 10.71.0.2/24) is connected over veth0 (10.71.0.1/24), while local daemons listen on TCP 8080 (public web) and TCP 5432 (database). Author /etc/nftables.conf with table inet filter (input chain default policy drop, allowing lo, ct state established,related, and tcp dport 8080 while dropping tcp dport 5432), load it live with nft -f, and enable nftables.service.",
+    "Keep the web port open, hide the database from outside and make the rules permanent.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

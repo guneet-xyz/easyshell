@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Static PersistentVolume with Retain Reclaim Policy and PVC Mount",
   description:
-    "Bind pre-staged node data at /srv/k8s-pv/ledger/index.html using a static 200Mi ReadWriteOnce PersistentVolume named ledger-pv (storageClassName: manual, persistentVolumeReclaimPolicy: Retain), a PersistentVolumeClaim named ledger-pvc in namespace finance, and an nginx:1.27-alpine Deployment named ledger-web serving it at /usr/share/nginx/html.",
+    "Serve files already on the node from a volume that's kept even if its claim is deleted.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Custom User Skeleton (/etc/skel)",
   description:
-    "Customize /etc/skel with a README file, a 0750 projects directory, and an alias ll='ls -la' entry in .bashrc, then create dev1 and dev2 so both inherit the skeleton.",
+    "Give every new user the same starter files, then create two accounts that get them.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

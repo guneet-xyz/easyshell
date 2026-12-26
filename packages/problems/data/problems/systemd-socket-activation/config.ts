@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure On-Demand Systemd Socket Activation",
   description:
-    "Configure systemd socket activation for /usr/local/bin/echo-healthd by authoring /etc/systemd/system/echo-healthd.socket (ListenStream=127.0.0.1:9300, Accept=no) and /etc/systemd/system/echo-healthd.service, enabling only the .socket unit so systemd spawns the daemon on demand when a client connects.",
+    "Have systemd listen on a port and start the service only when someone connects.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

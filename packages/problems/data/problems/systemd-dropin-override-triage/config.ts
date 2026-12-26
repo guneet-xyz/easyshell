@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Triage a Crash-Looping Service with Systemd Drop-In Overrides",
   description:
-    "A vendor-managed service (/usr/lib/systemd/system/api-worker.service) is crash-looping due to a missing environment variable, too-low LimitNOFILE and MemoryMax limits, and a missing /run/api-worker directory. Diagnose via journalctl and fix it strictly using a drop-in override (/etc/systemd/system/api-worker.service.d/override.conf) without editing the vendor unit.",
+    "Get a crashing service running without editing the vendor's own unit file.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

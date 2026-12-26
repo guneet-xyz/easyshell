@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Triage OOMKilled and Pending Deployments by Right-Sizing Resources",
   description:
-    "Namespace troubleshoot contains two broken Deployments: mem-worker is repeatedly OOMKilled with an 8Mi memory limit while allocating ~24 MiB, and cpu-api is stuck Pending requesting 64 CPUs. Right-size mem-worker memory limit (64Mi–256Mi) and cpu-api CPU request (<=250m) so both Deployments reach 1/1 Ready with zero restarts.",
+    "Fix one app that runs out of memory and another that can't be scheduled.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

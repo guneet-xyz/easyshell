@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Manage an Auto-Healing Podman Container with a Systemd Quadlet Unit",
   description:
-    "Configure a native Podman systemd Quadlet unit at /etc/containers/systemd/edge-proxy.container using the pre-cached offline nginx:1.27-alpine image, container name edge-proxy, port 127.0.0.1:8090:80, read-only volume /srv/quadlet-site:/usr/share/nginx/html:ro,Z, Restart=always, and WantedBy=multi-user.target. Reload systemd so podman-system-generator creates edge-proxy.service, start it, and verify automatic crash recovery when podman kill terminates the container.",
+    "Let systemd run a web container, starting it at boot and bringing it back after a crash.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Git Branch Merge Conflict & Release Tag",
   description:
-    "Resolve active Git merge conflicts in /srv/repo keeping both features, complete the merge commit on main, and create annotated tag v1.0.0.",
+    "Finish a stuck merge without losing either feature, then tag the release.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

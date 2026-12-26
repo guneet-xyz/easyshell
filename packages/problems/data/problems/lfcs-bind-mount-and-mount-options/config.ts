@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Hardened ext4 Mount and Persistent Read-Only Bind Mount",
   description:
-    "Format /dev/vdc as ext4 and mount it persistently at /srv/storage with noatime,nodev. Create /srv/storage/exports and expose it at /var/www/public via a persistent read-only bind mount (bind,ro) in /etc/fstab so writes to /var/www/public fail with EROFS while writes to /srv/storage/exports appear immediately in /var/www/public.",
+    "Share a folder with the web server so that it can read the files but never change them.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

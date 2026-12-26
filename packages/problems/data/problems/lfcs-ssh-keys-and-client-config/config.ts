@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Generate SSH Keys and Client Config",
   description:
-    "Generate a passphrase-less ed25519 SSH keypair for deployops, authorize its public key in authorized_keys with strict permissions, and configure a prod-web host alias in ~/.ssh/config.",
+    "Give a deploy account its own SSH key and a short name for the server it connects to.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

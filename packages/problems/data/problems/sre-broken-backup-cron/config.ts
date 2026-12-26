@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Repair Stalled Nightly Backup Cron Job",
   description:
-    "The nightly backup job (/etc/cron.d/sre-backup and /usr/local/bin/run-backup.sh) has stalled due to a stale lockfile at /var/run/sre-backup.lock, non-executable script permissions, a Bash syntax error, and a broken cron PATH and user column. Diagnose and fix all issues, then run a verified backup archive.",
+    "Fix everything that's stopping the nightly backups, then take a good one.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

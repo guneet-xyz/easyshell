@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Enforce Namespace LimitRange and ResourceQuota and Repair Workload",
   description:
-    "Namespace team-alpha needs resource governance and a blocked Deployment fixed. Create LimitRange default-limits (default 200m/128Mi, defaultRequest 100m/64Mi) and ResourceQuota team-quota (pods 6, requests 1/512Mi, limits 2/1Gi), then repair pre-staged Deployment alpha-web (nginx:1.27-alpine, 2 replicas) so both Pods satisfy quota and reach 2/2 Ready.",
+    "Set resource limits for a team's namespace, then fix a Deployment so that it fits them.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

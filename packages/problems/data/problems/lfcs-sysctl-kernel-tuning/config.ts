@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Persist and Apply Production Kernel Parameters with sysctl",
   description:
-    "Tune kernel runtime parameters for a production workload by persisting net.core.somaxconn=4096, vm.swappiness=10, fs.file-max=2097152, and net.ipv4.tcp_syncookies=1 in /etc/sysctl.d/99-production.conf and applying them live so both the drop-in file and /proc/sys reflect every target value.",
+    "Tune four kernel settings right away and make sure they survive a reboot.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

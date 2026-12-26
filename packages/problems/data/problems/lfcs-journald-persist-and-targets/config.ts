@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Persistent systemd-journald Storage and a Custom Target",
   description:
-    "systemd-journald is currently volatile-only and no custom app-stack.target exists. Configure persistent journald logging via /etc/systemd/journald.conf.d/persistent.conf (Storage=persistent, SystemMaxUse=128M, MaxRetentionSec=7day), create /var/log/journal and flush logs to disk, then author /etc/systemd/system/app-stack.target (Requires=multi-user.target, After=multi-user.target, AllowIsolate=yes), wire app-worker.service to be wanted by it, and start app-stack.target.",
+    "Keep system logs after a reboot, and give an app its own target to start under.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

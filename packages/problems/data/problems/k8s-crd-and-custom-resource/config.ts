@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Create Custom Resources from a CRD and Export a Sorted Report",
   description:
-    "Inspect the pre-installed backups.platform.easyshell.dev/v1 CRD, create Backup custom resources db-nightly and redis-hourly in namespace platform matching its OpenAPI schema, and export a sorted summary report to /root/cr-report.txt.",
+    "Create two backup records using a custom resource type and list them in a report.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

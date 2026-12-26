@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Enforce Cross-Namespace Ingress & Egress NetworkPolicies",
   description:
-    "Pre-staged namespaces frontend (ui), app-tier (api + api-svc), data-tier (db + db-svc), and untrusted (intruder) are running. Apply NetworkPolicy api-netpol in app-tier so api accepts TCP 80 ingress ONLY from frontend role=ui pods and sends egress ONLY to CoreDNS (53/UDP+TCP in kube-system) and data-tier app=db on TCP 80.",
+    "Let an API talk only to its frontend, its database and DNS, and block everything else.",
   difficulty: "hard",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

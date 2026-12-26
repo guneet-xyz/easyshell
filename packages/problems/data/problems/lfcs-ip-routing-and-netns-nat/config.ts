@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure IPv4 Forwarding, Routing, and nftables MASQUERADE NAT",
   description:
-    "This VM acts as a Linux router bridging two isolated namespaces: lan (10.72.1.2/24 <-> veth-lan 10.72.1.1/24) and wan (10.72.2.2/24 <-> veth-wan 10.72.2.1/24, running an HTTP server at 10.72.2.2:8080/whoami that echoes the client source IP). Enable net.ipv4.ip_forward=1 persistently in /etc/sysctl.d/99-router.conf, add the missing default route in lan, and configure nftables MASQUERADE NAT on veth-wan so lan reaches wan with NATted source IP 10.72.2.1.",
+    "Turn this machine into a router so that one private network can reach another.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

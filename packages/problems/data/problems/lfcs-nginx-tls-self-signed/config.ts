@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Nginx HTTPS with Self-Signed TLS",
   description:
-    "Generate a self-signed TLS certificate for portal.local, configure Nginx to serve HTTPS on 127.0.0.1:8443 from /var/www/portal and redirect HTTP on 127.0.0.1:8080 with 301.",
+    "Serve a site over HTTPS with your own certificate and redirect plain HTTP to it.",
   difficulty: "hard",
   runtime: "linux-container",
   terminal_mode: "pty",

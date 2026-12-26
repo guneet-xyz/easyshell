@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Fix Multi-Service Dependency Ordering & Readiness Notification",
   description:
-    "A two-service stack (kv-store.service on 127.0.0.1:9401 and order-api.service on 127.0.0.1:9402) fails on startup because order-api starts before kv-store finishes warming up. Configure Type=notify readiness on kv-store.service, wire After=, Requires=, and PartOf=kv-store.service on order-api.service, enable both units, and verify deterministic cold-start ordering.",
+    "Make a service wait until the one it depends on is really ready.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

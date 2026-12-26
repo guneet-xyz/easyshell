@@ -109,6 +109,40 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     expect(errors.consoleErrors, "Expected zero console errors").toEqual([])
   })
 
+  test("browse explains empty results and resets every filter on a slow page", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const problems = page.getByRole("region", { name: "Problems" })
+    await gotoExpect200(
+      page,
+      `${websiteUrl}/browse?q=no-such-problem&sort=id-desc`,
+    )
+    await expect(
+      problems.getByText(/searching by problem number, title word or tag\./),
+    ).toBeVisible()
+
+    await page.route("**/browse*", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      await route.continue()
+    })
+    await problems
+      .getByRole("button", { name: "Reset filters", exact: true })
+      .first()
+      .click()
+    await expect(
+      problems.getByRole("searchbox", { name: "Search problems" }),
+    ).toHaveValue("")
+    await page.waitForTimeout(2_500)
+    await expect(page).toHaveURL(/\/browse$/)
+    await expect(
+      problems.getByRole("combobox", { name: "Sort problems" }),
+    ).toHaveValue("id-asc")
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+  })
+
   test("wiki index search and editorial spoiler gate unblur/inert workflow", async ({
     page,
     websiteUrl,

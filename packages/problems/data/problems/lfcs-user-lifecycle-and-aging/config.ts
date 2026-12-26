@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "User Lifecycle and Password Aging",
   description:
-    "Provision the local developers group and user carol with a fixed UID, GECOS comment, bash shell, password aging policy, and account expiration date.",
+    "Set up a contractor's account with password rules and a fixed end date.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

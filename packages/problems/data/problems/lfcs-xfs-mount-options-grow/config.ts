@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Create Hardened XFS Mount and Grow Partition & Filesystem Online",
   description:
-    "Partition /dev/vdc (512 MiB) with an initial 320 MiB GPT partition (/dev/vdc1), format it as XFS with label 'logs', mount it persistently at /mnt/logs with noexec,nodev,nosuid in /etc/fstab, then grow /dev/vdc1 to fill /dev/vdc and expand the mounted XFS filesystem online with xfs_growfs.",
+    "Set up a locked-down volume for logs, then expand it to fill the disk while it's in use.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

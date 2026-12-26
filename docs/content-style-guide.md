@@ -13,7 +13,22 @@ Standards for writing crisp, exam-realistic learner content across `packages/pro
 
 ---
 
-## 1. Problem Descriptions (`page.md`)
+## 1. Problem Summaries (`description` in `config.ts`)
+
+The summary is the line under the title. It also appears in browse, daily, series, tracks, wiki pages, search and search engine results.
+
+- **One short plain sentence** saying what the learner will do, like a subtitle. Aim for **90 characters or fewer**; more than **110** fails `apps/website/test/lib/problem-summaries.spec.ts`.
+- **No lists of settings, flags, file paths or exact values.** Those belong in `page.md`, which must state everything that is graded.
+- Don't repeat the title, name the key command or give away the cause of a fault.
+
+For `ckad-cronjob-and-pvc-backup`:
+
+- **Good:** _"Back up to a persistent volume every 15 minutes with a CronJob."_
+- **Bad:** _"In namespace backups, provision a 100Mi ReadWriteOnce PersistentVolumeClaim named backup-pvc (using the default local-path StorageClass) and a CronJob named nightly-backup (concurrencyPolicy: Forbid, backoffLimit: 2) …"_
+
+---
+
+## 2. Problem Descriptions (`page.md`)
 
 - **Target length:** **~80–150 words**. Learners read prompts under time pressure (especially in timed mock exams) — every sentence must carry signal.
 - **Voice:** Direct, technical, and outcome-oriented. Avoid storytelling filler, conceptual lectures (save those for Wiki study guides/editorials), and UI chrome instructions (_"click Evaluate Environment"_, _"switch to the terminal tab"_).
@@ -89,7 +104,7 @@ Deploy a multi-container Pod named **`web-bundle`** in namespace **`app-design`*
 
 ---
 
-## 2. Progressive Hints (`hints/1.md` → `hints/2.md` → `hints/3.md`)
+## 3. Progressive Hints (`hints/1.md` → `hints/2.md` → `hints/3.md`)
 
 Provide 3 progressive hints per problem so learners can unstick themselves without spoiling the whole solution:
 
@@ -101,7 +116,7 @@ Provide 3 progressive hints per problem so learners can unstick themselves witho
 
 ---
 
-## 3. Wiki Editorials (`packages/problems/data/wiki/pages/<slug>.mdx`)
+## 4. Wiki Editorials (`packages/problems/data/wiki/pages/<slug>.mdx`)
 
 Keep editorials concise (**~150–300 words**), always using this uniform 4-section template and explicit fenced code block language tags (`bash`, `sh`, `yaml`, `ini`):
 
@@ -127,7 +142,7 @@ Keep editorials concise (**~150–300 words**), always using this uniform 4-sect
 
 ---
 
-## 4. Certification Study Guides (`*-guide-*.mdx`)
+## 5. Certification Study Guides (`*-guide-*.mdx`)
 
 Domain study guides (`lfcs-guide-*.mdx`, `ckad-guide-*.mdx`) follow a scannable exam-prep layout:
 

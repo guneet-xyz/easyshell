@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Mirror Directory with rsync and Exclusions",
   description:
-    "Mirror /srv/web-src/ into /srv/web-mirror/ with rsync preserving permissions, timestamps, and symlinks, removing stale destination files, and excluding *.tmp files and .cache/ directories.",
+    "Keep an exact copy of a website folder, minus the temporary files.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

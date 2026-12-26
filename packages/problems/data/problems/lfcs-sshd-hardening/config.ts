@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Harden OpenSSH Server Configuration",
   description:
-    "Harden the OpenSSH server via /etc/ssh/sshd_config.d/99-hardening.conf (or /etc/ssh/sshd_config) on port 2222, disable root and password authentication, restrict access to deployops, and validate with sshd -t and sshd -T.",
+    "Lock down SSH so that only one account can log in, and only with a key.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure and Test a Logrotate Policy",
   description:
-    "Create /etc/logrotate.d/payments-api for /var/log/payments-api/*.log with daily rotation, 14-day retention, delayed compression, and 0640 payments:adm creation permissions, validate with logrotate -d, and execute a forced rotation.",
+    "Rotate a service's logs daily, keep two weeks of them and run the first rotation.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

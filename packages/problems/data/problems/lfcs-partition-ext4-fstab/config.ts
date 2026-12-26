@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Partition a Block Device, Format ext4, and Persist in /etc/fstab",
   description:
-    "Create a GPT partition table and a ~200 MiB primary partition (/dev/vdc1) on the blank block device /dev/vdc, format it as ext4 with filesystem label 'appdata', and mount it persistently at /mnt/appdata via UUID= or LABEL= in /etc/fstab.",
+    "Set up a blank disk for app data and keep it mounted after a reboot.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

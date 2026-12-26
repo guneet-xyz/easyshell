@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Expose a StatefulSet with a Headless Service and Per-Pod CoreDNS",
   description:
-    "In namespace stateful-net, create Headless Service web-hs (clusterIP: None, port 80, selector app=web-sts) and a 2-replica StatefulSet web (serviceName: web-hs, nginx:1.27-alpine) so CoreDNS resolves web-0 and web-1 FQDNs to each Pod IP with live HTTP 200 responses.",
+    "Run two web Pods that can each be reached by their own stable name.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

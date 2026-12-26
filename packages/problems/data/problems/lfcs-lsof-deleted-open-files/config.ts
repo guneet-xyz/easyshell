@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Reclaim Disk Space from Deleted Open Files",
   description:
-    "Identify the running process holding the deleted 12 MiB /var/log/legacy/ghost.log file open using lsof +L1 or /proc, record its original PID in /srv/storage/reclaimed.txt, and reclaim the leaked disk space cleanly.",
+    "Free the disk space held by a deleted log file while keeping its worker running.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

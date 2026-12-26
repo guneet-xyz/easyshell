@@ -138,6 +138,9 @@ export function ProblemList({
   const [tagsExpanded, setTagsExpanded] = useState(false)
   const pendingQueriesRef = useRef<Set<string>>(new Set())
   const searchDebounceTimerRef = useRef<number | null>(null)
+  // Latest committed state until the URL catches up, so a debounced search
+  // update cannot bring back filters that were just reset.
+  const pendingStateRef = useRef<BrowseFilterState | null>(null)
 
   const cancelPendingSearchDebounce = useCallback(() => {
     if (searchDebounceTimerRef.current !== null) {
@@ -149,10 +152,18 @@ export function ProblemList({
   useEffect(() => {
     if (pendingQueriesRef.current.has(searchParamsString)) {
       pendingQueriesRef.current.delete(searchParamsString)
+      if (
+        pendingStateRef.current &&
+        serializeBrowseSearchParams(pendingStateRef.current).toString() ===
+          searchParamsString
+      ) {
+        pendingStateRef.current = null
+      }
       return
     }
     // External navigation (e.g. browser Back/Forward): sync search input from URL.
     pendingQueriesRef.current.clear()
+    pendingStateRef.current = null
     cancelPendingSearchDebounce()
     setSearchInput(urlState.search)
   }, [cancelPendingSearchDebounce, searchParamsString, urlState.search])
@@ -171,6 +182,7 @@ export function ProblemList({
         pendingQueriesRef.current.clear()
       }
       pendingQueriesRef.current.add(serialized)
+      pendingStateRef.current = nextState
       const nextUrl = serialized ? `${pathname}?${serialized}` : pathname
       if (options?.replace) {
         router.replace(nextUrl, { scroll: false })
@@ -190,7 +202,7 @@ export function ProblemList({
   // Debounce free-text search changes into the URL without polluting history.
   useEffect(() => {
     const trimmed = searchInput.trim()
-    if (trimmed === urlState.search) {
+    if (trimmed === (pendingStateRef.current ?? urlState).search) {
       cancelPendingSearchDebounce()
       return
     }
@@ -199,7 +211,7 @@ export function ProblemList({
       searchDebounceTimerRef.current = null
       commitState(
         {
-          ...urlState,
+          ...(pendingStateRef.current ?? urlState),
           search: trimmed,
           page: 1,
         },
@@ -1008,7 +1020,7 @@ export function ProblemList({
                   if (e.key === "Enter") {
                     commitState(
                       {
-                        ...urlState,
+                        ...(pendingStateRef.current ?? urlState),
                         search: searchInput.trim(),
                         page: 1,
                       },
@@ -1027,7 +1039,11 @@ export function ProblemList({
                   onClick={() => {
                     setSearchInput("")
                     commitState(
-                      { ...urlState, search: "", page: 1 },
+                      {
+                        ...(pendingStateRef.current ?? urlState),
+                        search: "",
+                        page: 1,
+                      },
                       { replace: true },
                     )
                   }}

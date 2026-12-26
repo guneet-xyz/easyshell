@@ -6,8 +6,7 @@ const config: ProblemConfig = {
   id: 148,
   slug: SLUG,
   title: "Deploy Multi-Instance Shards with a Systemd Template Unit",
-  description:
-    "Author a parameterized systemd template unit at /etc/systemd/system/shard-worker@.service using %i to run /usr/local/bin/shard-worker --port %i --data-dir /var/lib/shard-worker/%i with per-instance state directories and Restart=on-failure, then enable and start instances 8101, 8102, and 8103.",
+  description: "Run three copies of the same worker from a single unit file.",
   difficulty: "hard",
   runtime: "linux-systemd",
   terminal_mode: "pty",

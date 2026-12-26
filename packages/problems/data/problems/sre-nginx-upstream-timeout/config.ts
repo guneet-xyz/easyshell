@@ -8,8 +8,7 @@ const config: ProblemConfig = {
   id: 136,
   slug: SLUG,
   title: "Resolve Nginx 504 Gateway Timeout",
-  description:
-    "Daily report generation at /api/reports/daily takes ~2.2 seconds on the upstream reports:8080 service, causing Nginx to return 504 Gateway Timeout with proxy_read_timeout 1s. Diagnose the error logs, raise the upstream timeouts to at least 10s, reload Nginx, and verify HTTP 200 end-to-end.",
+  description: "Stop a slow daily report from timing out behind Nginx.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

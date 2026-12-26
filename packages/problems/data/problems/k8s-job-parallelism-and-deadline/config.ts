@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Parallel Batch Job with Completions, Backoff, and Active Deadline",
   description:
-    "In namespace batch-ops, run a batch/v1 Job named batch-worker using busybox:1.36 (imagePullPolicy: Never) with completions: 4, parallelism: 2, backoffLimit: 3, and activeDeadlineSeconds: 60 that prints work-done and completes all 4 Pods cleanly.",
+    "Run four work items two at a time, with a limit on retries and total run time.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

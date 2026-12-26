@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Diagnose and Repair a Broken Systemd Service",
   description:
-    "An internal metrics collector daemon (/usr/local/bin/metrics-collector) has a broken systemd unit at /etc/systemd/system/metrics-collector.service. Diagnose the failures with systemctl and journalctl, fix User, WorkingDirectory, ExecStart, and Restart=on-failure, reload systemd, enable and start the service, and verify crash recovery.",
+    "Fix a metrics service so that it starts at boot and recovers from crashes.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

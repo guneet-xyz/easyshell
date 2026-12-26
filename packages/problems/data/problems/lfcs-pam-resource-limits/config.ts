@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "PAM Resource Limits (limits.d)",
   description:
-    "Create the appworkers group and appuser account, then configure /etc/security/limits.d/app-limits.conf with clean soft/hard nofile, nproc, and core limits.",
+    "Raise the open-file limit, cap processes and turn off core dumps for an app account.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

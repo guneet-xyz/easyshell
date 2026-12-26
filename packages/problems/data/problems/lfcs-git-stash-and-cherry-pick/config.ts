@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Git Cherry-Pick & Secret Untracking",
   description:
-    "Cherry-pick only the security fix commit from hotfix/auth onto release/v2, untrack .env without deleting it from disk, add .env to .gitignore, and commit cleanly.",
+    "Bring one security fix into the release branch and stop Git tracking a secrets file.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

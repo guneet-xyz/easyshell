@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Multi-Container Adapter Sidecar for Structured Access Logging",
   description:
-    "In namespace logging, deploy a multi-container Pod named web-adapter (no initContainers) with an nginx:1.27-alpine web container writing access logs to a shared emptyDir at /var/log/nginx and an alpine:3.21 adapter container tailing /var/log/nginx/access.log and emitting ADAPTER:-prefixed lines to stdout.",
+    "Run a helper container that relabels a web server's logs and prints them as they arrive.",
   difficulty: "medium",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

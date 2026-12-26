@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure atd Access Control and Schedule One-Off Jobs with at",
   description:
-    "The atd daemon is currently disabled and /etc/at.deny permits all non-listed users (including contractor) to schedule jobs. Enable and start atd.service, restrict at access strictly to root and opsadmin via /etc/at.allow (removing /etc/at.deny), and schedule a one-off at job as opsadmin to run /usr/local/bin/nightly-report.",
+    "Let only two accounts schedule one-off jobs, then queue a report for later.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

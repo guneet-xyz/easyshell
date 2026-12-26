@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Switch Deployment Strategy, Scale, and Record a Controlled Rollout",
   description:
-    "Namespace deploy-ops runs Deployment portal with Recreate strategy and 2 replicas of nginx:1.27-alpine. Switch its strategy to RollingUpdate (maxSurge=1, maxUnavailable=0), scale to 4 replicas, set env RELEASE_CHANNEL=stable and change-cause annotation enable-rolling-stable, and ensure the Deployment is unpaused with 4/4 ready replicas.",
+    "Move a portal to rolling updates with no downtime, scale it up and record why.",
   difficulty: "easy",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

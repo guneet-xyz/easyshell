@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure Least-Privilege RBAC and a Hardened Pod SecurityContext",
   description:
-    "In namespace audit, create ServiceAccount auditor-sa, least-privilege Role pod-reader (get/list/watch on pods and configmaps ONLY — never secrets or delete), RoleBinding auditor-binding, and hardened Pod auditor-pod (busybox:1.36, runAsNonRoot, UID 1000, readOnlyRootFilesystem, allowPrivilegeEscalation: false, drop ALL capabilities).",
+    "Let an audit Pod read only what it needs, and run it without root or extra privileges.",
   difficulty: "hard",
   runtime: "k8s-cluster",
   terminal_mode: "pty",

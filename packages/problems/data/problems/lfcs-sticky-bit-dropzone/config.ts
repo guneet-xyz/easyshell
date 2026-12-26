@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Sticky Bit Shared Dropzone",
   description:
-    "Configure the staff group, users sara and tom, and a sticky-bit shared dropzone at /srv/dropzone owned by root:staff with mode 1770.",
+    "Make a shared upload folder where teammates can't delete each other's files.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

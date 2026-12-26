@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Audit and Fix Broken POSIX ACLs",
   description:
-    "Audit overly broad POSIX ACLs on /srv/reports, remove world access and stale user entries, and configure recursive access and default ACLs for auditor (r-x) and finance (rwx).",
+    "Clean up a reports folder that's open to everyone and give only the right people access.",
   difficulty: "medium",
   runtime: "linux-container",
   terminal_mode: "pty",

@@ -88,7 +88,7 @@ export function Problems({
           </p>
           <p className="mt-1 max-w-md text-xs text-neutral-500 sm:text-sm dark:text-neutral-400">
             Try clearing a tag, broadening difficulty or status, or searching by
-            problem number or command name.
+            problem number, title word or tag.
           </p>
           {hasActiveFilters && onResetFilters ? (
             <Button

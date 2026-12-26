@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Configure a Deny-by-Default UFW Host Firewall",
   description:
-    "A peer namespace (client, 10.70.0.2/24) is connected to this host via veth0 (10.70.0.1/24), where services listen on TCP ports 2222 (admin), 8443 (https), and 9090 (internal). Configure UFW with default deny incoming and allow outgoing, allow 2222/tcp and 8443/tcp strictly from 10.70.0.0/24, explicitly deny 9090/tcp, and enable UFW persistently.",
+    "Block all incoming traffic except admin and HTTPS connections from a trusted network.",
   difficulty: "easy",
   runtime: "linux-systemd",
   terminal_mode: "pty",

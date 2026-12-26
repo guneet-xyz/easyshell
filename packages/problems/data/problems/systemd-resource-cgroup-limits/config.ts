@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Confine a Service with Systemd Cgroup v2 Limits & Sandboxing",
   description:
-    "The existing batch-indexer.service daemon is running completely unconfined. Harden and confine it with cgroup v2 resource limits and sandboxing directives (MemoryMax=96M, CPUQuota=50%, TasksMax=32, PrivateTmp=yes, NoNewPrivileges=yes), reload systemd, restart the service, and verify live kernel cgroup v2 enforcement.",
+    "Cap a background indexer's memory, CPU and tasks, and run it in a sandbox.",
   difficulty: "medium",
   runtime: "linux-systemd",
   terminal_mode: "pty",

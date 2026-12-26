@@ -7,7 +7,7 @@ const config: ProblemConfig = {
   slug: SLUG,
   title: "Inode Exhaustion Triage & Safe Cleanup",
   description:
-    "Locate the directory flooded with 1,500 stale *.tmp files under /var/spool, safely delete only the *.tmp files while preserving all *.msg files, and record the cleanup summary in /srv/storage/inode-report.txt.",
+    "Clear a flood of junk files out of a mail queue without losing any messages.",
   difficulty: "easy",
   runtime: "linux-container",
   terminal_mode: "pty",

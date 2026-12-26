@@ -10,9 +10,7 @@
 
 ### Bug Fixes
 
-* **problems:** shorten problem summaries to one plain sentence ([8b54bae](https://github.com/guneet-xyz/easyshell/commit/8b54baeacd04b13716fe150b507a0fb331327580))
 * **problems:** shorten problem summaries to one plain sentence ([8368f41](https://github.com/guneet-xyz/easyshell/commit/8368f41fc6964d3b63471fa388319d433dc79873))
-* **runner:** let only the newest connection wait for a starting terminal ([891eb90](https://github.com/guneet-xyz/easyshell/commit/891eb90916b988679494a13a004a3ff7debd1eb7)), closes [#709](https://github.com/guneet-xyz/easyshell/issues/709)
 * **runner:** wait for a starting container's terminal before connecting ([9150dfe](https://github.com/guneet-xyz/easyshell/commit/9150dfe1893880be575668302774a25402acbe9f)), closes [#709](https://github.com/guneet-xyz/easyshell/issues/709)
 * **website:** announce the number of wiki search results to screen readers ([6bc3ccc](https://github.com/guneet-xyz/easyshell/commit/6bc3ccc87ae38505adf7907411ea94cbf49d17f3))
 * **website:** keep filters reset on slow pages and correct the empty browse hint ([19a2a74](https://github.com/guneet-xyz/easyshell/commit/19a2a7489a46c76ded73d2c7f211bea291bbe43f))

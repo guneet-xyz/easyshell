@@ -238,7 +238,7 @@ function ProblemRow({
         )}
       >
         {info.bookmarked ? (
-          <EasyTooltip tip="Bookmarked">
+          <EasyTooltip dontInterceptClick tip="Bookmarked">
             <span className="inline-flex" aria-label="Bookmarked">
               <Bookmark className="size-3.5 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
             </span>
@@ -253,7 +253,7 @@ function ProblemRow({
 function RowStatusIcon({ status }: { status?: "attempted" | "solved" }) {
   if (status === "solved") {
     return (
-      <EasyTooltip tip="Solved">
+      <EasyTooltip dontInterceptClick tip="Solved">
         <span className="inline-flex" aria-label="Solved">
           <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
         </span>
@@ -263,7 +263,7 @@ function RowStatusIcon({ status }: { status?: "attempted" | "solved" }) {
 
   if (status === "attempted") {
     return (
-      <EasyTooltip tip="Attempted">
+      <EasyTooltip dontInterceptClick tip="Attempted">
         <span className="inline-flex" aria-label="Attempted">
           <CircleDot className="size-4 text-amber-600 dark:text-amber-400" />
         </span>
@@ -272,7 +272,7 @@ function RowStatusIcon({ status }: { status?: "attempted" | "solved" }) {
   }
 
   return (
-    <EasyTooltip tip="Unsolved">
+    <EasyTooltip dontInterceptClick tip="Unsolved">
       <span className="inline-flex" aria-label="Unsolved">
         <Circle className="size-4 text-neutral-300 dark:text-neutral-700" />
       </span>

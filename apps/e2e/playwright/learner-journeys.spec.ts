@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test as base, expect, type Page } from "@playwright/test"
+import postgres from "postgres"
 
 const BROWSER_STATE_PATH = path.join(
   os.tmpdir(),
@@ -139,6 +140,66 @@ test.describe("easyshell browser E2E — learner journeys", () => {
     await expect(
       problems.getByRole("combobox", { name: "Sort problems" }),
     ).toHaveValue("id-asc")
+
+    expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
+  })
+
+  test("browse status and bookmark icons show a tooltip and open the problem", async ({
+    page,
+    websiteUrl,
+    errors,
+  }) => {
+    const signIn = await page.request.post(
+      `${websiteUrl}/api/auth/sign-in/anonymous`,
+      { headers: { origin: websiteUrl }, data: {} },
+    )
+    expect(signIn.status()).toBe(200)
+    const { user } = (await signIn.json()) as { user: { id: string } }
+
+    // Problem 1 is solved and bookmarked, problem 3 is attempted.
+    const sql = postgres(readBrowserState().databaseUrl, { max: 1 })
+    try {
+      await sql`insert into easyshell_bookmark (user_id, problem_id) values (${user.id}, 1)`
+      for (const { problemId, passed } of [
+        { problemId: 1, passed: true },
+        { problemId: 3, passed: false },
+      ]) {
+        const [submission] = await sql<Array<{ id: number }>>`
+          insert into easyshell_submissions (user_id, problem_id, input)
+          values (${user.id}, ${problemId}, 'true') returning id`
+        await sql`
+          insert into easyshell_submission_testcase
+            (submission_id, testcase_id, stdout, stderr, exit_code, started_at, finished_at, success)
+          values (${submission!.id}, 1, '', '', 0, now(), now(), ${passed})`
+      }
+    } finally {
+      await sql.end()
+    }
+
+    const problems = page.getByRole("region", { name: "Problems" })
+    for (const label of ["Unsolved", "Attempted", "Solved", "Bookmarked"]) {
+      await test.step(label, async () => {
+        await gotoExpect200(page, `${websiteUrl}/browse`)
+        const row = problems
+          .getByRole("link")
+          .filter({ has: page.getByLabel(label, { exact: true }) })
+          .first()
+        const href = await row.getAttribute("href")
+        const icon = row.getByLabel(label, { exact: true })
+
+        // The tooltip only appears once the page is interactive.
+        await expect(async () => {
+          await page.mouse.move(0, 0)
+          await icon.hover()
+          await expect(page.getByRole("tooltip", { name: label })).toBeAttached(
+            { timeout: 1_000 },
+          )
+        }).toPass({ timeout: 10_000 })
+
+        await icon.click()
+        await expect(page).toHaveURL(`${websiteUrl}${href}`)
+      })
+    }
 
     expect(errors.pageErrors, "Expected zero uncaught pageerrors").toEqual([])
   })

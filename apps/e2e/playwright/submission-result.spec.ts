@@ -1,5 +1,6 @@
 // What a page waiting for a result does when it can't ask the website for it.
-// No runner is connected, so a submission stays pending until `storePass`.
+// No runner is connected. Submissions start as `running`, because the coordinator
+// keeps claiming `pending` ones and putting them back, which can undo `storePass`.
 
 import fs from "node:fs"
 import os from "node:os"
@@ -82,7 +83,7 @@ async function openRunningSubmission(page: Page) {
   const id = submission!.id
   await sql`
     insert into easyshell_submission_testcase_queue (submission_id, testcase_id, status)
-    values (${id}, 1, 'pending')`
+    values (${id}, 1, 'running')`
 
   const seen = { pageLoads: 0, checks: 0, pageErrors: [] as string[] }
   page.on("request", (request) => {
@@ -197,7 +198,7 @@ test("a page waits for a rolling update to end before it reloads", async ({
 }) => {
   const { id, seen } = await openRunningSubmission(page)
   // Longer than the page's own wait, which must start again each time the old
-  // website answers.
+  // website answers. Odd, so the last check of the overlap is a rejected one.
   const update = await updateWebsite(page, { overlap: 23 })
   await eventually(page, async () => expect(update.overlapping).toBe(false))
   expect(seen.pageLoads).toBe(1)

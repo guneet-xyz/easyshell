@@ -319,3 +319,34 @@ test("a result that can't be loaded offers a reload", async ({ page }) => {
     notice(page).getByRole("button", { name: "Reload page" }),
   ).toBeVisible()
 })
+
+test("a testcase that couldn't be graded can be retried and isn't shown as wrong", async ({
+  page,
+}) => {
+  const { id } = await openRunningSubmission(page)
+  await sql`
+    insert into easyshell_submission_testcase
+      (submission_id, testcase_id, stdout, stderr, exit_code, started_at, finished_at, success)
+    values (${id}, 1, '', 'coordinator: max attempts exceeded (3): The result couldn''t be delivered.',
+      -1, now(), now(), false)`
+  await sql`
+    update easyshell_submission_testcase_queue set status = 'failed', attempts = 3
+    where submission_id = ${id}`
+
+  await eventually(page, () =>
+    expect(page.getByTestId("not-graded-notice")).toBeVisible({ timeout: 100 }),
+  )
+  const reassurance = "This doesn't mean your answer is wrong."
+  await expect(page.getByTestId("not-graded-notice")).toContainText(reassurance)
+
+  await page.getByText("Testcase #1").click()
+  await expect(page.getByText("Not graded")).toBeVisible()
+  await expect(page.getByTestId("not-graded-notice")).toContainText(reassurance)
+  await expect(page.getByText("Expected")).toBeHidden()
+  await expect(page.getByText("max attempts exceeded")).toBeHidden()
+
+  await page.getByRole("link", { name: "Back" }).click()
+  await page.getByTestId("retry-testcase-btn-1").click()
+  await expect(verdict(page)).toContainText("Running")
+  await expect(page.getByTestId("not-graded-notice")).toBeHidden()
+})

@@ -171,8 +171,8 @@ async function resolveClaim(
  *
  * The `runner_id` column is set to the sentinel `"unassigned"` (a
  * deregistered runner row, see migration 0005); the
- * dispatcher updates it to the real runner id once `runner.jobs.accept`
- * succeeds. `execution_job.runner_id` is `varchar(64) NOT NULL` with a
+ * dispatcher updates it to the real runner id right before it calls
+ * `runner.jobs.accept`. `execution_job.runner_id` is `varchar(64) NOT NULL` with a
  * FK to `runner.id`, so the sentinel keeps the column non-null without
  * forcing a schema change.
  *

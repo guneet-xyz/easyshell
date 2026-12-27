@@ -18,7 +18,10 @@ const RUNNER_ID = "watchdog-runner"
 const USER_ID = "watchdog-user"
 const MAX_ATTEMPTS = 3
 
-const runner = vi.hoisted(() => ({ get: vi.fn(), accept: vi.fn() }))
+const runner = vi.hoisted(() => ({
+  get: vi.fn(),
+  accept: vi.fn<(input: { job_id: string }) => Promise<{ status: string }>>(),
+}))
 
 vi.mock("../../coordinator/src/services/runner-client", () => ({
   createRunnerClientFromDb: async () => ({
@@ -64,14 +67,20 @@ let closeDb: (typeof import("../../coordinator/src/db"))["closeDb"]
  */
 let dropConnection: "before" | "after" | null = null
 let proxy: net.Server
+/** The new status with its length in front, unlike the `accepted_at` column. */
+const ACCEPTED_VALUE = Buffer.from("\0\0\0\x08accepted")
 
 async function startProxy(databaseUrl: string): Promise<string> {
   const url = new URL(databaseUrl)
+  const postgresAddress = {
+    host: url.hostname,
+    port: Number(url.port || 5432),
+  }
   proxy = net.createServer((client) => {
-    const server = net.connect(Number(url.port || 5432), url.hostname)
+    const server = net.connect(postgresAddress)
     let dropNextReply = false
     client.on("data", (data) => {
-      if (dropConnection && data.includes("accepted")) {
+      if (dropConnection && data.includes(ACCEPTED_VALUE)) {
         const when = dropConnection
         dropConnection = null
         if (when === "before") return client.destroy()
@@ -435,18 +444,78 @@ it("doesn't bring a lost job back when its runner accepts it late", async () => 
   })
 })
 
-it("acknowledges the result of a job whose accept was lost, and grades the testcase again", async () => {
+it("takes a result that arrives before its runner's answer", async () => {
   const id = await submit()
-  runner.accept.mockRejectedValueOnce(new Error("fetch failed"))
-  const { jobId, dispatched } = await startDispatch()
-  expect(await dispatched).toBe(false)
+  runner.accept.mockImplementationOnce(async ({ job_id }) => {
+    await expect(report(job_id)).resolves.toEqual({ acked: true })
+    return { status: "accepted" }
+  })
 
-  await expect(report(jobId)).resolves.toEqual({ acked: true })
+  const job = await startAttempt()
 
-  expect(await stateOf(id)).toMatchObject({ status: "pending", attempts: 0 })
-  await report(await startAttempt())
+  expect(await jobStatus(job)).toBe("succeeded")
   expect(await stateOf(id)).toMatchObject({
     status: "finished",
+    attempts: 1,
+    results: [PASSED],
+  })
+})
+
+it.each(["before", "after"])(
+  "doesn't grade again when the runner's answer is lost, with the result %s that",
+  async (when) => {
+    const id = await submit()
+    let asked = 0
+    runner.accept.mockImplementation(async ({ job_id }) => {
+      if (asked++ > 0) return { status: "duplicate" }
+      if (when === "before") await report(job_id)
+      throw new Error("fetch failed")
+    })
+
+    const job = await startAttempt()
+    await report(job)
+
+    expect(await jobStatus(job)).toBe("succeeded")
+    expect(await stateOf(id)).toMatchObject({
+      status: "finished",
+      attempts: 1,
+      claimedBy: job,
+      results: [PASSED],
+    })
+  },
+)
+
+it("keeps a result that arrives although its runner never answers", async () => {
+  const id = await submit()
+  runner.accept.mockImplementation(async ({ job_id }) => {
+    await report(job_id)
+    throw new Error("timed out")
+  })
+  const { jobId, dispatched } = await startDispatch()
+  await dispatched
+
+  expect(await jobStatus(jobId)).toBe("succeeded")
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    attempts: 1,
+    results: [PASSED],
+  })
+})
+
+it("takes the result of a job whose coordinator stopped while dispatching it", async () => {
+  const id = await submit()
+  runner.accept.mockImplementation(() => new Promise(() => {}))
+  const { jobId } = await startDispatch()
+  await vi.waitFor(() => expect(runner.accept).toHaveBeenCalledTimes(1))
+  await goQuiet(jobId)
+  runner.get.mockResolvedValue({ status: "running" })
+
+  await watchdog.watchdogJobs()
+  await report(jobId)
+
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    attempts: 1,
     results: [PASSED],
   })
 })
@@ -463,7 +532,9 @@ it.each(["before", "after"] as const)(
     const job = await startAttempt()
 
     expect(dropConnection).toBeNull()
-    expect(await jobStatus(job)).toBe("accepted")
+    expect(await jobStatus(job)).toBe(
+      when === "before" ? "dispatched" : "accepted",
+    )
     await report(job)
     expect(await stateOf(id)).toMatchObject({
       status: "finished",

@@ -8,21 +8,24 @@
 //   2. pickRunner(mode) — returns the runner with most spare capacity.
 //      If null → mark job failed, put the queue row back to pending.
 //   3. Decrypt the runner's secret, build a tRPC client.
-//   4. Call runner.jobs.accept.
-//   5. On accepted   → UPDATE execution_job SET runnerId, status=accepted.
-//      On duplicate  → idempotent ACK (treat like accepted, no revert).
+//   4. UPDATE execution_job SET runnerId, before the runner knows about the job.
+//      A fast job can report its result before `accept` has answered, and that
+//      result would be refused if the job had no runner yet.
+//   5. Call runner.jobs.accept. If the answer is lost, ask again: a runner that
+//      has the job says "duplicate".
+//   6. On accepted or duplicate → UPDATE execution_job SET status=accepted.
 //      On at_capacity or thrown err → mark job failed, put the queue row
 //      back (so another tick picks again).
-//      If saving the accept fails → keep the job: its runner has it.
 //
 // A dispatch can end late, after the watchdog declared its job lost and a newer
-// job took the testcase over. So nothing here changes a job that has ended, or a
+// job took the testcase over, or after its result arrived. So nothing here changes a job that has ended, or a
 // queue row that another job holds.
 //
 // This is invoked from the queue-poller's processClaimedItem AFTER the
 // execution_job row is inserted with the sentinel runnerId="unassigned".
 // ==========================================
 
+import { TRPCClientError } from "@trpc/client"
 import { and, eq } from "drizzle-orm"
 
 import { executionJobs } from "@easyshell/db/schema"
@@ -33,11 +36,9 @@ import {
   ProblemRuntimeSchema,
   resolveProblemResourceLimits,
 } from "@easyshell/problems/schema"
-import { sleep } from "@easyshell/utils"
 
 import { db } from "../db"
 import { errorText } from "./db-error"
-import { UNASSIGNED_RUNNER_ID } from "./jobs"
 import {
   extractTestcaseIdFromImage,
   findProblemEntryByImage,
@@ -47,6 +48,7 @@ import { releaseQueueRow } from "./queue-rows"
 import {
   createRunnerClientFromCreds,
   type AcceptJobInput,
+  type AcceptJobOutput,
 } from "./runner-client"
 import {
   ackRunnerMemoryReservation,
@@ -61,21 +63,16 @@ import { decryptSecret } from "./secret"
 
 const log = createLogger("coordinator:dispatcher")
 
-const SAVE_ACCEPTED_ATTEMPTS = 3
-const SAVE_ACCEPTED_DELAY_MS = 1_000
+/**
+ * Together with the first try this must stay below the watchdog's
+ * `JOB_STALE_AFTER_MS`, so it doesn't check on a job that is still being sent.
+ */
+const ACCEPT_AGAIN_TIMEOUT_MS = 3_000
 
 // ─── helpers ───────────────────────────────────────────────────────────────
 
-/**
- * Ends a job that no runner took on, and puts its queue row back. `runnerId` is
- * the runner that was asked, if any: it may have the job even though its answer
- * was lost, and its late report is then acknowledged instead of refused.
- */
-async function failDispatch(
-  jobId: string,
-  reason: string,
-  runnerId?: string,
-): Promise<void> {
+/** Ends a job that no runner took on, and puts its queue row back. */
+async function failDispatch(jobId: string, reason: string): Promise<void> {
   await db.transaction(async (tx) => {
     const job = await tx
       .update(executionJobs)
@@ -83,7 +80,6 @@ async function failDispatch(
         status: "failed",
         errorMessage: sanitizeTextForPostgres(reason),
         finishedAt: new Date(),
-        ...(runnerId !== undefined ? { runnerId } : {}),
       })
       .where(isStillDispatched(jobId))
       .returning({
@@ -108,59 +104,12 @@ function isStillDispatched(jobId: string) {
   )
 }
 
-/**
- * Records which runner accepted the job. A job that ended in the meantime stays
- * ended, but still gets its runner, so that its late report is acknowledged.
- */
-async function recordAccepted(jobId: string, runnerId: string): Promise<void> {
-  const accepted = await db
-    .update(executionJobs)
-    .set({ runnerId, status: "accepted", acceptedAt: new Date() })
-    .where(isStillDispatched(jobId))
-    .returning({ id: executionJobs.id })
-  if (accepted.length > 0) return
-
-  const late = await db
-    .update(executionJobs)
-    .set({ runnerId })
-    .where(
-      and(
-        eq(executionJobs.id, jobId),
-        eq(executionJobs.runnerId, UNASSIGNED_RUNNER_ID),
-      ),
-    )
-    .returning({ id: executionJobs.id })
-  if (late.length > 0) {
-    log.warn(
-      { job_id: jobId, runner_id: runnerId },
-      "dispatch.accepted-too-late",
-    )
-  }
-}
-
-/**
- * Like `recordAccepted`, but tries again if the database can't be reached, and
- * never throws. The runner has the job and may already have been recorded, so
- * the testcase must not be queued again from here. If nothing was saved, the
- * watchdog finds the job without a runner and does that.
- */
-async function saveAccepted(jobId: string, runnerId: string): Promise<void> {
-  for (let attempt = 1; attempt <= SAVE_ACCEPTED_ATTEMPTS; attempt++) {
-    try {
-      return await recordAccepted(jobId, runnerId)
-    } catch (err: unknown) {
-      log.error(
-        {
-          job_id: jobId,
-          runner_id: runnerId,
-          attempt,
-          error: errorText(err),
-        },
-        "dispatch.save-accepted-failed",
-      )
-      if (attempt < SAVE_ACCEPTED_ATTEMPTS) await sleep(SAVE_ACCEPTED_DELAY_MS)
-    }
-  }
+/** Whether the runner itself turned the request down, so asking again is useless. */
+function isAnswer(err: unknown): boolean {
+  return (
+    err instanceof TRPCClientError &&
+    (err.data as { code?: unknown } | null | undefined)?.code !== undefined
+  )
 }
 
 // ─── entrypoint ────────────────────────────────────────────────────────────
@@ -273,12 +222,6 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     return false
   }
 
-  const client = createRunnerClientFromCreds(
-    runner.publicUrl,
-    secret,
-    runner.id,
-  )
-
   const acceptInput: AcceptJobInput = {
     job_id: job.id,
     container_name: job.containerName,
@@ -303,13 +246,37 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     },
   }
 
-  let result: Awaited<ReturnType<typeof client.jobs.accept.mutate>>
+  const askRunner = (timeoutMs?: number) =>
+    createRunnerClientFromCreds(runner.publicUrl, secret, runner.id, {
+      timeoutMs,
+    }).jobs.accept.mutate(acceptInput)
+
+  let result: AcceptJobOutput
+  let askedAgain = false
   try {
-    result = await client.jobs.accept.mutate(acceptInput)
+    const assigned = await db
+      .update(executionJobs)
+      .set({ runnerId: runner.id })
+      .where(isStillDispatched(jobId))
+      .returning({ id: executionJobs.id })
+    if (assigned.length === 0) {
+      releaseRunnerMemory(runner.id, jobId)
+      log.warn({ job_id: jobId }, "dispatch.job-already-ended")
+      return false
+    }
+    result = await askRunner().catch((err: unknown) => {
+      if (isAnswer(err)) throw err
+      log.warn(
+        { job_id: jobId, runner_id: runner.id, error: errorText(err) },
+        "dispatch.asking-again",
+      )
+      askedAgain = true
+      return askRunner(ACCEPT_AGAIN_TIMEOUT_MS)
+    })
   } catch (err: unknown) {
     releaseRunnerMemory(runner.id, jobId)
     const msg = errorText(err)
-    await failDispatch(jobId, msg, runner.id)
+    await failDispatch(jobId, msg)
     log.error(
       { job_id: jobId, runner_id: runner.id, error: msg },
       "dispatch.error",
@@ -324,14 +291,27 @@ async function dispatchInner(jobId: string): Promise<boolean> {
     return false
   }
 
-  if (result.status === "duplicate") {
+  if (result.status === "duplicate" && !askedAgain) {
     // Runner already accepted this job earlier and did not spawn a second
     // workload — release the newly created reservation immediately.
     releaseRunnerMemory(runner.id, jobId)
   } else {
     ackRunnerMemoryReservation(runner.id, jobId)
   }
-  await saveAccepted(jobId, runner.id)
+
+  try {
+    await db
+      .update(executionJobs)
+      .set({ status: "accepted", acceptedAt: new Date() })
+      .where(isStillDispatched(jobId))
+  } catch (err: unknown) {
+    // The runner has the job, and it is recorded as that runner's, so its result
+    // will be taken. Don't queue the testcase again.
+    log.error(
+      { job_id: jobId, runner_id: runner.id, error: errorText(err) },
+      "dispatch.save-accepted-failed",
+    )
+  }
   log.info(
     { job_id: jobId, runner_id: runner.id },
     result.status === "duplicate"

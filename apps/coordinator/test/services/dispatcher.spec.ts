@@ -1,6 +1,7 @@
+import { TRPCClientError } from "@trpc/client"
 import { type SQL } from "drizzle-orm"
 import { PgDialect } from "drizzle-orm/pg-core"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { executionJobs, submissionTestcaseQueue } from "@easyshell/db/schema"
 
@@ -61,7 +62,12 @@ vi.mock("../../src/services/runner-picker", () => ({
 
 const acceptMutateSpy = vi.fn<AnyFn>()
 const createRunnerClientFromCredsSpy = vi.fn(
-  (_url: string, _secret: string, _runnerId: string) => ({
+  (
+    _url: string,
+    _secret: string,
+    _runnerId: string,
+    _options?: { timeoutMs?: number },
+  ) => ({
     jobs: { accept: { mutate: acceptMutateSpy } },
   }),
 )
@@ -70,7 +76,8 @@ vi.mock("../../src/services/runner-client", () => ({
     url: string,
     secret: string,
     runnerId: string,
-  ) => createRunnerClientFromCredsSpy(url, secret, runnerId),
+    options?: { timeoutMs?: number },
+  ) => createRunnerClientFromCredsSpy(url, secret, runnerId, options),
 }))
 
 const decryptSecretSpy = vi.fn<(ct: string, nonce: string) => string>()
@@ -168,6 +175,9 @@ const {
   updateRunnerHostMemory,
 } = await import("../../src/services/runner-memory-state")
 const { dispatch } = await import("../../src/services/dispatcher")
+const { RUNNER_CONTROL_TIMEOUT_MS } = await vi.importActual<
+  typeof import("../../src/services/runner-client")
+>("../../src/services/runner-client")
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 const baseJob = {
@@ -216,12 +226,10 @@ describe("dispatch — happy path (runner accepts)", () => {
     await dispatch("job-1")
 
     const jobUpdates = updatesForTable(executionJobs)
-    expect(jobUpdates).toHaveLength(1)
-    expect(jobUpdates[0]?.set).toMatchObject({
-      runnerId: "runner-a",
-      status: "accepted",
-    })
-    expect(jobUpdates[0]?.set?.acceptedAt).toBeInstanceOf(Date)
+    expect(jobUpdates).toHaveLength(2)
+    expect(jobUpdates[0]?.set).toEqual({ runnerId: "runner-a" })
+    expect(jobUpdates[1]?.set).toMatchObject({ status: "accepted" })
+    expect(jobUpdates[1]?.set?.acceptedAt).toBeInstanceOf(Date)
     // Queue row must NOT be touched on the happy path.
     expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
   })
@@ -242,6 +250,7 @@ describe("dispatch — happy path (runner accepts)", () => {
       "http://10.0.0.1:4200",
       "decrypted:blob",
       "runner-a",
+      { timeoutMs: undefined },
     )
   })
 
@@ -390,76 +399,79 @@ describe("dispatch — happy path (runner accepts)", () => {
     await dispatch("job-1")
 
     const jobUpdates = updatesForTable(executionJobs)
-    expect(jobUpdates).toHaveLength(1)
-    expect(jobUpdates[0]?.set).toMatchObject({
-      runnerId: "runner-a",
-      status: "accepted",
-    })
+    expect(jobUpdates).toHaveLength(2)
+    expect(jobUpdates[0]?.set).toEqual({ runnerId: "runner-a" })
+    expect(jobUpdates[1]?.set).toMatchObject({ status: "accepted" })
     expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
   })
 })
 
-describe("dispatch — job ended while a runner was being asked", () => {
-  it("keeps the job ended but records its runner when it is accepted late", async () => {
+describe("dispatch — results and answers that arrive out of order", () => {
+  beforeEach(() => {
     selectLimitSpy.mockResolvedValueOnce([baseJob])
     pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+  })
+
+  it("records the runner before asking it, so a fast result isn't refused", async () => {
+    acceptMutateSpy.mockImplementationOnce(() => {
+      expect(updateCalls.map((call) => call.set)).toEqual([
+        { runnerId: "runner-a" },
+      ])
+      return Promise.resolve({ status: "accepted" })
+    })
+
+    await expect(dispatch("job-1")).resolves.toBe(true)
+
+    expect(acceptMutateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't ask a runner to run a job that has ended already", async () => {
     updateReturningSpy.mockResolvedValue([])
 
-    await dispatch("job-1")
+    await expect(dispatch("job-1")).resolves.toBe(false)
 
-    expect(updatesForTable(executionJobs)[1]?.set).toEqual({
-      runnerId: "runner-a",
-    })
+    expect(acceptMutateSpy).not.toHaveBeenCalled()
     expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
   })
 
-  it("leaves the queue row alone when dispatching fails late", async () => {
-    selectLimitSpy.mockResolvedValueOnce([baseJob])
-    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockRejectedValueOnce(new Error("timed out"))
-    updateReturningSpy.mockResolvedValue([])
+  it("asks the runner again when its answer is lost, instead of queueing the testcase again", async () => {
+    acceptMutateSpy
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValueOnce({ status: "duplicate" })
+
+    await expect(dispatch("job-1")).resolves.toBe(true)
+
+    expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
+    const timeouts = createRunnerClientFromCredsSpy.mock.calls.map(
+      ([, , , options]) => options?.timeoutMs ?? RUNNER_CONTROL_TIMEOUT_MS,
+    )
+    expect(timeouts).toHaveLength(2)
+    // The watchdog must not check on the job in the meantime.
+    expect(timeouts[0]! + timeouts[1]!).toBeLessThan(10_000)
+  })
+
+  it("doesn't ask again when the runner itself said no", async () => {
+    acceptMutateSpy.mockRejectedValue(
+      Object.assign(new TRPCClientError("unsupported runtime"), {
+        data: { code: "BAD_REQUEST" },
+      }),
+    )
+
+    await expect(dispatch("job-1")).resolves.toBe(false)
+
+    expect(acceptMutateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves the queue row alone when the job ended before the dispatch failed", async () => {
+    acceptMutateSpy.mockRejectedValue(new Error("timed out"))
+    updateReturningSpy
+      .mockResolvedValueOnce([{ id: "job-1" }])
+      .mockResolvedValue([])
 
     await expect(dispatch("job-1")).resolves.toBe(false)
 
     expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
   })
-})
-
-describe("dispatch — the runner has the job but saving that fails", () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-    selectLimitSpy.mockResolvedValueOnce([baseJob])
-    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it.each([
-    ["once", 1],
-    ["every time", 10],
-  ])(
-    "never queues the testcase again when it fails %s",
-    async (_name, failures) => {
-      for (let i = 0; i < failures; i++) {
-        updateReturningSpy.mockRejectedValueOnce(new Error("CONNECTION_CLOSED"))
-      }
-
-      const dispatched = dispatch("job-1")
-      await vi.advanceTimersByTimeAsync(10_000)
-
-      await expect(dispatched).resolves.toBe(true)
-      expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
-      const jobUpdates = updatesForTable(executionJobs)
-      expect(jobUpdates).toHaveLength(failures === 1 ? 2 : 3)
-      expect(jobUpdates.map((update) => update.set?.status)).not.toContain(
-        "failed",
-      )
-    },
-  )
 })
 
 describe("dispatch — at_capacity", () => {
@@ -484,8 +496,8 @@ describe("dispatch — at_capacity", () => {
     ).toEqual([10, 2, "running", "job-1"])
 
     const jobUpdates = updatesForTable(executionJobs)
-    expect(jobUpdates).toHaveLength(1)
-    expect(jobUpdates[0]?.set).toMatchObject({
+    expect(jobUpdates).toHaveLength(2)
+    expect(jobUpdates[1]?.set).toMatchObject({
       status: "failed",
       errorMessage: "runner at capacity",
     })
@@ -524,7 +536,7 @@ describe("dispatch — runner client throws", () => {
   it("reverts the queue row with the thrown error message and marks the job failed", async () => {
     selectLimitSpy.mockResolvedValueOnce([baseJob])
     pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+    acceptMutateSpy.mockRejectedValue(new Error("ECONNREFUSED"))
 
     // dispatch is documented to NEVER throw.
     await expect(dispatch("job-1")).resolves.toBe(false)
@@ -537,8 +549,8 @@ describe("dispatch — runner client throws", () => {
     })
 
     const jobUpdates = updatesForTable(executionJobs)
-    expect(jobUpdates).toHaveLength(1)
-    expect(jobUpdates[0]?.set).toMatchObject({
+    expect(jobUpdates).toHaveLength(2)
+    expect(jobUpdates[1]?.set).toMatchObject({
       status: "failed",
       errorMessage: "ECONNREFUSED",
     })
@@ -547,7 +559,7 @@ describe("dispatch — runner client throws", () => {
   it("stringifies non-Error throwables when reverting", async () => {
     selectLimitSpy.mockResolvedValueOnce([baseJob])
     pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockRejectedValueOnce("boom-string")
+    acceptMutateSpy.mockRejectedValue("boom-string")
 
     await dispatch("job-1")
 
@@ -558,9 +570,7 @@ describe("dispatch — runner client throws", () => {
   it("strips PostgreSQL NUL bytes from runner RPC error messages before persisting lastError and errorMessage", async () => {
     selectLimitSpy.mockResolvedValueOnce([baseJob])
     pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockRejectedValueOnce(
-      new Error("runner\u0000rpc\u0000failure"),
-    )
+    acceptMutateSpy.mockRejectedValue(new Error("runner\u0000rpc\u0000failure"))
 
     await expect(dispatch("job-1")).resolves.toBe(false)
 
@@ -568,7 +578,7 @@ describe("dispatch — runner client throws", () => {
     expect(queueSet?.lastError).toBe("runnerrpcfailure")
     expect(queueSet?.lastError as string).not.toContain("\u0000")
 
-    const jobSet = updatesForTable(executionJobs)[0]?.set
+    const jobSet = updatesForTable(executionJobs)[1]?.set
     expect(jobSet?.errorMessage).toBe("runnerrpcfailure")
     expect(jobSet?.errorMessage as string).not.toContain("\u0000")
   })
@@ -649,6 +659,23 @@ describe("dispatch — memory reservation lifecycle", () => {
     expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048)
   })
 
+  it("keeps the memory reserved when the runner has the job but its first answer was lost", async () => {
+    updateRunnerHostMemory("runner-a", {
+      mem_total_mb: 8_192,
+      mem_available_mb: 2_560,
+      min_free_mem_mb: 512,
+      effective_free_mem_mb: 2_048,
+    })
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValueOnce({ status: "duplicate" })
+
+    await expect(dispatch("job-1")).resolves.toBe(true)
+    expect(getRunnerEffectiveFreeMemMb("runner-a")).toBeLessThan(2_048)
+  })
+
   it("reserves snapshot-aware 256 MiB for warm k8s-cluster runners and 320 MiB for linux-systemd", async () => {
     updateRunnerHostMemory("runner-a", {
       mem_total_mb: 30_720,
@@ -708,7 +735,7 @@ describe("dispatch — memory reservation lifecycle", () => {
 
     selectLimitSpy.mockResolvedValueOnce([baseJob])
     pickRunnerSpy.mockResolvedValueOnce(baseRunner)
-    acceptMutateSpy.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+    acceptMutateSpy.mockRejectedValue(new Error("ECONNREFUSED"))
 
     await expect(dispatch("job-1")).resolves.toBe(false)
     expect(getRunnerEffectiveFreeMemMb("runner-a")).toBe(2_048)

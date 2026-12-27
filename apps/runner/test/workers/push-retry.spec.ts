@@ -459,6 +459,63 @@ describe("workers/push-retry", () => {
     expect(afterOk.push_acked).toBe(1)
   })
 
+  it("pushGradedResult pushes one graded job without waiting for the loop, which then has nothing to resend", async () => {
+    for (const job_id of ["job-now", "job-other"]) {
+      seedTerminalJob(dbHolder.db!, {
+        job_id,
+        status: "succeeded",
+        push_acked: job_id === "job-other" ? 1 : 0,
+        stdout: "ok",
+        exit_code: 0,
+      })
+    }
+    reportResultMock.mockResolvedValue({ acked: true })
+
+    const { pushGradedResult, pushRetryLoop } =
+      await import("../../src/workers/push-retry")
+    await pushGradedResult("job-now")
+    expect(reportResultMock).toHaveBeenCalledTimes(1)
+    expect(reportResultMock).toHaveBeenCalledWith(
+      expect.objectContaining({ job_id: "job-now" }),
+    )
+
+    void pushRetryLoop().catch(() => {})
+    await tick(10_001)
+    expect(reportResultMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["failed", "lost", "cancelled"] as const)(
+    "pushGradedResult leaves a %s job to the loop",
+    async (status) => {
+      seedTerminalJob(dbHolder.db!, { job_id: "job-later", status })
+      const { pushGradedResult } = await import("../../src/workers/push-retry")
+      await pushGradedResult("job-later")
+      expect(reportResultMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it("pushGradedResult stays quiet while the coordinator is rejecting this runner's token", async () => {
+    seedTerminalJob(dbHolder.db!, { job_id: "job-auth", status: "succeeded" })
+    const { TRPCClientError } = await import("@trpc/client")
+    reportResultMock.mockRejectedValue(
+      Object.assign(new TRPCClientError("UNAUTHORIZED"), {
+        data: { httpStatus: 401 },
+      }),
+    )
+
+    const { pushGradedResult } = await import("../../src/workers/push-retry")
+    for (let i = 0; i < 8; i++) await pushGradedResult("job-auth")
+
+    // Five rejects in a row start the auth backoff.
+    expect(reportResultMock).toHaveBeenCalledTimes(5)
+    const row = dbHolder
+      .db!.prepare(
+        "SELECT push_acked, push_attempts FROM accepted_job WHERE job_id=?",
+      )
+      .get("job-auth")
+    expect(row).toEqual({ push_acked: 0, push_attempts: 0 })
+  })
+
   it("sets the bearer + x-runner-id auth headers on the client links", async () => {
     seedTerminalJob(dbHolder.db!, {
       job_id: "job-headers",

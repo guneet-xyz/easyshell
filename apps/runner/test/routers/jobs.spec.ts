@@ -148,6 +148,11 @@ vi.mock("../../src/db/sqlite", () => ({
   },
 }))
 
+// Covered with the real push code in jobs-result-push.spec.ts.
+vi.mock("../../src/workers/push-retry", () => ({
+  pushGradedResult: vi.fn().mockResolvedValue(undefined),
+}))
+
 vi.mock("../../src/services/capacity", () => ({
   getCapacity: () => ({
     session_used: 0,

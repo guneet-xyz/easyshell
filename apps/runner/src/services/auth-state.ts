@@ -39,6 +39,10 @@ export function getBackoffMs(normalMs: number): number {
   return authState.inBackoff ? 60_000 : normalMs
 }
 
+export function isAuthBlocked(): boolean {
+  return authState.inBackoff
+}
+
 export function resetAuthStateForTest(): void {
   authState.rejectStreak = 0
   authState.inBackoff = false

@@ -80,6 +80,7 @@ const RUNNER_STALE_AFTER_MS = 30_000
 export const JOB_STALE_AFTER_MS = 10_000
 const JOB_BATCH_SIZE = 20
 const TERMINAL_BATCH_SIZE = 20
+const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
 
 // ─── 0. Active runner health-ping sweeper ───────────────────────────────────
 
@@ -201,11 +202,7 @@ export async function watchdogJobs(options?: {
   runnerIds?: string[]
 }): Promise<void> {
   const runnerIds = options?.runnerIds
-  const inFlightFilter = inArray(executionJobs.status, [
-    "dispatched",
-    "accepted",
-    "running",
-  ] as const)
+  const inFlightFilter = inArray(executionJobs.status, IN_FLIGHT_STATUSES)
 
   const staleJobs =
     runnerIds && runnerIds.length > 0
@@ -304,14 +301,23 @@ async function markJobLost(jobId: string, reason: string): Promise<void> {
     .then((r) => r[0])
   if (!job) return
 
-  await db
+  // Sweeps can overlap, and a slow one can get here after the job finished, or
+  // after it was declared lost and a newer job took over. Leave it alone then.
+  const lost = await db
     .update(executionJobs)
     .set({
       status: "lost",
       errorMessage: reason,
       finishedAt: new Date(),
     })
-    .where(eq(executionJobs.id, jobId))
+    .where(
+      and(
+        eq(executionJobs.id, jobId),
+        inArray(executionJobs.status, IN_FLIGHT_STATUSES),
+      ),
+    )
+    .returning({ id: executionJobs.id })
+  if (lost.length === 0) return
 
   if (job.mode === "session" && job.terminalSessionId != null) {
     await db
@@ -335,7 +341,7 @@ async function markJobLost(jobId: string, reason: string): Promise<void> {
 
   if (job.submissionId == null || job.testcaseId == null) return
 
-  await requeueOrFailQueueRow(job.submissionId, job.testcaseId, reason)
+  await requeueOrFailQueueRow(jobId, job.submissionId, job.testcaseId, reason)
 }
 
 // ─── 3. Lost-job requeue sweeper (defensive: catch orphans) ─────────────────
@@ -372,6 +378,7 @@ export async function requeueLostJobs(): Promise<void> {
     if (orphan.submissionId == null || orphan.testcaseId == null) continue
     try {
       await requeueOrFailQueueRow(
+        orphan.jobId,
         orphan.submissionId,
         orphan.testcaseId,
         orphan.errorMessage ?? "lost — orphaned",
@@ -390,22 +397,25 @@ export async function requeueLostJobs(): Promise<void> {
 }
 
 async function requeueOrFailQueueRow(
+  jobId: string,
   submissionId: number,
   testcaseId: number,
   reason: string,
 ): Promise<void> {
+  const heldByJob = and(
+    eq(submissionTestcaseQueue.submissionId, submissionId),
+    eq(submissionTestcaseQueue.testcaseId, testcaseId),
+    eq(submissionTestcaseQueue.status, "running"),
+    eq(submissionTestcaseQueue.claimedBy, jobId),
+  )
   const current = await db
     .select({ attempts: submissionTestcaseQueue.attempts })
     .from(submissionTestcaseQueue)
-    .where(
-      and(
-        eq(submissionTestcaseQueue.submissionId, submissionId),
-        eq(submissionTestcaseQueue.testcaseId, testcaseId),
-      ),
-    )
+    .where(heldByJob)
     .limit(1)
     .then((r) => r[0])
-  const attempts = current?.attempts ?? 0
+  if (!current) return
+  const { attempts } = current
 
   if (attempts >= env.MAX_ATTEMPTS) {
     // Synthetic fail row so the user sees the failure in the submission.
@@ -429,12 +439,7 @@ async function requeueOrFailQueueRow(
         lastError: reason,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(submissionTestcaseQueue.submissionId, submissionId),
-          eq(submissionTestcaseQueue.testcaseId, testcaseId),
-        ),
-      )
+      .where(heldByJob)
     log.warn(
       { submission_id: submissionId, testcase_id: testcaseId, attempts },
       "watchdog.max-attempts-synthetic-fail",
@@ -449,12 +454,7 @@ async function requeueOrFailQueueRow(
         lastError: reason,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(submissionTestcaseQueue.submissionId, submissionId),
-          eq(submissionTestcaseQueue.testcaseId, testcaseId),
-        ),
-      )
+      .where(heldByJob)
     log.info(
       { submission_id: submissionId, testcase_id: testcaseId, attempts },
       "watchdog.queue-row-requeued",

@@ -25,7 +25,11 @@ import {
   isSubmissionAllPassed,
   isSubmissionInProgress,
 } from "@/lib/client/celebration"
-import { setDiagnosticContext } from "@/lib/client/diagnostics"
+import {
+  recordDiagnosticError,
+  setDiagnosticContext,
+} from "@/lib/client/diagnostics"
+import { loadWithRetry } from "@/lib/client/load-with-retry"
 import {
   clearSubmissionRefreshed,
   hasSubmissionRefreshed,
@@ -33,6 +37,7 @@ import {
   markSubmissionRefreshed,
   notifyProblemStatusChange,
 } from "@/lib/client/problem-status-sync"
+import { recoverResult, type ResultProblem } from "@/lib/client/result-problem"
 import {
   canRetrySubmission,
   getInlineVerificationResult,
@@ -47,6 +52,7 @@ import { cn, sleep } from "@/lib/utils"
 
 import { FsDiff } from "./fs-diff"
 import { LiveVerifyResults } from "./live-verify-results"
+import { ResultNotice } from "./result-notice"
 
 export function Submission({
   problemSlug,
@@ -77,6 +83,7 @@ export function Submission({
   const [info, setInfo] = useState<Awaited<
     ReturnType<typeof getSubmissionInfo>
   > | null>(null)
+  const [problem, setProblem] = useState<ResultProblem | null>(null)
   const [pollingRun, setPollingRun] = useState(0)
   const [copiedInput, setCopiedInput] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -171,10 +178,31 @@ export function Submission({
     let cancelled = false
     let sawInProgress = isNewlyCreatedSubmission(submissionId)
     let cleanupCelebration: (() => void) | null = null
+    let outdated = false
+    setProblem(null)
 
     void (async () => {
       while (!cancelled) {
-        const newInfo = await getSubmissionInfo({ submissionId })
+        let newInfo: Awaited<ReturnType<typeof getSubmissionInfo>>
+        try {
+          newInfo = await loadWithRetry(
+            () => getSubmissionInfo({ submissionId }),
+            () => cancelled,
+            () => {
+              outdated = true
+            },
+          )
+        } catch (error) {
+          if (cancelled) return
+          const newProblem = await recoverResult(error, submissionId)
+          if (cancelled || !newProblem) return
+          recordDiagnosticError(
+            "evaluation",
+            `Submission result not loaded: ${newProblem}`,
+          )
+          setProblem(newProblem)
+          return
+        }
         if (cancelled) return
         setInfo(newInfo)
 
@@ -198,7 +226,8 @@ export function Submission({
               notifyProblemStatusChange(problemSlug, "attempted")
             }
 
-            if (!hasSubmissionRefreshed(submissionId)) {
+            // During an update, a refresh would load the whole page too early.
+            if (!outdated && !hasSubmissionRefreshed(submissionId)) {
               markSubmissionRefreshed(submissionId)
               router.refresh()
             }
@@ -224,11 +253,24 @@ export function Submission({
             submission: submissionId,
           })}
         />
+        {problem ? <ResultNotice problem={problem} /> : null}
         <Testcase
           key={`${submissionId}-${selectedTestcaseId}`}
           submissionId={submissionId}
           testcaseId={selectedTestcaseId}
         />
+      </div>
+    )
+
+  if (!info && problem)
+    return (
+      <div className="flex flex-col gap-3.5">
+        <Back
+          href={buildWorkspaceHref(pathname, searchParams, {
+            tab: "submissions",
+          })}
+        />
+        <ResultNotice problem={problem} />
       </div>
     )
 
@@ -315,22 +357,26 @@ export function Submission({
         </div>
       </div>
 
-      <div
-        data-testid="submission-verdict-bar"
-        className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-semibold",
-          verdictMeta.containerClass,
-        )}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          {verdictMeta.icon}
-          <span>{verdictMeta.title}</span>
-          {allPassed && info.submission.attempt === 1 ? (
-            <FirstTryBadge size="sm" label="First Try!" />
-          ) : null}
+      {problem ? (
+        <ResultNotice problem={problem} />
+      ) : (
+        <div
+          data-testid="submission-verdict-bar"
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-semibold",
+            verdictMeta.containerClass,
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {verdictMeta.icon}
+            <span>{verdictMeta.title}</span>
+            {allPassed && info.submission.attempt === 1 ? (
+              <FirstTryBadge size="sm" label="First Try!" />
+            ) : null}
+          </div>
+          <span className="font-geist-mono text-xs">#{info.submission.id}</span>
         </div>
-        <span className="font-geist-mono text-xs">#{info.submission.id}</span>
-      </div>
+      )}
 
       {!isLiveVerify ? (
         <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
@@ -369,7 +415,7 @@ export function Submission({
         <LiveVerifyResults result={inlineVerificationResult} />
       ) : null}
 
-      {showTestcasesGrid ? (
+      {showTestcasesGrid && !problem ? (
         <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">Testcases</h3>

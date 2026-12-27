@@ -150,7 +150,7 @@ CREATE TABLE accepted_job (
   error_message    TEXT,
   push_attempts    INTEGER NOT NULL DEFAULT 0,
   last_push_at     INTEGER,
-  push_acked       INTEGER NOT NULL DEFAULT 0  -- 0 = not delivered; 1 = Coordinator returned OK on reportResult; 2 = given up, the Coordinator kept refusing it
+  push_acked       INTEGER NOT NULL DEFAULT 0  -- 0 = not delivered; 1 = Coordinator returned OK on reportResult; 2 = given up, the Coordinator kept refusing it; 3 = given up over a week ago, content deleted
 );
 CREATE INDEX idx_accepted_job_status ON accepted_job (status);
 CREATE INDEX idx_accepted_job_push ON accepted_job (status, push_acked, last_push_at);
@@ -858,8 +858,10 @@ When picking an `active`, non-revoked runner for `mode` (`session` or `submissio
 - **Immediate result push** — as soon as a graded submission (`status='succeeded'`, which includes wrong answers, time-outs and OOM kills) is stored in SQLite, push `jobs.reportResult` once, without waiting for teardown. Skipped while auth-blocked. `failed` rows are left to the loop below on purpose: they make the Coordinator requeue the testcase, and the loop spaces those retries out.
 - **Push retry loop** — every 10s: re-push `jobs.reportResult` for each `accepted_job` with `status IN ('succeeded','failed','cancelled','lost')` AND `push_acked=0`, each at most once per pass, least recently tried first.
 - **Push limits** — each result is its own request, with a timeout of 10s plus 10s per million characters. At most 4 immediate pushes and 4 loop pushes are open at once, and a pass doesn't wait for a push left over from an earlier one.
-- **Giving up on a push** — the Coordinator counts as refusing a result when it answers `BAD_REQUEST`, `FORBIDDEN` or `PAYLOAD_TOO_LARGE` (or a proxy answers HTTP 413), or when it answers `INTERNAL_SERVER_ERROR` although it accepted another result from this Runner since the last try. After at least 5 refusals over at least 2 minutes:
-  - `FORBIDDEN`: the job isn't this Runner's, so the row is closed (`push_acked=2`, log `push.gave-up`).
+- **Giving up on a push** — the Coordinator counts as refusing a result when it answers `BAD_REQUEST`, `FORBIDDEN` or `PAYLOAD_TOO_LARGE`, or when it answers `INTERNAL_SERVER_ERROR`, or a proxy answers HTTP 413, although the Coordinator accepted another result from this Runner since the last try. After at least 5 refusals over at least 2 minutes:
+  - `FORBIDDEN`: the job isn't this Runner's, or no Runner was ever recorded for it, so the Runner stops sending (`push_acked=2`, log `push.gave-up`). A Coordinator up to `v0.26.1` also answers `FORBIDDEN` until it has saved the Runner's accept reply, normally within 5s.
   - Anything else: the Runner reports the job as `failed` with a generic error instead (log `push.result-refused`), so the Coordinator requeues the testcase or fails it for good at `MAX_ATTEMPTS`.
 
-  Timeouts, connection errors and errors for every result never count, so an outage of any length loses nothing. While any result has been undelivered for 2 minutes, the Runner logs the warning `push.stuck` every 5 minutes with `count`, `oldest_waiting_ms` and the oldest job ids.
+  A given-up result stays in `accepted_job` for 7 days, then its content is deleted (`push_acked=3`). If the Coordinator calls `jobs.get` for it before that, which it only does while it expects the result from this Runner, the Runner sends it again (log `push.resumed`).
+
+  Timeouts, connection errors, `UNAUTHORIZED`, a proxy's other answers and errors for every result never count, so an outage of any length loses nothing. While any result has been undelivered for 2 minutes, the Runner logs the warning `push.stuck` every 5 minutes with `count`, `oldest_waiting_ms` and the oldest job ids.

@@ -12,7 +12,9 @@
 // What happens to a row (`push_acked`):
 //   0 → not delivered yet.
 //   1 → the coordinator has it.
-//   2 → given up, because the coordinator kept refusing it.
+//   2 → given up, because the coordinator kept refusing it. The result is kept
+//       for a week, and sent again if the coordinator asks about the job.
+//   3 → given up more than a week ago, and its content deleted.
 //
 // Not being able to reach the coordinator says nothing about the result, so that
 // is retried for as long as it takes. See `isRefusal` for what counts instead.
@@ -63,15 +65,19 @@ const SEND_TIMEOUT_MS = 10_000
 const MIN_UPLOAD_BYTES_PER_MS = 100
 
 /**
- * When a result counts as refused for good. A job is refused until the
- * coordinator has recorded which runner accepted it, so this must stay well above
- * the coordinator's 5s timeout for that request.
+ * When a result counts as refused for good. FORBIDDEN can also mean "no runner
+ * recorded yet": coordinators up to v0.26.1 record it only after `jobs.accept`
+ * has answered. They wait 5s for that answer, and their watchdog gives up on a
+ * job without a runner after 10s to 15s, so 2 minutes leaves a wide margin. It
+ * isn't a guarantee, because saving the runner can wait for a database lock. See
+ * `resumeGivenUp` for that.
  */
 const REFUSED_FOR_GOOD_AFTER_MS = 2 * 60_000
 const REFUSED_FOR_GOOD_AFTER_ANSWERS = 5
 
 const STUCK_AFTER_MS = 2 * 60_000
 const STUCK_WARNING_INTERVAL_MS = 5 * 60_000
+const KEEP_GIVEN_UP_MS = 7 * 24 * 60 * 60_000
 
 /** Sent instead of a result that is refused for good, so its job can end. */
 const UNDELIVERABLE: ReportResultPayload = {
@@ -242,6 +248,35 @@ function closeRow(jobId: string, state: 1 | 2): void {
 }
 
 /**
+ * Sends a given-up result again. Called when the coordinator asks about the job:
+ * it only does that while it still expects the result from this runner, so the
+ * refusals were about something that has changed since.
+ */
+export function resumeGivenUp(jobId: string): void {
+  const { changes } = getDb(env.RUNNER_DB_PATH)
+    .prepare(
+      "UPDATE accepted_job SET push_acked=0 WHERE job_id=? AND push_acked=2",
+    )
+    .run(jobId)
+  if (changes > 0) log.warn({ job_id: jobId }, "push.resumed")
+}
+
+/** Given-up results are kept for a while so they can be looked into. */
+function clearOldGivenUp(): void {
+  const { changes } = getDb(env.RUNNER_DB_PATH)
+    .prepare(
+      `UPDATE accepted_job
+          SET input=NULL, stdout=NULL, stderr=NULL, fs=NULL, verify_result=NULL,
+              error_message=NULL, push_acked=3
+        WHERE status IN ('succeeded','failed','cancelled','lost')
+          AND push_acked=2
+          AND COALESCE(last_push_at, finished_at, accepted_at) <= ?`,
+    )
+    .run(Date.now() - KEEP_GIVEN_UP_MS)
+  if (changes > 0) log.info({ count: changes }, "push.given-up-cleared")
+}
+
+/**
  * Whether the coordinator turned down this row in particular. A server error only
  * counts if another result got through since the row was last tried. Without
  * that, the coordinator or its database may be failing for every result.
@@ -276,8 +311,8 @@ function recordRefusal(row: PendingRow, code: string): void {
     ...sizesOf(row),
   }
   if (code === "FORBIDDEN") {
-    // The job isn't this runner's, so the coordinator has given the testcase to
-    // another job and there is nothing left to report.
+    // The job isn't this runner's, or was given up before a runner was recorded.
+    // Reporting it as failed would be refused too.
     closeRow(row.job_id, 2)
     log.warn(fields, "push.gave-up")
   } else if (!undeliverable.has(row.job_id)) {
@@ -492,6 +527,7 @@ export async function pushRetryLoop(signal?: AbortSignal): Promise<void> {
     try {
       startPass()
       warnAboutStuckResults()
+      clearOldGivenUp()
     } catch (err: unknown) {
       log.error(
         { error: err instanceof Error ? err.message : String(err) },

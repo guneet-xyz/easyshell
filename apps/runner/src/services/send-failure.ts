@@ -4,21 +4,17 @@ export type SendFailure = {
   /**
    * - `auth`: this runner's token was rejected.
    * - `refused`: the coordinator won't take this request.
-   * - `error`: the coordinator broke while handling it. That can be because of
-   *   what was sent, or because its database is down.
-   * - `unavailable`: no answer from the coordinator.
+   * - `error`: the coordinator broke while handling it, or a proxy found it too
+   *   large. That can be because of what was sent, or because the database is
+   *   down or the proxy set up wrongly.
+   * - `unavailable`: no answer from the coordinator itself. Any other
+   *   answer from a proxy counts as this too: it says nothing about the result.
    */
   kind: "auth" | "refused" | "error" | "unavailable"
   code: string
 }
 
-const REFUSAL_CODES = new Set([
-  "BAD_REQUEST",
-  "FORBIDDEN",
-  "PAYLOAD_TOO_LARGE",
-  // A proxy in front of the coordinator can also turn down a large result.
-  "HTTP_413",
-])
+const REFUSAL_CODES = new Set(["BAD_REQUEST", "FORBIDDEN", "PAYLOAD_TOO_LARGE"])
 
 /** The code of a failed connection is on an inner error, e.g. `ECONNREFUSED`. */
 function connectionCode(err: unknown): string {
@@ -47,7 +43,8 @@ export function describeSendFailure(err: unknown): SendFailure {
   }
   const code = data?.code ?? connectionCode(err)
   if (REFUSAL_CODES.has(code)) return { kind: "refused", code }
-  if (code === "INTERNAL_SERVER_ERROR") return { kind: "error", code }
+  if (code === "INTERNAL_SERVER_ERROR" || code === "HTTP_413")
+    return { kind: "error", code }
   return { kind: "unavailable", code }
 }
 

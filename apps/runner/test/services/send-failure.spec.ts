@@ -86,15 +86,31 @@ describe("describeSendFailure", () => {
   })
 
   it.each([
-    [413, { kind: "refused", code: "HTTP_413" }],
-    [502, { kind: "unavailable", code: "HTTP_502" }],
-  ])("describes a proxy's own %i page", async (status, expected) => {
+    ["text/html", "<html></html>", 200, "HTTP_200"],
+    ["text/html", "<html></html>", 401, "HTTP_401"],
+    ["text/html", "<html></html>", 403, "HTTP_403"],
+    ["text/html", "<html></html>", 502, "HTTP_502"],
+    ["application/json", '{"error":"forbidden"}', 403, "NO_ANSWER"],
+    ["application/json", '{"error":"unauthorized"}', 401, "NO_ANSWER"],
+  ])(
+    "never takes a proxy's own answer (%s %s, HTTP %i) for the coordinator's",
+    async (type, body, status, code) => {
+      expect(
+        await failureFor((_req, res) => {
+          res.writeHead(status, { "content-type": type })
+          res.end(body)
+        }),
+      ).toEqual({ kind: "unavailable", code })
+    },
+  )
+
+  it("describes a proxy that finds the result too large", async () => {
     expect(
       await failureFor((_req, res) => {
-        res.writeHead(status, { "content-type": "text/html" })
+        res.writeHead(413, { "content-type": "text/html" })
         res.end("<html></html>")
       }),
-    ).toEqual(expected)
+    ).toEqual({ kind: "error", code: "HTTP_413" })
   })
 
   it("describes a coordinator that isn't running", async () => {

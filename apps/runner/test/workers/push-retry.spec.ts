@@ -676,35 +676,73 @@ describe("workers/push-retry — results that can't be delivered (#725)", () => 
     expect(warnings("push.gave-up")).toHaveLength(1)
   })
 
-  it("delivers a result that is refused until the coordinator has recorded the runner", async () => {
-    const error = await refusal("FORBIDDEN", 403)
-    const seededAt = Date.now()
-    answer = () =>
-      Date.now() - seededAt < MINUTE
-        ? Promise.reject(error)
-        : Promise.resolve({ acked: true })
-    seedGraded("job-early")
-    await startLoop()
+  // A coordinator up to v0.26.1 refuses a result with FORBIDDEN until it has
+  // recorded the runner, i.e. until it has handled the runner's accept reply.
+  it.each([
+    ["a very fast job", 1_000],
+    ["a slow accept reply", 6_000],
+    ["an accept that is saved slowly", 100_000],
+  ])(
+    "delivers a result that is refused at first because of %s",
+    async (_name, recordedAfterMs) => {
+      const error = await refusal("FORBIDDEN", 403)
+      const seededAt = Date.now()
+      answer = () =>
+        Date.now() - seededAt < recordedAfterMs
+          ? Promise.reject(error)
+          : Promise.resolve({ acked: true })
+      seedGraded("job-early")
+      const { pushGradedResult } = await startLoop()
+      await pushGradedResult("job-early")
+      expect(readJob("job-early").push_acked).toBe(0)
 
-    await tick(2 * MINUTE)
-    expect(readJob("job-early").push_acked).toBe(1)
-    expect(sentFor("job-early").at(-1)!.outcome.status).toBe("succeeded")
+      await tick(recordedAfterMs + 11_000)
+
+      expect(readJob("job-early").push_acked).toBe(1)
+      expect(
+        sentFor("job-early").every((s) => s.outcome.status === "succeeded"),
+      ).toBe(true)
+    },
+  )
+
+  it("keeps a given-up result for a week, and never sends it once it is deleted", async () => {
+    const error = await refusal("FORBIDDEN", 403)
+    answer = () => Promise.reject(error)
+    seedGraded("job-kept")
+    const { resumeGivenUp } = await startLoop()
+    await tick(5 * MINUTE)
+    vi.setSystemTime(Date.now() + 6 * 24 * 60 * MINUTE)
+    await tick(10_001)
+    expect(readJob("job-kept")).toMatchObject({
+      push_acked: 2,
+      stdout: LEARNER_OUTPUT,
+    })
+
+    vi.setSystemTime(Date.now() + 2 * 24 * 60 * MINUTE)
+    await tick(10_001)
+    expect(readJob("job-kept")).toMatchObject({ push_acked: 3, stdout: null })
+    const { length } = reportResultMock.mock.calls
+    resumeGivenUp("job-kept")
+    await tick(MINUTE)
+    expect(reportResultMock).toHaveBeenCalledTimes(length)
+    expect(JSON.stringify(warnMock.mock.calls)).not.toContain(LEARNER_OUTPUT)
   })
 
   it.each([
-    ["can't be reached", null],
-    ["answers every request with an error", 500],
-    ["is behind a proxy that answers 503", 503],
+    ["can't be reached", "ECONNREFUSED", null],
+    ["answers every request with an error", "INTERNAL_SERVER_ERROR", 500],
+    ["rejects this runner's token or has it revoked", "UNAUTHORIZED", 401],
+    ["is behind a proxy that answers 401", "HTTP_401", null],
+    ["is behind a proxy that answers 403", "HTTP_403", null],
+    ["is behind a proxy that answers 503", "HTTP_503", null],
+    ["is behind a proxy that takes nothing", "HTTP_413", null],
   ])(
     "delivers every result after a day in which the coordinator %s",
-    async (_name, httpStatus) => {
-      const { TRPCClientError } = await import("@trpc/client")
+    async (_name, code, httpStatus) => {
       const error =
-        httpStatus === 500
-          ? await refusal("INTERNAL_SERVER_ERROR", 500)
-          : httpStatus === 503
-            ? Object.assign(new TRPCClientError("proxy"), { code: "HTTP_503" })
-            : new Error("fetch failed")
+        httpStatus === null
+          ? Object.assign(new Error("failed"), { code })
+          : await refusal(code, httpStatus)
       answer = () => Promise.reject(error)
       const jobIds = Array.from({ length: 30 }, (_, i) => `job-${i}`)
       jobIds.forEach(seedGraded)
@@ -716,7 +754,8 @@ describe("workers/push-retry — results that can't be delivered (#725)", () => 
       expect(jobIds.map((id) => readJob(id).push_acked)).not.toContain(2)
 
       answer = () => Promise.resolve({ acked: true })
-      await tick(11_000)
+      // Rejected tokens are tried once a minute.
+      await tick(MINUTE + 1_000)
       for (const id of jobIds) {
         expect(readJob(id)).toMatchObject({
           push_acked: 1,
@@ -727,24 +766,33 @@ describe("workers/push-retry — results that can't be delivered (#725)", () => 
     },
   )
 
-  it("ends a job whose result breaks the coordinator while other results get through", async () => {
-    const error = await refusal("INTERNAL_SERVER_ERROR", 500)
-    answer = ({ job_id, outcome }) =>
-      job_id === "job-bad" && outcome.status === "succeeded"
-        ? Promise.reject(error)
-        : Promise.resolve({ acked: true })
-    seedGraded("job-bad")
-    const { pushGradedResult } = await startLoop()
+  it.each([
+    ["breaks the coordinator", "INTERNAL_SERVER_ERROR", 500],
+    ["is too large for a proxy", "HTTP_413", null],
+  ])(
+    "ends a job whose result %s while other results get through",
+    async (_name, code, httpStatus) => {
+      const error =
+        httpStatus === null
+          ? Object.assign(new Error("failed"), { code })
+          : await refusal(code, httpStatus)
+      answer = ({ job_id, outcome }) =>
+        job_id === "job-bad" && outcome.status === "succeeded"
+          ? Promise.reject(error)
+          : Promise.resolve({ acked: true })
+      seedGraded("job-bad")
+      const { pushGradedResult } = await startLoop()
 
-    for (let i = 0; i < 15; i++) {
-      await tick(10_000)
-      seedGraded(`job-good-${i}`)
-      await pushGradedResult(`job-good-${i}`)
-    }
-    await tick(20_000)
-    expect(sentFor("job-bad").at(-1)!.outcome.status).toBe("failed")
-    expect(readJob("job-bad").push_acked).toBe(2)
-  })
+      for (let i = 0; i < 15; i++) {
+        await tick(10_000)
+        seedGraded(`job-good-${i}`)
+        await pushGradedResult(`job-good-${i}`)
+      }
+      await tick(20_000)
+      expect(sentFor("job-bad").at(-1)!.outcome.status).toBe("failed")
+      expect(readJob("job-bad").push_acked).toBe(2)
+    },
+  )
 
   it("sends a failed job on the next pass, however many results are stuck", async () => {
     const error = await refusal("INTERNAL_SERVER_ERROR", 500)

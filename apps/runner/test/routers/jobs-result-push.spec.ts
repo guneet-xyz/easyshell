@@ -112,6 +112,7 @@ async function submit(overrides: Partial<RuntimeBackend> = {}) {
     }),
   ).toEqual({ status: "accepted" })
   await vi.waitFor(() => expect(destroyInstance).toHaveBeenCalled())
+  return caller
 }
 
 describe("graded results are pushed immediately (#723)", () => {
@@ -174,6 +175,41 @@ describe("graded results are pushed immediately (#723)", () => {
 
     expect(reportResult).toHaveBeenCalledTimes(2)
     expect(reportResult.mock.calls[1]).toEqual(reportResult.mock.calls[0])
+    expect(readRow().push_acked).toBe(1)
+  })
+
+  // The coordinator only asks about a job while it expects its result.
+  it("sends a given-up result again when the coordinator asks about the job", async () => {
+    const { TRPCClientError } = await import("@trpc/client")
+    reportResult.mockRejectedValue(
+      Object.assign(new TRPCClientError("not yours"), {
+        data: { code: "FORBIDDEN", httpStatus: 403 },
+      }),
+    )
+    const caller = await submit()
+    vi.useFakeTimers()
+    const stop = new AbortController()
+    const loop = pushRetryLoop(stop.signal)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(readRow()).toMatchObject({ status: "succeeded", push_acked: 2 })
+
+    reportResult.mockReset().mockResolvedValue({ acked: true })
+    await caller.get({ job_id: "job-1" })
+    await vi.advanceTimersByTimeAsync(10_001)
+    stop.abort()
+    await loop
+
+    expect(reportResult.mock.calls).toEqual([
+      [
+        {
+          job_id: "job-1",
+          outcome: expect.objectContaining({
+            status: "succeeded",
+            stdout: "hi\n",
+          }) as unknown,
+        },
+      ],
+    ])
     expect(readRow().push_acked).toBe(1)
   })
 

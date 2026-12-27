@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.1](https://github.com/guneet-xyz/easyshell/compare/v0.26.0...v0.26.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **coordinator:** don't undo a finished result when an old check on a lost runner ends late ([36a0370](https://github.com/guneet-xyz/easyshell/commit/36a03707cedc607d412fd3dd52b10697f3e7a7fe))
+* **runner:** send submission results as soon as grading finishes ([3ff8dbb](https://github.com/guneet-xyz/easyshell/commit/3ff8dbb54d43c5aab6e29297cab95782c676f07b))
+* **website:** keep checking for a submission result after the connection drops ([df3811d](https://github.com/guneet-xyz/easyshell/commit/df3811d40e977bc399f7347cccc0ceb2a5f31317))
+* **website:** show the result, or say what to do, when a waiting page can't load it ([97be5e7](https://github.com/guneet-xyz/easyshell/commit/97be5e7823309011bbce54bcd2bcbc7374dc5b62))
+* **website:** wait for a website update to finish before reloading a page that needs a result ([e784e1f](https://github.com/guneet-xyz/easyshell/commit/e784e1fac63e2116f28cac754d7caaac9522a42a))
+
 ## [0.26.0](https://github.com/guneet-xyz/easyshell/compare/v0.25.1...v0.26.0) (2026-12-26)
 
 

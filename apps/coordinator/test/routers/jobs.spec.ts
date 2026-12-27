@@ -124,7 +124,10 @@ vi.mock("../../src/db", () => {
         selectWhereSpy(cond)
         return chain
       },
-      limit: (n: number) => selectLimitSpy(n),
+      limit: (n: number) => {
+        const rows = selectLimitSpy(n) as Promise<unknown>
+        return Object.assign(rows, { for: () => rows })
+      },
       then: (onResolve, onReject) =>
         (selectWhereThenSpy() as Promise<unknown>).then(onResolve, onReject),
     }
@@ -145,7 +148,10 @@ vi.mock("../../src/db", () => {
             ? (table as Record<symbol, unknown>)[Symbol.for("drizzle:BaseName")]
             : undefined
         if (tableName === "submission_testcase") {
-          return testcaseOnConflictDoUpdateSpy(cfg)
+          const written = testcaseOnConflictDoUpdateSpy(cfg) as Promise<unknown>
+          return Object.assign(written, {
+            returning: () => written.then(() => [{ submissionId: 1 }]),
+          })
         }
         return dailyActivityOnConflictDoUpdateSpy(cfg)
       }) as typeof onConflictDoUpdateSpy
@@ -1522,21 +1528,26 @@ describe("jobs.reportResult — failed path", () => {
 
     // TOCTOU guard: executionJobs UPDATE filters by runner_id AND IN_FLIGHT_STATUSES.
     expectInFlightRunnerGuard(updateWhereSpy.mock.calls[0]?.[0], "r-1")
+    // Only the job that still holds the queue row may put it back.
+    expect(renderWhere(updateWhereSpy.mock.calls[1]?.[0]).params).toEqual([
+      1,
+      1,
+      "running",
+      "job-1",
+    ])
   })
 
   it("requeues an at-capacity failure without using an attempt, even at MAX_ATTEMPTS (#692)", async () => {
-    selectLimitSpy
-      .mockResolvedValueOnce([
-        {
-          id: "job-capacity",
-          runnerId: "r-1",
-          mode: "submission",
-          submissionId: 7,
-          testcaseId: 2,
-          status: "running",
-        },
-      ])
-      .mockResolvedValueOnce([{ attempts: 3 }])
+    selectLimitSpy.mockResolvedValueOnce([
+      {
+        id: "job-capacity",
+        runnerId: "r-1",
+        mode: "submission",
+        submissionId: 7,
+        testcaseId: 2,
+        status: "running",
+      },
+    ])
 
     const caller = jobsRouter.createCaller(runnerCtx)
     await caller.reportResult({
@@ -1579,9 +1590,7 @@ describe("jobs.reportResult — failed path", () => {
     }
     const caller = jobsRouter.createCaller(runnerCtx)
 
-    selectLimitSpy
-      .mockResolvedValueOnce([job])
-      .mockResolvedValueOnce([{ attempts: 1 }])
+    selectLimitSpy.mockResolvedValueOnce([job])
     await caller.reportResult(report)
     expect(updateTableSpy).toHaveBeenCalledTimes(2)
 

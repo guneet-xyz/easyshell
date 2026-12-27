@@ -45,6 +45,7 @@ import { createLogger } from "@easyshell/logger"
 
 import { db } from "../db"
 import { env } from "../env"
+import { errorText } from "../services/db-error"
 import {
   createRunnerClientFromDb,
   pingRunnerHealth,
@@ -284,7 +285,7 @@ export async function watchdogJobs(options?: {
       log.warn(
         {
           job_id: job.id,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorText(err),
         },
         "watchdog.poll-failed",
       )
@@ -388,7 +389,7 @@ export async function requeueLostJobs(): Promise<void> {
       log.error(
         {
           job_id: orphan.jobId,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorText(err),
         },
         "watchdog.requeue-failed",
       )
@@ -515,7 +516,7 @@ function runSafely(name: string, fn: () => Promise<void>): () => void {
       log.error(
         {
           sweeper: name,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorText(err),
         },
         "watchdog.sweeper-error",
       )
@@ -536,7 +537,7 @@ function runNonOverlappingSafely(
         log.error(
           {
             sweeper: name,
-            error: err instanceof Error ? err.message : String(err),
+            error: errorText(err),
           },
           "watchdog.sweeper-error",
         )

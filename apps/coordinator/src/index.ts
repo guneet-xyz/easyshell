@@ -7,6 +7,7 @@ import { createContext } from "./context"
 import { closeDb } from "./db"
 import { env } from "./env"
 import { appRouter } from "./router"
+import { errorText } from "./services/db-error"
 import { attachCoordinatorPtyGateway } from "./services/pty-gateway"
 import {
   assertMigrationsApplied,
@@ -16,6 +17,7 @@ import {
   createCoordinatorRequestHandler,
   createGracefulShutdown,
 } from "./services/shutdown"
+import { logTrpcError } from "./services/trpc-errors"
 import { startQueuePoller } from "./workers/queue-poller"
 import { startWatchdog } from "./workers/watchdog"
 
@@ -45,12 +47,7 @@ async function main(): Promise<void> {
   const trpcHandler = createHTTPHandler({
     router: appRouter,
     createContext,
-    onError({ error, path }) {
-      if (error.code !== "INTERNAL_SERVER_ERROR") return
-      // suppress "not implemented" noise from the stub procedures
-      if (error.message === "not implemented") return
-      log.error({ path, err: error }, "tRPC error")
-    },
+    onError: (failure) => logTrpcError(log, failure),
   })
 
   const server = http.createServer(
@@ -68,10 +65,7 @@ async function main(): Promise<void> {
   const pollerDone = startQueuePoller({
     signal: pollerController.signal,
   }).catch((err: unknown) => {
-    log.error(
-      { err: err instanceof Error ? err.message : String(err) },
-      "queue-poller crashed",
-    )
+    log.error({ err: errorText(err) }, "queue-poller crashed")
   })
 
   const shutdown = createGracefulShutdown({
@@ -105,7 +99,7 @@ async function main(): Promise<void> {
 main().catch((err: unknown) => {
   if (!(err instanceof StartupProbeError)) {
     log.fatal(
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: errorText(err) },
       "coordinator.boot.unhandled — unhandled error during boot",
     )
   }

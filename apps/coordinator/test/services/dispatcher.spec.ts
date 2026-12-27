@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { type SQL } from "drizzle-orm"
+import { PgDialect } from "drizzle-orm/pg-core"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { executionJobs, submissionTestcaseQueue } from "@easyshell/db/schema"
 
@@ -117,6 +119,8 @@ vi.mock("../../src/services/problems", () => ({
 // which table was updated with what.
 
 const selectLimitSpy = vi.fn<AnyFn>()
+// Rows matched by guarded updates; empty when the job has ended already.
+const updateReturningSpy = vi.fn<AnyFn>()
 const updateCalls: Array<{
   table: unknown
   set?: Record<string, unknown>
@@ -129,24 +133,30 @@ vi.mock("../../src/db", () => {
     where: () => selectChain,
     limit: (n: number) => selectLimitSpy(n),
   }
+  const db = {
+    select: () => selectChain,
+    update: (table: unknown) => {
+      const call: (typeof updateCalls)[number] = { table }
+      updateCalls.push(call)
+      return {
+        set: (vals: Record<string, unknown>) => {
+          call.set = vals
+          return {
+            where: (cond: unknown) => {
+              call.where = cond
+              return Object.assign(Promise.resolve([]), {
+                returning: () => updateReturningSpy(),
+              })
+            },
+          }
+        },
+      }
+    },
+  }
   return {
     db: {
-      select: () => selectChain,
-      update: (table: unknown) => {
-        const call: (typeof updateCalls)[number] = { table }
-        updateCalls.push(call)
-        return {
-          set: (vals: Record<string, unknown>) => {
-            call.set = vals
-            return {
-              where: (cond: unknown) => {
-                call.where = cond
-                return Promise.resolve([])
-              },
-            }
-          },
-        }
-      },
+      ...db,
+      transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
     },
   }
 })
@@ -183,6 +193,9 @@ function updatesForTable(table: unknown): Array<(typeof updateCalls)[number]> {
 
 beforeEach(() => {
   selectLimitSpy.mockReset()
+  updateReturningSpy
+    .mockReset()
+    .mockResolvedValue([{ id: "job-1", submissionId: 10, testcaseId: 2 }])
   updateCalls.length = 0
   pickRunnerSpy.mockReset()
   acceptMutateSpy.mockReset()
@@ -386,6 +399,69 @@ describe("dispatch — happy path (runner accepts)", () => {
   })
 })
 
+describe("dispatch — job ended while a runner was being asked", () => {
+  it("keeps the job ended but records its runner when it is accepted late", async () => {
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+    updateReturningSpy.mockResolvedValue([])
+
+    await dispatch("job-1")
+
+    expect(updatesForTable(executionJobs)[1]?.set).toEqual({
+      runnerId: "runner-a",
+    })
+    expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
+  })
+
+  it("leaves the queue row alone when dispatching fails late", async () => {
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockRejectedValueOnce(new Error("timed out"))
+    updateReturningSpy.mockResolvedValue([])
+
+    await expect(dispatch("job-1")).resolves.toBe(false)
+
+    expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
+  })
+})
+
+describe("dispatch — the runner has the job but saving that fails", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    selectLimitSpy.mockResolvedValueOnce([baseJob])
+    pickRunnerSpy.mockResolvedValueOnce(baseRunner)
+    acceptMutateSpy.mockResolvedValueOnce({ status: "accepted" })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ["once", 1],
+    ["every time", 10],
+  ])(
+    "never queues the testcase again when it fails %s",
+    async (_name, failures) => {
+      for (let i = 0; i < failures; i++) {
+        updateReturningSpy.mockRejectedValueOnce(new Error("CONNECTION_CLOSED"))
+      }
+
+      const dispatched = dispatch("job-1")
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      await expect(dispatched).resolves.toBe(true)
+      expect(updatesForTable(submissionTestcaseQueue)).toHaveLength(0)
+      const jobUpdates = updatesForTable(executionJobs)
+      expect(jobUpdates).toHaveLength(failures === 1 ? 2 : 3)
+      expect(jobUpdates.map((update) => update.set?.status)).not.toContain(
+        "failed",
+      )
+    },
+  )
+})
+
 describe("dispatch — at_capacity", () => {
   it("reverts the queue row to pending AND marks the job failed", async () => {
     selectLimitSpy.mockResolvedValueOnce([baseJob])
@@ -402,6 +478,10 @@ describe("dispatch — at_capacity", () => {
       claimedBy: null,
       lastError: "runner at capacity",
     })
+    // Only while this job still holds the row.
+    expect(
+      new PgDialect().sqlToQuery(queueUpdates[0]?.where as SQL).params,
+    ).toEqual([10, 2, "running", "job-1"])
 
     const jobUpdates = updatesForTable(executionJobs)
     expect(jobUpdates).toHaveLength(1)
@@ -508,7 +588,7 @@ describe("dispatch — decryption failure", () => {
     await dispatch("job-1")
 
     const queueSet = updatesForTable(submissionTestcaseQueue)[0]?.set
-    expect(queueSet?.lastError).toBe("decrypt: bad tag")
+    expect(queueSet?.lastError).toBe("decrypt runner secret: bad tag")
     const jobSet = updatesForTable(executionJobs)[0]?.set
     expect(jobSet?.errorMessage).toBe("decrypt runner secret: bad tag")
     expect(createRunnerClientFromCredsSpy).not.toHaveBeenCalled()

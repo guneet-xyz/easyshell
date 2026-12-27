@@ -7,10 +7,14 @@ import { runnersRouter } from "./routers/runners"
 import { submissionsRouter } from "./routers/submissions"
 import { terminalSessionsRouter } from "./routers/terminal-sessions"
 import { HealthPingInputSchema, HealthPingOutputSchema } from "./schemas"
+import { formatTrpcError } from "./services/trpc-errors"
 
 export type { Context }
 
-const t = initTRPC.context<Context>().create()
+// The root router's formatter applies to every router below.
+const t = initTRPC
+  .context<Context>()
+  .create({ errorFormatter: formatTrpcError })
 const router = t.router
 const publicProcedure = t.procedure
 

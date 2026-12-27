@@ -1,10 +1,12 @@
-// How the coordinator recovers a testcase whose runner went away, on a real
-// Postgres. Sweeps can overlap in production. These tests hold one open while
-// newer work overtakes it, so nothing depends on timing.
+// How the coordinator recovers a testcase whose runner went away or whose result
+// can't be stored, on a real Postgres. Sweeps and dispatches can overlap in
+// production. These tests hold one open while newer work overtakes it, so nothing
+// depends on timing.
 
 import { execSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import postgres from "postgres"
@@ -55,6 +57,48 @@ let poller: typeof import("../../coordinator/src/workers/queue-poller")
 let jobs: typeof import("../../coordinator/src/routers/jobs")
 let closeDb: (typeof import("../../coordinator/src/db"))["closeDb"]
 
+/**
+ * The coordinator's way to Postgres. `dropConnection` ends the connection that
+ * records an accepted job, right `before` Postgres gets the update, or `after`
+ * Postgres saved it but before the coordinator hears so.
+ */
+let dropConnection: "before" | "after" | null = null
+let proxy: net.Server
+
+async function startProxy(databaseUrl: string): Promise<string> {
+  const url = new URL(databaseUrl)
+  proxy = net.createServer((client) => {
+    const server = net.connect(Number(url.port || 5432), url.hostname)
+    let dropNextReply = false
+    client.on("data", (data) => {
+      if (dropConnection && data.includes("accepted")) {
+        const when = dropConnection
+        dropConnection = null
+        if (when === "before") return client.destroy()
+        dropNextReply = true
+      }
+      server.write(data)
+    })
+    server.on("data", (data) => {
+      if (dropNextReply) client.destroy()
+      else client.write(data)
+    })
+    for (const [from, to] of [
+      [client, server],
+      [server, client],
+    ] as const) {
+      from.on("close", () => to.destroy())
+      from.on("error", () => to.destroy())
+    }
+  })
+  await new Promise<void>((resolve) =>
+    proxy.listen(0, "127.0.0.1", () => resolve()),
+  )
+  url.hostname = "127.0.0.1"
+  url.port = String((proxy.address() as net.AddressInfo).port)
+  return url.href
+}
+
 beforeAll(async () => {
   const { databaseUrl } = JSON.parse(
     fs.readFileSync(
@@ -76,7 +120,7 @@ beforeAll(async () => {
     stdio: "ignore",
   })
 
-  vi.stubEnv("DATABASE_URL", url.href)
+  vi.stubEnv("DATABASE_URL", await startProxy(url.href))
   vi.stubEnv("WEBSITE_TOKEN", "watchdog")
   vi.stubEnv("MAX_ATTEMPTS", String(MAX_ATTEMPTS))
   vi.stubEnv("LOG_LEVEL", "fatal")
@@ -97,12 +141,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await closeDb?.()
   await sql?.end({ timeout: 5 })
+  proxy?.close()
   vi.unstubAllEnvs()
 })
 
 beforeEach(async () => {
   runner.get.mockReset().mockResolvedValue({ status: "unknown" })
   runner.accept.mockReset().mockResolvedValue({ status: "accepted" })
+  dropConnection = null
   await sql`
     truncate easyshell_submission_testcase_queue, easyshell_submission_testcase,
       easyshell_execution_job, easyshell_submissions cascade`
@@ -120,10 +166,33 @@ async function submit(): Promise<number> {
 
 /** Claims the waiting testcase and hands it to the runner. */
 async function startAttempt(): Promise<string> {
+  const { jobId, dispatched } = await startDispatch()
+  expect(await dispatched).toBe(true)
+  return jobId
+}
+
+async function startDispatch() {
   const item = await poller.claimNextQueueItem()
   if (!item) throw new Error("Nothing is waiting to be graded")
-  expect(await poller.processClaimedItem(item)).toBe(true)
-  return item.jobId
+  return { jobId: item.jobId, dispatched: poller.processClaimedItem(item) }
+}
+
+/** Starts an attempt whose runner hasn't answered yet when it is declared lost. */
+async function startOvertakenDispatch() {
+  let accept!: () => void
+  let fail!: () => void
+  runner.accept.mockImplementationOnce(
+    () =>
+      new Promise((resolve, reject) => {
+        accept = () => resolve({ status: "accepted" })
+        fail = () => reject(new Error("runner timed out"))
+      }),
+  )
+  const { jobId, dispatched } = await startDispatch()
+  await vi.waitFor(() => expect(runner.accept).toHaveBeenCalledTimes(1))
+  await goQuiet(jobId)
+  await watchdog.watchdogJobs()
+  return { jobId, dispatched, accept, fail }
 }
 
 /** Makes the watchdog due to check on the job. */
@@ -150,21 +219,27 @@ async function startSlowSweep() {
   }
 }
 
-function report(jobId: string) {
+type Outcome = Parameters<
+  ReturnType<typeof jobs.jobsRouter.createCaller>["reportResult"]
+>[0]["outcome"]
+
+function graded(result: { exit_code?: number; fs?: Record<string, string> }) {
+  return {
+    status: "succeeded" as const,
+    stdout: "ok\n",
+    stderr: "",
+    exit_code: 0,
+    fs: {},
+    started_at: new Date().toISOString(),
+    finished_at: new Date().toISOString(),
+    ...result,
+  }
+}
+
+function report(jobId: string, outcome: Outcome = graded({})) {
   return jobs.jobsRouter
     .createCaller({ actor: "runner", runnerId: RUNNER_ID })
-    .reportResult({
-      job_id: jobId,
-      outcome: {
-        status: "succeeded",
-        stdout: "ok\n",
-        stderr: "",
-        exit_code: 0,
-        fs: {},
-        started_at: new Date().toISOString(),
-        finished_at: new Date().toISOString(),
-      },
-    })
+    .reportResult({ job_id: jobId, outcome })
 }
 
 async function stateOf(submissionId: number) {
@@ -323,5 +398,158 @@ it("requeues a testcase if the coordinator died after marking its job lost", asy
   expect(await stateOf(id)).toMatchObject({
     status: "pending",
     claimedBy: null,
+  })
+})
+
+it("keeps a newer attempt's result when an old dispatch fails late", async () => {
+  const id = await submit()
+  const old = await startOvertakenDispatch()
+  await report(await startAttempt())
+
+  old.fail()
+  await old.dispatched
+
+  expect(await jobStatus(old.jobId)).toBe("lost")
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    attempts: 2,
+    results: [PASSED],
+  })
+})
+
+it("doesn't bring a lost job back when its runner accepts it late", async () => {
+  const id = await submit()
+  const old = await startOvertakenDispatch()
+  const newer = await startAttempt()
+
+  old.accept()
+  await old.dispatched
+
+  expect(await jobStatus(old.jobId)).toBe("lost")
+  // Acknowledged, so the runner stops sending it, but it changes nothing.
+  await expect(report(old.jobId)).resolves.toEqual({ acked: true })
+  expect(await stateOf(id)).toMatchObject({
+    status: "running",
+    claimedBy: newer,
+    results: [],
+  })
+})
+
+it("acknowledges the result of a job whose accept was lost, and grades the testcase again", async () => {
+  const id = await submit()
+  runner.accept.mockRejectedValueOnce(new Error("fetch failed"))
+  const { jobId, dispatched } = await startDispatch()
+  expect(await dispatched).toBe(false)
+
+  await expect(report(jobId)).resolves.toEqual({ acked: true })
+
+  expect(await stateOf(id)).toMatchObject({ status: "pending", attempts: 0 })
+  await report(await startAttempt())
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    results: [PASSED],
+  })
+})
+
+it.each(["before", "after"] as const)(
+  "keeps an accepted job when the database connection drops %s it is saved",
+  async (when) => {
+    const id = await submit()
+    runner.accept.mockImplementationOnce(async () => {
+      dropConnection = when
+      return { status: "accepted" }
+    })
+
+    const job = await startAttempt()
+
+    expect(dropConnection).toBeNull()
+    expect(await jobStatus(job)).toBe("accepted")
+    await report(job)
+    expect(await stateOf(id)).toMatchObject({
+      status: "finished",
+      attempts: 1,
+      claimedBy: job,
+      results: [PASSED],
+    })
+  },
+)
+
+it.each([
+  { status: "failed", error: "container died" },
+  { status: "failed", error: "full", reason: "at_capacity" },
+] satisfies Outcome[])(
+  "ignores a failure ($error) from a job that no longer holds the testcase",
+  async (outcome) => {
+    const id = await submit()
+    const old = await startAttempt()
+    await sql`
+      update easyshell_submission_testcase_queue
+      set status = 'finished', claimed_by = 'a-newer-job'
+      where submission_id = ${id}`
+
+    await report(old, outcome)
+
+    expect(await stateOf(id)).toMatchObject({
+      status: "finished",
+      attempts: 1,
+    })
+  },
+)
+
+it("stores a result with broken Unicode in it", async () => {
+  const id = await submit()
+
+  await report(await startAttempt(), graded({ fs: { a: "x\ud800y" } }))
+
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    results: [PASSED],
+  })
+})
+
+it("ends a testcase whose result can never be stored, without calling it wrong", async () => {
+  const id = await submit()
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    // Too large for the column.
+    const outcome = graded({ exit_code: 3_000_000_000 })
+    await expect(report(await startAttempt(), outcome)).resolves.toEqual({
+      acked: true,
+    })
+  }
+
+  expect(await stateOf(id)).toMatchObject({
+    status: "failed",
+    attempts: MAX_ATTEMPTS,
+    results: [
+      {
+        success: false,
+        stderr:
+          "coordinator: max attempts exceeded (3): The result couldn't be saved. This doesn't mean your answer is wrong.",
+      },
+    ],
+  })
+})
+
+it("doesn't give up on a result while the database is failing", async () => {
+  const id = await submit()
+  const job = await startAttempt()
+  await sql.unsafe(`
+    create function refuse() returns trigger language plpgsql as
+      $$ begin raise exception using errcode = '53100', message = 'disk full'; end $$;
+    create trigger refuse before insert on easyshell_submission_testcase
+      for each row execute function refuse()`)
+  try {
+    await expect(report(job)).rejects.toThrow()
+  } finally {
+    await sql.unsafe(`drop function refuse() cascade`)
+  }
+  expect(await jobStatus(job)).toBe("accepted")
+
+  await report(job)
+
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    attempts: 1,
+    results: [PASSED],
   })
 })

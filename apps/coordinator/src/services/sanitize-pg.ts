@@ -1,5 +1,5 @@
 // ==========================================
-// services/sanitize-pg.ts — PostgreSQL NUL-byte sanitization
+// services/sanitize-pg.ts — PostgreSQL text sanitization
 //
 // PostgreSQL strictly rejects U+0000 (NUL) in both UTF-8 `text` columns
 // (ERROR 22021: invalid byte sequence for encoding "UTF8": 0x00) and `jsonb`
@@ -10,19 +10,25 @@
 // strings) can legitimately contain NUL bytes. Strip `\u0000` recursively
 // before every Postgres write while preserving all object keys (e.g.
 // `fs["present.tar.gz"]`) and prototype safety (`__proto__` keys).
+//
+// `jsonb` also rejects half of a surrogate pair (U+D800 to U+DFFF on its own,
+// 22P02), so those become U+FFFD.
 // ==========================================
 
+const UNPAIRED_SURROGATE = /\p{Surrogate}/gu
+
 /**
- * Strips all U+0000 (NUL) code units from a string so PostgreSQL `text` and
- * `jsonb` columns accept it without throwing 22021 / 22P05.
+ * Strips all U+0000 (NUL) code units from a string and replaces unpaired
+ * surrogates with U+FFFD, so PostgreSQL `text` and `jsonb` columns accept it.
  */
-export function stripPostgresNulBytes(value: string): string {
-  return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value
+export function sanitizeTextForPostgres(value: string): string {
+  const text = value.includes("\u0000") ? value.replaceAll("\u0000", "") : value
+  return text.replace(UNPAIRED_SURROGATE, "\uFFFD")
 }
 
 /**
- * Recursively strips U+0000 (NUL) from every string value and object key inside
- * a JSON-serializable payload before writing it to PostgreSQL `jsonb`.
+ * Recursively sanitizes every string value and object key inside a
+ * JSON-serializable payload before writing it to PostgreSQL `jsonb`.
  *
  * Uses `Object.defineProperty` so keys such as `"__proto__"` (or keys that
  * become `"__proto__"` after NUL removal) remain safe own enumerable data
@@ -30,7 +36,7 @@ export function stripPostgresNulBytes(value: string): string {
  */
 export function sanitizeJsonForPostgres<T>(value: T): T {
   if (typeof value === "string") {
-    return stripPostgresNulBytes(value) as T
+    return sanitizeTextForPostgres(value) as T
   }
   if (value === null || typeof value !== "object" || value instanceof Date) {
     return value
@@ -41,7 +47,7 @@ export function sanitizeJsonForPostgres<T>(value: T): T {
 
   const out: Record<string, unknown> = {}
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    Object.defineProperty(out, stripPostgresNulBytes(key), {
+    Object.defineProperty(out, sanitizeTextForPostgres(key), {
       value: sanitizeJsonForPostgres(entry),
       enumerable: true,
       writable: true,

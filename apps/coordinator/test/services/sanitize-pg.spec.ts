@@ -2,31 +2,42 @@ import { describe, expect, it } from "vitest"
 
 import {
   sanitizeJsonForPostgres,
-  stripPostgresNulBytes,
+  sanitizeTextForPostgres,
 } from "../../src/services/sanitize-pg"
 
 describe("services/sanitize-pg", () => {
-  describe("stripPostgresNulBytes", () => {
+  describe("sanitizeTextForPostgres", () => {
     it("returns clean strings unchanged (including empty, UTF-8, and control chars other than NUL)", () => {
-      expect(stripPostgresNulBytes("")).toBe("")
-      expect(stripPostgresNulBytes("hello\n\t\r world 🚀")).toBe(
+      expect(sanitizeTextForPostgres("")).toBe("")
+      expect(sanitizeTextForPostgres("hello\n\t\r world 🚀")).toBe(
         "hello\n\t\r world 🚀",
       )
     })
 
     it("strips all U+0000 occurrences including gzip binary headers and all-NUL strings", () => {
-      expect(stripPostgresNulBytes("\u0000")).toBe("")
-      expect(stripPostgresNulBytes("\u0000a\u0000b\u0000")).toBe("ab")
+      expect(sanitizeTextForPostgres("\u0000")).toBe("")
+      expect(sanitizeTextForPostgres("\u0000a\u0000b\u0000")).toBe("ab")
 
       const gzipHeader = Buffer.from([
         0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x61, 0x62,
       ]).toString("utf8")
       expect(gzipHeader).toContain("\u0000")
 
-      const cleaned = stripPostgresNulBytes(gzipHeader)
+      const cleaned = sanitizeTextForPostgres(gzipHeader)
       expect(cleaned).not.toContain("\u0000")
       expect(cleaned).toContain("ab")
     })
+  })
+
+  it("replaces unpaired surrogates, which jsonb refuses, and keeps real pairs", () => {
+    expect(sanitizeTextForPostgres("a\ud800b\udfffc 🚀")).toBe(
+      "a\ufffdb\ufffdc 🚀",
+    )
+    // Removing a NUL can put two halves together.
+    expect(sanitizeTextForPostgres("\ud83d\u0000\ude80")).toBe("🚀")
+    expect(sanitizeJsonForPostgres({ fs: { "k\udc00": ["v\ud800"] } })).toEqual(
+      { fs: { "k\ufffd": ["v\ufffd"] } },
+    )
   })
 
   describe("sanitizeJsonForPostgres", () => {

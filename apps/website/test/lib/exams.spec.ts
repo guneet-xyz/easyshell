@@ -1135,6 +1135,18 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
         questions: [{ notGraded: expected }, { notGraded: false }],
       })
     }
+
+    // Retried after the exam recorded it: still no points, but not wrong.
+    for (const status of ["running", "finished"]) {
+      selectQueue.push(
+        [attempt],
+        [{ ...question, submissionId: 801 }],
+        [{ submissionId: 801, status, passed: status === "finished" }],
+      )
+      expect(await getExamAttempt({ attemptId: 60 })).toMatchObject({
+        questions: [{ notGraded: true, passed: false, earnedPoints: 0 }],
+      })
+    }
   })
 
   it("auto-finalizes expired in_progress attempts during getExamAttempt()", async () => {

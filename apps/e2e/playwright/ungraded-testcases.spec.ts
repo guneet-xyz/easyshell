@@ -49,6 +49,7 @@ test.beforeAll(async ({ playwright }) => {
 
 test.beforeEach(async ({ context }) => {
   await context.addCookies(signedIn.cookies)
+  await sql`delete from easyshell_exam_attempt where user_id = ${userId}`
   const submissions = sql`
     select id from easyshell_submissions where user_id = ${userId}`
   await sql`delete from easyshell_submission_testcase where submission_id in (${submissions})`
@@ -273,4 +274,119 @@ test("the profile tells an ungraded submission from a failed one", async ({
   await card.getByRole("button", { name: "Failed" }).click()
   await expect(rows).toHaveCount(1)
   await expect(rows).toContainText("Failed")
+})
+
+async function startExam(submissionId: number | null, finished: boolean) {
+  const [attempt] = await sql<Array<{ id: number }>>`
+    insert into easyshell_exam_attempt
+      (user_id, exam_slug, track_slug, title, duration_seconds, started_at, expires_at, submitted_at, status)
+    values (${userId}, 'lfcs-quick-mock', 'lfcs', 'Exam', 3600, now(), now() + interval '1 hour',
+      ${finished ? sql`now()` : null}, ${finished ? "completed" : "in_progress"})
+    returning id`
+  await sql`
+    insert into easyshell_exam_attempt_question
+      (attempt_id, position, problem_id, problem_slug, domain_slug, domain_title, weight, submission_id, max_points)
+    values (${attempt!.id}, 1, ${PROBLEM.id}, 'find-that-file', 'essential-commands', 'Essential Commands', 10, ${submissionId}, 10)`
+  return `${websiteUrl}/exams/${attempt!.id}`
+}
+
+/** Waits for the learner's newest submission, then ends it without a grade. */
+async function endNewestSubmission(count: number) {
+  let ids: number[] = []
+  await expect
+    .poll(async () => {
+      const rows = await sql<Array<{ id: number }>>`
+        select s.id from easyshell_submissions s
+        where user_id = ${userId} and exists (
+          select 1 from easyshell_submission_testcase_queue where submission_id = s.id)
+        order by s.id desc`
+      ids = rows.map((row) => row.id)
+      return ids.length
+    })
+    .toBe(count)
+  await sql`
+    insert into easyshell_submission_testcase
+      (submission_id, testcase_id, stdout, stderr, exit_code, started_at, finished_at, success)
+    select submission_id, testcase_id, '', '', -1, now(), now(), false
+    from easyshell_submission_testcase_queue where submission_id = ${ids[0]!}
+    on conflict do nothing`
+  await sql`
+    update easyshell_submission_testcase_queue set status = 'failed'
+    where submission_id = ${ids[0]!}`
+}
+
+for (const [device, options] of Object.entries({
+  desktop: { viewport: { width: 1280, height: 800 } },
+  phone: {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  },
+})) {
+  test.describe(device, () => {
+    test.use(options)
+
+    test("an exam answer that couldn't be graded can be submitted again right away", async ({
+      page,
+    }) => {
+      await page.goto(await startExam(null, false))
+      await page.getByTestId("exam-script-input").fill("true")
+      const button = page.getByTestId("exam-script-submit-btn")
+      // At the bottom of the screen, where the message below it is out of view.
+      await button.evaluate((element) => element.scrollIntoView(false))
+      await button.click()
+      await endNewestSubmission(1)
+
+      const message = page.getByText(`${REASSURANCE} Submit it again.`)
+      await expect(message).toBeInViewport({ ratio: 1 })
+      await expect(button).toBeEnabled()
+      // Long enough for a pop-up to finish sliding in.
+      await page.waitForTimeout(1_000)
+
+      const covered = await button.evaluate((element) => {
+        const { left, top, width, height } = element.getBoundingClientRect()
+        let points = 0
+        for (let x = 0.05; x < 1; x += 0.1) {
+          for (let y = 0.05; y < 1; y += 0.1) {
+            const hit = document.elementFromPoint(
+              left + x * width,
+              top + y * height,
+            )
+            if (!element.contains(hit)) points++
+          }
+        }
+        return points
+      })
+      expect(covered, "% of the submit button that is covered").toBe(0)
+      await expect(
+        page.getByRole("alert").filter({ hasText: REASSURANCE }),
+      ).toContainText("Not graded")
+
+      const { x, y, width, height } = (await button.boundingBox())!
+      await page.mouse.click(x + width / 2, y + height / 2)
+      await endNewestSubmission(2)
+      await expect(message).toBeVisible()
+    })
+  })
+}
+
+test("the exam report never calls an answer failed if no testcase was wrong", async ({
+  page,
+}) => {
+  const id = await submit(["passed", "not graded"])
+  await page.goto(await startExam(id, true))
+  const row = page.getByRole("row").filter({ hasText: "Find That File" })
+  await expect(row).toContainText("Not graded")
+  await expect(row).toContainText("0 / 10")
+
+  // Retried from the problem page, where it passes.
+  await sql`update easyshell_submission_testcase set success = true where submission_id = ${id}`
+  await sql`update easyshell_submission_testcase_queue set status = 'finished' where submission_id = ${id}`
+  await page.reload()
+  await expect(row).toContainText("Not graded")
+  await expect(row).toContainText("0 / 10")
+
+  await sql`update easyshell_submission_testcase set success = false where submission_id = ${id}`
+  await page.reload()
+  await expect(row).toContainText("Failed")
 })

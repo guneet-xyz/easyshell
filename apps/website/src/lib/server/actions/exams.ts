@@ -77,7 +77,7 @@ export interface EnrichedExamQuestion extends ExamAttemptQuestionRecord {
   gradingMode: GradingMode
   publicTestcaseIds: Array<number>
   hasEditorial: boolean
-  /** The answer earned no points, but only because it couldn't be graded. */
+  /** The answer earned no points, but no testcase was wrong. */
   notGraded: boolean
 }
 
@@ -652,7 +652,7 @@ export async function recordExamQuestionSubmission({
           ),
         })
 
-  const latestNotGraded = isNotGraded(testcaseRows)
+  const latestNotGraded = !latestPassed && hasNoWrongTestcase(testcaseRows)
 
   // Keep the user's highest recorded score for this exam task while always
   // linking at least the first submission.
@@ -696,13 +696,19 @@ export async function recordExamQuestionSubmission({
   }
 }
 
-function isNotGraded(
+function hasNoWrongTestcase(
   testcases: Array<{ status: string; passed: boolean | null }>,
 ): boolean {
-  const outcomes = testcases.map(getTestcaseOutcome)
-  return outcomes.includes("not_graded") && !outcomes.includes("wrong")
+  return (
+    testcases.length > 0 &&
+    testcases.every((testcase) => getTestcaseOutcome(testcase) !== "wrong")
+  )
 }
 
+/**
+ * Of these answers that earned no points, the ones without a wrong testcase.
+ * That includes one that was retried after the exam recorded it, and passed.
+ */
 async function findNotGraded(
   submissionIds: Array<number>,
 ): Promise<ReadonlySet<number | null>> {
@@ -727,7 +733,7 @@ async function findNotGraded(
     .where(inArray(submissionTestcaseQueue.submissionId, submissionIds))
   return new Set(
     submissionIds.filter((id) =>
-      isNotGraded(rows.filter((row) => row.submissionId === id)),
+      hasNoWrongTestcase(rows.filter((row) => row.submissionId === id)),
     ),
   )
 }

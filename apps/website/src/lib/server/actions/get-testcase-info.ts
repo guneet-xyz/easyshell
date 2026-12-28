@@ -69,6 +69,11 @@ export async function getTestcaseInfo({
       !isLiveVerifyInput(dataFromDb.input))
   const isPublic = testcase?.public === true
 
+  // The stored row is then the coordinator's own error, not the learner's result.
+  const notGraded = submission.testcases.some(
+    (t) => t.id === testcaseId && t.status === "failed",
+  )
+
   const testcaseInfo = {
     input: dataFromDb.input,
     stdout: dataFromDb.stdout,
@@ -77,6 +82,7 @@ export async function getTestcaseInfo({
     fs: dataFromDb.fs,
     passed: dataFromDb.passed,
     ...(isArchived ? { archived: true as const } : {}),
+    ...(notGraded ? { notGraded: true as const } : {}),
     ...(dataFromDb.verificationResult
       ? { verificationResult: dataFromDb.verificationResult }
       : {}),

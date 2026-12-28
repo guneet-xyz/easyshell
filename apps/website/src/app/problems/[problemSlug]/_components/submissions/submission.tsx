@@ -258,6 +258,7 @@ export function Submission({
           key={`${submissionId}-${selectedTestcaseId}`}
           submissionId={submissionId}
           testcaseId={selectedTestcaseId}
+          allowRetry={canRetrySubmission(gradingMode)}
         />
       </div>
     )
@@ -377,6 +378,17 @@ export function Submission({
           <span className="font-geist-mono text-xs">#{info.submission.id}</span>
         </div>
       )}
+
+      {hasFailedTestcase && !problem ? (
+        <NotGradedNotice
+          subject="some testcases"
+          nextStep={
+            allowRetry
+              ? "Use the Retry buttons below to run them again."
+              : "Submit your answer again to try again."
+          }
+        />
+      ) : null}
 
       {!isLiveVerify ? (
         <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
@@ -537,12 +549,32 @@ export function Submission({
   )
 }
 
+function NotGradedNotice({
+  subject,
+  nextStep,
+}: {
+  subject: string
+  nextStep: string
+}) {
+  return (
+    <div
+      data-testid="not-graded-notice"
+      className="rounded-xl border border-orange-200/80 bg-orange-50/50 px-4 py-3 text-sm text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/25 dark:text-orange-300"
+    >
+      Something went wrong and {subject} couldn&apos;t be graded. This
+      doesn&apos;t mean your answer is wrong. {nextStep}
+    </div>
+  )
+}
+
 function Testcase({
   submissionId,
   testcaseId,
+  allowRetry,
 }: {
   submissionId: number
   testcaseId: number
+  allowRetry: boolean
 }) {
   const [info, setInfo] = useState<Awaited<
     ReturnType<typeof getTestcaseInfo>
@@ -564,6 +596,30 @@ function Testcase({
   }, [testcaseId, submissionId])
 
   if (!info) return <TestcaseSkeleton />
+
+  if ("notGraded" in info) {
+    return (
+      <div className="flex h-full flex-col gap-3.5">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card/50 px-4 py-3">
+          <h1 className="text-base font-semibold text-foreground">
+            Testcase #{testcaseId}
+          </h1>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300">
+            <AlertTriangle className="size-3.5" />
+            <span>Not graded</span>
+          </span>
+        </div>
+        <NotGradedNotice
+          subject="this testcase"
+          nextStep={
+            allowRetry
+              ? "Go back and select Retry to run it again."
+              : "Submit your answer again to try again."
+          }
+        />
+      </div>
+    )
+  }
 
   const isArchived = "archived" in info && info.archived === true
   const showExitCode =

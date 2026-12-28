@@ -1,4 +1,4 @@
-import { createTRPCClient, httpBatchLink, TRPCClientError } from "@trpc/client"
+import { createTRPCClient, httpBatchLink } from "@trpc/client"
 
 import { createLogger } from "@easyshell/logger"
 
@@ -19,6 +19,7 @@ import {
   type HostMemoryStats,
 } from "../services/host-memory"
 import { getAdvertisedRunnerLabels } from "../services/resource-limits"
+import { describeSendFailure } from "../services/send-failure"
 
 const log = createLogger("runner:heartbeat")
 
@@ -45,12 +46,6 @@ export type HeartbeatLoopOptions = {
    */
   activateOnBoot?: boolean
   immediate?: boolean
-}
-
-function is401(err: unknown): boolean {
-  if (!(err instanceof TRPCClientError)) return false
-  const data = err.data as { httpStatus?: number; code?: string } | null
-  return data?.httpStatus === 401 || data?.code === "UNAUTHORIZED"
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -121,7 +116,7 @@ export async function notifyCoordinatorDrain(options?: {
       {
         runner_id: env.RUNNER_ID,
         timeout_ms: timeoutMs,
-        error: err instanceof Error ? err.message : String(err),
+        ...describeSendFailure(err),
       },
       "runner.shutdown.drain-notify-failed",
     )
@@ -233,14 +228,12 @@ export async function heartbeatLoop(
         log.debug({ runner_id: runnerId }, "runner.heartbeat.ack")
       }
     } catch (err) {
-      if (is401(err)) {
+      const failure = describeSendFailure(err)
+      if (failure.kind === "auth") {
         await onAuthReject()
       } else {
         onNonAuthError()
-        log.warn(
-          { error: err instanceof Error ? err.message : String(err) },
-          "runner.heartbeat.failed — will retry",
-        )
+        log.warn(failure, "runner.heartbeat.failed — will retry")
       }
     }
   }

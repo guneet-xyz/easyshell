@@ -8,7 +8,7 @@
 // and `last_push_at` and lets the next tick retry.
 //
 // We exercise the loop with fake timers and a real in-memory SQLite
-// instance — no `pushOnce` export is needed.
+// instance.
 // ==========================================
 
 import Database from "better-sqlite3"
@@ -23,6 +23,7 @@ const {
   createTRPCClientMock,
   httpBatchLinkMock,
   dbHolder,
+  warnMock,
 } = vi.hoisted(() => ({
   envState: {
     RUNNER_TOKEN: "test-token" as string | undefined,
@@ -44,6 +45,7 @@ const {
   createTRPCClientMock: vi.fn(),
   httpBatchLinkMock: vi.fn(),
   dbHolder: { db: null as Database.Database | null },
+  warnMock: vi.fn(),
 }))
 
 vi.mock("../../src/env", () => ({ env: envState }))
@@ -52,7 +54,7 @@ vi.mock("@easyshell/logger", () => ({
   createLogger: () => ({
     info: vi.fn(),
     debug: vi.fn(),
-    warn: vi.fn(),
+    warn: warnMock,
     error: vi.fn(),
     child: vi.fn(() => ({})),
   }),
@@ -68,11 +70,6 @@ vi.mock("@trpc/client", () => ({
     }
   },
   httpBatchLink: httpBatchLinkMock,
-  // The SUT imports TRPCClientError for a runtime `instanceof` check inside
-  // is401(). Without a real class here, `err instanceof undefined` throws a
-  // TypeError inside the catch handler — is401 never returns false, the
-  // UPDATE that bumps push_attempts never runs, and the outer try/catch
-  // swallows the TypeError as a benign log.
   TRPCClientError: class TRPCClientError extends Error {},
 }))
 
@@ -150,6 +147,7 @@ describe("workers/push-retry", () => {
     reportResultMock.mockReset()
     createTRPCClientMock.mockReset()
     httpBatchLinkMock.mockReset()
+    warnMock.mockReset()
     envState.RUNNER_ID = "runner-id"
     envState.RUNNER_TOKEN = "secret"
     dbHolder.db = makeMemDb()
@@ -542,5 +540,407 @@ describe("workers/push-retry", () => {
       Authorization: "Bearer headers-secret",
       "x-runner-id": "headers-id",
     })
+  })
+})
+
+describe("workers/push-retry — results that can't be delivered (#725)", () => {
+  const MINUTE = 60_000
+  const LEARNER_OUTPUT = "learner-output-7f3a"
+  type Sent = { job_id: string; outcome: { status: string; error?: string } }
+
+  /** What the coordinator does with each request, by job id. */
+  let answer: (sent: Sent) => Promise<{ acked: true }>
+  let open: number
+  let mostOpen: number
+
+  beforeEach(() => {
+    vi.resetModules()
+    dbHolder.db = makeMemDb()
+    warnMock.mockReset()
+    open = 0
+    mostOpen = 0
+    answer = () => Promise.resolve({ acked: true })
+    reportResultMock.mockReset().mockImplementation(async (sent: Sent) => {
+      open++
+      mostOpen = Math.max(mostOpen, open)
+      try {
+        return await answer(sent)
+      } finally {
+        open--
+      }
+    })
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function refusal(code: string, httpStatus: number): Promise<Error> {
+    const { TRPCClientError } = await import("@trpc/client")
+    return Object.assign(
+      new TRPCClientError(`Failed query: params: ${LEARNER_OUTPUT}`),
+      { data: { code, httpStatus } },
+    )
+  }
+
+  function seedGraded(job_id: string): void {
+    seedTerminalJob(dbHolder.db!, {
+      job_id,
+      status: "succeeded",
+      stdout: LEARNER_OUTPUT,
+      exit_code: 0,
+      finished_at: Date.now(),
+    })
+  }
+
+  async function startLoop() {
+    const pushRetry = await import("../../src/workers/push-retry")
+    void pushRetry.pushRetryLoop()
+    return pushRetry
+  }
+
+  function readJob(jobId: string) {
+    return dbHolder
+      .db!.prepare(
+        "SELECT push_acked, push_attempts, stdout FROM accepted_job WHERE job_id=?",
+      )
+      .get(jobId) as {
+      push_acked: number
+      push_attempts: number
+      stdout: string
+    }
+  }
+
+  function sentFor(jobId: string): Sent[] {
+    return reportResultMock.mock.calls
+      .map(([sent]) => sent as Sent)
+      .filter((sent) => sent.job_id === jobId)
+  }
+
+  function warnings(message: string): Array<Record<string, unknown>> {
+    return warnMock.mock.calls
+      .filter(([, msg]) => msg === message)
+      .map(([fields]) => fields as Record<string, unknown>)
+  }
+
+  it.each([
+    ["BAD_REQUEST", 400],
+    ["PAYLOAD_TOO_LARGE", 413],
+  ])(
+    "ends a job whose result is always refused with %s, without calling the answer wrong",
+    async (code, httpStatus) => {
+      const error = await refusal(code, httpStatus)
+      answer = ({ outcome }) =>
+        outcome.status === "succeeded"
+          ? Promise.reject(error)
+          : Promise.resolve({ acked: true })
+      seedGraded("job-bad")
+      await startLoop()
+
+      await tick(MINUTE)
+      expect(
+        sentFor("job-bad").every((s) => s.outcome.status !== "failed"),
+      ).toBe(true)
+
+      await tick(2 * MINUTE)
+      const last = sentFor("job-bad").at(-1)!
+      expect(last.outcome).toEqual({
+        status: "failed",
+        error:
+          "The result couldn't be delivered. This doesn't mean your answer is wrong.",
+      })
+      expect(readJob("job-bad").push_acked).toBe(2)
+      expect(warnings("push.result-refused")).toEqual([
+        expect.objectContaining({ job_id: "job-bad", code }),
+      ])
+
+      const { length } = reportResultMock.mock.calls
+      await tick(10 * MINUTE)
+      expect(reportResultMock).toHaveBeenCalledTimes(length)
+    },
+  )
+
+  it("stops sending a job that isn't this runner's, and never reports it as failed", async () => {
+    const error = await refusal("FORBIDDEN", 403)
+    answer = () => Promise.reject(error)
+    seedGraded("job-taken")
+    await startLoop()
+
+    await tick(10 * MINUTE)
+    expect(readJob("job-taken").push_acked).toBe(2)
+    expect(
+      sentFor("job-taken").every((s) => s.outcome.status === "succeeded"),
+    ).toBe(true)
+    expect(sentFor("job-taken").length).toBeLessThan(20)
+    expect(warnings("push.gave-up")).toHaveLength(1)
+  })
+
+  // A coordinator up to v0.26.1 refuses a result with FORBIDDEN until it has
+  // recorded the runner, i.e. until it has handled the runner's accept reply.
+  it.each([
+    ["a very fast job", 1_000],
+    ["a slow accept reply", 6_000],
+    ["an accept that is saved slowly", 100_000],
+  ])(
+    "delivers a result that is refused at first because of %s",
+    async (_name, recordedAfterMs) => {
+      const error = await refusal("FORBIDDEN", 403)
+      const seededAt = Date.now()
+      answer = () =>
+        Date.now() - seededAt < recordedAfterMs
+          ? Promise.reject(error)
+          : Promise.resolve({ acked: true })
+      seedGraded("job-early")
+      const { pushGradedResult } = await startLoop()
+      await pushGradedResult("job-early")
+      expect(readJob("job-early").push_acked).toBe(0)
+
+      await tick(recordedAfterMs + 11_000)
+
+      expect(readJob("job-early").push_acked).toBe(1)
+      expect(
+        sentFor("job-early").every((s) => s.outcome.status === "succeeded"),
+      ).toBe(true)
+    },
+  )
+
+  it("keeps a given-up result for a week, and never sends it once it is deleted", async () => {
+    const error = await refusal("FORBIDDEN", 403)
+    answer = () => Promise.reject(error)
+    seedGraded("job-kept")
+    const { resumeGivenUp } = await startLoop()
+    await tick(5 * MINUTE)
+    vi.setSystemTime(Date.now() + 6 * 24 * 60 * MINUTE)
+    await tick(10_001)
+    expect(readJob("job-kept")).toMatchObject({
+      push_acked: 2,
+      stdout: LEARNER_OUTPUT,
+    })
+
+    vi.setSystemTime(Date.now() + 2 * 24 * 60 * MINUTE)
+    await tick(10_001)
+    expect(readJob("job-kept")).toMatchObject({ push_acked: 3, stdout: null })
+    const { length } = reportResultMock.mock.calls
+    resumeGivenUp("job-kept")
+    await tick(MINUTE)
+    expect(reportResultMock).toHaveBeenCalledTimes(length)
+    expect(JSON.stringify(warnMock.mock.calls)).not.toContain(LEARNER_OUTPUT)
+  })
+
+  it.each([
+    ["can't be reached", "ECONNREFUSED", null],
+    ["answers every request with an error", "INTERNAL_SERVER_ERROR", 500],
+    ["rejects this runner's token or has it revoked", "UNAUTHORIZED", 401],
+    ["is behind a proxy that answers 401", "HTTP_401", null],
+    ["is behind a proxy that answers 403", "HTTP_403", null],
+    ["is behind a proxy that answers 503", "HTTP_503", null],
+    ["is behind a proxy that takes nothing", "HTTP_413", null],
+  ])(
+    "delivers every result after a day in which the coordinator %s",
+    async (_name, code, httpStatus) => {
+      const error =
+        httpStatus === null
+          ? Object.assign(new Error("failed"), { code })
+          : await refusal(code, httpStatus)
+      answer = () => Promise.reject(error)
+      const jobIds = Array.from({ length: 30 }, (_, i) => `job-${i}`)
+      jobIds.forEach(seedGraded)
+      await startLoop()
+      // Long enough to be given up, if these answers counted as refusals.
+      await tick(30 * MINUTE)
+      vi.setSystemTime(Date.now() + 24 * 60 * MINUTE)
+      await tick(MINUTE)
+      expect(jobIds.map((id) => readJob(id).push_acked)).not.toContain(2)
+
+      answer = () => Promise.resolve({ acked: true })
+      // Rejected tokens are tried once a minute.
+      await tick(MINUTE + 1_000)
+      for (const id of jobIds) {
+        expect(readJob(id)).toMatchObject({
+          push_acked: 1,
+          stdout: LEARNER_OUTPUT,
+        })
+        expect(sentFor(id).at(-1)!.outcome.status).toBe("succeeded")
+      }
+    },
+  )
+
+  it.each([
+    ["breaks the coordinator", "INTERNAL_SERVER_ERROR", 500],
+    ["is too large for a proxy", "HTTP_413", null],
+  ])(
+    "ends a job whose result %s while other results get through",
+    async (_name, code, httpStatus) => {
+      const error =
+        httpStatus === null
+          ? Object.assign(new Error("failed"), { code })
+          : await refusal(code, httpStatus)
+      answer = ({ job_id, outcome }) =>
+        job_id === "job-bad" && outcome.status === "succeeded"
+          ? Promise.reject(error)
+          : Promise.resolve({ acked: true })
+      seedGraded("job-bad")
+      const { pushGradedResult } = await startLoop()
+
+      for (let i = 0; i < 15; i++) {
+        await tick(10_000)
+        seedGraded(`job-good-${i}`)
+        await pushGradedResult(`job-good-${i}`)
+      }
+      await tick(20_000)
+      expect(sentFor("job-bad").at(-1)!.outcome.status).toBe("failed")
+      expect(readJob("job-bad").push_acked).toBe(2)
+    },
+  )
+
+  it("sends a failed job on the next pass, however many results are stuck", async () => {
+    const error = await refusal("INTERNAL_SERVER_ERROR", 500)
+    answer = ({ job_id }) =>
+      job_id.startsWith("stuck")
+        ? Promise.reject(error)
+        : Promise.resolve({ acked: true })
+    for (let i = 0; i < 25; i++) seedGraded(`stuck-${i}`)
+    await startLoop()
+    await tick(MINUTE)
+
+    seedTerminalJob(dbHolder.db!, {
+      job_id: "job-new",
+      status: "failed",
+      error_message: "boom",
+      finished_at: Date.now(),
+    })
+    await tick(10_001)
+    expect(readJob("job-new").push_acked).toBe(1)
+    // The stuck ones all got the same number of tries.
+    const tries = Array.from({ length: 25 }, (_, i) => readJob(`stuck-${i}`))
+    expect(new Set(tries.map((row) => row.push_attempts)).size).toBe(1)
+  })
+
+  it("sends other results while some requests never get an answer", async () => {
+    answer = ({ job_id }) =>
+      job_id.startsWith("hangs")
+        ? new Promise(() => {})
+        : Promise.resolve({ acked: true })
+    for (let i = 0; i < 3; i++) seedGraded(`hangs-${i}`)
+    await startLoop()
+    await tick(10_001)
+    seedGraded("job-new")
+    await tick(10_001)
+    expect(readJob("job-new").push_acked).toBe(1)
+  })
+
+  it("keeps few requests open while the coordinator doesn't answer, and sends every result once it does", async () => {
+    const waiting: Array<() => void> = []
+    answer = () =>
+      new Promise((resolve) => waiting.push(() => resolve({ acked: true })))
+    const { pushGradedResult } = await startLoop()
+    const jobIds = Array.from({ length: 40 }, (_, i) => `job-${i}`)
+    for (const id of jobIds) {
+      seedGraded(id)
+      void pushGradedResult(id)
+    }
+    await tick(MINUTE)
+    expect(mostOpen).toBeLessThanOrEqual(8)
+
+    answer = () => Promise.resolve({ acked: true })
+    waiting.forEach((finish) => finish())
+    await tick(10_001)
+    expect(jobIds.map((id) => readJob(id).push_acked)).toEqual(
+      jobIds.map(() => 1),
+    )
+    // No result was sent twice.
+    expect(reportResultMock).toHaveBeenCalledTimes(40)
+  })
+
+  it("gives up waiting for an answer, later for a large result", async () => {
+    seedGraded("job-1")
+    await startLoop()
+    await tick(10_001)
+    const { fetch: send } = httpBatchLinkMock.mock.calls[0]![0] as {
+      fetch: (url: string, init: { body: string }) => Promise<unknown>
+    }
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(Response.json([])))
+    vi.stubGlobal("fetch", fetchMock)
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    try {
+      await send("http://coordinator", { body: "small" })
+      await send("http://coordinator", { body: "x".repeat(5_000_000) })
+      expect(timeout.mock.calls.map(([ms]) => Math.round(ms / 1_000))).toEqual([
+        10, 60,
+      ])
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "http://coordinator",
+        expect.objectContaining({ signal: timeout.mock.results[1]!.value }),
+      )
+    } finally {
+      timeout.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("resends even if the clock was set back", async () => {
+    answer = () => Promise.reject(new Error("fetch failed"))
+    seedGraded("job-clock")
+    await startLoop()
+    await tick(10_001)
+    vi.setSystemTime(Date.now() - 60 * MINUTE)
+    answer = () => Promise.resolve({ acked: true })
+    await tick(10_001)
+    expect(readJob("job-clock").push_acked).toBe(1)
+  })
+
+  it("reports a job whose stored files can't be read as failed", async () => {
+    seedGraded("job-broken")
+    dbHolder
+      .db!.prepare("UPDATE accepted_job SET fs='{' WHERE job_id='job-broken'")
+      .run()
+    await startLoop()
+    await tick(10_001)
+    expect(sentFor("job-broken")).toEqual([
+      expect.objectContaining({
+        outcome: expect.objectContaining({ status: "failed" }) as unknown,
+      }),
+    ])
+  })
+
+  it("warns about stuck results every few minutes", async () => {
+    answer = () => Promise.reject(new Error("fetch failed"))
+    seedGraded("job-stuck")
+    await startLoop()
+    await tick(MINUTE)
+    expect(warnings("push.stuck")).toEqual([])
+    await tick(10 * MINUTE)
+    const stuck = warnings("push.stuck")
+    expect(stuck).toHaveLength(2)
+    expect(stuck[0]).toMatchObject({
+      count: 1,
+      oldest: [{ job_id: "job-stuck" }],
+    })
+    expect(stuck[0]!.oldest_waiting_ms).toBeGreaterThanOrEqual(2 * MINUTE)
+  })
+
+  it("logs the error code and sizes, never the output that a coordinator error repeats", async () => {
+    const error = await refusal("INTERNAL_SERVER_ERROR", 500)
+    answer = () => Promise.reject(error)
+    seedGraded("job-private")
+    await startLoop()
+    await tick(10 * MINUTE)
+
+    expect(warnings("push.failed")[0]).toEqual({
+      job_id: "job-private",
+      attempts: 1,
+      kind: "error",
+      code: "INTERNAL_SERVER_ERROR",
+      stdout_length: LEARNER_OUTPUT.length,
+      stderr_length: 0,
+      fs_length: 0,
+      verify_result_length: 0,
+    })
+    expect(JSON.stringify(warnMock.mock.calls)).not.toContain(LEARNER_OUTPUT)
+    // A long outage must not flood the logs.
+    expect(warnings("push.failed").length).toBeLessThan(10)
   })
 })

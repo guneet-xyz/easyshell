@@ -122,6 +122,23 @@ describe("getTestcaseInfo", () => {
     })
   })
 
+  it("marks a testcase that could not be graded, so it isn't shown as a wrong answer", async () => {
+    getSubmissionInfoMock.mockResolvedValue({
+      submission: { id: 100, problemId: 1, userId: "u-1" },
+      testcases: [
+        { id: 1, status: "failed" },
+        { id: 2, status: "finished" },
+      ],
+    })
+
+    expect(
+      await getTestcaseInfo({ submissionId: 100, testcaseId: 1 }),
+    ).toMatchObject({ notGraded: true })
+    expect(
+      await getTestcaseInfo({ submissionId: 100, testcaseId: 2 }),
+    ).not.toHaveProperty("notGraded")
+  })
+
   it("strips all expected outputs for private testcases (public: false)", async () => {
     const result = await getTestcaseInfo({ submissionId: 100, testcaseId: 2 })
 

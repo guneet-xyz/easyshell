@@ -96,7 +96,7 @@ import {
   combineVerifyResults,
   DEFAULT_SIDECAR_VERIFY_TIMEOUT_MS,
 } from "../services/sidecar-verify"
-import { pushGradedResult } from "../workers/push-retry"
+import { pushGradedResult, resumeGivenUp } from "../workers/push-retry"
 
 const log = createLogger("runner:jobs")
 
@@ -1015,6 +1015,7 @@ export function createJobsRouter(
           .get(input.job_id) as AcceptedJobRow | undefined
 
         if (!row) return { status: "unknown" }
+        resumeGivenUp(input.job_id)
 
         switch (row.status) {
           case "accepted":

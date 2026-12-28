@@ -13,11 +13,13 @@ import { createAppRouter, createRunnerRequestHandler } from "./router"
 import { createDefaultRuntimeRegistry } from "./runtime"
 import { createRunnerShutdown, listenRunnerServer } from "./server"
 import { getCapacity, isDraining, setDraining } from "./services/capacity"
+import { describeError } from "./services/error-details"
 import { attachPtyWebSocketServer } from "./services/pty-ws"
 import {
   runRunnerStartupProbes,
   StartupProbeError,
 } from "./services/startup-probe"
+import { logTrpcError } from "./services/trpc-errors"
 import { heartbeatLoop, notifyCoordinatorDrain } from "./workers/heartbeat"
 import { pushRetryLoop } from "./workers/push-retry"
 import { startReconciliation } from "./workers/reconciliation"
@@ -70,19 +72,13 @@ async function main(): Promise<void> {
   // push-retry loop — non-blocking. Replays terminal job statuses to the
   // coordinator until acked.
   pushRetryLoop(pushRetryController.signal).catch((err: unknown) => {
-    log.error(
-      { err: err instanceof Error ? err.message : String(err) },
-      "push-retry-loop crashed",
-    )
+    log.error(describeError(err), "push-retry-loop crashed")
   })
 
   const trpcHandler = createHTTPHandler({
     router: createAppRouter(runtimeRegistry),
     createContext,
-    onError({ error, path: p }) {
-      if (error.message === "not implemented") return
-      log.error({ path: p, err: error }, "tRPC error")
-    },
+    onError: (failure) => logTrpcError(log, failure),
   })
 
   const server = http.createServer(

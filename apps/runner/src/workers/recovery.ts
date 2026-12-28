@@ -23,6 +23,7 @@ import { getDb } from "../db/sqlite"
 import { env } from "../env"
 import { createDefaultRuntimeRegistry, type RuntimeRegistry } from "../runtime"
 import { incrementSession } from "../services/capacity"
+import { describeError } from "../services/error-details"
 import { isInFlight } from "../services/in-flight"
 
 const log = createLogger("runner:recovery")
@@ -269,10 +270,7 @@ export async function drainCleanupQueue(
         "UPDATE cleanup_pending SET attempts=attempts+1, last_attempt_at=? WHERE container_name=?",
       ).run(Date.now(), item.container_name)
       log.warn(
-        {
-          container_name: item.container_name,
-          error: err instanceof Error ? err.message : String(err),
-        },
+        { container_name: item.container_name, ...describeError(err) },
         "runner.recovery.cleanup-failed",
       )
     }

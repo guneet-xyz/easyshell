@@ -48,6 +48,7 @@ import {
   onAuthSuccess,
   onNonAuthError,
 } from "../services/auth-state"
+import { describeError } from "../services/error-details"
 import {
   describeSendFailure,
   rejectForeignAnswer,
@@ -386,10 +387,7 @@ async function resend(): Promise<void> {
       if (!(await pushRow(id))) toResend = []
     }
   } catch (err: unknown) {
-    log.error(
-      { error: err instanceof Error ? err.message : String(err) },
-      "runner.push-retry.iteration-error",
-    )
+    log.error(describeError(err), "runner.push-retry.iteration-error")
   }
 }
 
@@ -481,13 +479,7 @@ export async function pushGradedResult(jobId: string): Promise<void> {
       .get(jobId)
     if (untried) await pushRow(jobId)
   } catch (err: unknown) {
-    log.error(
-      {
-        job_id: jobId,
-        error: err instanceof Error ? err.message : String(err),
-      },
-      "push.immediate-error",
-    )
+    log.error({ job_id: jobId, ...describeError(err) }, "push.immediate-error")
   } finally {
     const next = waitingFirstSends.shift()
     if (next) next()
@@ -529,10 +521,7 @@ export async function pushRetryLoop(signal?: AbortSignal): Promise<void> {
       warnAboutStuckResults()
       clearOldGivenUp()
     } catch (err: unknown) {
-      log.error(
-        { error: err instanceof Error ? err.message : String(err) },
-        "runner.push-retry.iteration-error",
-      )
+      log.error(describeError(err), "runner.push-retry.iteration-error")
     }
   }
 }

@@ -24,6 +24,7 @@ import { spawn } from "node:child_process"
 import { createLogger } from "@easyshell/logger"
 
 import { isSafeContainerName } from "../docker/cli"
+import { describeError, type ErrorDetails } from "./error-details"
 
 const log = createLogger("runner:home-snapshot")
 
@@ -45,7 +46,8 @@ export type HomeSnapshotResult =
   | { status: "ok"; fs: Record<string, string> }
   | { status: "too_large" }
   | { status: "timeout" }
-  | { status: "error"; message: string }
+  /** `message` can quote the learner's files. Log `details` instead. */
+  | { status: "error"; message: string; details: ErrorDetails }
 
 export class SnapshotTooLargeError extends Error {
   constructor(message = "filesystem snapshot exceeds maximum size") {
@@ -534,7 +536,11 @@ export async function snapshotContainerHome(
   opts: SnapshotContainerHomeOptions = {},
 ): Promise<HomeSnapshotResult> {
   if (!isSafeContainerName(containerName)) {
-    return { status: "error", message: "invalid container name" }
+    return {
+      status: "error",
+      message: "invalid container name",
+      details: { error_type: "invalid_container_name" },
+    }
   }
 
   const timeoutMs = opts.timeoutMs ?? DEFAULT_SNAPSHOT_TIMEOUT_MS
@@ -557,7 +563,7 @@ export async function snapshotContainerHome(
     let settled = false
     let timedOut = false
     let tooLarge = false
-    let parseError: string | null = null
+    let parseError: Error | null = null
     const stderrChunks: Buffer[] = []
     let stderrBytes = 0
 
@@ -585,7 +591,7 @@ export async function snapshotContainerHome(
         if (err instanceof SnapshotTooLargeError) {
           tooLarge = true
         } else {
-          parseError = err instanceof Error ? err.message : String(err)
+          parseError = err instanceof Error ? err : new Error(String(err))
         }
         try {
           child.kill("SIGKILL")
@@ -608,6 +614,7 @@ export async function snapshotContainerHome(
       settle({
         status: "error",
         message: `docker cp spawn failed: ${err.message}`,
+        details: describeError(err),
       })
     })
 
@@ -623,7 +630,8 @@ export async function snapshotContainerHome(
       if (parseError !== null) {
         settle({
           status: "error",
-          message: `failed to parse fs snapshot tar: ${parseError}`,
+          message: `failed to parse fs snapshot tar: ${parseError.message}`,
+          details: describeError(parseError),
         })
         return
       }
@@ -639,6 +647,12 @@ export async function snapshotContainerHome(
         settle({
           status: "error",
           message: `docker cp failed: ${detail.slice(0, 500)}`,
+          details: {
+            error_type: "docker_cp_failed",
+            ...(code !== null ? { exit_code: code } : {}),
+            ...(signal !== null ? { signal } : {}),
+            stderr_length: stderr.length,
+          },
         })
         return
       }
@@ -655,6 +669,7 @@ export async function snapshotContainerHome(
           message: `failed to finalize fs snapshot: ${
             err instanceof Error ? err.message : String(err)
           }`,
+          details: describeError(err),
         })
       }
     })

@@ -402,6 +402,7 @@ describe("services/home-snapshot", () => {
       expect(res).toEqual({
         status: "error",
         message: "invalid container name",
+        details: { error_type: "invalid_container_name" },
       })
       expect(spawnMock).not.toHaveBeenCalled()
     })
@@ -416,6 +417,7 @@ describe("services/home-snapshot", () => {
       expect(await promise).toEqual({
         status: "error",
         message: "docker cp spawn failed: spawn docker ENOENT",
+        details: expect.objectContaining({ error_type: "Error" }),
       })
     })
   })

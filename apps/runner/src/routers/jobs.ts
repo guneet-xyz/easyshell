@@ -70,6 +70,7 @@ import {
   getRuntimeSubmissionUsed,
   tryReserveSubmission,
 } from "../services/capacity"
+import { describeError } from "../services/error-details"
 import {
   estimateRuntimeMemoryMb,
   getHostMemoryStats,
@@ -493,8 +494,11 @@ function runSubmissionJob(params: {
           return
         }
         if (prepResult.exitCode !== 0 || prepResult.timedOut) {
-          throw new Error(
-            `failed to prepare /home for unprivileged execution (exit ${prepResult.exitCode}): ${prepResult.stderr.slice(0, 300)}`,
+          throw Object.assign(
+            new Error(
+              `failed to prepare /home for unprivileged execution (exit ${prepResult.exitCode}): ${prepResult.stderr.slice(0, 300)}`,
+            ),
+            { code: prepResult.exitCode },
           )
         }
       }
@@ -579,7 +583,7 @@ function runSubmissionJob(params: {
           `fs snapshot failed: ${snapshotResult.message.slice(0, 500)}`,
         )
         log.warn(
-          { job_id: jobId, error: snapshotResult.message },
+          { job_id: jobId, ...snapshotResult.details },
           "job.submission.snapshot-failed",
         )
         return
@@ -729,7 +733,10 @@ function runSubmissionJob(params: {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       recordFailedResult(db, jobId, message)
-      log.error({ job_id: jobId, error: message }, "job.submission.error")
+      log.error(
+        { job_id: jobId, ...describeError(err) },
+        "job.submission.error",
+      )
     } finally {
       // Not awaited: teardown must not delay the result, or the reverse.
       void pushGradedResult(jobId)
@@ -777,10 +784,7 @@ function runSubmissionJob(params: {
     // but if anything escapes (e.g. a finally-clause throw) we still want to log
     // it instead of triggering an unhandledRejection.
     log.error(
-      {
-        job_id: jobId,
-        error: err instanceof Error ? err.message : String(err),
-      },
+      { job_id: jobId, ...describeError(err) },
       "job.submission.uncaught",
     )
   })

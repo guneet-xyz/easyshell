@@ -179,6 +179,8 @@ describe("getUserSubmissions", () => {
         isRunning: true,
         totalCount: 3,
         passedCount: 1,
+        wrongCount: 0,
+        notGradedCount: 1,
         score: null,
         maxScore: null,
         totalSubmissions: 3,
@@ -190,6 +192,8 @@ describe("getUserSubmissions", () => {
         isRunning: false,
         totalCount: 2,
         passedCount: 2,
+        wrongCount: 0,
+        notGradedCount: 0,
         score: 100,
         maxScore: 100,
         totalSubmissions: 3,
@@ -201,6 +205,8 @@ describe("getUserSubmissions", () => {
         isRunning: false,
         totalCount: 2,
         passedCount: 1,
+        wrongCount: 1,
+        notGradedCount: 0,
         score: 0,
         maxScore: 100,
         totalSubmissions: 3,
@@ -250,6 +256,7 @@ describe("getUserSubmissions", () => {
           submittedAt: t3,
           status: "running",
           passedCount: 1,
+          notGradedCount: 1,
           totalCount: 3,
           score: null,
           maxScore: null,
@@ -261,6 +268,7 @@ describe("getUserSubmissions", () => {
           submittedAt: t2,
           status: "passed",
           passedCount: 2,
+          notGradedCount: 0,
           totalCount: 2,
           score: 100,
           maxScore: 100,
@@ -272,6 +280,7 @@ describe("getUserSubmissions", () => {
           submittedAt: t1,
           status: "failed",
           passedCount: 1,
+          notGradedCount: 0,
           totalCount: 2,
           score: 0,
           maxScore: 100,
@@ -293,6 +302,31 @@ describe("getUserSubmissions", () => {
       totalCount: 0,
       hasMore: false,
     })
+  })
+
+  it("is only not graded if no testcase was wrong", async () => {
+    const row = {
+      input: "true",
+      submittedAt: new Date("2026-12-10T12:00:00Z"),
+      isRunning: false,
+      totalCount: 3,
+      score: null,
+      maxScore: null,
+      totalSubmissions: 2,
+    }
+    outerOrderBySpy.mockResolvedValueOnce([
+      { ...row, id: 2, passedCount: 2, wrongCount: 0, notGradedCount: 1 },
+      { ...row, id: 1, passedCount: 1, wrongCount: 1, notGradedCount: 1 },
+    ])
+
+    const { submissions } = await getUserSubmissions({
+      problemId: 7,
+      userId: "user-1",
+    })
+    expect(submissions).toMatchObject([
+      { status: "not_graded", passedCount: 2, notGradedCount: 1 },
+      { status: "failed", passedCount: 1, notGradedCount: 1 },
+    ])
   })
 
   it("marks a submission with zero testcases as failed", async () => {

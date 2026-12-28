@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Award,
@@ -362,6 +363,11 @@ export function ExamScoreReport({
                         ) : unanswered ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
                             Unanswered
+                          </span>
+                        ) : q.notGraded ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-geist-mono text-xs font-semibold whitespace-nowrap text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300">
+                            <AlertTriangle className="size-3.5" />
+                            Not graded
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-rose-700 dark:text-rose-300">

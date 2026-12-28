@@ -41,6 +41,7 @@ import { recoverResult, type ResultProblem } from "@/lib/client/result-problem"
 import {
   canRetrySubmission,
   getInlineVerificationResult,
+  getTestcaseOutcome,
   isLiveVerifySubmission,
 } from "@/lib/client/submission-display"
 import { buildWorkspaceHref } from "@/lib/problem-navigation"
@@ -146,18 +147,18 @@ export function Submission({
     try {
       const result = await retryAllFailedTestcases({ submissionId })
       if (!result) {
-        toast.error("Could not retry failed testcases", {
+        toast.error("Could not retry ungraded testcases", {
           description:
-            "Requeuing all failed testcases would exceed your pending queue limit. Wait for pending testcases to finish and try again.",
+            "Requeuing all ungraded testcases would exceed your pending queue limit. Wait for pending testcases to finish and try again.",
         })
         return
       }
       if (result.requeued_count === 0) {
-        toast.info("No failed testcases to retry")
+        toast.info("No ungraded testcases to retry")
         refetchSubmissionInfo()
         return
       }
-      toast.success("Failed testcases requeued for re-run")
+      toast.success("Ungraded testcases requeued for re-run")
       refetchSubmissionInfo()
     } catch (error) {
       if (error instanceof Error) {
@@ -285,9 +286,11 @@ export function Submission({
     (testcase) =>
       testcase.status === "pending" || testcase.status === "running",
   ).length
-  const hasFailedTestcase = info.testcases.some(
-    (testcase) => testcase.status === "failed",
-  )
+  const outcomes = info.testcases.map(getTestcaseOutcome)
+  const wrongCount = outcomes.filter((outcome) => outcome === "wrong").length
+  const notGradedCount = outcomes.filter(
+    (outcome) => outcome === "not_graded",
+  ).length
 
   const isRunning = inProgressCount > 0
   const allPassed = !isRunning && totalCount > 0 && passedCount === totalCount
@@ -327,15 +330,18 @@ export function Submission({
             "border-emerald-200/80 bg-emerald-50/50 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/25 dark:text-emerald-300",
           icon: <CheckCircle2 className="size-4 shrink-0" />,
         }
-      : hasFailedTestcase
+      : notGradedCount > 0 && wrongCount === 0
         ? {
-            title: `Execution Error · ${verdictSummary}`,
+            title: `Not graded · ${verdictSummary} passed`,
             containerClass:
               "border-orange-200/80 bg-orange-50/50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/25 dark:text-orange-300",
             icon: <AlertTriangle className="size-4 shrink-0" />,
           }
         : {
-            title: `Failed · ${verdictSummary}`,
+            title:
+              notGradedCount > 0
+                ? `Failed · ${verdictSummary} passed · ${notGradedCount} not graded`
+                : `Failed · ${verdictSummary}`,
             containerClass:
               "border-red-200/80 bg-red-50/50 text-red-800 dark:border-red-900/70 dark:bg-red-950/25 dark:text-red-300",
             icon: <XCircle className="size-4 shrink-0" />,
@@ -379,13 +385,16 @@ export function Submission({
         </div>
       )}
 
-      {hasFailedTestcase && !problem ? (
+      {notGradedCount > 0 && !problem ? (
         <NotGradedNotice
-          subject="some testcases"
+          subject={`${notGradedCount} ${notGradedCount === 1 ? "testcase" : "testcases"}`}
+          wrongCount={wrongCount}
           nextStep={
-            allowRetry
-              ? "Use the Retry buttons below to run them again."
-              : "Submit your answer again to try again."
+            !allowRetry
+              ? "Submit your answer again."
+              : notGradedCount === 1
+                ? "Select Retry to run the ungraded testcase again."
+                : "Select Retry to run the ungraded testcases again."
           }
         />
       ) : null}
@@ -431,7 +440,7 @@ export function Submission({
         <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">Testcases</h3>
-            {allowRetry && hasFailedTestcase ? (
+            {allowRetry && notGradedCount > 0 ? (
               <Button
                 data-testid="retry-all-failed-btn"
                 variant="outline"
@@ -440,18 +449,17 @@ export function Submission({
                 onClick={() => void handleRetryAllFailedTestcases()}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Retry failed testcases
+                Retry ungraded testcases
               </Button>
             ) : null}
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {info.testcases.map((testcase) => {
-              const isTcPassed =
-                testcase.status === "finished" && testcase.passed === true
-              const isTcWrong =
-                testcase.status === "finished" && !testcase.passed
-              const isTcError = testcase.status === "failed"
+              const outcome = getTestcaseOutcome(testcase)
+              const isTcPassed = outcome === "passed"
+              const isTcWrong = outcome === "wrong"
+              const isTcNotGraded = outcome === "not_graded"
               const isTcRunning =
                 testcase.status === "pending" || testcase.status === "running"
 
@@ -461,52 +469,52 @@ export function Submission({
                   : testcase.status === "running"
                     ? "Running"
                     : testcase.status === "failed"
-                      ? "Failed to execute"
+                      ? "Not graded"
                       : testcase.status === "cancelled"
                         ? "Cancelled"
                         : testcase.passed
                           ? "Passed"
                           : "Wrong answer"
 
+              const statusId = `testcase-${testcase.id}-status`
+
               return (
                 <div
                   key={testcase.id}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault()
-                      setSelectedTestcaseId(testcase.id)
-                    }
-                  }}
                   className={cn(
-                    "group flex cursor-pointer flex-col justify-between gap-2 rounded-lg border p-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden",
+                    "group relative flex flex-col justify-between gap-2 rounded-lg border p-3 transition-colors",
                     isTcPassed
                       ? "border-emerald-200/90 bg-emerald-50/40 hover:bg-emerald-50/80 dark:border-emerald-800/70 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/35"
                       : isTcWrong
                         ? "border-red-200/90 bg-red-50/40 hover:bg-red-50/80 dark:border-red-900/70 dark:bg-red-950/20 dark:hover:bg-red-950/35"
-                        : isTcError
+                        : isTcNotGraded
                           ? "border-orange-200/90 bg-orange-50/40 hover:bg-orange-50/80 dark:border-orange-800/70 dark:bg-orange-950/20 dark:hover:bg-orange-950/35"
                           : "border-border bg-background/70 hover:bg-accent/50",
                   )}
-                  onClick={() => setSelectedTestcaseId(testcase.id)}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-foreground">
+                    {/* Covers the whole card. Retry sits on top of it. */}
+                    <button
+                      type="button"
+                      aria-describedby={statusId}
+                      className="cursor-pointer text-sm font-semibold text-foreground after:absolute after:inset-0 after:rounded-lg focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                      onClick={() => setSelectedTestcaseId(testcase.id)}
+                    >
                       Testcase #{testcase.id}
-                    </span>
+                    </button>
                     <ChevronRight className="size-3.5 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span
+                      id={statusId}
                       className={cn(
                         "inline-flex items-center gap-1.5 text-xs font-medium",
                         isTcPassed
                           ? "text-emerald-700 dark:text-emerald-300"
                           : isTcWrong
                             ? "text-red-700 dark:text-red-300"
-                            : isTcError
+                            : isTcNotGraded
                               ? "text-orange-700 dark:text-orange-300"
                               : "text-muted-foreground",
                       )}
@@ -515,7 +523,7 @@ export function Submission({
                         <CheckCircle2 className="size-3.5" />
                       ) : isTcWrong ? (
                         <XCircle className="size-3.5" />
-                      ) : isTcError ? (
+                      ) : isTcNotGraded ? (
                         <AlertTriangle className="size-3.5" />
                       ) : isTcRunning ? (
                         <ImSpinner3 className="size-3.5 animate-spin" />
@@ -523,16 +531,14 @@ export function Submission({
                       <span>{statusLabel}</span>
                     </span>
 
-                    {allowRetry && isTcError ? (
+                    {allowRetry && isTcNotGraded ? (
                       <Button
                         data-testid={`retry-testcase-btn-${testcase.id}`}
                         variant="outline"
                         size="sm"
-                        className="h-6 gap-1 border-orange-300 px-2 text-xs text-orange-700 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-300 dark:hover:bg-orange-950/30"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          void handleRetryTestcase(testcase.id)
-                        }}
+                        aria-label={`Retry testcase #${testcase.id}`}
+                        className="relative z-10 h-6 gap-1 border-orange-300 px-2 text-xs text-orange-700 hover:bg-orange-50 dark:border-orange-700 dark:text-orange-300 dark:hover:bg-orange-950/30"
+                        onClick={() => void handleRetryTestcase(testcase.id)}
                       >
                         <RotateCcw className="h-3 w-3" />
                         Retry
@@ -551,18 +557,25 @@ export function Submission({
 
 function NotGradedNotice({
   subject,
+  wrongCount,
   nextStep,
 }: {
   subject: string
+  /** Testcases that were graded, as a wrong answer. */
+  wrongCount: number
   nextStep: string
 }) {
   return (
     <div
+      role="alert"
       data-testid="not-graded-notice"
       className="rounded-xl border border-orange-200/80 bg-orange-50/50 px-4 py-3 text-sm text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/25 dark:text-orange-300"
     >
-      Something went wrong and {subject} couldn&apos;t be graded. This
-      doesn&apos;t mean your answer is wrong. {nextStep}
+      Something went wrong and {subject} couldn&apos;t be graded.{" "}
+      {wrongCount > 0
+        ? `Your answer is wrong for ${wrongCount} other ${wrongCount === 1 ? "testcase" : "testcases"}.`
+        : "This doesn't mean your answer is wrong."}{" "}
+      {nextStep}
     </div>
   )
 }
@@ -611,10 +624,11 @@ function Testcase({
         </div>
         <NotGradedNotice
           subject="this testcase"
+          wrongCount={info.wrongCount ?? 0}
           nextStep={
             allowRetry
-              ? "Go back and select Retry to run it again."
-              : "Submit your answer again to try again."
+              ? "Go back and select Retry to run this testcase again."
+              : "Submit your answer again."
           }
         />
       </div>
@@ -655,7 +669,7 @@ function Testcase({
           ) : (
             <XCircle className="size-3.5" />
           )}
-          <span>{info.passed ? "Passed" : "Failed"}</span>
+          <span>{info.passed ? "Passed" : "Wrong answer"}</span>
         </span>
       </div>
 

@@ -102,12 +102,14 @@ const dbMock = {
           const limit = queryState.lastCteLimit ?? queryState.pageRows.length
           return {
             innerJoin: vi.fn(() => ({
-              groupBy: vi.fn(() => ({
-                orderBy: vi.fn(() =>
-                  maybeReject(
-                    queryState.pageRows.slice(offset, offset + limit),
+              leftJoin: vi.fn(() => ({
+                groupBy: vi.fn(() => ({
+                  orderBy: vi.fn(() =>
+                    maybeReject(
+                      queryState.pageRows.slice(offset, offset + limit),
+                    ),
                   ),
-                ),
+                })),
               })),
             })),
           }
@@ -297,6 +299,9 @@ describe("profile SQL query compilation (.toSQL())", () => {
       'exists (select 1 from "easyshell_submission_testcase"',
     )
     expect(sqlLower).toContain('"success" = false')
+    expect(sqlLower).toContain(
+      '"easyshell_submission_testcase_queue"."status" is distinct from \'failed\'',
+    )
     expect(sqlLower).toContain(
       'order by "easyshell_submissions"."submitted_at" desc, "easyshell_submissions"."id" desc limit $2 offset $3',
     )

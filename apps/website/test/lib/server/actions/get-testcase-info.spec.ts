@@ -127,13 +127,14 @@ describe("getTestcaseInfo", () => {
       submission: { id: 100, problemId: 1, userId: "u-1" },
       testcases: [
         { id: 1, status: "failed" },
-        { id: 2, status: "finished" },
+        { id: 2, status: "finished", passed: true },
+        { id: 3, status: "finished", passed: false },
       ],
     })
 
     expect(
       await getTestcaseInfo({ submissionId: 100, testcaseId: 1 }),
-    ).toMatchObject({ notGraded: true })
+    ).toMatchObject({ notGraded: true, wrongCount: 1 })
     expect(
       await getTestcaseInfo({ submissionId: 100, testcaseId: 2 }),
     ).not.toHaveProperty("notGraded")

@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
@@ -210,12 +211,19 @@ export function PastSubmissions({
                       "border-red-200 bg-red-50 text-red-700 dark:border-red-800/80 dark:bg-red-950/50 dark:text-red-300",
                     icon: <XCircle className="size-3" />,
                   }
-                : {
-                    label: "Running",
-                    pillClass:
-                      "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300",
-                    icon: <ImSpinner3 className="size-3 animate-spin" />,
-                  }
+                : submission.status === "not_graded"
+                  ? {
+                      label: "Not graded",
+                      pillClass:
+                        "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300",
+                      icon: <AlertTriangle className="size-3" />,
+                    }
+                  : {
+                      label: "Running",
+                      pillClass:
+                        "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300",
+                      icon: <ImSpinner3 className="size-3 animate-spin" />,
+                    }
 
           return (
             <Link
@@ -278,6 +286,10 @@ export function PastSubmissions({
                   ) : !hasScoreSummary && hasTestcaseSummary ? (
                     <span className="shrink-0 font-geist-mono text-[11px] text-muted-foreground">
                       {submission.passedCount}/{submission.totalCount} passed
+                      {submission.status !== "running" &&
+                      submission.notGradedCount > 0
+                        ? ` · ${submission.notGradedCount} not graded`
+                        : null}
                     </span>
                   ) : null}
                 </div>

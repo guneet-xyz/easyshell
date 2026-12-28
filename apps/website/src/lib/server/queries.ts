@@ -21,8 +21,10 @@ export type UserSubmissionSummary = {
   id: number
   input: string
   submittedAt: Date
-  status: "running" | "passed" | "failed"
+  /** `not_graded`: not every testcase could be graded, and none was wrong. */
+  status: "running" | "passed" | "failed" | "not_graded"
   passedCount: number
+  notGradedCount: number
   totalCount: number
   score: number | null
   maxScore: number | null
@@ -93,6 +95,14 @@ export async function getUserSubmissions({
         sql<number>`count(*) filter (where ${submissionTestcaseQueue.status} = 'finished' and ${submissionTestcases.passed} = true)::int`.as(
           "passed_count",
         ),
+      wrongCount:
+        sql<number>`count(*) filter (where ${submissionTestcaseQueue.status} = 'finished' and ${submissionTestcases.passed} is not true)::int`.as(
+          "wrong_count",
+        ),
+      notGradedCount:
+        sql<number>`count(*) filter (where ${submissionTestcaseQueue.status} = 'failed')::int`.as(
+          "not_graded_count",
+        ),
       score: sql<
         number | null
       >`sum(case when jsonb_typeof(${submissionTestcases.verificationResult}->'score') = 'number' then (${submissionTestcases.verificationResult}->>'score')::double precision end)`.as(
@@ -137,6 +147,7 @@ export async function getUserSubmissions({
     const running = Boolean(row.isRunning)
     const totalCount = Number(row.totalCount)
     const passedCount = Number(row.passedCount)
+    const notGradedCount = Number(row.notGradedCount)
     const passed = !running && totalCount > 0 && passedCount === totalCount
     const score =
       row.score !== null && row.score !== undefined ? Number(row.score) : null
@@ -153,8 +164,11 @@ export async function getUserSubmissions({
         ? ("running" as const)
         : passed
           ? ("passed" as const)
-          : ("failed" as const),
+          : notGradedCount > 0 && Number(row.wrongCount) === 0
+            ? ("not_graded" as const)
+            : ("failed" as const),
       passedCount,
+      notGradedCount,
       totalCount,
       score,
       maxScore,

@@ -1,3 +1,5 @@
+import { type SQL } from "drizzle-orm"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { drizzle } from "drizzle-orm/postgres-js"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -85,7 +87,7 @@ const selectFromSpy = vi.fn<AnyFn>()
 const selectWhereSpy = vi.fn<AnyFn>()
 const selectColumnsSpy = vi.fn<AnyFn>()
 
-// Plain update chain (revertQueueItem: `db.update(...).set(...).where(...)`)
+// Plain update chain (releaseQueueRow: `db.update(...).set(...).where(...)`)
 const updateTableSpy = vi.fn<AnyFn>()
 const updateSetSpy = vi.fn<AnyFn>()
 const updateWhereSpy = vi.fn<AnyFn>()
@@ -148,7 +150,10 @@ vi.mock("../../src/db", () => {
     set: (vals: unknown) => {
       updateSetSpy(vals)
       return {
-        where: (cond: unknown) => updateWhereSpy(cond),
+        where: (cond: unknown) => {
+          const updated = updateWhereSpy(cond) as Promise<unknown>
+          return Object.assign(updated, { returning: () => updated })
+        },
       }
     },
   }
@@ -183,9 +188,10 @@ const {
   claimNextQueueItem,
   processClaimedItem,
   retryDelayMs,
-  revertQueueItem,
   startQueuePoller,
 } = await import("../../src/workers/queue-poller")
+const { releaseQueueRow } = await import("../../src/services/queue-rows")
+const { db } = await import("../../src/db")
 
 beforeEach(() => {
   cteReturningSpy.mockReset().mockResolvedValue([])
@@ -217,10 +223,9 @@ describe("module exports", () => {
     expect(typeof startQueuePoller).toBe("function")
   })
 
-  it("exports claimNextQueueItem, processClaimedItem, revertQueueItem", () => {
+  it("exports claimNextQueueItem and processClaimedItem", () => {
     expect(typeof claimNextQueueItem).toBe("function")
     expect(typeof processClaimedItem).toBe("function")
-    expect(typeof revertQueueItem).toBe("function")
   })
 })
 
@@ -384,9 +389,10 @@ describe("claimNextQueueItem", () => {
   })
 })
 
-describe("revertQueueItem", () => {
+describe("releaseQueueRow", () => {
   it("resets the row to pending and clears the claim columns", async () => {
-    await revertQueueItem(7, 3, "container died")
+    const claim = { jobId: "job-7", submissionId: 7, testcaseId: 3 }
+    await releaseQueueRow(db, claim, "container died")
 
     expect(updateTableSpy).toHaveBeenCalledTimes(1)
     expect(updateSetSpy).toHaveBeenCalledTimes(1)
@@ -395,6 +401,11 @@ describe("revertQueueItem", () => {
     const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(setArg.status).toBe("pending")
     expect(setArg.lastError).toBe("container died")
+    // Only while the job still holds the row.
+    expect(
+      new PgDialect().sqlToQuery(updateWhereSpy.mock.calls[0]?.[0] as SQL)
+        .params,
+    ).toEqual([7, 3, "running", "job-7"])
     expect(setArg.claimedAt).toBeNull()
     expect(setArg.claimedBy).toBeNull()
     expect(setArg.updatedAt).toBeInstanceOf(Date)

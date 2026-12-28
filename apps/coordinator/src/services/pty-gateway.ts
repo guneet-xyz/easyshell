@@ -8,6 +8,7 @@ import { createLogger } from "@easyshell/logger"
 
 import { db } from "../db"
 import { env } from "../env"
+import { errorText } from "./db-error"
 import {
   buildRunnerPtyWsUrl,
   signRunnerPtyToken,
@@ -111,10 +112,7 @@ export function attachCoordinatorPtyGateway(
     }
     void handleUpgrade(wss, state, req, socket, head, options).catch(
       (err: unknown) => {
-        log.error(
-          { error: err instanceof Error ? err.message : String(err) },
-          "pty-gateway.upgrade-error",
-        )
+        log.error({ error: errorText(err) }, "pty-gateway.upgrade-error")
         rejectUpgrade(socket, "500 Internal Server Error")
       },
     )

@@ -1,6 +1,7 @@
 import type http from "node:http"
 import type { WebSocketServer } from "ws"
 
+import { errorText } from "./db-error"
 import { closeCoordinatorPtyGateway } from "./pty-gateway"
 
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 15_000
@@ -134,10 +135,7 @@ export function createGracefulShutdown(
     // Attach catch handler immediately so a poller rejection during drainDelayMs
     // never surfaces as an unhandled rejection.
     const pollerSettled = pollerDone.catch((err: unknown) => {
-      log.error(
-        { error: err instanceof Error ? err.message : String(err) },
-        "coordinator.shutdown.poller-error",
-      )
+      log.error({ error: errorText(err) }, "coordinator.shutdown.poller-error")
     })
 
     if (drainDelayMs > 0) {
@@ -153,7 +151,7 @@ export function createGracefulShutdown(
 
     const ptyClosed = closeCoordinatorPtyGateway(wss).catch((err: unknown) => {
       log.error(
-        { error: err instanceof Error ? err.message : String(err) },
+        { error: errorText(err) },
         "coordinator.shutdown.pty-close-error",
       )
     })
@@ -186,7 +184,7 @@ export function createGracefulShutdown(
       await closeDb()
     } catch (err: unknown) {
       log.error(
-        { error: err instanceof Error ? err.message : String(err) },
+        { error: errorText(err) },
         "coordinator.shutdown.db-close-error",
       )
     }

@@ -16,7 +16,7 @@
 // ==========================================
 
 import { initTRPC, TRPCError } from "@trpc/server"
-import { and, eq, inArray, isNull, like, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull } from "drizzle-orm"
 
 import { recordSubmissionDailySolveIfPassed } from "@easyshell/db/daily-activity"
 import {
@@ -30,7 +30,6 @@ import { createLogger } from "@easyshell/logger"
 
 import { type Context } from "../context"
 import { db } from "../db"
-import { env } from "../env"
 import { computePassed } from "../grading/passed-check"
 import {
   ReportProgressInputSchema,
@@ -39,12 +38,22 @@ import {
   ReportResultOutputSchema,
 } from "../schemas"
 import {
+  databaseErrorCode,
+  errorText,
+  isUnstorableData,
+} from "../services/db-error"
+import {
   findProblemEntryById,
   getSidecarForTestcase,
 } from "../services/problems"
 import {
+  isSyntheticFailure,
+  releaseQueueRow,
+  requeueOrFailQueueRow,
+} from "../services/queue-rows"
+import {
   sanitizeJsonForPostgres,
-  stripPostgresNulBytes,
+  sanitizeTextForPostgres,
 } from "../services/sanitize-pg"
 
 const log = createLogger("coordinator:jobs")
@@ -63,53 +72,13 @@ const runnerProcedure = t.procedure.use(({ ctx, next }) => {
 })
 
 const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
-const SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX =
-  "coordinator: max attempts exceeded"
+const RESULT_NOT_SAVED =
+  "The result couldn't be saved. This doesn't mean your answer is wrong."
 
 // ─── shared helpers ────────────────────────────────────────────────────────
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">
-
-async function fetchAttempts(
-  exec: DbExecutor,
-  submissionId: number,
-  testcaseId: number,
-): Promise<number> {
-  const row = await exec
-    .select({ attempts: submissionTestcaseQueue.attempts })
-    .from(submissionTestcaseQueue)
-    .where(
-      and(
-        eq(submissionTestcaseQueue.submissionId, submissionId),
-        eq(submissionTestcaseQueue.testcaseId, testcaseId),
-      ),
-    )
-    .limit(1)
-    .then((r) => r[0])
-  return row?.attempts ?? 0
-}
-
-async function writeSyntheticFail(
-  exec: DbExecutor,
-  submissionId: number,
-  testcaseId: number,
-  message: string,
-): Promise<void> {
-  const now = new Date()
-  await exec
-    .insert(submissionTestcases)
-    .values({
-      submissionId,
-      testcaseId,
-      stdout: "",
-      stderr: stripPostgresNulBytes(message),
-      exitCode: -1,
-      startedAt: now,
-      finishedAt: now,
-      passed: false,
-    })
-    .onConflictDoNothing()
-}
+type Job = typeof executionJobs.$inferSelect
 
 async function handleZeroRowsUpdated(
   tx: DbExecutor,
@@ -142,6 +111,85 @@ async function handleZeroRowsUpdated(
     { job_id: jobId, current_status: current?.status ?? "missing" },
     "reportResult.concurrent-skip",
   )
+}
+
+/** Ends a job that produced no result, and queues its testcase again or fails it. */
+async function failJob(
+  job: Job,
+  runnerId: string,
+  error: string,
+  atCapacity = false,
+): Promise<void> {
+  const sanitizedError = sanitizeTextForPostgres(error)
+  await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(executionJobs)
+      .set({
+        status: "failed",
+        errorMessage: sanitizedError,
+        lastPushAt: new Date(),
+        finishedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(executionJobs.id, job.id),
+          eq(executionJobs.runnerId, runnerId),
+          inArray(executionJobs.status, IN_FLIGHT_STATUSES),
+        ),
+      )
+      .returning({ id: executionJobs.id })
+
+    if (updated.length === 0) {
+      await handleZeroRowsUpdated(tx, job.id, runnerId)
+      return
+    }
+
+    if (job.submissionId != null && job.testcaseId != null) {
+      const claim = {
+        jobId: job.id,
+        submissionId: job.submissionId,
+        testcaseId: job.testcaseId,
+      }
+      const fields = {
+        job_id: job.id,
+        submission_id: job.submissionId,
+        testcase_id: job.testcaseId,
+        at_capacity: atCapacity,
+      }
+      if (atCapacity) {
+        // The learner's script never ran, so give the attempt back as the
+        // dispatcher does for an `at_capacity` accept.
+        await releaseQueueRow(tx, claim, sanitizedError)
+        log.info(fields, "reportResult.failed.requeued")
+      } else {
+        const { outcome, attempts } = await requeueOrFailQueueRow(
+          tx,
+          claim,
+          sanitizedError,
+        )
+        if (outcome === "failed") {
+          log.warn({ ...fields, attempts }, "reportResult.failed.max-attempts")
+        } else {
+          log.info(
+            { ...fields, attempts, outcome },
+            "reportResult.failed.requeued",
+          )
+        }
+      }
+    }
+
+    if (job.mode === "session" && job.terminalSessionId != null) {
+      await tx
+        .update(terminalSessions)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(
+            eq(terminalSessions.id, job.terminalSessionId),
+            isNull(terminalSessions.deletedAt),
+          ),
+        )
+    }
+  })
 }
 
 // ─── router ────────────────────────────────────────────────────────────────
@@ -327,7 +375,7 @@ export const jobsRouter = router({
         const sanitizedVerifyResult = sanitizedOutcome.verify_result
 
         let transitioned = false
-        await db.transaction(async (tx) => {
+        const saveResult = db.transaction(async (tx) => {
           const updated = await tx
             .update(executionJobs)
             .set({
@@ -394,16 +442,11 @@ export const jobsRouter = router({
                 // row (exitCode = -1, passed = false, coordinator stderr
                 // prefix) when a manual retry succeeds; real prior runner
                 // results remain immutable.
-                setWhere: and(
-                  eq(submissionTestcases.exitCode, -1),
-                  eq(submissionTestcases.passed, false),
-                  like(
-                    submissionTestcases.stderr,
-                    `${SYNTHETIC_MAX_ATTEMPTS_STDERR_PREFIX}%`,
-                  ),
-                ),
+                setWhere: isSyntheticFailure(),
               })
 
+            // Even if a newer job holds the row by now, a real result is stored,
+            // so the learner can see it and that job's result won't replace it.
             await tx
               .update(submissionTestcaseQueue)
               .set({ status: "finished", updatedAt: new Date() })
@@ -425,6 +468,27 @@ export const jobsRouter = router({
             )
           }
         })
+        try {
+          await saveResult
+        } catch (err) {
+          if (!isUnstorableData(err)) throw err
+          // Sending it again can't work, so end the job instead of refusing the
+          // result. Otherwise the learner would wait for it forever.
+          log.warn(
+            {
+              job_id: input.job_id,
+              submission_id: job.submissionId,
+              testcase_id: job.testcaseId,
+              code: databaseErrorCode(err),
+              stdout_length: outcome.stdout.length,
+              stderr_length: outcome.stderr.length,
+              fs_files: Object.keys(outcome.fs).length,
+            },
+            "reportResult.unstorable-result",
+          )
+          await failJob(job, ctx.runnerId, RESULT_NOT_SAVED)
+          return { acked: true as const }
+        }
 
         // Post-commit daily-activity upsert: running outside the transaction
         // keeps grading atomic/short and ensures concurrent multi-testcase
@@ -450,122 +514,19 @@ export const jobsRouter = router({
                 job_id: input.job_id,
                 submission_id: job.submissionId,
                 user_id: submissionMeta.userId,
-                err: err instanceof Error ? err.message : String(err),
+                err: errorText(err),
               },
               "reportResult.daily-activity-failed",
             )
           }
         }
       } else if (outcome.status === "failed") {
-        const sanitizedError = stripPostgresNulBytes(outcome.error)
-        const atCapacity = outcome.reason === "at_capacity"
-        await db.transaction(async (tx) => {
-          const updated = await tx
-            .update(executionJobs)
-            .set({
-              status: "failed",
-              errorMessage: sanitizedError,
-              lastPushAt: new Date(),
-              finishedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(executionJobs.id, input.job_id),
-                eq(executionJobs.runnerId, ctx.runnerId),
-                inArray(executionJobs.status, IN_FLIGHT_STATUSES),
-              ),
-            )
-            .returning({ id: executionJobs.id })
-
-          if (updated.length === 0) {
-            await handleZeroRowsUpdated(tx, input.job_id, ctx.runnerId)
-            return
-          }
-
-          if (job.submissionId != null && job.testcaseId != null) {
-            const attempts = await fetchAttempts(
-              tx,
-              job.submissionId,
-              job.testcaseId,
-            )
-
-            if (!atCapacity && attempts >= env.MAX_ATTEMPTS) {
-              await writeSyntheticFail(
-                tx,
-                job.submissionId,
-                job.testcaseId,
-                `coordinator: max attempts exceeded (${attempts}): ${sanitizedError}`,
-              )
-              await tx
-                .update(submissionTestcaseQueue)
-                .set({
-                  status: "failed",
-                  lastError: sanitizedError,
-                  updatedAt: new Date(),
-                })
-                .where(
-                  and(
-                    eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                    eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-                  ),
-                )
-              log.warn(
-                {
-                  job_id: input.job_id,
-                  submission_id: job.submissionId,
-                  testcase_id: job.testcaseId,
-                  attempts,
-                },
-                "reportResult.failed.max-attempts",
-              )
-            } else {
-              await tx
-                .update(submissionTestcaseQueue)
-                .set({
-                  status: "pending",
-                  claimedAt: null,
-                  claimedBy: null,
-                  lastError: sanitizedError,
-                  // The learner's script never ran, so give the attempt back
-                  // as the dispatcher does for an `at_capacity` accept.
-                  ...(atCapacity
-                    ? {
-                        attempts: sql`GREATEST(${submissionTestcaseQueue.attempts} - 1, 0)`,
-                      }
-                    : {}),
-                  updatedAt: new Date(),
-                })
-                .where(
-                  and(
-                    eq(submissionTestcaseQueue.submissionId, job.submissionId),
-                    eq(submissionTestcaseQueue.testcaseId, job.testcaseId),
-                  ),
-                )
-              log.info(
-                {
-                  job_id: input.job_id,
-                  submission_id: job.submissionId,
-                  testcase_id: job.testcaseId,
-                  attempts,
-                  at_capacity: atCapacity,
-                },
-                "reportResult.failed.requeued",
-              )
-            }
-          }
-
-          if (job.mode === "session" && job.terminalSessionId != null) {
-            await tx
-              .update(terminalSessions)
-              .set({ deletedAt: new Date() })
-              .where(
-                and(
-                  eq(terminalSessions.id, job.terminalSessionId),
-                  isNull(terminalSessions.deletedAt),
-                ),
-              )
-          }
-        })
+        await failJob(
+          job,
+          ctx.runnerId,
+          outcome.error,
+          outcome.reason === "at_capacity",
+        )
       } else {
         // cancelled
         await db.transaction(async (tx) => {

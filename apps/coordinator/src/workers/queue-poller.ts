@@ -12,10 +12,12 @@ import { sleep } from "@easyshell/utils"
 
 import { db } from "../db"
 import { env } from "../env"
+import { errorText } from "../services/db-error"
 import { dispatch } from "../services/dispatcher"
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob, UNASSIGNED_RUNNER_ID } from "../services/jobs"
 import { getProblemInfo, getProblemSlugFromId } from "../services/problems"
+import { heldBy, releaseQueueRow } from "../services/queue-rows"
 
 const log = createLogger("coordinator:queue-poller")
 
@@ -111,9 +113,9 @@ export async function claimNextQueueItem(): Promise<ClaimedQueueItem | null> {
     // Never leave the row `running` with no job, where no sweeper finds it.
     // A missing submission or problem is permanent: fail the row. Anything
     // else (e.g. a dropped database connection) puts it back in the queue.
-    const message = err instanceof Error ? err.message : String(err)
+    const message = errorText(err)
     if (!/not found/i.test(message)) {
-      await revertQueueItem(updated.submissionId, updated.testcaseId, message)
+      await releaseQueueRow(db, { jobId, ...updated }, message)
       throw err
     }
     await db
@@ -123,12 +125,7 @@ export async function claimNextQueueItem(): Promise<ClaimedQueueItem | null> {
         lastError: message,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(submissionTestcaseQueue.submissionId, updated.submissionId),
-          eq(submissionTestcaseQueue.testcaseId, updated.testcaseId),
-        ),
-      )
+      .where(heldBy({ jobId, ...updated }))
     throw err
   }
 }
@@ -170,43 +167,12 @@ async function resolveClaim(
 }
 
 /**
- * Reverts a claimed queue row back to `pending` so another poller can pick
- * it up. Called when post-claim processing (job insert / dispatch) throws.
- *
- * Also rolls back the `attempts` counter that `claimNextQueueItem`
- * incremented — clamped at 0 via `GREATEST(...)` — and records the
- * triggering error in `last_error`.
- */
-export async function revertQueueItem(
-  submissionId: number,
-  testcaseId: number,
-  errorMessage: string,
-): Promise<void> {
-  await db
-    .update(submissionTestcaseQueue)
-    .set({
-      status: "pending",
-      lastError: errorMessage,
-      updatedAt: new Date(),
-      claimedAt: null,
-      claimedBy: null,
-      attempts: sql`GREATEST(${submissionTestcaseQueue.attempts} - 1, 0)`,
-    })
-    .where(
-      and(
-        eq(submissionTestcaseQueue.submissionId, submissionId),
-        eq(submissionTestcaseQueue.testcaseId, testcaseId),
-      ),
-    )
-}
-
-/**
  * Records an `execution_job` row for the claimed item and logs success.
  *
  * The `runner_id` column is set to the sentinel `"unassigned"` (a
  * deregistered runner row, see migration 0005); the
- * dispatcher updates it to the real runner id once `runner.jobs.accept`
- * succeeds. `execution_job.runner_id` is `varchar(64) NOT NULL` with a
+ * dispatcher updates it to the real runner id right before it calls
+ * `runner.jobs.accept`. `execution_job.runner_id` is `varchar(64) NOT NULL` with a
  * FK to `runner.id`, so the sentinel keeps the column non-null without
  * forcing a schema change.
  *
@@ -254,7 +220,7 @@ export async function processClaimedItem(
 
     return await dispatch(item.jobId)
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err)
+    const message = errorText(err)
     log.error(
       {
         submission_id: item.submissionId,
@@ -264,7 +230,7 @@ export async function processClaimedItem(
       },
       "queue.claim.process-failed",
     )
-    await revertQueueItem(item.submissionId, item.testcaseId, message)
+    await releaseQueueRow(db, item, message)
     return false
   }
 }
@@ -390,7 +356,7 @@ export async function startQueuePoller(
             consecutiveFailures++
             log.error(
               {
-                error: err instanceof Error ? err.message : String(err),
+                error: errorText(err),
                 job_id: item.jobId,
               },
               "queue.poller.unexpected-error",
@@ -402,7 +368,7 @@ export async function startQueuePoller(
         })
       inFlight.add(task)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorText(err)
       log.error({ error: message }, "queue.poller.claim-error")
       await sleepOrAbort(1000, signal)
     }

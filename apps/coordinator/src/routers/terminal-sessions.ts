@@ -42,6 +42,7 @@ import {
   KillTerminalSessionOutputSchema,
   LiveVerifyResultSchema,
 } from "../schemas"
+import { errorText } from "../services/db-error"
 import { generateContainerName } from "../services/job-name"
 import { insertExecutionJob } from "../services/jobs"
 import {
@@ -67,7 +68,7 @@ import {
 import { pickRunnerWithReason } from "../services/runner-picker"
 import {
   sanitizeJsonForPostgres,
-  stripPostgresNulBytes,
+  sanitizeTextForPostgres,
 } from "../services/sanitize-pg"
 
 const log = createLogger("coordinator:terminal-sessions")
@@ -114,10 +115,6 @@ function mapRunnerExecToCoordinator(
   }
 }
 
-function errMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
-
 function isRunnerCapacityError(err: unknown): boolean {
   if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
     return true
@@ -139,7 +136,7 @@ function isRunnerCapacityError(err: unknown): boolean {
     }
   }
   return /\b(runner at session capacity|runner insufficient free memory|too_many_requests|no_capacity)\b/i.test(
-    errMessage(err),
+    errorText(err),
   )
 }
 
@@ -245,12 +242,12 @@ export const terminalSessionsRouter = router({
         ackRunnerMemoryReservation(runner.id, jobId)
       } catch (err) {
         releaseRunnerMemory(runner.id, jobId)
-        const msg = errMessage(err)
+        const msg = errorText(err)
         await db
           .update(executionJobs)
           .set({
             status: "failed",
-            errorMessage: stripPostgresNulBytes(msg),
+            errorMessage: sanitizeTextForPostgres(msg),
             finishedAt: new Date(),
           })
           .where(eq(executionJobs.id, jobId))
@@ -378,7 +375,7 @@ export const terminalSessionsRouter = router({
         return {
           status: "error",
           type: "critical_server_error",
-          message: errMessage(err),
+          message: errorText(err),
         }
       }
     }),
@@ -460,7 +457,7 @@ export const terminalSessionsRouter = router({
         log.warn(
           {
             terminal_session_id: input.terminal_session_id,
-            error: errMessage(err),
+            error: errorText(err),
           },
           "terminal-session.kill.runner-error",
         )
@@ -710,7 +707,7 @@ export const terminalSessionsRouter = router({
         return {
           status: "error" as const,
           type: "critical_server_error" as const,
-          message: errMessage(err),
+          message: errorText(err),
         }
       }
 
@@ -774,8 +771,8 @@ export const terminalSessionsRouter = router({
       await db.insert(submissionTestcases).values({
         submissionId: inserted.id,
         testcaseId: session.testcaseId,
-        stdout: stripPostgresNulBytes(verifyResp.stdout),
-        stderr: stripPostgresNulBytes(verifyResp.stderr),
+        stdout: sanitizeTextForPostgres(verifyResp.stdout),
+        stderr: sanitizeTextForPostgres(verifyResp.stderr),
         exitCode: verifyResp.exit_code,
         startedAt: new Date(verifyResp.started_at),
         finishedAt: new Date(verifyResp.finished_at),
@@ -796,7 +793,7 @@ export const terminalSessionsRouter = router({
               terminal_session_id: session.id,
               submission_id: inserted.id,
               user_id: session.userId,
-              err: errMessage(err),
+              err: errorText(err),
             },
             "terminal-session.evaluate.daily-activity-failed",
           )

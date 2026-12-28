@@ -336,6 +336,23 @@ export interface HttpProxyOptions {
   agent?: http.Agent
 }
 
+const MAX_ASSET_RETRIES = 10
+
+/**
+ * During an update the old and new websites both answer, and each has only its
+ * own scripts and styles. A page breaks if it asks the wrong one, so a missing
+ * file is asked for again, which reaches the other website half of the time.
+ */
+function getAssetRetryUrl(url = "/"): string | null {
+  const [pathname, query] = url.split("?", 2)
+  if (!pathname?.startsWith("/_next/static/")) return null
+  const retries = Math.max(
+    0,
+    Number(new URLSearchParams(query).get("retry")) || 0,
+  )
+  return retries < MAX_ASSET_RETRIES ? `${pathname}?retry=${retries + 1}` : null
+}
+
 /**
  * Creates a lightweight HTTP request listener that forwards all non-upgrade
  * HTTP traffic verbatim to an internal loopback Next.js standalone server.
@@ -357,6 +374,17 @@ export function createHttpProxyHandler(
         agent,
       },
       (proxyRes) => {
+        const retryUrl =
+          proxyRes.statusCode === 404 ? getAssetRetryUrl(req.url) : null
+        if (retryUrl) {
+          proxyRes.resume()
+          res.writeHead(307, {
+            location: retryUrl,
+            "cache-control": "no-store",
+          })
+          res.end()
+          return
+        }
         res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers)
         proxyRes.pipe(res)
         proxyRes.on("error", () => {

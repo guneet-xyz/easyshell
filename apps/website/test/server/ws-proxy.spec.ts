@@ -347,6 +347,46 @@ describe("createHttpProxyHandler", () => {
     }
   })
 
+  it("asks again for a missing script, up to 10 times, but not for a missing page", async () => {
+    const seen: string[] = []
+    const backend = http.createServer((req, res) => {
+      seen.push(req.url!)
+      res.writeHead(404).end("Not Found")
+    })
+    const backendPort = await listenServer(backend)
+    cleanups.push(() => closeServer(backend))
+    const proxy = http.createServer(
+      createHttpProxyHandler({ upstreamPort: backendPort }),
+    )
+    const base = `http://127.0.0.1:${await listenServer(proxy)}`
+    cleanups.push(() => closeServer(proxy))
+
+    const first = await fetch(`${base}/_next/static/chunks/a.js`, {
+      redirect: "manual",
+    })
+    expect(first.status).toBe(307)
+    expect(first.headers.get("cache-control")).toBe("no-store")
+    expect(first.headers.get("location")).toBe(
+      "/_next/static/chunks/a.js?retry=1",
+    )
+    await first.body?.cancel()
+
+    seen.length = 0
+    const script = await fetch(`${base}/_next/static/chunks/a.js`)
+    expect(script.status).toBe(404)
+    await script.text()
+    expect(seen).toHaveLength(11)
+
+    seen.length = 0
+    await (await fetch(`${base}/_next/static/chunks/a.js?retry=-5`)).text()
+    expect(seen).toHaveLength(11)
+
+    const page = await fetch(`${base}/problems/missing?retry=1`)
+    expect(page.status).toBe(404)
+    expect(page.redirected).toBe(false)
+    await page.text()
+  })
+
   it("forwards HTTP requests, bodies, and multi-value headers verbatim", async () => {
     const backend = http.createServer((req, res) => {
       const chunks: Buffer[] = []

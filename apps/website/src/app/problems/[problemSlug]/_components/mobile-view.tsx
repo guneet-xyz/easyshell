@@ -25,6 +25,7 @@ export function MobileView({
   runtime = "alpine-shell",
   terminalMode = "pty",
   gradingMode = "script",
+  userId = null,
   isAuthenticated,
   isAnonymous,
   onAnonymousSessionStarted,
@@ -38,6 +39,7 @@ export function MobileView({
   runtime?: ProblemRuntime
   terminalMode?: TerminalMode
   gradingMode?: GradingMode
+  userId?: string | null
   isAuthenticated: boolean
   isAnonymous: boolean
   onAnonymousSessionStarted: () => void
@@ -86,7 +88,9 @@ export function MobileView({
                     problemSlug={problemSlug}
                     pastSubmissions={submissions}
                     gradingMode={gradingMode}
+                    userId={userId}
                     isAuthenticated={isAuthenticated}
+                    isAnonymous={isAnonymous}
                     onAnonymousSessionStarted={onAnonymousSessionStarted}
                   />
                 </Suspense>

@@ -116,6 +116,7 @@ export default async function ExamAttemptPage({
       expiresAtIso={attempt.expiresAt.toISOString()}
       serverNowIso={serverNowIso}
       initialQuestions={workspaceQuestions}
+      userId={session.user.id}
       isAnonymous={Boolean(session.user.isAnonymous)}
     />
   )

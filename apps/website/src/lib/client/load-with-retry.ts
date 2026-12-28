@@ -27,7 +27,6 @@ function isServerError(error: unknown) {
 export async function loadWithRetry<T>(
   load: () => Promise<T>,
   isCancelled: () => boolean,
-  onOutdated?: () => void,
 ): Promise<T> {
   let delay = FIRST_RETRY_MS
   let serverErrors = 0
@@ -37,7 +36,6 @@ export async function loadWithRetry<T>(
       return await load()
     } catch (error) {
       if (unstable_isUnrecognizedActionError(error)) {
-        onOutdated?.()
         outdatedAnswers++
         if (isCancelled() || outdatedAnswers > MAX_OUTDATED_ANSWERS) throw error
         await sleep(FIRST_RETRY_MS)

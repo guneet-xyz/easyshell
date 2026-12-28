@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { EasyTooltip } from "@/components/ui/tooltip"
 import { authClient } from "@/lib/auth-client"
 import { clientOS } from "@/lib/client"
+import { useAnswerDraft } from "@/lib/client/answer-draft"
 import { setDiagnosticContext } from "@/lib/client/diagnostics"
 import { markNewlyCreatedSubmission } from "@/lib/client/problem-status-sync"
 import { trackEvent } from "@/lib/client/telemetry"
@@ -47,12 +48,16 @@ function getServerOsSnapshot() {
 export function SubmitPrompt({
   problemId,
   problemSlug,
+  userId,
   isAuthenticated,
+  isAnonymous,
   onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
+  userId: string | null
   isAuthenticated: boolean
+  isAnonymous: boolean
   onAnonymousSessionStarted?: () => void
 }) {
   const pathname = usePathname()
@@ -60,7 +65,11 @@ export function SubmitPrompt({
   const searchParams = useSearchParams()
   const posthog = usePostHog()
 
-  const [input, setInput] = useState("")
+  const {
+    key: draftKey,
+    text: input,
+    setText: setInput,
+  } = useAnswerDraft(String(problemId), userId, isAnonymous)
   const [submitting, setSubmitting] = useState(false)
   const os = useSyncExternalStore(
     subscribeNoop,
@@ -118,6 +127,7 @@ export function SubmitPrompt({
         )
         return
       }
+      setInput("")
       markNewlyCreatedSubmission(resp.submissionId)
       setDiagnosticContext({
         problemSlug,
@@ -153,6 +163,7 @@ export function SubmitPrompt({
             : "Enter your shell command..."
         }
         aria-label="Shell command submission"
+        data-answer-draft={draftKey}
         className={cn(
           "border-border bg-background font-geist-mono text-sm shadow-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40",
           multiline

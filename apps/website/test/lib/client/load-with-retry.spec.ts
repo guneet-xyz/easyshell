@@ -46,20 +46,18 @@ describe("loadWithRetry", () => {
   it("gives up on an updated website once the old one has been gone for 15 seconds", async () => {
     const calls: number[] = []
     const start = Date.now()
-    const onOutdated = vi.fn()
     const load = vi.fn(async () => {
       calls.push(Date.now() - start)
       throw new UnrecognizedActionError("old")
     })
 
-    const loaded = expect(
-      loadWithRetry(load, () => false, onOutdated),
-    ).rejects.toThrow("old")
+    const loaded = expect(loadWithRetry(load, () => false)).rejects.toThrow(
+      "old",
+    )
     await vi.advanceTimersByTimeAsync(60_000)
 
     await loaded
     expect(calls).toEqual(Array.from({ length: 16 }, (_, i) => i * 1_000))
-    expect(onOutdated).toHaveBeenCalled()
   })
 
   it("counts again when the old website still answers, even with an error", async () => {

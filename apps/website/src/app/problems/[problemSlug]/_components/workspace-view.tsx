@@ -1,6 +1,5 @@
 "use client"
 
-import { useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
 
 import type {
@@ -10,6 +9,7 @@ import type {
 } from "@easyshell/problems/schema"
 
 import { useIsDesktop } from "@/components/media"
+import { refreshPage } from "@/lib/client/refresh-page"
 import type { ProblemSolveStatus } from "@/lib/series"
 import type { getUserSubmissions } from "@/lib/server/queries"
 
@@ -45,7 +45,6 @@ export function WorkspaceView({
   userId?: string | null
 }) {
   const isDesktop = useIsDesktop()
-  const router = useRouter()
   const [guestStartedLocally, setGuestStartedLocally] = useState(false)
 
   const effectiveIsAuthenticated = isAuthenticated || guestStartedLocally
@@ -55,8 +54,8 @@ export function WorkspaceView({
 
   const handleAnonymousSessionStarted = useCallback(() => {
     setGuestStartedLocally(true)
-    router.refresh()
-  }, [router])
+    void refreshPage()
+  }, [])
 
   if (isDesktop === null) {
     return (
@@ -83,6 +82,7 @@ export function WorkspaceView({
         runtime={runtime}
         terminalMode={terminalMode}
         gradingMode={gradingMode}
+        userId={userId}
         isAuthenticated={effectiveIsAuthenticated}
         isAnonymous={effectiveIsAnonymous}
         onAnonymousSessionStarted={handleAnonymousSessionStarted}
@@ -101,6 +101,7 @@ export function WorkspaceView({
       runtime={runtime}
       terminalMode={terminalMode}
       gradingMode={gradingMode}
+      userId={userId}
       isAuthenticated={effectiveIsAuthenticated}
       isAnonymous={effectiveIsAnonymous}
       onAnonymousSessionStarted={handleAnonymousSessionStarted}

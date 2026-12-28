@@ -1,21 +1,31 @@
 import { unstable_isUnrecognizedActionError } from "next/navigation"
 
 import { authClient } from "@/lib/auth-client"
+import { isAnswerDraftSaved } from "@/lib/client/answer-draft"
+import { sleep } from "@/lib/utils"
 
 /** Why the page stopped waiting for a submission's result. */
-export type ResultProblem = "updated" | "signed-out" | "error"
+export type ResultProblem =
+  "updated" | "updated-unsaved-text" | "signed-out" | "error"
 
 const RELOADED_KEY_PREFIX = "easyshell:result-reloaded:"
 const FIELDS_WITHOUT_TEXT = ["checkbox", "radio", "hidden"]
 
-function hasTypedText(): boolean {
+/** With `savedFor`, ignores answers that this user would see after a reload. */
+function hasTypedText(savedFor?: string): boolean {
   // A closed dialog keeps its draft but has no fields on the page.
   if (document.querySelector("[data-unsent-draft]")) return true
   const fields = document.querySelectorAll<
     HTMLInputElement | HTMLTextAreaElement
   >("input, textarea")
   return Array.from(fields).some(
-    (field) => field.value !== "" && !FIELDS_WITHOUT_TEXT.includes(field.type),
+    (field) =>
+      field.value !== "" &&
+      !FIELDS_WITHOUT_TEXT.includes(field.type) &&
+      !(
+        field.dataset.answerDraft &&
+        isAnswerDraftSaved(field.dataset.answerDraft, field.value, savedFor)
+      ),
   )
 }
 
@@ -43,7 +53,15 @@ export async function recoverResult(
   submissionId: number,
 ): Promise<ResultProblem | null> {
   if (unstable_isUnrecognizedActionError(error)) {
-    return reloadOnce(submissionId) ? null : "updated"
+    if (reloadOnce(submissionId)) return null
+    // The login may have ended since the page last knew.
+    const session = await Promise.race([
+      authClient.getSession().catch(() => null),
+      sleep(3_000).then(() => null),
+    ])
+    return hasTypedText(session?.data?.user?.id)
+      ? "updated-unsaved-text"
+      : "updated"
   }
   const session = await authClient.getSession().catch(() => null)
   return session && !session.error && !session.data ? "signed-out" : "error"

@@ -10,6 +10,11 @@ const MESSAGES: Record<ResultProblem, { title: string; description: string }> =
     updated: {
       title: "easyshell was just updated",
       description:
+        "Reload the page to see your result. An answer you've typed is saved.",
+    },
+    "updated-unsaved-text": {
+      title: "easyshell was just updated",
+      description:
         "Reload the page to see your result. Copy anything you've typed on this page first.",
     },
     "signed-out": {

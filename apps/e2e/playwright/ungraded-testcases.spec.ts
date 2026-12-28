@@ -257,7 +257,8 @@ test("the message is announced and leaves the focus where it was", async ({
 test("the profile tells an ungraded submission from a failed one", async ({
   page,
 }) => {
-  const username = `ungraded-${Date.now()}`
+  // The website replaces a username of more than 20 characters.
+  const username = `ungraded-${Date.now() % 1e6}`
   await sql`update easyshell_user set username = ${username}, is_anonymous = false where id = ${userId}`
   await submit(["passed", "not graded"])
   await submit(["wrong", "not graded"])

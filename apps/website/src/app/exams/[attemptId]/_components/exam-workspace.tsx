@@ -11,7 +11,6 @@ import {
   Send,
 } from "lucide-react"
 import type { MDXRemoteSerializeResult } from "next-mdx-remote"
-import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
@@ -29,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { refreshPage } from "@/lib/client/refresh-page"
 import { formatCountdown } from "@/lib/exams"
 import {
   finishExamAttempt,
@@ -54,6 +54,7 @@ export function ExamWorkspace({
   expiresAtIso,
   serverNowIso,
   initialQuestions,
+  userId,
   isAnonymous,
 }: {
   attemptId: number
@@ -62,9 +63,9 @@ export function ExamWorkspace({
   expiresAtIso: string
   serverNowIso: string
   initialQuestions: Array<ExamWorkspaceQuestion>
+  userId: string
   isAnonymous: boolean
 }) {
-  const router = useRouter()
   const [questions, setQuestions] =
     useState<Array<ExamWorkspaceQuestion>>(initialQuestions)
   const [selectedIdx, setSelectedIdx] = useState(0)
@@ -102,7 +103,7 @@ export function ExamWorkspace({
         } else {
           toast.success("Exam submitted and graded!")
         }
-        router.refresh()
+        if (!(await refreshPage())) window.location.reload()
       } catch {
         toast.error("Could not finalize exam", {
           description: "Please try submitting again.",
@@ -110,7 +111,7 @@ export function ExamWorkspace({
         setFinishing(false)
       }
     },
-    [attemptId, finishing, router],
+    [attemptId, finishing],
   )
 
   useEffect(() => {
@@ -583,6 +584,8 @@ export function ExamWorkspace({
                 questionId={selectedQuestion.id}
                 problemId={selectedQuestion.problemId}
                 weight={selectedQuestion.weight}
+                userId={userId}
+                isAnonymous={isAnonymous}
                 disabled={finishing}
                 onRecorded={applyQuestionUpdate}
               />

@@ -10,7 +10,7 @@ import {
 } from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
@@ -19,6 +19,7 @@ import type { GradingMode } from "@easyshell/problems/schema"
 
 import { FirstTryBadge } from "@/components/first-try-badge"
 import { Button } from "@/components/ui/button"
+import { loadWithRetry } from "@/lib/client/load-with-retry"
 import {
   applyLoadMoreFailure,
   applyLoadMoreSuccess,
@@ -29,11 +30,15 @@ import {
   reconcilePaginationState,
   type PastSubmissionsPaginationState,
 } from "@/lib/client/past-submissions-pagination"
+import { loadPageData } from "@/lib/client/refresh-page"
+import { recoverResult, type ResultProblem } from "@/lib/client/result-problem"
 import { formatSubmissionCommandPreview } from "@/lib/client/submission-display"
 import { buildWorkspaceHref } from "@/lib/problem-navigation"
 import { getMoreUserSubmissions } from "@/lib/server/actions/get-user-submissions"
 import type { getUserSubmissions } from "@/lib/server/queries"
-import { cn } from "@/lib/utils"
+import { cn, sleep } from "@/lib/utils"
+
+import { ResultNotice } from "./result-notice"
 
 export function PastSubmissions({
   problemId,
@@ -46,7 +51,6 @@ export function PastSubmissions({
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
   gradingMode?: GradingMode
 }) {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const activeKey = getPaginationKey(problemId, pastSubmissions.totalCount)
   const mountedRef = useRef(true)
@@ -80,20 +84,34 @@ export function PastSubmissions({
     }
   }, [activeKey])
 
-  useEffect(() => {
-    const hasRunningSubmission = pastSubmissions.submissions.some(
-      (submission) => submission.status === "running",
-    )
-    if (!hasRunningSubmission) return
+  const [problem, setProblem] = useState<ResultProblem | null>(null)
+  const runningSubmissionId = pastSubmissions.submissions.find(
+    (submission) => submission.status === "running",
+  )?.id
 
-    const interval = setInterval(() => {
-      router.refresh()
-    }, 1000)
+  useEffect(() => {
+    setProblem(null)
+    if (runningSubmissionId === undefined) return
+    let cancelled = false
+
+    void (async () => {
+      try {
+        await sleep(1000)
+        while (!cancelled) {
+          await loadWithRetry(loadPageData, () => cancelled)
+          await sleep(1000)
+        }
+      } catch (error) {
+        if (cancelled) return
+        const newProblem = await recoverResult(error, runningSubmissionId)
+        if (!cancelled) setProblem(newProblem)
+      }
+    })()
 
     return () => {
-      clearInterval(interval)
+      cancelled = true
     }
-  }, [pastSubmissions.submissions, router])
+  }, [runningSubmissionId])
 
   const allSubmissions = useMemo(
     () =>
@@ -178,6 +196,7 @@ export function PastSubmissions({
 
   return (
     <div className="flex flex-col gap-2.5">
+      {problem ? <ResultNotice problem={problem} /> : null}
       <div className="flex items-center justify-between px-0.5">
         <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Past Submissions

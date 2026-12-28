@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import moment from "moment"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { BsGearWideConnected } from "react-icons/bs"
 import { ImSpinner3 } from "react-icons/im"
@@ -46,6 +46,7 @@ import {
   setDiagnosticContext,
 } from "@/lib/client/diagnostics"
 import { notifyProblemStatusChange } from "@/lib/client/problem-status-sync"
+import { refreshPage } from "@/lib/client/refresh-page"
 import { trackEvent } from "@/lib/client/telemetry"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
 import {
@@ -1101,7 +1102,6 @@ function LoadedTestcaseTerminal({
   handleCloseTerminal: () => void
   onCurrentSessionClosed: () => void
 }) {
-  const router = useRouter()
   const celebrationCleanupRef = useRef<(() => void) | null>(null)
   const [running, setRunning] = useState(false)
   const [evaluating, setEvaluating] = useState(false)
@@ -1365,7 +1365,7 @@ function LoadedTestcaseTerminal({
             `Passed ${resp.result.score} / ${resp.result.max_score} points`,
           )
         }
-        router.refresh()
+        void refreshPage()
       }
     } catch {
       toast.error("Evaluation failed", {

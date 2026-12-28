@@ -28,30 +28,18 @@ const STANDALONE_APP_DIR = path.join(
   ".next/standalone/apps/website",
 )
 const STANDALONE_SERVER_PATH = path.join(STANDALONE_APP_DIR, "server.mjs")
+// A second build of the same code. Next.js treats it as an updated website.
+const UPDATED_WEBSITE_DIR = path.join(os.tmpdir(), "easyshell-e2e-updated-site")
+const UPDATED_APP_DIR = path.join(UPDATED_WEBSITE_DIR, "apps/website")
 
-function ensureWebsiteBuilt(): void {
-  const skipBuild =
-    process.env.E2E_SKIP_WEBSITE_BUILD === "1" &&
-    fs.existsSync(STANDALONE_SERVER_PATH)
-
-  if (!skipBuild) {
-    process.stdout.write(
-      "e2e-browser: generating website problem/wiki cache...\n",
-    )
-    execSync("pnpm --filter @easyshell/problems run cache:website", {
-      cwd: ROOT_DIR,
-      stdio: "inherit",
-    })
-
-    process.stdout.write(
-      "e2e-browser: building standalone Next.js website...\n",
-    )
-    execSync("pnpm --filter @easyshell/website build", {
-      cwd: ROOT_DIR,
-      stdio: "inherit",
-    })
-  }
-
+function buildWebsite(): void {
+  // Next.js would reuse the last build's action IDs from its cache. Releases are
+  // built without it, so an updated website never knows the old one's actions.
+  fs.rmSync(path.join(WEBSITE_DIR, ".next"), { recursive: true, force: true })
+  execSync("pnpm --filter @easyshell/website build", {
+    cwd: ROOT_DIR,
+    stdio: "inherit",
+  })
   if (!fs.existsSync(STANDALONE_SERVER_PATH)) {
     throw new Error(
       `Standalone website server missing at ${STANDALONE_SERVER_PATH}`,
@@ -73,7 +61,36 @@ function ensureWebsiteBuilt(): void {
   }
 }
 
+function ensureWebsitesBuilt(): void {
+  const skipBuild =
+    process.env.E2E_SKIP_WEBSITE_BUILD === "1" &&
+    fs.existsSync(STANDALONE_SERVER_PATH) &&
+    fs.existsSync(UPDATED_APP_DIR)
+
+  if (!skipBuild) {
+    process.stdout.write(
+      "e2e-browser: generating website problem/wiki cache...\n",
+    )
+    execSync("pnpm --filter @easyshell/problems run cache:website", {
+      cwd: ROOT_DIR,
+      stdio: "inherit",
+    })
+
+    process.stdout.write(
+      "e2e-browser: building standalone Next.js website twice...\n",
+    )
+    buildWebsite()
+    fs.rmSync(UPDATED_WEBSITE_DIR, { recursive: true, force: true })
+    fs.cpSync(path.join(WEBSITE_DIR, ".next/standalone"), UPDATED_WEBSITE_DIR, {
+      recursive: true,
+      verbatimSymlinks: true,
+    })
+    buildWebsite()
+  }
+}
+
 function spawnWebsiteProcess(opts: {
+  appDir: string
   port: number
   databaseUrl: string
   coordinatorUrl: string
@@ -82,8 +99,8 @@ function spawnWebsiteProcess(opts: {
 }): ChildProcess {
   const websiteUrl = `http://127.0.0.1:${opts.port}`
   const stderrChunks: string[] = []
-  const proc = spawn(process.execPath, [STANDALONE_SERVER_PATH], {
-    cwd: STANDALONE_APP_DIR,
+  const proc = spawn(process.execPath, ["server.mjs"], {
+    cwd: opts.appDir,
     env: {
       ...process.env,
       NODE_ENV: "production",
@@ -120,11 +137,11 @@ function spawnWebsiteProcess(opts: {
 export default async function globalSetup(): Promise<() => Promise<void>> {
   let pgContainer: StartedPostgreSqlContainer | undefined
   let coordinatorProc: ChildProcess | undefined
-  let websiteProc: ChildProcess | undefined
+  const websiteProcs: ChildProcess[] = []
   let createdCoordinatorBundlePath: string | undefined
 
   const cleanup = async () => {
-    await killProcess(websiteProc, "website")
+    for (const proc of websiteProcs) await killProcess(proc, "website")
     await killProcess(coordinatorProc, "coordinator")
     if (pgContainer) {
       try {
@@ -155,7 +172,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     if (coordinatorBuild.createdBundle) {
       createdCoordinatorBundlePath = coordinatorBuild.bundlePath
     }
-    ensureWebsiteBuilt()
+    ensureWebsitesBuilt()
 
     // 2. Boot Postgres 18 + apply real Drizzle migrations.
     pgContainer = await new PostgreSqlContainer("postgres:18-alpine")
@@ -192,20 +209,31 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       "coordinator",
     )
 
-    // 4. Boot real standalone Next.js website backed by Postgres + Coordinator.
-    websiteProc = spawnWebsiteProcess({
-      port: websitePort,
-      databaseUrl,
-      coordinatorUrl,
-      websiteToken,
-      betterAuthSecret,
-    })
-    await waitForHttpHealth(`${websiteUrl}/`, "website", 45_000)
+    // 4. Boot both standalone Next.js websites backed by Postgres + Coordinator.
+    const updatedWebsitePort = await findFreePort("127.0.0.1")
+    const updatedWebsiteUrl = `http://127.0.0.1:${updatedWebsitePort}`
+    for (const { appDir, port } of [
+      { appDir: STANDALONE_APP_DIR, port: websitePort },
+      { appDir: UPDATED_APP_DIR, port: updatedWebsitePort },
+    ]) {
+      websiteProcs.push(
+        spawnWebsiteProcess({
+          appDir,
+          port,
+          databaseUrl,
+          coordinatorUrl,
+          websiteToken,
+          betterAuthSecret,
+        }),
+      )
+      await waitForHttpHealth(`http://127.0.0.1:${port}/`, "website", 45_000)
+    }
 
     fs.writeFileSync(
       BROWSER_STATE_PATH,
       JSON.stringify({
         websiteUrl,
+        updatedWebsiteUrl,
         coordinatorUrl,
         databaseUrl,
       }),

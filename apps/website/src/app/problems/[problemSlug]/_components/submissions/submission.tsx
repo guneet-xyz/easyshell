@@ -37,6 +37,7 @@ import {
   markSubmissionRefreshed,
   notifyProblemStatusChange,
 } from "@/lib/client/problem-status-sync"
+import { refreshPage } from "@/lib/client/refresh-page"
 import { recoverResult, type ResultProblem } from "@/lib/client/result-problem"
 import {
   canRetrySubmission,
@@ -179,7 +180,6 @@ export function Submission({
     let cancelled = false
     let sawInProgress = isNewlyCreatedSubmission(submissionId)
     let cleanupCelebration: (() => void) | null = null
-    let outdated = false
     setProblem(null)
 
     void (async () => {
@@ -189,9 +189,6 @@ export function Submission({
           newInfo = await loadWithRetry(
             () => getSubmissionInfo({ submissionId }),
             () => cancelled,
-            () => {
-              outdated = true
-            },
           )
         } catch (error) {
           if (cancelled) return
@@ -227,10 +224,9 @@ export function Submission({
               notifyProblemStatusChange(problemSlug, "attempted")
             }
 
-            // During an update, a refresh would load the whole page too early.
-            if (!outdated && !hasSubmissionRefreshed(submissionId)) {
+            if (!hasSubmissionRefreshed(submissionId)) {
               markSubmissionRefreshed(submissionId)
-              router.refresh()
+              void refreshPage(() => cancelled)
             }
           }
           break
@@ -243,7 +239,7 @@ export function Submission({
       cancelled = true
       cleanupCelebration?.()
     }
-  }, [problemSlug, router, submissionId, pollingRun])
+  }, [problemSlug, submissionId, pollingRun])
 
   if (selectedTestcaseId)
     return (

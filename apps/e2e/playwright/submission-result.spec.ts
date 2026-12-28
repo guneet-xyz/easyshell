@@ -3,6 +3,8 @@
 // keeps claiming `pending` ones and putting them back, which can undo `storePass`.
 
 import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
@@ -11,6 +13,7 @@ import postgres from "postgres"
 const PROBLEM_PATH = "/problems/say-hello"
 
 let websiteUrl: string
+let updatedWebsiteUrl: string
 let sql: postgres.Sql
 let userId: string
 let signedIn: Awaited<
@@ -23,8 +26,9 @@ test.beforeAll(async ({ playwright }) => {
       path.join(os.tmpdir(), "easyshell-e2e-browser-state.json"),
       "utf8",
     ),
-  ) as { websiteUrl: string; databaseUrl: string }
+  ) as { websiteUrl: string; updatedWebsiteUrl: string; databaseUrl: string }
   websiteUrl = state.websiteUrl
+  updatedWebsiteUrl = state.updatedWebsiteUrl
   sql = postgres(state.databaseUrl, { max: 1 })
 
   const request = await playwright.request.newContext()
@@ -75,8 +79,7 @@ async function storePass(submissionId: number) {
     where submission_id = ${submissionId}`
 }
 
-/** Opens a submission that is still running, and counts what the page does. */
-async function openRunningSubmission(page: Page) {
+async function createRunningSubmission() {
   const [submission] = await sql<Array<{ id: number }>>`
     insert into easyshell_submissions (user_id, problem_id, input)
     values (${userId}, 1, 'true') returning id`
@@ -84,17 +87,24 @@ async function openRunningSubmission(page: Page) {
   await sql`
     insert into easyshell_submission_testcase_queue (submission_id, testcase_id, status)
     values (${id}, 1, 'running')`
+  return id
+}
 
+/** Counts what the page does. */
+function watch(page: Page) {
   const seen = { pageLoads: 0, checks: 0, pageErrors: [] as string[] }
   page.on("request", (request) => {
     if (request.isNavigationRequest()) seen.pageLoads++
     if (request.headers()["next-action"]) seen.checks++
   })
   page.on("pageerror", (error) => seen.pageErrors.push(error.message))
+  return seen
+}
 
-  await page.goto(
-    `${websiteUrl}${PROBLEM_PATH}?tab=submissions&submission=${id}`,
-  )
+async function openRunningSubmission(page: Page, url = websiteUrl) {
+  const id = await createRunningSubmission()
+  const seen = watch(page)
+  await page.goto(`${url}${PROBLEM_PATH}?tab=submissions&submission=${id}`)
   await expect(verdict(page)).toContainText("Running")
   return { id, seen }
 }
@@ -150,6 +160,45 @@ async function updateWebsite(
   return update
 }
 
+/**
+ * Serves the old website and a real second build of it on one address, as the
+ * load balancer does during an update. `isUpdated` picks one for each request.
+ */
+async function serveBothWebsites(
+  isUpdated: (request: http.IncomingMessage) => boolean,
+) {
+  const sent = { toUpdated: 0 }
+  const server = http.createServer((request, response) => {
+    const updated = isUpdated(request)
+    if (updated) sent.toUpdated++
+    const forwarded = http.request(
+      new URL(request.url!, updated ? updatedWebsiteUrl : websiteUrl),
+      { method: request.method, headers: request.headers },
+      (answer) => {
+        response.writeHead(answer.statusCode!, answer.headers)
+        answer.pipe(response)
+      },
+    )
+    forwarded.on("error", () => response.destroy())
+    request.pipe(forwarded)
+  })
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  )
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    sent,
+    close: () => {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+const answerBox = (page: Page) =>
+  page.getByRole("textbox", { name: "Shell command submission" })
+const latest = (page: Page) =>
+  page.getByRole("link", { name: /^Attempt #/ }).first()
 const verdict = (page: Page) => page.getByTestId("submission-verdict-bar")
 const notice = (page: Page) => page.getByTestId("submission-result-notice")
 
@@ -193,6 +242,35 @@ test("a dropped connection doesn't stop the page from showing the result", async
   expect(seen.pageErrors).toEqual([])
 })
 
+test("the list still shows the result when one of its requests never gets an answer", async ({
+  page,
+}) => {
+  const id = await createRunningSubmission()
+  const seen = watch(page)
+  await page.goto(`${websiteUrl}${PROBLEM_PATH}?tab=submissions`)
+  await expect(latest(page)).toContainText("Running")
+  await answerBox(page).fill("echo typed")
+
+  let unanswered = 0
+  await page.route(
+    (url) => url.pathname === PROBLEM_PATH,
+    async (route) => {
+      if (!route.request().headers()["next-action"] || unanswered > 0) {
+        return route.continue()
+      }
+      unanswered++
+    },
+  )
+  await eventually(page, async () => expect(unanswered).toBe(1))
+  await storePass(id)
+
+  await eventually(page, () =>
+    expect(latest(page)).toContainText("Passed", { timeout: 200 }),
+  )
+  await expect(answerBox(page)).toHaveValue("echo typed")
+  expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+})
+
 test("a page waits for a rolling update to end before it reloads", async ({
   page,
 }) => {
@@ -232,10 +310,10 @@ test("a page doesn't reload after the learner leaves the result", async ({
   await eventually(page, async () => expect(update.rejected).toBeGreaterThan(3))
   expect(seen.pageLoads).toBe(1)
 
-  await page.getByRole("link", { name: "Back" }).click()
-  await expect(
-    page.getByRole("textbox", { name: "Shell command submission" }),
-  ).toBeVisible()
+  // The list of attempts would keep checking if it still said "Running".
+  await page.getByRole("link", { name: "Exams" }).first().click()
+  await expect(page).toHaveURL(`${websiteUrl}/exams`)
+  await expect(verdict(page)).toBeHidden()
   const { checks } = seen
   await letTimePass(page, 25)
   expect(seen).toMatchObject({ pageLoads: 1, checks, pageErrors: [] })
@@ -350,4 +428,120 @@ test("a testcase that couldn't be graded can be retried and isn't shown as wrong
   await page.getByTestId("retry-testcase-btn-1").click()
   await expect(verdict(page)).toContainText("Running")
   await expect(page.getByTestId("not-graded-notice")).toBeHidden()
+})
+
+test("an answer being typed is kept while two websites answer in turn", async ({
+  page,
+}) => {
+  let requests = 0
+  let updating = false
+  const websites = await serveBothWebsites(
+    () => updating && requests++ % 2 === 0,
+  )
+  try {
+    const id = await createRunningSubmission()
+    const seen = watch(page)
+    await page.goto(`${websites.url}${PROBLEM_PATH}?tab=submissions`)
+    await answerBox(page).fill("echo next")
+    await expect(latest(page)).toContainText("Running")
+
+    updating = true
+    await eventually(page, async () =>
+      expect(websites.sent.toUpdated).toBeGreaterThan(2),
+    )
+    await storePass(id)
+    await eventually(page, () =>
+      expect(latest(page)).toContainText("Passed", { timeout: 200 }),
+    )
+    await expect(answerBox(page)).toHaveValue("echo next")
+    await expect(answerBox(page)).toBeFocused()
+    expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+  } finally {
+    websites.close()
+  }
+})
+
+test("a learner who is typing when the website is updated chooses when to reload, and keeps the answer", async ({
+  page,
+}) => {
+  let updated = false
+  const websites = await serveBothWebsites(() => updated)
+  try {
+    const id = await createRunningSubmission()
+    const seen = watch(page)
+    await page.goto(`${websites.url}${PROBLEM_PATH}?tab=submissions`)
+    await answerBox(page).fill("echo next")
+    await expect(latest(page)).toContainText("Running")
+
+    updated = true
+    await storePass(id)
+    await eventually(page, () =>
+      expect(notice(page)).toContainText("easyshell was just updated", {
+        timeout: 200,
+      }),
+    )
+    expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+
+    await notice(page).getByRole("button", { name: "Reload page" }).click()
+    await expect(latest(page)).toContainText("Passed")
+    await expect(answerBox(page)).toHaveValue("echo next")
+    await expect(notice(page)).toBeHidden()
+  } finally {
+    websites.close()
+  }
+})
+
+test("a result stays on the page when the website is updated just after it arrives", async ({
+  page,
+}) => {
+  // The old website answers the page's checks, and the updated one everything
+  // else, so the result arrives before the page can tell there was an update.
+  let checkId: string | undefined
+  let updating = false
+  const websites = await serveBothWebsites((request) => {
+    const action = request.headers["next-action"] as string | undefined
+    checkId ??= action
+    return updating && action !== checkId
+  })
+  try {
+    const { id, seen } = await openRunningSubmission(page, websites.url)
+    updating = true
+    await storePass(id)
+
+    await expectPassed(page)
+    await eventually(page, async () =>
+      expect(websites.sent.toUpdated).toBeGreaterThan(0),
+    )
+    await letTimePass(page, 20)
+    await expect(verdict(page)).toContainText("Passed")
+    expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+  } finally {
+    websites.close()
+  }
+})
+
+test("a page opened during an update gets its scripts from the right website", async ({
+  page,
+}) => {
+  // Every script and style is first asked for twice from the wrong website.
+  const websites = await serveBothWebsites(({ url }) => {
+    const { pathname, searchParams } = new URL(url!, websiteUrl)
+    return (
+      pathname.startsWith("/_next/static/") &&
+      Number(searchParams.get("retry")) < 2
+    )
+  })
+  try {
+    const seen = watch(page)
+    const missing: string[] = []
+    page.on("response", (response) => {
+      if (response.status() === 404) missing.push(response.url())
+    })
+    await page.goto(`${websites.url}${PROBLEM_PATH}?tab=submissions`)
+    await expect(answerBox(page)).toBeVisible()
+    expect(missing).toEqual([])
+    expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
+  } finally {
+    websites.close()
+  }
 })

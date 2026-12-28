@@ -6,7 +6,6 @@ import type { FitAddon } from "@xterm/addon-fit"
 import type { ITheme, Terminal } from "@xterm/xterm"
 import { CheckCircle2, Power, RefreshCw, RotateCcw } from "lucide-react"
 import moment from "moment"
-import { useRouter } from "next/navigation"
 import {
   useCallback,
   useEffect,
@@ -50,6 +49,7 @@ import {
   writeStoredPtyFontSize,
   type PtyFontFamilyId,
 } from "@/lib/client/pty-font"
+import { refreshPage } from "@/lib/client/refresh-page"
 import { trackEvent } from "@/lib/client/telemetry"
 import { resolveBrowserPtyWsUrl } from "@/lib/pty-ws-url"
 import { evaluateLiveSession } from "@/lib/server/actions/evaluate-live-session"
@@ -128,7 +128,6 @@ export function PtyTerminal({
   disableCelebration?: boolean
   handleCloseTerminal: () => void
 }) {
-  const router = useRouter()
   const { theme } = useTheme()
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -624,7 +623,7 @@ export function PtyTerminal({
             `Passed ${resp.result.score} / ${resp.result.max_score} points`,
           )
         }
-        router.refresh()
+        void refreshPage()
       }
     } catch {
       recordDiagnosticError(
@@ -647,7 +646,6 @@ export function PtyTerminal({
     hideSubmissionLink,
     onEvaluated,
     problemSlug,
-    router,
     sessionId,
   ])
 

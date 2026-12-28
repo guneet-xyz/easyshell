@@ -27,6 +27,7 @@ import { promisify } from "node:util"
 import { createLogger } from "@easyshell/logger"
 
 import { env } from "../env"
+import { describeError } from "../services/error-details"
 
 const execFileAsync = promisify(execFile)
 const log = createLogger("runner:docker")
@@ -467,8 +468,12 @@ export async function dockerRun(args: DockerRunArgs): Promise<DockerRunResult> {
     log.warn(
       {
         container_name: containerName,
-        stdout: e.stdout,
-        stderr: e.stderr,
+        stdout_length: e.stdout?.length,
+        // Detached, this is only Docker's own error. Otherwise it is also
+        // everything the container printed.
+        ...(detach
+          ? { stderr: e.stderr }
+          : { stderr_length: e.stderr?.length }),
         exit_code: e.code,
       },
       "docker.run.failed",
@@ -807,8 +812,9 @@ export async function dockerDiff(
               0,
               500,
             )
+    // Docker's error can name a file in the container.
     log.warn(
-      { container_name: containerName, error: detail },
+      { container_name: containerName, ...describeError(err) },
       "docker.diff.failed",
     )
     return { ok: false, error: detail }

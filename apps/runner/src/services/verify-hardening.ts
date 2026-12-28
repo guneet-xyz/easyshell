@@ -445,26 +445,49 @@ export function findTamperedSystemPaths(
   entries: readonly DockerDiffEntry[],
   extraProtectedPaths: readonly string[] = [],
 ): string[] {
-  const extraNormalized = extraProtectedPaths
-    .filter((p) => p.length > 0)
-    .map(normalizeDiffPath)
+  const prefixes = protectedPrefixes(extraProtectedPaths)
   const tampered = new Set<string>()
 
   for (const entry of entries) {
     const normalized = normalizeDiffPath(entry.path)
-    const hitSystem =
-      PROTECTED_SYSTEM_PREFIXES.some((prefix) =>
-        matchesProtectedPrefix(normalized, prefix),
-      ) || PROTECTED_PYTHON_SITE_RE.test(normalized)
-    const hitExtra = extraNormalized.some((prefix) =>
-      matchesProtectedPrefix(normalized, prefix),
-    )
-    if (hitSystem || hitExtra) {
+    if (protectedAreaOf(normalized, prefixes) !== undefined) {
       tampered.add(normalized)
     }
   }
 
   return Array.from(tampered).sort()
+}
+
+function protectedPrefixes(extraProtectedPaths: readonly string[]): string[] {
+  return [
+    ...PROTECTED_SYSTEM_PREFIXES,
+    ...extraProtectedPaths.filter((p) => p.length > 0).map(normalizeDiffPath),
+  ]
+}
+
+/** The protected path that a changed path is, or is inside. */
+function protectedAreaOf(
+  normalized: string,
+  prefixes: readonly string[],
+): string | undefined {
+  return (
+    prefixes.find((prefix) => matchesProtectedPrefix(normalized, prefix)) ??
+    (PROTECTED_PYTHON_SITE_RE.test(normalized)
+      ? "/usr/local/lib/python*"
+      : undefined)
+  )
+}
+
+function protectedAreasOf(
+  tamperedPaths: readonly string[],
+  extraProtectedPaths: readonly string[],
+): string[] {
+  const prefixes = protectedPrefixes(extraProtectedPaths)
+  return [
+    ...new Set(
+      tamperedPaths.flatMap((p) => protectedAreaOf(p, prefixes) ?? []),
+    ),
+  ]
 }
 
 export function buildTamperRejectedResult(
@@ -501,7 +524,7 @@ async function checkIntegrityPhase(
   const diff = await dockerDiff(containerName)
   if (!diff.ok) {
     log.warn(
-      { container_name: containerName, phase, error: diff.error },
+      { container_name: containerName, phase },
       "verify-hardening.diff-failed",
     )
     return {
@@ -520,7 +543,8 @@ async function checkIntegrityPhase(
       {
         container_name: containerName,
         phase,
-        tampered_paths: tamperedPaths.slice(0, 20),
+        // Not the paths themselves: learners choose their files' names.
+        tampered_areas: protectedAreasOf(tamperedPaths, extraProtectedPaths),
         tampered_count: tamperedPaths.length,
       },
       "verify-hardening.tamper-detected",

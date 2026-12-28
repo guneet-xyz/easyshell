@@ -13,6 +13,7 @@ import {
   type PtyAttachment,
   type RuntimeRegistry,
 } from "../runtime"
+import { describeError } from "./error-details"
 import { verifyRunnerPtyToken } from "./pty-auth"
 
 const log = createLogger("runner:pty-ws")
@@ -327,10 +328,7 @@ export function attachPtyWebSocketServer(
             return
           }
           log.warn(
-            {
-              container_name: containerName,
-              error: err instanceof Error ? err.message : String(err),
-            },
+            { container_name: containerName, ...describeError(err) },
             "pty-ws.attach-failed",
           )
           if (!socket.destroyed && !upgradeSocketClosed) {
@@ -377,10 +375,7 @@ export function attachPtyWebSocketServer(
     })().catch((err: unknown) => {
       detachUpgradeSocketListeners()
       log.error(
-        {
-          container_name: containerName,
-          error: err instanceof Error ? err.message : String(err),
-        },
+        { container_name: containerName, ...describeError(err) },
         "pty-ws.upgrade-error",
       )
       if (!socket.destroyed) {
@@ -689,7 +684,7 @@ export function bridgePtyStreams(
   ptyConn.on("error", (err) => {
     if (terminated) return
     log.warn(
-      { container_name: containerName, error: err.message },
+      { container_name: containerName, ...describeError(err) },
       "pty-ws.socket-error",
     )
     terminate(1011, "PTY socket error", {

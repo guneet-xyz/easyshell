@@ -18,6 +18,7 @@ import {
 } from "@easyshell/problems/schema"
 
 import { isSafeVerifyCommand } from "../../docker/cli"
+import { describeError } from "../../services/error-details"
 import type { HomeSnapshotResult } from "../../services/home-snapshot"
 import {
   estimateRuntimeMemoryMb,
@@ -750,10 +751,7 @@ export class FirecrackerBackend implements RuntimeBackend {
       return await client.attachPty({ cwd: "/home" })
     } catch (err: unknown) {
       log.warn(
-        {
-          instance_name: params.instanceName,
-          error: err instanceof Error ? err.message : String(err),
-        },
+        { instance_name: params.instanceName, ...describeError(err) },
         "firecracker.attach-pty.failed",
       )
       return null
@@ -769,6 +767,7 @@ export class FirecrackerBackend implements RuntimeBackend {
       return {
         status: "error",
         message: `microVM "${instanceName}" not found`,
+        details: { error_type: "vm_not_found" },
       }
     }
     const client = this.createVmAgentClient(meta)
@@ -793,6 +792,7 @@ export class FirecrackerBackend implements RuntimeBackend {
       return {
         status: "error",
         message: err instanceof Error ? err.message : String(err),
+        details: describeError(err),
       }
     }
   }
@@ -860,7 +860,7 @@ export class FirecrackerBackend implements RuntimeBackend {
       }
       const error = err instanceof Error ? err.message : String(err)
       log.warn(
-        { instance_name: params.instanceName, error },
+        { instance_name: params.instanceName, ...describeError(err) },
         "firecracker.verify.rpc-failed",
       )
       return {
@@ -890,7 +890,8 @@ export class FirecrackerBackend implements RuntimeBackend {
         {
           instance_name: params.instanceName,
           exit_code: res.exitCode,
-          stderr_preview: res.stderr.slice(0, 200),
+          stdout_length: res.stdout.length,
+          stderr_length: res.stderr.length,
         },
         "firecracker.verify.invalid-json",
       )

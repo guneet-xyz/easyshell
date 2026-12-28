@@ -54,6 +54,7 @@ export function ExamWorkspace({
   expiresAtIso,
   serverNowIso,
   initialQuestions,
+  userId,
   isAnonymous,
 }: {
   attemptId: number
@@ -62,6 +63,7 @@ export function ExamWorkspace({
   expiresAtIso: string
   serverNowIso: string
   initialQuestions: Array<ExamWorkspaceQuestion>
+  userId: string
   isAnonymous: boolean
 }) {
   const [questions, setQuestions] =
@@ -582,6 +584,8 @@ export function ExamWorkspace({
                 questionId={selectedQuestion.id}
                 problemId={selectedQuestion.problemId}
                 weight={selectedQuestion.weight}
+                userId={userId}
+                isAnonymous={isAnonymous}
                 disabled={finishing}
                 onRecorded={applyQuestionUpdate}
               />

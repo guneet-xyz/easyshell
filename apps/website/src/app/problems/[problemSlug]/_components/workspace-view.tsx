@@ -82,6 +82,7 @@ export function WorkspaceView({
         runtime={runtime}
         terminalMode={terminalMode}
         gradingMode={gradingMode}
+        userId={userId}
         isAuthenticated={effectiveIsAuthenticated}
         isAnonymous={effectiveIsAnonymous}
         onAnonymousSessionStarted={handleAnonymousSessionStarted}
@@ -100,6 +101,7 @@ export function WorkspaceView({
       runtime={runtime}
       terminalMode={terminalMode}
       gradingMode={gradingMode}
+      userId={userId}
       isAuthenticated={effectiveIsAuthenticated}
       isAnonymous={effectiveIsAnonymous}
       onAnonymousSessionStarted={handleAnonymousSessionStarted}

@@ -113,6 +113,9 @@ function spawnWebsiteProcess(opts: {
       BETTER_AUTH_URL: websiteUrl,
       NEXT_PUBLIC_APP_URL: websiteUrl,
       ADMIN_EMAILS: "admin@easyshell.test",
+      // Turns on sign-in links. Tests create their own, so none are emailed.
+      EMAIL_FROM: "test@easyshell.test",
+      TRUSTED_PROXIES: "127.0.0.1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   })

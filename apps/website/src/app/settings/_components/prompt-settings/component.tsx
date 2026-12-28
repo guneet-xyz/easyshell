@@ -50,12 +50,19 @@ export function PromptSettingsContextProvider({
 }: {
   children: React.ReactNode
 }) {
-  const [multiline, setMultiline] = useState(
-    localStorage.getItem("multiline") === "true",
-  )
+  // Without storage the setting isn't remembered, but the prompt still works.
+  const [multiline, setMultiline] = useState(() => {
+    try {
+      return localStorage.getItem("multiline") === "true"
+    } catch {
+      return false
+    }
+  })
 
   useEffect(() => {
-    localStorage.setItem("multiline", multiline.toString())
+    try {
+      localStorage.setItem("multiline", multiline.toString())
+    } catch {}
   }, [multiline])
 
   return (

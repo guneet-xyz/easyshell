@@ -361,6 +361,7 @@ test("a bug report started while the website is updated isn't lost", async ({
   await expect(page.getByRole("dialog")).toBeHidden()
 
   await expectNotice(page, "easyshell was just updated")
+  await expect(notice(page)).toContainText("Copy anything you've typed")
   expect(seen.pageLoads).toBe(1)
   await page.getByTestId("navbar-report-bug-btn").click()
   await expect(draft).toHaveValue("My draft")
@@ -482,6 +483,7 @@ test("a learner who is typing when the website is updated chooses when to reload
     )
     expect(seen).toMatchObject({ pageLoads: 1, pageErrors: [] })
 
+    await expect(notice(page)).toContainText("An answer you've typed is saved.")
     await notice(page).getByRole("button", { name: "Reload page" }).click()
     await expect(latest(page)).toContainText("Passed")
     await expect(answerBox(page)).toHaveValue("echo next")
@@ -490,6 +492,47 @@ test("a learner who is typing when the website is updated chooses when to reload
     websites.close()
   }
 })
+
+test("a learner whose login ended is told to copy an answer that a reload would lose", async ({
+  page,
+  context,
+}) => {
+  await createRunningSubmission()
+  await page.goto(`${websiteUrl}${PROBLEM_PATH}?tab=submissions`)
+  await answerBox(page).fill("echo next")
+  await updateWebsite(page)
+  await context.clearCookies()
+  await eventually(page, () =>
+    expect(notice(page)).toContainText("Copy anything you've typed", {
+      timeout: 200,
+    }),
+  )
+  await expect(answerBox(page)).toHaveValue("echo next")
+})
+
+for (const answer of ["no answer", "a malformed answer"] as const) {
+  test(`a learner is still told to reload when the login check gets ${answer}`, async ({
+    page,
+  }) => {
+    await createRunningSubmission()
+    await page.goto(`${websiteUrl}${PROBLEM_PATH}?tab=submissions`)
+    await expect(latest(page)).toContainText("Running")
+    await answerBox(page).fill("echo next")
+    await updateWebsite(page)
+    let loginChecks = 0
+    await page.route("**/api/auth/get-session*", async (route) => {
+      loginChecks++
+      if (answer !== "no answer") await route.fulfill({ json: { session: {} } })
+    })
+    await eventually(page, () =>
+      expect(notice(page)).toContainText("Copy anything you've typed", {
+        timeout: 200,
+      }),
+    )
+    expect(loginChecks).toBe(1)
+    await expect(answerBox(page)).toHaveValue("echo next")
+  })
+}
 
 test("a result stays on the page when the website is updated just after it arrives", async ({
   page,

@@ -681,6 +681,7 @@ describe("ExamWorkspace terminal pane height and overflow chain", () => {
         expiresAtIso: "2026-12-14T12:00:00Z",
         serverNowIso: "2026-12-14T11:00:00Z",
         initialQuestions: [sampleQuestion],
+        userId: "user-1",
         isAnonymous: false,
       }),
     )
@@ -711,6 +712,7 @@ describe("ExamWorkspace terminal pane height and overflow chain", () => {
         expiresAtIso: "2026-12-14T12:00:00Z",
         serverNowIso: "2026-12-14T11:00:00Z",
         initialQuestions: [],
+        userId: "user-1",
         isAnonymous: false,
       }),
     )

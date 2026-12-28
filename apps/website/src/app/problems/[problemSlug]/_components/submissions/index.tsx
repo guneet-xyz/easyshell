@@ -29,14 +29,18 @@ export function Submissions({
   problemSlug,
   pastSubmissions,
   gradingMode = "script",
+  userId = null,
   isAuthenticated,
+  isAnonymous = false,
   onAnonymousSessionStarted,
 }: {
   problemId: number
   problemSlug: string
   pastSubmissions: Awaited<ReturnType<typeof getUserSubmissions>>
   gradingMode?: GradingMode
+  userId?: string | null
   isAuthenticated: boolean
+  isAnonymous?: boolean
   onAnonymousSessionStarted?: () => void
 }) {
   const pathname = usePathname()
@@ -80,7 +84,9 @@ export function Submissions({
               <SubmitPrompt
                 problemId={problemId}
                 problemSlug={problemSlug}
+                userId={userId}
                 isAuthenticated={isAuthenticated}
+                isAnonymous={isAnonymous}
                 onAnonymousSessionStarted={onAnonymousSessionStarted}
               />
             </PromptSettingsContextProvider>

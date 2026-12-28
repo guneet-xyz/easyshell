@@ -7,6 +7,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { forgetAnswerDraft, useAnswerDraft } from "@/lib/client/answer-draft"
 import { getTestcaseOutcome } from "@/lib/client/submission-display"
 import { recordExamQuestionSubmission } from "@/lib/server/actions/exams"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
@@ -29,6 +30,8 @@ export function ExamScriptSubmitBox({
   questionId,
   problemId,
   weight,
+  userId,
+  isAnonymous,
   disabled = false,
   onRecorded,
 }: {
@@ -36,10 +39,17 @@ export function ExamScriptSubmitBox({
   questionId: number
   problemId: number
   weight: number
+  userId: string
+  isAnonymous: boolean
   disabled?: boolean
   onRecorded: (update: RecordedQuestionUpdate) => void
 }) {
-  const [input, setInput] = useState("")
+  const {
+    key: draftKey,
+    text: input,
+    setText: setInput,
+    isLocked,
+  } = useAnswerDraft(`exam-${attemptId}:${questionId}`, userId, isAnonymous)
   const [phase, setPhase] = useState<"idle" | "submitting" | "grading">("idle")
   const [lastOutcome, setLastOutcome] = useState<{
     passed: boolean
@@ -149,6 +159,8 @@ export function ExamScriptSubmitBox({
         return
       }
 
+      // An answer that couldn't be graded has to be submitted again.
+      if (!recorded.latestNotGraded) forgetAnswerDraft(draftKey)
       const passedCount =
         finalInfo?.testcases.filter(
           (tc) => tc.status === "finished" && tc.passed === true,
@@ -200,7 +212,7 @@ export function ExamScriptSubmitBox({
     }
   }
 
-  const busy = disabled || phase !== "idle"
+  const busy = disabled || isLocked || phase !== "idle"
 
   return (
     <div className="flex shrink-0 flex-col gap-2 rounded-lg border border-neutral-200 bg-neutral-50/90 p-3 dark:border-neutral-800 dark:bg-neutral-900/80">

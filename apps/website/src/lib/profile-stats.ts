@@ -493,6 +493,8 @@ export interface RecentSubmissionItem {
   problemTitle: string
   difficulty: "easy" | "medium" | "hard"
   passed: boolean
+  /** Not passed, but only because testcases couldn't be graded. */
+  notGraded: boolean
   submittedAtIso: string
 }
 

@@ -1020,8 +1020,10 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
       earnedPoints: 6,
       maxPoints: 10,
       passed: false,
+      notGraded: false,
       latestEarnedPoints: 6,
       latestPassed: false,
+      latestNotGraded: false,
     })
     expect(updateCalls).toHaveLength(1)
     expect(updateCalls[0]?.setValues).toEqual({
@@ -1063,10 +1065,88 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
       earnedPoints: 6,
       maxPoints: 10,
       passed: false,
+      notGraded: false,
       latestEarnedPoints: 4,
       latestPassed: false,
+      latestNotGraded: false,
     })
     expect(updateCalls).toHaveLength(0)
+  })
+
+  it("tells an answer that couldn't be graded from a wrong one, without changing the score", async () => {
+    const attempt = {
+      id: 60,
+      userId: "user-1",
+      passingScore: 67,
+      expiresAt: new Date(Date.now() + 2640_000),
+      status: "in_progress",
+    }
+    const question = {
+      id: 601,
+      attemptId: 60,
+      position: 1,
+      problemId: 1,
+      problemSlug: "say-hello",
+      domainSlug: "essential-commands",
+      domainTitle: "Essential Commands",
+      weight: 10,
+      submissionId: null,
+      earnedPoints: 0,
+      maxPoints: 10,
+      passed: false,
+    }
+    const passed = { testcaseId: 1, status: "finished", passed: true }
+    const wrong = { testcaseId: 2, status: "finished", passed: false }
+    const notGraded = { testcaseId: 3, status: "failed", passed: false }
+
+    for (const [testcases, expected] of [
+      [[passed, notGraded], true],
+      [[passed, wrong, notGraded], false],
+      [[passed, wrong], false],
+    ] as const) {
+      selectQueue.push(
+        [attempt],
+        [question],
+        [{ id: 801, userId: "user-1", problemId: 1 }],
+        [...testcases],
+      )
+      expect(
+        await recordExamQuestionSubmission({
+          attemptId: 60,
+          questionId: 601,
+          submissionId: 801,
+        }),
+      ).toMatchObject({
+        earnedPoints: 0,
+        passed: false,
+        notGraded: expected,
+        latestNotGraded: expected,
+      })
+
+      selectQueue.push(
+        [attempt],
+        [
+          { ...question, submissionId: 801 },
+          { ...question, id: 602, position: 2 },
+        ],
+        testcases.map((testcase) => ({ submissionId: 801, ...testcase })),
+      )
+      expect(await getExamAttempt({ attemptId: 60 })).toMatchObject({
+        questions: [{ notGraded: expected }, { notGraded: false }],
+      })
+    }
+
+    // Retried after the exam recorded it: still no points, but not wrong.
+    for (const status of ["running", "finished"]) {
+      selectQueue.push(
+        [attempt],
+        [{ ...question, submissionId: 801 }],
+        [{ submissionId: 801, status, passed: status === "finished" }],
+      )
+      expect(await getExamAttempt({ attemptId: 60 })).toMatchObject({
+        questions: [{ notGraded: true, passed: false, earnedPoints: 0 }],
+      })
+    }
   })
 
   it("auto-finalizes expired in_progress attempts during getExamAttempt()", async () => {

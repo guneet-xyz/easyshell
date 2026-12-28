@@ -5,7 +5,10 @@ import { and, eq } from "drizzle-orm"
 import { submissions, submissionTestcases } from "@easyshell/db/schema"
 
 import { db } from "@/db"
-import { isLiveVerifyInput } from "@/lib/client/submission-display"
+import {
+  getTestcaseOutcome,
+  isLiveVerifyInput,
+} from "@/lib/client/submission-display"
 import { getProblemInfo, getProblemSlugFromId } from "@/lib/server/problems"
 
 import { getSubmissionInfo } from "./get-submission-info"
@@ -71,7 +74,7 @@ export async function getTestcaseInfo({
 
   // The stored row is then the coordinator's own error, not the learner's result.
   const notGraded = submission.testcases.some(
-    (t) => t.id === testcaseId && t.status === "failed",
+    (t) => t.id === testcaseId && getTestcaseOutcome(t) === "not_graded",
   )
 
   const testcaseInfo = {
@@ -82,7 +85,14 @@ export async function getTestcaseInfo({
     fs: dataFromDb.fs,
     passed: dataFromDb.passed,
     ...(isArchived ? { archived: true as const } : {}),
-    ...(notGraded ? { notGraded: true as const } : {}),
+    ...(notGraded
+      ? {
+          notGraded: true as const,
+          wrongCount: submission.testcases.filter(
+            (t) => getTestcaseOutcome(t) === "wrong",
+          ).length,
+        }
+      : {}),
     ...(dataFromDb.verificationResult
       ? { verificationResult: dataFromDb.verificationResult }
       : {}),

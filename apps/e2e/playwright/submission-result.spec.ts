@@ -340,7 +340,8 @@ test("a testcase that couldn't be graded can be retried and isn't shown as wrong
   await expect(page.getByTestId("not-graded-notice")).toContainText(reassurance)
 
   await page.getByText("Testcase #1").click()
-  await expect(page.getByText("Not graded")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Testcase #1" })).toBeVisible()
+  await expect(page.getByText("Not graded", { exact: true })).toBeVisible()
   await expect(page.getByTestId("not-graded-notice")).toContainText(reassurance)
   await expect(page.getByText("Expected")).toBeHidden()
   await expect(page.getByText("max attempts exceeded")).toBeHidden()

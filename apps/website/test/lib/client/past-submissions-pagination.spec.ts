@@ -22,6 +22,7 @@ function makeSubmission(
     submittedAt: new Date("2026-12-10T12:00:00Z"),
     status,
     passedCount: status === "passed" ? 1 : 0,
+    notGradedCount: 0,
     totalCount: 1,
     score: null,
     maxScore: null,

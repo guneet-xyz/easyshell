@@ -41,6 +41,21 @@ export function formatSubmissionCommandPreview(
   return normalized.length > 0 ? normalized : null
 }
 
+export type TestcaseOutcome = "passed" | "wrong" | "not_graded" | "unfinished"
+
+/**
+ * A testcase with status `failed` couldn't be graded: easyshell failed, not the
+ * answer. A wrong answer is `finished` without having passed.
+ */
+export function getTestcaseOutcome(testcase: {
+  status: string
+  passed?: boolean | null
+}): TestcaseOutcome {
+  if (testcase.status === "failed") return "not_graded"
+  if (testcase.status !== "finished") return "unfinished"
+  return testcase.passed ? "passed" : "wrong"
+}
+
 export function canRetrySubmission(gradingMode: GradingMode): boolean {
   return gradingMode !== "live_verify"
 }

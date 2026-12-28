@@ -6,6 +6,7 @@ import {
   canRetrySubmission,
   formatSubmissionCommandPreview,
   getInlineVerificationResult,
+  getTestcaseOutcome,
   isLiveVerifyInput,
   isLiveVerifySubmission,
 } from "@/lib/client/submission-display"
@@ -21,6 +22,22 @@ const sampleVerificationResult: LiveVerifyResult = {
 }
 
 describe("submission-display helpers", () => {
+  it("tells a testcase that couldn't be graded from a wrong answer", () => {
+    // A testcase that couldn't be graded is stored with `passed: false` too.
+    expect(getTestcaseOutcome({ status: "failed", passed: false })).toBe(
+      "not_graded",
+    )
+    expect(getTestcaseOutcome({ status: "finished", passed: false })).toBe(
+      "wrong",
+    )
+    expect(getTestcaseOutcome({ status: "finished", passed: true })).toBe(
+      "passed",
+    )
+    expect(getTestcaseOutcome({ status: "running", passed: null })).toBe(
+      "unfinished",
+    )
+  })
+
   it("identifies live verification sentinel inputs and excludes normal script commands", () => {
     expect(isLiveVerifyInput("[live verification — session #123]")).toBe(true)
     expect(isLiveVerifyInput("[live verification]")).toBe(true)

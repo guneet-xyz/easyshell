@@ -1,12 +1,13 @@
 "use client"
 
-import { CheckCircle2, Send, XCircle } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Send, XCircle } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { getTestcaseOutcome } from "@/lib/client/submission-display"
 import { recordExamQuestionSubmission } from "@/lib/server/actions/exams"
 import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
 import { newSubmission } from "@/lib/server/actions/new-submission"
@@ -18,6 +19,7 @@ export interface RecordedQuestionUpdate {
   earnedPoints: number
   maxPoints: number
   passed: boolean
+  notGraded: boolean
   latestEarnedPoints: number
   latestPassed: boolean
 }
@@ -41,12 +43,16 @@ export function ExamScriptSubmitBox({
   const [phase, setPhase] = useState<"idle" | "submitting" | "grading">("idle")
   const [lastOutcome, setLastOutcome] = useState<{
     passed: boolean
+    notGraded: boolean
+    notGradedCount: number
     passedCount: number
     totalCount: number
     earnedPoints: number
     maxPoints: number
   } | null>(null)
   const mountedRef = useRef(true)
+  const submitRef = useRef<HTMLButtonElement>(null)
+  const outcomeRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -54,6 +60,16 @@ export function ExamScriptSubmitBox({
       mountedRef.current = false
     }
   }, [])
+
+  // There is no pop-up for this, as it would cover the submit button. Keep the
+  // message in view, unless the learner has scrolled away from the button.
+  useEffect(() => {
+    if (!lastOutcome?.notGraded || !submitRef.current) return
+    const { top, bottom } = submitRef.current.getBoundingClientRect()
+    if (bottom > 0 && top < window.innerHeight) {
+      outcomeRef.current?.scrollIntoView({ block: "nearest" })
+    }
+  }, [lastOutcome])
 
   async function handleSubmit() {
     if (disabled || phase !== "idle") return
@@ -138,9 +154,15 @@ export function ExamScriptSubmitBox({
           (tc) => tc.status === "finished" && tc.passed === true,
         ).length ?? (recorded.latestPassed ? 1 : 0)
       const totalCount = finalInfo?.testcases.length ?? 1
+      const notGradedCount =
+        finalInfo?.testcases.filter(
+          (tc) => getTestcaseOutcome(tc) === "not_graded",
+        ).length ?? 0
 
       setLastOutcome({
         passed: recorded.latestPassed,
+        notGraded: recorded.latestNotGraded,
+        notGradedCount,
         passedCount,
         totalCount,
         earnedPoints: recorded.latestEarnedPoints,
@@ -153,13 +175,14 @@ export function ExamScriptSubmitBox({
         earnedPoints: recorded.earnedPoints,
         maxPoints: recorded.maxPoints,
         passed: recorded.passed,
+        notGraded: recorded.notGraded,
         latestEarnedPoints: recorded.latestEarnedPoints,
         latestPassed: recorded.latestPassed,
       })
 
       if (recorded.latestPassed) {
         toast.success(`Task passed! +${recorded.latestEarnedPoints} pts`)
-      } else {
+      } else if (!recorded.latestNotGraded) {
         toast.warning(
           `Passed ${passedCount}/${totalCount} testcases (0 / ${weight} pts)`,
         )
@@ -208,6 +231,7 @@ export function ExamScriptSubmitBox({
           }}
         />
         <Button
+          ref={submitRef}
           type="button"
           data-testid="exam-script-submit-btn"
           disabled={busy}
@@ -235,24 +259,38 @@ export function ExamScriptSubmitBox({
 
       {lastOutcome ? (
         <div
+          ref={outcomeRef}
+          role={lastOutcome.notGraded ? "alert" : undefined}
           className={cn(
-            "flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs",
+            "flex scroll-mb-4 items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs",
             lastOutcome.passed
               ? "border-emerald-300/80 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/30 dark:text-emerald-300"
-              : "border-rose-300/80 bg-rose-50/70 text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/30 dark:text-rose-300",
+              : lastOutcome.notGraded
+                ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
+                : "border-rose-300/80 bg-rose-50/70 text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/30 dark:text-rose-300",
           )}
         >
           <span className="inline-flex items-center gap-1.5 font-medium">
             {lastOutcome.passed ? (
               <CheckCircle2 className="size-3.5 shrink-0" />
+            ) : lastOutcome.notGraded ? (
+              <AlertTriangle className="size-3.5 shrink-0" />
             ) : (
               <XCircle className="size-3.5 shrink-0" />
             )}
-            {lastOutcome.passed
-              ? `All ${lastOutcome.totalCount} testcases passed`
-              : `${lastOutcome.passedCount} / ${lastOutcome.totalCount} testcases passed`}
+            <span>
+              {lastOutcome.passed
+                ? `All ${lastOutcome.totalCount} testcases passed`
+                : `${lastOutcome.notGraded ? "Not graded · " : ""}${lastOutcome.passedCount} / ${lastOutcome.totalCount} testcases passed${!lastOutcome.notGraded && lastOutcome.notGradedCount > 0 ? ` · ${lastOutcome.notGradedCount} not graded` : ""}`}
+              {lastOutcome.notGraded ? (
+                <>
+                  <br />
+                  This doesn&apos;t mean your answer is wrong. Submit it again.
+                </>
+              ) : null}
+            </span>
           </span>
-          <span className="font-geist-mono font-semibold">
+          <span className="shrink-0 font-geist-mono font-semibold">
             {lastOutcome.earnedPoints} / {lastOutcome.maxPoints} pts
           </span>
         </div>

@@ -1,6 +1,6 @@
 "use server"
 
-import { and, asc, desc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, inArray } from "drizzle-orm"
 
 import {
   examAttemptQuestions,
@@ -17,6 +17,7 @@ import type {
 } from "@easyshell/problems/schema"
 
 import { db } from "@/db"
+import { getTestcaseOutcome } from "@/lib/client/submission-display"
 import {
   assembleExamQuestions,
   computeExamScore,
@@ -76,6 +77,8 @@ export interface EnrichedExamQuestion extends ExamAttemptQuestionRecord {
   gradingMode: GradingMode
   publicTestcaseIds: Array<number>
   hasEditorial: boolean
+  /** The answer earned no points, but no testcase was wrong. */
+  notGraded: boolean
 }
 
 export type StartExamAttemptResponse =
@@ -108,8 +111,10 @@ export type RecordExamQuestionSubmissionResponse =
       earnedPoints: number
       maxPoints: number
       passed: boolean
+      notGraded: boolean
       latestEarnedPoints: number
       latestPassed: boolean
+      latestNotGraded: boolean
     }
   | {
       status: "pending"
@@ -647,6 +652,8 @@ export async function recordExamQuestionSubmission({
           ),
         })
 
+  const latestNotGraded = !latestPassed && hasNoWrongTestcase(testcaseRows)
+
   // Keep the user's highest recorded score for this exam task while always
   // linking at least the first submission.
   const shouldUpdate =
@@ -682,9 +689,53 @@ export async function recordExamQuestionSubmission({
     earnedPoints: savedEarnedPoints,
     maxPoints: question.maxPoints,
     passed: savedPassed,
+    notGraded: savedEarnedPoints === 0 && !savedPassed && latestNotGraded,
     latestEarnedPoints,
     latestPassed,
+    latestNotGraded,
   }
+}
+
+function hasNoWrongTestcase(
+  testcases: Array<{ status: string; passed: boolean | null }>,
+): boolean {
+  return (
+    testcases.length > 0 &&
+    testcases.every((testcase) => getTestcaseOutcome(testcase) !== "wrong")
+  )
+}
+
+/**
+ * Of these answers that earned no points, the ones without a wrong testcase.
+ * That includes one that was retried after the exam recorded it, and passed.
+ */
+async function findNotGraded(
+  submissionIds: Array<number>,
+): Promise<ReadonlySet<number | null>> {
+  if (submissionIds.length === 0) return new Set()
+  const rows = await db
+    .select({
+      submissionId: submissionTestcaseQueue.submissionId,
+      status: submissionTestcaseQueue.status,
+      passed: submissionTestcases.passed,
+    })
+    .from(submissionTestcaseQueue)
+    .leftJoin(
+      submissionTestcases,
+      and(
+        eq(
+          submissionTestcaseQueue.submissionId,
+          submissionTestcases.submissionId,
+        ),
+        eq(submissionTestcaseQueue.testcaseId, submissionTestcases.testcaseId),
+      ),
+    )
+    .where(inArray(submissionTestcaseQueue.submissionId, submissionIds))
+  return new Set(
+    submissionIds.filter((id) =>
+      hasNoWrongTestcase(rows.filter((row) => row.submissionId === id)),
+    ),
+  )
 }
 
 export async function finishExamAttempt({
@@ -829,6 +880,12 @@ export async function getExamAttempt({
     score = computeExamScore(rawQuestions, attempt.passingScore)
   }
 
+  const notGradedSubmissionIds = await findNotGraded(
+    rawQuestions
+      .filter((q) => !q.passed && q.earnedPoints === 0)
+      .flatMap((q) => q.submissionId ?? []),
+  )
+
   const enrichedQuestions: Array<EnrichedExamQuestion> = await Promise.all(
     rawQuestions.map(async (q) => {
       try {
@@ -841,6 +898,7 @@ export async function getExamAttempt({
           .map((tc) => tc.id)
         return {
           ...q,
+          notGraded: notGradedSubmissionIds.has(q.submissionId),
           title: info.title,
           description: info.description,
           difficulty: info.difficulty,
@@ -854,6 +912,7 @@ export async function getExamAttempt({
       } catch {
         return {
           ...q,
+          notGraded: notGradedSubmissionIds.has(q.submissionId),
           title: q.problemSlug,
           description: "",
           difficulty: "medium" as const,

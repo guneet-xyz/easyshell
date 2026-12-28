@@ -3,6 +3,7 @@ import { and, desc, eq, gt, sql } from "drizzle-orm"
 import {
   examAttempts,
   submissions,
+  submissionTestcaseQueue,
   submissionTestcases,
   userDailyActivity,
 } from "@easyshell/db/schema"
@@ -93,6 +94,11 @@ async function loadProblemCatalog(options?: { includeRetired?: boolean }) {
   return { slugs, infos, byId }
 }
 
+const testcaseQueueRow = and(
+  eq(submissionTestcaseQueue.submissionId, submissionTestcases.submissionId),
+  eq(submissionTestcaseQueue.testcaseId, submissionTestcases.testcaseId),
+)
+
 /**
  * Builds the SQL query for a single page of graded user submissions.
  *
@@ -122,6 +128,7 @@ export function buildProfileSubmissionsPageQuery(
         problemId: submissions.problemId,
         submittedAt: submissions.submittedAt,
         passed: sql<boolean>`true`.as("passed"),
+        notGraded: sql<boolean>`false`.as("not_graded"),
       })
       .from(submissions)
       .where(
@@ -143,12 +150,14 @@ export function buildProfileSubmissionsPageQuery(
         problemId: submissions.problemId,
         submittedAt: submissions.submittedAt,
         passed: sql<boolean>`false`.as("passed"),
+        notGraded: sql<boolean>`false`.as("not_graded"),
       })
       .from(submissions)
       .where(
         and(
           eq(submissions.userId, userId),
-          sql`exists (select 1 from ${submissionTestcases} where ${submissionTestcases.submissionId} = ${submissions.id} and ${submissionTestcases.passed} = false)`,
+          // Not one that only has testcases that couldn't be graded.
+          sql`exists (select 1 from ${submissionTestcases} left join ${submissionTestcaseQueue} on ${testcaseQueueRow} where ${submissionTestcases.submissionId} = ${submissions.id} and ${submissionTestcases.passed} = false and ${submissionTestcaseQueue.status} is distinct from 'failed')`,
         ),
       )
       .orderBy(desc(submissions.submittedAt), desc(submissions.id))
@@ -185,12 +194,17 @@ export function buildProfileSubmissionsPageQuery(
         sql<boolean>`coalesce(bool_and(${submissionTestcases.passed}), false)`.as(
           "passed",
         ),
+      notGraded:
+        sql<boolean>`not bool_and(${submissionTestcases.passed}) and bool_and(${submissionTestcases.passed} or ${submissionTestcaseQueue.status} is not distinct from 'failed')`.as(
+          "not_graded",
+        ),
     })
     .from(userSubmissions)
     .innerJoin(
       submissionTestcases,
       eq(userSubmissions.submissionId, submissionTestcases.submissionId),
     )
+    .leftJoin(submissionTestcaseQueue, testcaseQueueRow)
     .groupBy(
       userSubmissions.submissionId,
       userSubmissions.problemId,
@@ -520,6 +534,7 @@ export async function getProfileSubmissionsPage({
       problemTitle: info.title,
       difficulty: info.difficulty,
       passed: Boolean(row.passed),
+      notGraded: Boolean(row.notGraded),
       submittedAtIso: row.submittedAt.toISOString(),
     })
   }

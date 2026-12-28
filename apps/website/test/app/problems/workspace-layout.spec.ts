@@ -659,6 +659,7 @@ describe("ExamWorkspace terminal pane height and overflow chain", () => {
     maxPoints: 10,
     earnedPoints: 0,
     passed: false,
+    notGraded: false,
     flagged: false,
     submissionId: null,
     terminalMode: "pty" as const,

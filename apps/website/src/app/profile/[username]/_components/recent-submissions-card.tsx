@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Loader2,
@@ -262,6 +263,11 @@ export function RecentSubmissionsCard({
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                       <CheckCircle2 className="size-3.5" aria-hidden="true" />
                       Passed
+                    </span>
+                  ) : item.notGraded ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-geist-mono text-[11px] font-semibold text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300">
+                      <AlertTriangle className="size-3.5" aria-hidden="true" />
+                      Not graded
                     </span>
                   ) : (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 font-geist-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">

@@ -147,6 +147,7 @@ export function ExamWorkspace({
               submissionId: update.submissionId,
               earnedPoints: update.earnedPoints,
               passed: update.passed,
+              notGraded: update.notGraded,
             }
           : q,
       ),
@@ -209,6 +210,7 @@ export function ExamWorkspace({
         earnedPoints: resp.earnedPoints,
         maxPoints: resp.maxPoints,
         passed: resp.passed,
+        notGraded: resp.notGraded,
         latestEarnedPoints: resp.latestEarnedPoints,
         latestPassed: resp.latestPassed,
       })
@@ -494,14 +496,22 @@ export function ExamWorkspace({
                     "mt-2 flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs",
                     selectedQuestion.passed
                       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-                      : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+                      : selectedQuestion.notGraded
+                        ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
                   )}
                 >
                   <span className="inline-flex items-center gap-1.5 font-medium">
-                    <CheckCircle2 className="size-3.5" />
+                    {selectedQuestion.notGraded ? (
+                      <AlertTriangle className="size-3.5" />
+                    ) : (
+                      <CheckCircle2 className="size-3.5" />
+                    )}
                     {selectedQuestion.passed
                       ? "Evaluated & Passed"
-                      : "Evaluated (Best Recorded Score)"}
+                      : selectedQuestion.notGraded
+                        ? "Not graded. Submit your answer again."
+                        : "Evaluated (Best Recorded Score)"}
                   </span>
                   <span className="font-geist-mono font-semibold">
                     {selectedQuestion.earnedPoints} /{" "}

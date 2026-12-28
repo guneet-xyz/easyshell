@@ -1,7 +1,7 @@
 // ==========================================
 // watchdog.ts — coordinator-side periodic sweepers.
 //
-// 6 sweepers per the protocol contract:
+// 7 sweepers per the protocol contract:
 //   0. pingActiveRunners    — every  3s — actively probe active runners'
 //                            `/health.ping` endpoint; mark `stale` once
 //                            consecutive failures exceed WATCHDOG_MAX_MISSED_PINGS
@@ -17,9 +17,11 @@
 //                            NOT make it back to "pending" (or "failed"
 //                            if attempts exhausted). Defensive layer
 //                            for crashes mid-markJobLost.
-//   4. expireTerminalSessions — every 60s — soft-delete terminal_session
+//   4. requeueAbandonedRows — every 15s — put back queue rows that are
+//                            "running" although no job is working on them.
+//   5. expireTerminalSessions — every 60s — soft-delete terminal_session
 //                              rows past their expiresAt.
-//   5. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
+//   6. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
 //                                       user rows older than 48h once their
 //                                       sessions have expired/deleted.
 //
@@ -46,6 +48,11 @@ import { createLogger } from "@easyshell/logger"
 import { db } from "../db"
 import { env } from "../env"
 import { errorText } from "../services/db-error"
+import { UNASSIGNED_RUNNER_ID } from "../services/jobs"
+import {
+  releaseAbandonedQueueRows,
+  releaseQueueRow,
+} from "../services/queue-rows"
 import {
   createRunnerClientFromDb,
   pingRunnerHealth,
@@ -81,6 +88,8 @@ const RUNNER_STALE_AFTER_MS = 30_000
 export const JOB_STALE_AFTER_MS = 10_000
 const JOB_BATCH_SIZE = 20
 const TERMINAL_BATCH_SIZE = 20
+const ABANDONED_ROW_AFTER_MS = 30_000
+const RUNNER_REPORTED_UNKNOWN = "runner reported unknown"
 const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
 
 // ─── 0. Active runner health-ping sweeper ───────────────────────────────────
@@ -267,7 +276,7 @@ export async function watchdogJobs(options?: {
         .where(eq(executionJobs.id, job.id))
 
       if (status.status === "unknown") {
-        await markJobLost(job.id, "runner reported unknown")
+        await markJobLost(job.id, RUNNER_REPORTED_UNKNOWN)
       } else if (
         status.status === "succeeded" ||
         status.status === "failed" ||
@@ -342,7 +351,10 @@ async function markJobLost(jobId: string, reason: string): Promise<void> {
 
   if (job.submissionId == null || job.testcaseId == null) return
 
-  await requeueOrFailQueueRow(jobId, job.submissionId, job.testcaseId, reason)
+  await requeueOrFailQueueRow(
+    { ...job, submissionId: job.submissionId, testcaseId: job.testcaseId },
+    reason,
+  )
 }
 
 // ─── 3. Lost-job requeue sweeper (defensive: catch orphans) ─────────────────
@@ -353,9 +365,11 @@ export async function requeueLostJobs(): Promise<void> {
   // crash after UPDATE execution_job but before UPDATE queue row).
   const orphans = await db
     .select({
-      jobId: executionJobs.id,
+      id: executionJobs.id,
       submissionId: executionJobs.submissionId,
       testcaseId: executionJobs.testcaseId,
+      runnerId: executionJobs.runnerId,
+      acceptedAt: executionJobs.acceptedAt,
       errorMessage: executionJobs.errorMessage,
     })
     .from(executionJobs)
@@ -379,16 +393,18 @@ export async function requeueLostJobs(): Promise<void> {
     if (orphan.submissionId == null || orphan.testcaseId == null) continue
     try {
       await requeueOrFailQueueRow(
-        orphan.jobId,
-        orphan.submissionId,
-        orphan.testcaseId,
+        {
+          ...orphan,
+          submissionId: orphan.submissionId,
+          testcaseId: orphan.testcaseId,
+        },
         orphan.errorMessage ?? "lost — orphaned",
       )
-      log.info({ job_id: orphan.jobId }, "watchdog.orphan-requeued")
+      log.info({ job_id: orphan.id }, "watchdog.orphan-requeued")
     } catch (err: unknown) {
       log.error(
         {
-          job_id: orphan.jobId,
+          job_id: orphan.id,
           error: errorText(err),
         },
         "watchdog.requeue-failed",
@@ -397,12 +413,37 @@ export async function requeueLostJobs(): Promise<void> {
   }
 }
 
+type LostJob = Pick<
+  typeof executionJobs.$inferSelect,
+  "id" | "runnerId" | "acceptedAt"
+> & { submissionId: number; testcaseId: number }
+
+/**
+ * Whether the coordinator stopped before a runner got the job: none was chosen
+ * yet, or the chosen one has never heard of it.
+ */
+function neverStarted(job: LostJob, reason: string): boolean {
+  return (
+    job.acceptedAt === null &&
+    (job.runnerId === UNASSIGNED_RUNNER_ID ||
+      reason === RUNNER_REPORTED_UNKNOWN)
+  )
+}
+
 async function requeueOrFailQueueRow(
-  jobId: string,
-  submissionId: number,
-  testcaseId: number,
+  job: LostJob,
   reason: string,
 ): Promise<void> {
+  const { id: jobId, submissionId, testcaseId } = job
+  if (neverStarted(job, reason)) {
+    await releaseQueueRow(db, { jobId, submissionId, testcaseId }, reason)
+    log.info(
+      { job_id: jobId, submission_id: submissionId, testcase_id: testcaseId },
+      "watchdog.unstarted-job-requeued",
+    )
+    return
+  }
+
   const heldByJob = and(
     eq(submissionTestcaseQueue.submissionId, submissionId),
     eq(submissionTestcaseQueue.testcaseId, testcaseId),
@@ -463,7 +504,22 @@ async function requeueOrFailQueueRow(
   }
 }
 
-// ─── 4. Terminal session expiry sweeper ─────────────────────────────────────
+// ─── 4. Queue rows that no job is working on ────────────────────────────────
+
+export async function requeueAbandonedRows(): Promise<void> {
+  const released = await releaseAbandonedQueueRows(
+    db,
+    new Date(Date.now() - ABANDONED_ROW_AFTER_MS),
+  )
+  for (const row of released) {
+    log.warn(
+      { submission_id: row.submissionId, testcase_id: row.testcaseId },
+      "watchdog.abandoned-row-requeued",
+    )
+  }
+}
+
+// ─── 5. Terminal session expiry sweeper ─────────────────────────────────────
 
 export async function expireTerminalSessions(): Promise<void> {
   const now = new Date()
@@ -487,7 +543,7 @@ export async function expireTerminalSessions(): Promise<void> {
   }
 }
 
-// ─── 5. Abandoned anonymous user cleanup sweeper ────────────────────────────
+// ─── 6. Abandoned anonymous user cleanup sweeper ────────────────────────────
 
 export async function cleanupAbandonedAnonymousUsers(options?: {
   now?: Date
@@ -571,6 +627,10 @@ export function startWatchdog(): WatchdogHandle {
     setInterval(runSafely("watchdog-jobs", watchdogJobs), WATCHDOG_INTERVAL_MS),
     setInterval(
       runSafely("requeue-lost", requeueLostJobs),
+      REQUEUE_INTERVAL_MS,
+    ),
+    setInterval(
+      runSafely("abandoned-rows", requeueAbandonedRows),
       REQUEUE_INTERVAL_MS,
     ),
     setInterval(

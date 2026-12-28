@@ -57,18 +57,21 @@ vi.mock("../../coordinator/src/services/problems", () => ({
 let sql: postgres.Sql
 let watchdog: typeof import("../../coordinator/src/workers/watchdog")
 let poller: typeof import("../../coordinator/src/workers/queue-poller")
+let dispatcher: typeof import("../../coordinator/src/services/dispatcher")
 let jobs: typeof import("../../coordinator/src/routers/jobs")
 let closeDb: (typeof import("../../coordinator/src/db"))["closeDb"]
 
 /**
  * The coordinator's way to Postgres. `dropConnection` ends the connection that
- * records an accepted job, right `before` Postgres gets the update, or `after`
- * Postgres saved it but before the coordinator hears so.
+ * sends the bytes in `at`, right `before` Postgres gets them, or `after` Postgres
+ * handled them but before the coordinator hears so.
  */
-let dropConnection: "before" | "after" | null = null
+let dropConnection: { when: "before" | "after"; at: Buffer } | null = null
 let proxy: net.Server
 /** The new status with its length in front, unlike the `accepted_at` column. */
 const ACCEPTED_VALUE = Buffer.from("\0\0\0\x08accepted")
+const JOB_INSERT = Buffer.from('insert into "easyshell_execution_job"')
+const COMMIT = Buffer.from("commit")
 
 async function startProxy(databaseUrl: string): Promise<string> {
   const url = new URL(databaseUrl)
@@ -80,8 +83,8 @@ async function startProxy(databaseUrl: string): Promise<string> {
     const server = net.connect(postgresAddress)
     let dropNextReply = false
     client.on("data", (data) => {
-      if (dropConnection && data.includes(ACCEPTED_VALUE)) {
-        const when = dropConnection
+      if (dropConnection && data.includes(dropConnection.at)) {
+        const { when } = dropConnection
         dropConnection = null
         if (when === "before") return client.destroy()
         dropNextReply = true
@@ -135,6 +138,7 @@ beforeAll(async () => {
   vi.stubEnv("LOG_LEVEL", "fatal")
   watchdog = await import("../../coordinator/src/workers/watchdog")
   poller = await import("../../coordinator/src/workers/queue-poller")
+  dispatcher = await import("../../coordinator/src/services/dispatcher")
   jobs = await import("../../coordinator/src/routers/jobs")
   ;({ closeDb } = await import("../../coordinator/src/db"))
 
@@ -183,7 +187,7 @@ async function startAttempt(): Promise<string> {
 async function startDispatch() {
   const item = await poller.claimNextQueueItem()
   if (!item) throw new Error("Nothing is waiting to be graded")
-  return { jobId: item.jobId, dispatched: poller.processClaimedItem(item) }
+  return { jobId: item.jobId, dispatched: dispatcher.dispatch(item.jobId) }
 }
 
 /** Starts an attempt whose runner hasn't answered yet when it is declared lost. */
@@ -421,7 +425,7 @@ it("keeps a newer attempt's result when an old dispatch fails late", async () =>
   expect(await jobStatus(old.jobId)).toBe("lost")
   expect(await stateOf(id)).toMatchObject({
     status: "finished",
-    attempts: 2,
+    attempts: 1,
     results: [PASSED],
   })
 })
@@ -525,7 +529,7 @@ it.each(["before", "after"] as const)(
   async (when) => {
     const id = await submit()
     runner.accept.mockImplementationOnce(async () => {
-      dropConnection = when
+      dropConnection = { when, at: ACCEPTED_VALUE }
       return { status: "accepted" }
     })
 
@@ -621,6 +625,240 @@ it("doesn't give up on a result while the database is failing", async () => {
   expect(await stateOf(id)).toMatchObject({
     status: "finished",
     attempts: 1,
+    results: [PASSED],
+  })
+})
+
+/** Runs `check` while a claim is halfway: what a coordinator killed then leaves. */
+async function claimHalfway(check: () => Promise<void>) {
+  await sql.unsafe(`
+    create function wait() returns trigger language plpgsql as
+      $$ begin perform pg_advisory_xact_lock(731); return new; end $$;
+    create trigger wait before insert on easyshell_execution_job
+      for each row execute function wait()`)
+  const lock = await sql.reserve()
+  try {
+    await lock`select pg_advisory_lock(731)`
+    const claim = poller.claimNextQueueItem()
+    await vi.waitFor(async () => {
+      const waiting = await sql`
+        select 1 from pg_locks where locktype = 'advisory' and not granted`
+      expect(waiting).toHaveLength(1)
+    })
+    await check()
+    await lock`select pg_advisory_unlock(731)`
+    return await claim
+  } finally {
+    await lock`select pg_advisory_unlock_all()`
+    lock.release()
+    await sql.unsafe(`drop function wait() cascade`)
+  }
+}
+
+const WAITING = { status: "pending", attempts: 0, claimedBy: null, results: [] }
+
+it("leaves a testcase waiting if the coordinator stops before its job exists", async () => {
+  const id = await submit()
+
+  const item = await claimHalfway(async () => {
+    expect(await stateOf(id)).toEqual(WAITING)
+    // Another coordinator skips it instead of claiming it too.
+    await expect(poller.claimNextQueueItem()).resolves.toBeNull()
+  })
+
+  expect(await stateOf(id)).toMatchObject({
+    status: "running",
+    attempts: 1,
+    claimedBy: item!.jobId,
+  })
+  expect(await jobStatus(item!.jobId)).toBe("dispatched")
+})
+
+it("survives losing the database connection while it claims a testcase", async () => {
+  const id = await submit()
+  dropConnection = { when: "before", at: JOB_INSERT }
+
+  await expect(poller.claimNextQueueItem()).rejects.toThrow()
+
+  expect(dropConnection).toBeNull()
+  expect(await stateOf(id)).toEqual(WAITING)
+  await report(await startAttempt())
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    attempts: 1,
+    results: [PASSED],
+  })
+})
+
+it("requeues a claimed testcase if the coordinator never hears that its claim was saved", async () => {
+  const id = await submit()
+  dropConnection = { when: "after", at: COMMIT }
+
+  await expect(poller.claimNextQueueItem()).rejects.toThrow()
+
+  const { status, claimedBy } = await stateOf(id)
+  expect(status).toBe("running")
+  await goQuiet(claimedBy!)
+  await watchdog.watchdogJobs()
+  expect(await stateOf(id)).toEqual(WAITING)
+})
+
+it("doesn't use up attempts when the coordinator keeps stopping before a runner has the job", async () => {
+  const id = await submit()
+  for (let i = 0; i <= MAX_ATTEMPTS; i++) {
+    const { jobId } = (await poller.claimNextQueueItem())!
+    await goQuiet(jobId)
+    if (i % 2) {
+      // This time a runner was chosen, but the request never reached it.
+      await sql`
+        update easyshell_execution_job set runner_id = ${RUNNER_ID}
+        where id = ${jobId}`
+    }
+    await watchdog.watchdogJobs()
+    expect(await jobStatus(jobId)).toBe("lost")
+    expect(await stateOf(id)).toEqual(WAITING)
+  }
+
+  await report(await startAttempt())
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
+    attempts: 1,
+    results: [PASSED],
+  })
+})
+
+it("doesn't let a testcase that can't be claimed block the others", async () => {
+  const broken = await submit()
+  const id = await submit()
+  await sql.unsafe(`
+    create function refuse() returns trigger language plpgsql as
+      $$ begin
+        if new.submission_id = ${broken} then raise exception 'refused'; end if;
+        return new;
+      end $$;
+    create trigger refuse before insert on easyshell_execution_job
+      for each row execute function refuse()`)
+  try {
+    await expect(poller.claimNextQueueItem()).rejects.toThrow()
+    expect((await poller.claimNextQueueItem())?.submissionId).toBe(id)
+  } finally {
+    await sql.unsafe(`drop function refuse() cascade`)
+  }
+  expect(await stateOf(broken)).toEqual(WAITING)
+})
+
+it("never claims a testcase twice when many claims run at once", async () => {
+  for (let i = 0; i < 12; i++) await submit()
+
+  const items = await Promise.all(
+    Array.from({ length: 20 }, () => poller.claimNextQueueItem()),
+  )
+
+  const claimed = items.flatMap((item) => (item ? [item.submissionId] : []))
+  expect(claimed.length).toBeGreaterThan(0)
+  expect(new Set(claimed).size).toBe(claimed.length)
+  const jobsPerTestcase = await sql<Array<{ jobs: number }>>`
+    select count(*)::int as jobs from easyshell_execution_job
+    group by submission_id`
+  expect(jobsPerTestcase.map(({ jobs }) => jobs)).toEqual(claimed.map(() => 1))
+})
+
+/** A row as an older coordinator leaves it when it stops at the wrong moment. */
+async function submitClaimed({
+  claimedBy = "no-such-job" as string | null,
+  secondsAgo = 60,
+  attempts = 1,
+} = {}) {
+  const id = await submit()
+  await sql`
+    update easyshell_submission_testcase_queue
+    set status = 'running', attempts = ${attempts}, claimed_by = ${claimedBy},
+      claimed_at = now() - make_interval(secs => ${secondsAgo})
+    where submission_id = ${id}`
+  return id
+}
+
+it("recovers testcases that an older coordinator left without a job", async () => {
+  const id = await submitClaimed()
+  const noClaim = await submitClaimed({ claimedBy: null })
+  const lastAttempt = await submitClaimed({ attempts: MAX_ATTEMPTS })
+
+  await watchdog.requeueAbandonedRows()
+
+  expect(await stateOf(id)).toEqual(WAITING)
+  expect(await stateOf(noClaim)).toEqual(WAITING)
+  expect(await stateOf(lastAttempt)).toEqual({
+    ...WAITING,
+    attempts: MAX_ATTEMPTS - 1,
+  })
+  for (let i = 0; i < 3; i++) await report(await startAttempt())
+  expect(await stateOf(lastAttempt)).toMatchObject({
+    status: "finished",
+    results: [PASSED],
+  })
+})
+
+it("recovers a testcase whose job failed without putting it back", async () => {
+  const id = await submit()
+  const { jobId } = (await poller.claimNextQueueItem())!
+  await sql`
+    update easyshell_submission_testcase_queue
+    set claimed_at = now() - interval '1 minute' where submission_id = ${id}`
+  await sql`
+    update easyshell_execution_job set status = 'failed', finished_at = now()
+    where id = ${jobId}`
+
+  // An older coordinator may be about to put it back itself.
+  await watchdog.requeueAbandonedRows()
+  expect(await stateOf(id)).toMatchObject({ status: "running" })
+
+  await sql`
+    update easyshell_execution_job set finished_at = now() - interval '1 minute'
+    where id = ${jobId}`
+  await watchdog.requeueAbandonedRows()
+  expect(await stateOf(id)).toEqual(WAITING)
+})
+
+it("leaves a testcase alone while an older coordinator may still create its job", async () => {
+  const id = await submitClaimed({ secondsAgo: 20 })
+
+  await watchdog.requeueAbandonedRows()
+
+  expect(await stateOf(id)).toMatchObject({ status: "running", attempts: 1 })
+})
+
+it.each(["dispatched", "accepted", "running"])(
+  "leaves a testcase alone while its job is %s, however long that takes",
+  async (status) => {
+    const id = await submit()
+    const job = await startAttempt()
+    await sql`
+      update easyshell_execution_job set status = ${status} where id = ${job}`
+    await sql`
+      update easyshell_submission_testcase_queue
+      set claimed_at = now() - interval '1 day' where submission_id = ${id}`
+
+    await watchdog.requeueAbandonedRows()
+
+    expect(await stateOf(id)).toMatchObject({
+      status: "running",
+      attempts: 1,
+      claimedBy: job,
+    })
+  },
+)
+
+it("shows a stored result instead of grading an abandoned testcase again", async () => {
+  const id = await submitClaimed()
+  await sql`
+    insert into easyshell_submission_testcase
+      (submission_id, testcase_id, stdout, stderr, exit_code, started_at, finished_at, success)
+    values (${id}, 1, 'ok', '', 0, now(), now(), true)`
+
+  await watchdog.requeueAbandonedRows()
+
+  expect(await stateOf(id)).toMatchObject({
+    status: "finished",
     results: [PASSED],
   })
 })

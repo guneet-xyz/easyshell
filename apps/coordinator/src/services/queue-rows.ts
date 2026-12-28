@@ -1,6 +1,21 @@
-import { and, eq, like, sql, type SQL } from "drizzle-orm"
+import {
+  and,
+  eq,
+  exists,
+  gte,
+  inArray,
+  like,
+  lt,
+  not,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm"
 
 import {
+  executionJobs,
+  queueItemStatus,
   submissionTestcaseQueue,
   submissionTestcases,
 } from "@easyshell/db/schema"
@@ -141,4 +156,80 @@ export async function requeueOrFailQueueRow(
     .set({ status: outcome, lastError, updatedAt: now })
     .where(heldBy(claim))
   return { outcome, attempts }
+}
+
+/**
+ * Puts back rows that are `running` although no job is working on them: the job
+ * doesn't exist, or it ended without updating the row. Coordinators up to v0.26.1
+ * leave these behind when they stop at the wrong moment. `before` gives one that
+ * is still running time to finish what it is doing.
+ *
+ * The attempt is given back, because a missing job never ran. If the row has a
+ * real result after all, that is shown instead.
+ */
+export async function releaseAbandonedQueueRows(
+  exec: DbExecutor,
+  before: Date,
+): Promise<Array<{ submissionId: number; testcaseId: number }>> {
+  const hasResult = exists(
+    exec
+      .select({ one: sql`1` })
+      .from(submissionTestcases)
+      .where(
+        and(
+          eq(
+            submissionTestcases.submissionId,
+            submissionTestcaseQueue.submissionId,
+          ),
+          eq(
+            submissionTestcases.testcaseId,
+            submissionTestcaseQueue.testcaseId,
+          ),
+          not(isSyntheticFailure()!),
+        ),
+      ),
+  )
+  const jobInCharge = exec
+    .select({ one: sql`1` })
+    .from(executionJobs)
+    .where(
+      and(
+        eq(executionJobs.id, submissionTestcaseQueue.claimedBy),
+        or(
+          // The watchdog takes care of these.
+          inArray(executionJobs.status, [
+            "dispatched",
+            "accepted",
+            "running",
+            "lost",
+          ]),
+          gte(executionJobs.finishedAt, before),
+        ),
+      ),
+    )
+
+  return exec
+    .update(submissionTestcaseQueue)
+    .set({
+      status: sql`case when ${hasResult} then 'finished' else 'pending' end::${sql.raw(queueItemStatus.enumName)}`,
+      attempts: sql`GREATEST(${submissionTestcaseQueue.attempts} - 1, 0)`,
+      claimedAt: null,
+      claimedBy: null,
+      lastError: "coordinator stopped before the job started",
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(submissionTestcaseQueue.status, "running"),
+        lt(
+          sql`coalesce(${submissionTestcaseQueue.claimedAt}, ${submissionTestcaseQueue.updatedAt})`,
+          sql`${before.toISOString()}::timestamptz`,
+        ),
+        notExists(jobInCharge),
+      ),
+    )
+    .returning({
+      submissionId: submissionTestcaseQueue.submissionId,
+      testcaseId: submissionTestcaseQueue.testcaseId,
+    })
 }

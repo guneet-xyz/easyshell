@@ -21,8 +21,8 @@
 // job took the testcase over, or after its result arrived. So nothing here changes a job that has ended, or a
 // queue row that another job holds.
 //
-// This is invoked from the queue-poller's processClaimedItem AFTER the
-// execution_job row is inserted with the sentinel runnerId="unassigned".
+// This is invoked from the queue-poller AFTER the execution_job row is inserted
+// with the sentinel runnerId="unassigned".
 // ==========================================
 
 import { TRPCClientError } from "@trpc/client"

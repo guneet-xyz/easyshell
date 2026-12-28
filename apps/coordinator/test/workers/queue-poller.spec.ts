@@ -158,35 +158,32 @@ vi.mock("../../src/db", () => {
     },
   }
 
-  return {
-    db: {
-      $with: (name: string) => dollarWithSpy(name),
-      with: (item: unknown) => {
-        withSpy(item)
-        return cteChain
-      },
-      select: (cols: unknown) => {
-        selectColumnsSpy(cols)
-        return selectChain
-      },
-      update: (table: unknown) => {
-        updateTableSpy(table)
-        return updateChain
-      },
-      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
-        transactionSpy(fn)
-        const tx = { __mock: "tx" }
-        return fn(tx)
-      },
+  const db = {
+    $with: (name: string) => dollarWithSpy(name),
+    with: (item: unknown) => {
+      withSpy(item)
+      return cteChain
+    },
+    select: (cols: unknown) => {
+      selectColumnsSpy(cols)
+      return selectChain
+    },
+    update: (table: unknown) => {
+      updateTableSpy(table)
+      return updateChain
+    },
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      transactionSpy(fn)
+      return fn(db)
     },
   }
+  return { db }
 })
 
 // ── Import the SUT after all mocks are in place ─────────────────────────────
 const {
   buildClaimNextQueueItemQuery,
   claimNextQueueItem,
-  processClaimedItem,
   retryDelayMs,
   startQueuePoller,
 } = await import("../../src/workers/queue-poller")
@@ -223,9 +220,8 @@ describe("module exports", () => {
     expect(typeof startQueuePoller).toBe("function")
   })
 
-  it("exports claimNextQueueItem and processClaimedItem", () => {
+  it("exports claimNextQueueItem", () => {
     expect(typeof claimNextQueueItem).toBe("function")
-    expect(typeof processClaimedItem).toBe("function")
   })
 })
 
@@ -285,7 +281,7 @@ describe("claimNextQueueItem", () => {
     expect(selectLimitSpy).toHaveBeenCalledTimes(1)
   })
 
-  it("returns a fully-formed claim when a pending row exists", async () => {
+  it("creates the job in the same transaction as the claim", async () => {
     cteReturningSpy.mockResolvedValueOnce([
       { submissionId: 42, testcaseId: 7, attempts: 1 },
     ])
@@ -302,17 +298,32 @@ describe("claimNextQueueItem", () => {
     })
 
     const result = await claimNextQueueItem()
-    expect(result).not.toBeNull()
-    expect(result?.submissionId).toBe(42)
-    expect(result?.testcaseId).toBe(7)
-    expect(result?.input).toBe("ls -la")
-    expect(result?.image).toBe("easyshell-problems/list-files-7")
-    expect(result?.runtime).toBe("linux-systemd")
-    expect(result?.resourceLimits).toEqual({ memory_mb: 512, cpus: 0.5 })
-    expect(result?.containerName).toBe("easyshell-test-container")
-    expect(result?.jobId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    )
+
+    expect(result).toEqual({
+      jobId: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      ) as string,
+      submissionId: 42,
+      testcaseId: 7,
+    })
+    expect(transactionSpy).toHaveBeenCalledTimes(1)
+    expect(insertExecutionJobSpy).toHaveBeenCalledTimes(1)
+    expect(insertExecutionJobSpy.mock.calls[0]?.[1]).toEqual({
+      id: result?.jobId,
+      containerName: "easyshell-test-container",
+      // Sentinel runner row (migration 0005) until a runner is chosen.
+      runnerId: "unassigned",
+      mode: "submission",
+      image: "easyshell-problems/list-files-7",
+      submissionId: 42,
+      testcaseId: 7,
+      attempt: 1,
+      result: {
+        input: "ls -la",
+        runtime: "linux-systemd",
+        resource_limits: { memory_mb: 512, cpus: 0.5 },
+      },
+    })
   })
 
   it("sets attempts++, claimedAt, claimedBy, updatedAt in the UPDATE", async () => {
@@ -375,17 +386,33 @@ describe("claimNextQueueItem", () => {
     expect(setArg.status).toBe("failed")
   })
 
-  it("puts the row back on a transient error instead of failing it", async () => {
+  it("moves the row behind the others when its job can't be created", async () => {
+    cteReturningSpy.mockResolvedValueOnce([
+      { submissionId: 6, testcaseId: 1, attempts: 1 },
+    ])
+    selectLimitSpy
+      .mockResolvedValueOnce([]) // inner CTE
+      .mockResolvedValueOnce([{ input: "echo hi", problemId: 1 }])
+    insertExecutionJobSpy.mockRejectedValueOnce(new Error("FK violation"))
+
+    await expect(claimNextQueueItem()).rejects.toThrow(/FK violation/)
+    // The rollback already made it `pending` again.
+    expect(updateSetSpy.mock.calls[0]?.[0]).toEqual({
+      lastError: "FK violation",
+      updatedAt: expect.any(Date) as Date,
+    })
+  })
+
+  it("reports why the claim failed even if the row can't be updated either", async () => {
     cteReturningSpy.mockResolvedValueOnce([
       { submissionId: 6, testcaseId: 1, attempts: 1 },
     ])
     selectLimitSpy
       .mockResolvedValueOnce([]) // inner CTE
       .mockRejectedValueOnce(new Error("connection terminated"))
+    updateWhereSpy.mockRejectedValueOnce(new Error("still down"))
 
     await expect(claimNextQueueItem()).rejects.toThrow(/connection terminated/)
-    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(setArg.status).toBe("pending")
   })
 })
 
@@ -412,79 +439,6 @@ describe("releaseQueueRow", () => {
     // attempts is rolled back via SQL expression GREATEST(... - 1, 0).
     expect(setArg.attempts).toBeDefined()
     expect(typeof setArg.attempts).not.toBe("number")
-  })
-})
-
-describe("processClaimedItem", () => {
-  const fakeClaim = {
-    jobId: "job-123",
-    containerName: "easyshell-container-abc",
-    submissionId: 1,
-    testcaseId: 2,
-    input: "echo hi",
-    image: "easyshell-problems/greeting-2",
-  }
-
-  it("inserts an execution_job row inside a transaction on success", async () => {
-    await processClaimedItem(fakeClaim)
-
-    expect(transactionSpy).toHaveBeenCalledTimes(1)
-    expect(insertExecutionJobSpy).toHaveBeenCalledTimes(1)
-
-    const [, params] = insertExecutionJobSpy.mock.calls[0] ?? []
-    expect(params).toMatchObject({
-      id: "job-123",
-      containerName: "easyshell-container-abc",
-      // Sentinel runner row (migration 0005) until a runner accepts the job.
-      runnerId: "unassigned",
-      mode: "submission",
-      image: "easyshell-problems/greeting-2",
-      submissionId: 1,
-      testcaseId: 2,
-      attempt: 1,
-    })
-  })
-
-  it("reverts the queue row when the transaction throws", async () => {
-    insertExecutionJobSpy.mockRejectedValueOnce(new Error("FK violation"))
-
-    // processClaimedItem must NOT propagate — it handles failures internally
-    // by reverting the queue row.
-    await expect(processClaimedItem(fakeClaim)).resolves.toBe(false)
-    expect(dispatchSpy).not.toHaveBeenCalled()
-
-    // The revert path goes through `db.update(...).set(...).where(...)`.
-    expect(updateTableSpy).toHaveBeenCalledTimes(1)
-    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(setArg.status).toBe("pending")
-    expect(setArg.lastError).toBe("FK violation")
-  })
-
-  it("stringifies non-Error throwables when reverting", async () => {
-    insertExecutionJobSpy.mockRejectedValueOnce("boom-string")
-
-    await processClaimedItem(fakeClaim)
-
-    const setArg = updateSetSpy.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(setArg.lastError).toBe("boom-string")
-  })
-})
-
-describe("processClaimedItem result", () => {
-  const claim = {
-    jobId: "job-9",
-    containerName: "easyshell-container-9",
-    submissionId: 3,
-    testcaseId: 1,
-    input: "echo hi",
-    image: "easyshell-problems/greeting-1",
-  }
-
-  it("reports whether a runner accepted the job", async () => {
-    await expect(processClaimedItem(claim)).resolves.toBe(true)
-    expect(dispatchSpy).toHaveBeenCalledWith("job-9")
-    dispatchSpy.mockResolvedValueOnce(false)
-    await expect(processClaimedItem(claim)).resolves.toBe(false)
   })
 })
 

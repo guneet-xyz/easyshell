@@ -68,6 +68,7 @@ import {
   getCapacity,
   getRuntimeSubmissionCap,
   getRuntimeSubmissionUsed,
+  isDraining,
   tryReserveSubmission,
 } from "../services/capacity"
 import { describeError } from "../services/error-details"
@@ -146,6 +147,12 @@ export const UNPRIVILEGED_HOME_PREP_SCRIPT =
 /** Reported exit code for a timed-out or oversized run; coordinator never passes it. */
 const TIMED_OUT_EXIT_CODE = -1
 export { OOM_EXIT_CODE, OOM_STDERR_MESSAGE }
+/**
+ * Starts the error of a job that failed once the learner's script was running, if
+ * the script may be the cause. The website looks for it when it scores an exam.
+ */
+const SCRIPT_STARTED_PREFIX = "after the script started: "
+const NOT_THE_SCRIPT_PREFIX = "not the script's fault: "
 /** Upper bound on learner stdout/stderr, snapshot JSON, and verifier output. */
 const MAX_OUTPUT_BYTES = 1024 * 1024
 /** Daemon port used by HTTP problem daemons (side-effect-free TCP probe). */
@@ -329,6 +336,23 @@ function runSubmissionJob(params: {
     let networkCreated = false
     let sidecarAttempted = false
     let containerAttempted = false
+    let scriptStarted = false
+
+    const recordRunFailure = async (message: string) => {
+      // A server that is shutting down stops the script too, and isn't its fault.
+      let prefix = ""
+      if (scriptStarted) {
+        const healthy = await backend.checkHealth().then(
+          () => true,
+          () => false,
+        )
+        prefix =
+          healthy && !isDraining()
+            ? SCRIPT_STARTED_PREFIX
+            : NOT_THE_SCRIPT_PREFIX
+      }
+      recordFailedResult(db, jobId, `${prefix}${message}`)
+    }
 
     try {
       if (!isSafeContainerName(containerName)) {
@@ -505,6 +529,7 @@ function runSubmissionJob(params: {
 
       // 3. Execute the learner's script directly via `backend.exec`, capturing
       //    stdout, stderr, and exit code outside any learner-writable file.
+      scriptStarted = true
       const execResult = await backend.exec({
         instanceName: containerName,
         command: ["sh", "/input.sh"],
@@ -537,6 +562,12 @@ function runSubmissionJob(params: {
         return
       }
 
+      // Stopping a server also stops the script, which looks like it failed or ran
+      // out of memory. Running it again costs nothing if it did.
+      if (isDraining() && execResult.exitCode !== 0) {
+        throw new Error("the runner was stopped during the run")
+      }
+
       const execOomKilled =
         execResult.oomKilled === true ||
         execResult.exitCode === OOM_EXIT_CODE ||
@@ -567,7 +598,7 @@ function runSubmissionJob(params: {
       }
 
       if (snapshotResult.status === "timeout") {
-        recordFailedResult(db, jobId, "fs snapshot timed out")
+        await recordRunFailure("fs snapshot timed out")
         log.warn({ job_id: jobId }, "job.submission.snapshot-timeout")
         return
       }
@@ -577,9 +608,7 @@ function runSubmissionJob(params: {
           recordOomResult(db, jobId, Date.now())
           return
         }
-        recordFailedResult(
-          db,
-          jobId,
+        await recordRunFailure(
           `fs snapshot failed: ${snapshotResult.message.slice(0, 500)}`,
         )
         log.warn(
@@ -732,7 +761,7 @@ function runSubmissionJob(params: {
       )
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
-      recordFailedResult(db, jobId, message)
+      await recordRunFailure(message)
       log.error(
         { job_id: jobId, ...describeError(err) },
         "job.submission.error",

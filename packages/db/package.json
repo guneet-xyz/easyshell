@@ -7,6 +7,7 @@
     ".": "./index.ts",
     "./anonymous-cleanup": "./anonymous-cleanup.ts",
     "./daily-activity": "./daily-activity.ts",
+    "./exam-grading": "./exam-grading.ts",
     "./schema": "./schema.ts"
   },
   "dependencies": {

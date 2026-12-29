@@ -403,8 +403,8 @@ describe("watchdog.cleanupAbandonedAnonymousUsers", () => {
 })
 
 describe("watchdog.startWatchdog", () => {
-  it("registers all 7 sweeper intervals and stop() clears every handle cleanly and idempotently", () => {
-    const fakeTimers = Array.from({ length: 7 }, (_, i) => ({ id: i + 1 }))
+  it("registers all 8 sweeper intervals and stop() clears every handle cleanly and idempotently", () => {
+    const fakeTimers = Array.from({ length: 8 }, (_, i) => ({ id: i + 1 }))
     let idx = 0
     const setIntervalSpy = vi
       .spyOn(globalThis, "setInterval")
@@ -418,19 +418,19 @@ describe("watchdog.startWatchdog", () => {
     try {
       const handle = startWatchdog()
 
-      expect(setIntervalSpy).toHaveBeenCalledTimes(7)
+      expect(setIntervalSpy).toHaveBeenCalledTimes(8)
       expect(clearIntervalSpy).not.toHaveBeenCalled()
 
       handle.stop()
 
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(7)
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(8)
       for (const timer of fakeTimers) {
         expect(clearIntervalSpy).toHaveBeenCalledWith(timer)
       }
 
       // Calling stop() a second time is a safe no-op.
       handle.stop()
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(7)
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(8)
     } finally {
       setIntervalSpy.mockRestore()
       clearIntervalSpy.mockRestore()

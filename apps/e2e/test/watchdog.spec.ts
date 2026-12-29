@@ -296,6 +296,39 @@ it("requeues a lost testcase in one sweep, and its next attempt finishes", async
   })
 })
 
+it("grades an answer again if its runner was stopped and doesn't come back", async () => {
+  const id = await submit()
+  const job = await startAttempt()
+  await goQuiet(job)
+  const session = "session-of-stopped-runner"
+  await sql`
+    insert into easyshell_execution_job
+      (id, container_name, runner_id, mode, image, status, dispatched_at)
+    values (${session}, ${session}, ${RUNNER_ID}, 'session', '', 'running', now() - interval '1 hour')`
+  const stopRunner = (secondsAgo: number) => sql`
+    update easyshell_runner
+    set status = 'draining', last_seen_at = now() - ${secondsAgo} * interval '1 second'
+    where id = ${RUNNER_ID}`
+  runner.get.mockRejectedValue(new Error("connection refused"))
+
+  try {
+    // It may only be restarting.
+    await stopRunner(40)
+    await watchdog.watchdogJobs()
+    expect(await jobStatus(job)).toBe("accepted")
+
+    await stopRunner(70)
+    await watchdog.watchdogJobs()
+    expect(await jobStatus(job)).toBe("lost")
+    expect(await stateOf(id)).toMatchObject({ status: "pending", results: [] })
+    expect(await jobStatus(session)).toBe("running")
+  } finally {
+    await sql`
+      update easyshell_runner set status = 'active', last_seen_at = now()
+      where id = ${RUNNER_ID}`
+  }
+})
+
 it("fails a testcase with an explanation when its last attempt is lost", async () => {
   const id = await submit()
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {

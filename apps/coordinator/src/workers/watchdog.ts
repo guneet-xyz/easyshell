@@ -1,7 +1,7 @@
 // ==========================================
 // watchdog.ts — coordinator-side periodic sweepers.
 //
-// 7 sweepers per the protocol contract:
+// 8 sweepers per the protocol contract:
 //   0. pingActiveRunners    — every  3s — actively probe active runners'
 //                            `/health.ping` endpoint; mark `stale` once
 //                            consecutive failures exceed WATCHDOG_MAX_MISSED_PINGS
@@ -19,9 +19,11 @@
 //                            for crashes mid-markJobLost.
 //   4. requeueAbandonedRows — every 15s — put back queue rows that are
 //                            "running" although no job is working on them.
-//   5. expireTerminalSessions — every 60s — soft-delete terminal_session
+//   5. regradeExamAnswers   — every 30s — queue exam answers that couldn't be
+//                            graded again, until the exam's score is final.
+//   6. expireTerminalSessions — every 60s — soft-delete terminal_session
 //                              rows past their expiresAt.
-//   6. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
+//   7. cleanupAbandonedAnonymousUsers — every 1h — purge abandoned anonymous
 //                                       user rows older than 48h once their
 //                                       sessions have expired/deleted.
 //
@@ -29,7 +31,19 @@
 // site so a single iteration's failure never tears down the loop.
 // ==========================================
 
-import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm"
 
 import {
   ANONYMOUS_CLEANUP_BATCH_SIZE,
@@ -37,11 +51,19 @@ import {
   purgeAbandonedAnonymousUsers,
 } from "@easyshell/db/anonymous-cleanup"
 import {
+  EXAM_ANSWER_LINK_PREFIX,
+  EXAM_GRADING_LIMIT_MS,
+} from "@easyshell/db/exam-grading"
+import {
+  examAttemptQuestions,
+  examAttempts,
   executionJobs,
   runners,
+  submissions,
   submissionTestcaseQueue,
   submissionTestcases,
   terminalSessions,
+  verification,
 } from "@easyshell/db/schema"
 import { createLogger } from "@easyshell/logger"
 
@@ -50,6 +72,7 @@ import { env } from "../env"
 import { errorText } from "../services/db-error"
 import { UNASSIGNED_RUNNER_ID } from "../services/jobs"
 import {
+  isSyntheticFailure,
   releaseAbandonedQueueRows,
   releaseQueueRow,
 } from "../services/queue-rows"
@@ -83,12 +106,19 @@ const WATCHDOG_INTERVAL_MS = 5_000
 const REQUEUE_INTERVAL_MS = 15_000
 const TERMINAL_EXPIRY_INTERVAL_MS = 60_000
 const ANONYMOUS_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
+const EXAM_REGRADE_INTERVAL_MS = 30_000
 
 const RUNNER_STALE_AFTER_MS = 30_000
+/** Longer than a runner takes to finish its submissions and stop. */
+const STOPPED_RUNNER_AFTER_MS = 60_000
 export const JOB_STALE_AFTER_MS = 10_000
 const JOB_BATCH_SIZE = 20
 const TERMINAL_BATCH_SIZE = 20
 const ABANDONED_ROW_AFTER_MS = 30_000
+const EXAM_REGRADE_AFTER_MS = 2 * 60_000
+const EXAM_REGRADE_BATCH_SIZE = 10
+/** During the exam. After it, `EXAM_GRADING_LIMIT_MS` limits the attempts. */
+const EXAM_MAX_ATTEMPTS = 12
 const RUNNER_REPORTED_UNKNOWN = "runner reported unknown"
 const IN_FLIGHT_STATUSES = ["dispatched", "accepted", "running"] as const
 
@@ -243,11 +273,23 @@ export async function watchdogJobs(options?: {
         .select({
           status: runners.status,
           revokedAt: runners.revokedAt,
+          lastSeenAt: runners.lastSeenAt,
         })
         .from(runners)
         .where(eq(runners.id, job.runnerId))
         .limit(1)
         .then((r) => r[0])
+
+      // A runner that was stopped stays `draining` until it is back. It never
+      // continues a submission then, but its terminal sessions can go on.
+      if (
+        job.mode === "submission" &&
+        runner?.status === "draining" &&
+        runner.lastSeenAt.getTime() < Date.now() - STOPPED_RUNNER_AFTER_MS
+      ) {
+        await markJobLost(job.id, `runner ${job.runnerId} was stopped`)
+        continue
+      }
 
       if (
         !runner ||
@@ -519,7 +561,111 @@ export async function requeueAbandonedRows(): Promise<void> {
   }
 }
 
-// ─── 5. Terminal session expiry sweeper ─────────────────────────────────────
+// ─── 5. Exam answers that couldn't be graded ─────────────────────────────────
+
+/**
+ * Queues the ungraded testcases of exam answers again until the exam's score is
+ * final. `attempts` isn't reset, so each time is one more attempt, and the batch
+ * size limits how many runs this adds however many answers are waiting.
+ */
+export async function regradeExamAnswers(): Promise<void> {
+  const now = Date.now()
+  const examEnd = sql`coalesce(${examAttempts.submittedAt}, ${examAttempts.expiresAt})`
+  const before = (ms: number) =>
+    sql`${new Date(now - ms).toISOString()}::timestamptz`
+
+  const regraded = await db.transaction(async (tx) => {
+    const due = await tx
+      .select({
+        submissionId: submissionTestcaseQueue.submissionId,
+        testcaseId: submissionTestcaseQueue.testcaseId,
+      })
+      .from(examAttempts)
+      .innerJoin(
+        examAttemptQuestions,
+        eq(examAttemptQuestions.attemptId, examAttempts.id),
+      )
+      .innerJoin(
+        submissions,
+        and(
+          eq(submissions.userId, examAttempts.userId),
+          eq(submissions.problemId, examAttemptQuestions.problemId),
+          gte(submissions.submittedAt, examAttempts.startedAt),
+          lte(submissions.submittedAt, examEnd),
+        ),
+      )
+      .innerJoin(
+        verification,
+        and(
+          eq(
+            verification.identifier,
+            sql`${EXAM_ANSWER_LINK_PREFIX}::text || ${submissions.id}`,
+          ),
+          eq(verification.value, sql`${examAttemptQuestions.id}::text`),
+        ),
+      )
+      .innerJoin(
+        submissionTestcaseQueue,
+        eq(submissionTestcaseQueue.submissionId, submissions.id),
+      )
+      .where(
+        and(
+          // The website sets the domain scores when the score is final.
+          isNull(examAttempts.domainScores),
+          // Leaves time for the last run to finish.
+          gt(
+            examEnd,
+            before(EXAM_GRADING_LIMIT_MS - EXAM_REGRADE_AFTER_MS / 2),
+          ),
+          eq(submissionTestcaseQueue.status, "failed"),
+          lt(submissionTestcaseQueue.updatedAt, before(EXAM_REGRADE_AFTER_MS)),
+          or(
+            lt(submissionTestcaseQueue.attempts, EXAM_MAX_ATTEMPTS),
+            lt(examEnd, before(0)),
+          ),
+        ),
+      )
+      .orderBy(asc(submissionTestcaseQueue.updatedAt))
+      .limit(EXAM_REGRADE_BATCH_SIZE)
+      .for("update", { of: submissionTestcaseQueue, skipLocked: true })
+
+    for (const { submissionId, testcaseId } of due) {
+      await tx
+        .update(submissionTestcaseQueue)
+        .set({
+          status: "pending",
+          claimedAt: null,
+          claimedBy: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(submissionTestcaseQueue.submissionId, submissionId),
+            eq(submissionTestcaseQueue.testcaseId, testcaseId),
+          ),
+        )
+      await tx
+        .delete(submissionTestcases)
+        .where(
+          and(
+            eq(submissionTestcases.submissionId, submissionId),
+            eq(submissionTestcases.testcaseId, testcaseId),
+            isSyntheticFailure(),
+          ),
+        )
+    }
+    return due
+  })
+
+  for (const row of regraded) {
+    log.info(
+      { submission_id: row.submissionId, testcase_id: row.testcaseId },
+      "watchdog.exam-answer-requeued",
+    )
+  }
+}
+
+// ─── 6. Terminal session expiry sweeper ─────────────────────────────────────
 
 export async function expireTerminalSessions(): Promise<void> {
   const now = new Date()
@@ -543,7 +689,7 @@ export async function expireTerminalSessions(): Promise<void> {
   }
 }
 
-// ─── 6. Abandoned anonymous user cleanup sweeper ────────────────────────────
+// ─── 7. Abandoned anonymous user cleanup sweeper ────────────────────────────
 
 export async function cleanupAbandonedAnonymousUsers(options?: {
   now?: Date
@@ -634,6 +780,10 @@ export function startWatchdog(): WatchdogHandle {
       REQUEUE_INTERVAL_MS,
     ),
     setInterval(
+      runNonOverlappingSafely("exam-regrade", regradeExamAnswers),
+      EXAM_REGRADE_INTERVAL_MS,
+    ),
+    setInterval(
       runSafely("terminal-expiry", expireTerminalSessions),
       TERMINAL_EXPIRY_INTERVAL_MS,
     ),
@@ -663,6 +813,7 @@ export function startWatchdog(): WatchdogHandle {
       staleness_ms: STALE_INTERVAL_MS,
       watchdog_ms: WATCHDOG_INTERVAL_MS,
       requeue_ms: REQUEUE_INTERVAL_MS,
+      exam_regrade_ms: EXAM_REGRADE_INTERVAL_MS,
       terminal_expiry_ms: TERMINAL_EXPIRY_INTERVAL_MS,
       anonymous_cleanup_ms: ANONYMOUS_CLEANUP_INTERVAL_MS,
     },

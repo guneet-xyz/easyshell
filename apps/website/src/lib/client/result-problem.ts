@@ -30,13 +30,13 @@ function hasTypedText(savedFor?: string): boolean {
 }
 
 /**
- * Reloads at most once per submission, in case the next page is out of date
+ * Reloads at most once per submission or exam, in case the next page is out of date
  * too. Some browsers ignore writes to storage, so check that it was saved.
  */
-function reloadOnce(submissionId: number): boolean {
+function reloadOnce(id: number | string): boolean {
   if (hasTypedText()) return false
   try {
-    const key = `${RELOADED_KEY_PREFIX}${submissionId}`
+    const key = `${RELOADED_KEY_PREFIX}${id}`
     if (window.sessionStorage.getItem(key)) return false
     window.sessionStorage.setItem(key, "1")
     if (window.sessionStorage.getItem(key) !== "1") return false
@@ -50,10 +50,10 @@ function reloadOnce(submissionId: number): boolean {
 /** Returns what to tell the learner, or null when the page is reloading. */
 export async function recoverResult(
   error: unknown,
-  submissionId: number,
+  id: number | string,
 ): Promise<ResultProblem | null> {
   if (unstable_isUnrecognizedActionError(error)) {
-    if (reloadOnce(submissionId)) return null
+    if (reloadOnce(id)) return null
     // The login may have ended since the page last knew.
     const session = await Promise.race([
       authClient.getSession().catch(() => null),

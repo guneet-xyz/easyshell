@@ -38,6 +38,14 @@ const mockTx = {
       })),
     })),
   })),
+  update: vi.fn(() => ({
+    set: vi.fn((values: unknown) => ({
+      where: vi.fn(async () => {
+        events.push("tx.update")
+        txUpdateSetSpy(values)
+      }),
+    })),
+  })),
   insert: vi.fn(() => ({
     values: vi.fn(async (vals: unknown) => {
       events.push("tx.insert")
@@ -46,6 +54,9 @@ const mockTx = {
   })),
 }
 
+const isAcceptingExamAnswerMock = vi.fn()
+const linkExamAnswerMock = vi.fn()
+const txUpdateSetSpy = vi.fn()
 const authMock = vi.fn()
 const coordinatorEvaluateSessionMock = vi.fn()
 const recordUserDailySolveMock = vi.fn()
@@ -58,6 +69,8 @@ vi.mock("@/env", () => ({
 }))
 
 vi.mock("@easyshell/db/schema", () => ({
+  submissions: { id: "id" },
+  terminalSessions: { id: "id", problemId: "problem_id" },
   verification: {
     id: "id",
     identifier: "identifier",
@@ -70,6 +83,7 @@ vi.mock("@easyshell/db/schema", () => ({
 
 vi.mock("@/db", () => ({
   db: {
+    transaction: (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx),
     delete: vi.fn(() => ({
       where: vi.fn(async (arg: unknown) => {
         events.push("db.delete")
@@ -77,6 +91,13 @@ vi.mock("@/db", () => ({
       }),
     })),
   },
+}))
+
+vi.mock("@/lib/server/exam-attempts", () => ({
+  EXAM_ENDED_MESSAGE: "ended",
+  isAcceptingExamAnswer: isAcceptingExamAnswerMock,
+  linkExamAnswer: linkExamAnswerMock,
+  liveEvaluationLeaseIdentifier: (userId: string) => `live-eval-lock:${userId}`,
 }))
 
 vi.mock("@/lib/server/auth", () => ({
@@ -427,5 +448,60 @@ describe("evaluateLiveSession", () => {
       firstTry: true,
     })
     expect(isFirstTrySubmissionMock).toHaveBeenCalledWith("u-1", 910)
+  })
+
+  it("counts an exam answer from when it was asked for, and says it is being checked until it is stored", async () => {
+    txSelectLimitSpy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ problemId: 91 }])
+    isAcceptingExamAnswerMock.mockResolvedValueOnce(true)
+    let evaluationStarted = 0
+    coordinatorEvaluateSessionMock.mockImplementationOnce(async () => {
+      evaluationStarted = Date.now()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return {
+        status: "success",
+        submission_id: 900,
+        testcase_id: 1,
+        result: { passed: false, score: 1, max_score: 2, checks: [] },
+      }
+    })
+
+    await evaluateLiveSession({ sessionId: 42, examQuestionId: 9 })
+
+    const { receivedAt } = isAcceptingExamAnswerMock.mock.calls[0]![1] as {
+      receivedAt: Date
+    }
+    expect(receivedAt.getTime()).toBeLessThanOrEqual(evaluationStarted)
+    expect(isAcceptingExamAnswerMock).toHaveBeenCalledWith(mockTx, {
+      questionId: 9,
+      userId: "u-1",
+      problemId: 91,
+      receivedAt,
+    })
+    expect(txInsertValuesSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ value: "9" }),
+    )
+    expect(txUpdateSetSpy).toHaveBeenCalledWith({ submittedAt: receivedAt })
+    expect(linkExamAnswerMock).toHaveBeenCalledWith(mockTx, {
+      submissionId: 900,
+      questionId: 9,
+    })
+    expect(events.slice(-3)).toEqual([
+      "coordinatorEvaluateSession",
+      "tx.update",
+      "db.delete",
+    ])
+  })
+
+  it("doesn't evaluate an answer once the exam has ended", async () => {
+    txSelectLimitSpy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ problemId: 91 }])
+    isAcceptingExamAnswerMock.mockResolvedValueOnce(false)
+    expect(
+      await evaluateLiveSession({ sessionId: 42, examQuestionId: 9 }),
+    ).toEqual({ status: "error", type: "exam_ended", message: "ended" })
+    expect(coordinatorEvaluateSessionMock).not.toHaveBeenCalled()
   })
 })

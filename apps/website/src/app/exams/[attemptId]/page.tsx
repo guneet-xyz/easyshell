@@ -79,7 +79,7 @@ export default async function ExamAttemptPage({
     notFound()
   }
 
-  const { attempt, questions, score, serverNowIso } = resp
+  const { attempt, questions, score, gradingEndsAt, serverNowIso } = resp
 
   if (attempt.status !== "in_progress") {
     return (
@@ -87,6 +87,16 @@ export default async function ExamAttemptPage({
         attempt={attempt}
         questions={questions}
         score={score}
+        gradingMinutesLeft={
+          gradingEndsAt &&
+          Math.max(
+            1,
+            Math.ceil(
+              (gradingEndsAt.getTime() - new Date(serverNowIso).getTime()) /
+                60_000,
+            ),
+          )
+        }
         isAuthenticated={true}
       />
     )

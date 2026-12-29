@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -97,6 +98,16 @@ export function ExamSummaryCard({
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-amber-700 dark:text-amber-300">
                     <Clock className="size-3" aria-hidden="true" />
                     In Progress
+                  </span>
+                ) : attempt.grading ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-amber-700 dark:text-amber-300">
+                    <Clock className="size-3" aria-hidden="true" />
+                    Being graded
+                  </span>
+                ) : attempt.maxScore === 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300">
+                    <AlertTriangle className="size-3.5" aria-hidden="true" />
+                    Not graded
                   </span>
                 ) : attempt.passed ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">

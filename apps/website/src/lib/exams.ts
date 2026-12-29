@@ -565,6 +565,142 @@ export function computeQuestionPoints({
   return { earnedPoints: passed ? safeWeight : 0, passed }
 }
 
+export interface ExamAnswerTestcase {
+  status: string
+  /** At least two of its runs failed with an error that `SCRIPT_FAILURE` matches. */
+  scriptFailure: boolean
+  passed: boolean | null
+  verificationResult: LiveVerifyResult | null
+}
+
+export interface GradedExamAnswer {
+  submissionId: number
+  state: "grading" | "graded" | "not_graded"
+  /** A testcase was wrong, so the answer is, whatever the others turn out to be. */
+  wrong: boolean
+  /** A testcase has no result, and the learner's script may be why. */
+  scriptFailure: boolean
+  earnedPoints: number
+  passed: boolean
+  passedCount: number
+  notGradedCount: number
+  totalCount: number
+}
+
+/**
+ * Matches the error of a run that failed after the learner's script had started:
+ * the script may have shut the machine down, left too many files to read, or
+ * printed something that can't be saved. Any other failure is easyshell's, such as
+ * a runner that went offline. Runners up to v0.26.2 send `fs snapshot ` without
+ * saying whose fault it was. Newer ones always put that before it.
+ * PostgreSQL uses this too, so it must mean the same there.
+ */
+export const SCRIPT_FAILURE =
+  /^(after the script started: |fs snapshot |The result couldn't be (saved|delivered)\.)/
+
+export function gradeExamAnswer(
+  submissionId: number,
+  testcases: ReadonlyArray<ExamAnswerTestcase>,
+  maxPoints: number,
+): GradedExamAnswer {
+  const failed = testcases.filter((testcase) => testcase.status === "failed")
+  const finished = testcases.filter(
+    (testcase) => testcase.status === "finished",
+  )
+  const passedCount = finished.filter((testcase) => testcase.passed).length
+  const answer = {
+    submissionId,
+    wrong: finished.length > passedCount,
+    scriptFailure: testcases.some(
+      ({ status, scriptFailure }) => status !== "finished" && scriptFailure,
+    ),
+    earnedPoints: 0,
+    passed: false,
+    passedCount,
+    notGradedCount: failed.length,
+    totalCount: testcases.length,
+  }
+
+  const live = finished.find((testcase) => testcase.verificationResult)
+  if (live) {
+    const points = computeQuestionPoints({
+      weight: maxPoints,
+      verificationResult: live.verificationResult,
+    })
+    return { ...answer, ...points, wrong: !points.passed, state: "graded" }
+  }
+  if (testcases.length > 0 && passedCount === testcases.length) {
+    const points = computeQuestionPoints({
+      weight: maxPoints,
+      allTestcasesPassed: true,
+    })
+    return { ...answer, ...points, state: "graded" }
+  }
+  if (
+    testcases.length === 0 ||
+    finished.length + failed.length < testcases.length
+  ) {
+    return { ...answer, state: "grading" }
+  }
+  if (answer.wrong) return { ...answer, state: "graded" }
+  return { ...answer, state: "not_graded" }
+}
+
+/**
+ * The best result of an exam question so far. An answer that isn't graded can
+ * still get a result until time is up. After that the question is left out of the
+ * score, unless the learner's own script may be why it wasn't graded.
+ */
+export function scoreExamQuestion(
+  question: {
+    submissionId: number | null
+    earnedPoints: number
+    maxPoints: number
+    passed: boolean
+  },
+  answers: ReadonlyArray<GradedExamAnswer>,
+  {
+    ended,
+    timeIsUp,
+    liveEvaluation,
+  }: { ended: boolean; timeIsUp: boolean; liveEvaluation: boolean },
+): {
+  submissionId: number | null
+  earnedPoints: number
+  maxPoints: number
+  passed: boolean
+  grading: boolean
+} {
+  let { submissionId, earnedPoints, passed } = question
+  for (const answer of answers) {
+    if (earnedPoints === 0 || answer.earnedPoints >= earnedPoints) {
+      submissionId = answer.submissionId
+    }
+    earnedPoints = Math.max(earnedPoints, answer.earnedPoints)
+    passed ||= answer.passed
+  }
+  const { maxPoints } = question
+  const best = { submissionId, earnedPoints, maxPoints, passed }
+  const undecided = answers.filter((answer) => !answer.wrong && !answer.passed)
+
+  if (passed && earnedPoints >= maxPoints) return { ...best, grading: false }
+  if (!timeIsUp) {
+    const grading = ended
+      ? undecided.length > 0
+      : answers.some((answer) => answer.state === "grading")
+    return { ...best, grading: grading || liveEvaluation }
+  }
+  const ungraded = undecided.filter((answer) => !answer.scriptFailure).at(-1)
+  if (!ungraded) return { ...best, grading: false }
+  return {
+    submissionId: ungraded.submissionId,
+    earnedPoints: 0,
+    maxPoints: 0,
+    passed: false,
+    grading: false,
+  }
+}
+
 export function computeExamScore(
   questions: ReadonlyArray<ScoreableExamQuestion>,
   passingScore = 67,
@@ -598,7 +734,7 @@ export function computeExamScore(
     if (existing) {
       existing.earnedPoints += earned
       existing.maxPoints += max
-      existing.questionsTotal += 1
+      if (max > 0) existing.questionsTotal += 1
       if (question.passed) existing.questionsPassed += 1
     } else {
       domainMap.set(question.domainSlug, {
@@ -607,7 +743,7 @@ export function computeExamScore(
         earnedPoints: earned,
         maxPoints: max,
         questionsPassed: question.passed ? 1 : 0,
-        questionsTotal: 1,
+        questionsTotal: max > 0 ? 1 : 0,
       })
     }
   }

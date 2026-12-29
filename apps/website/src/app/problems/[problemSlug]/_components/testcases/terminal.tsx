@@ -45,6 +45,7 @@ import {
   recordDiagnosticError,
   setDiagnosticContext,
 } from "@/lib/client/diagnostics"
+import { describeLiveCheckError } from "@/lib/client/live-check-error"
 import { notifyProblemStatusChange } from "@/lib/client/problem-status-sync"
 import { refreshPage } from "@/lib/client/refresh-page"
 import { trackEvent } from "@/lib/client/telemetry"
@@ -154,6 +155,7 @@ export function TestcaseTerminal({
   isAnonymous,
   onAnonymousSessionStarted,
   onEvaluated,
+  examQuestionId,
   hideSubmissionLink = false,
   disableCelebration = false,
 }: {
@@ -170,6 +172,8 @@ export function TestcaseTerminal({
     submissionId: number
     result: LiveVerifyResult
   }) => void | Promise<void>
+  /** Set if the terminal is for a question of a running exam. */
+  examQuestionId?: number
   hideSubmissionLink?: boolean
   disableCelebration?: boolean
 }) {
@@ -575,6 +579,7 @@ export function TestcaseTerminal({
         onSessionReplaced={(nextSession) => updateSession(() => nextSession)}
         onCapacityReached={handleCapacityReachedFromPty}
         onEvaluated={onEvaluated}
+        examQuestionId={examQuestionId}
         hideSubmissionLink={hideSubmissionLink}
         disableCelebration={disableCelebration}
         handleCloseTerminal={() => void handleCloseTerminal(state.session.id)}
@@ -595,6 +600,7 @@ export function TestcaseTerminal({
       restarting={restarting}
       closing={closing}
       onEvaluated={onEvaluated}
+      examQuestionId={examQuestionId}
       hideSubmissionLink={hideSubmissionLink}
       disableCelebration={disableCelebration}
       handleRestartTerminal={handleRestartTerminal}
@@ -1077,6 +1083,7 @@ function LoadedTestcaseTerminal({
   restarting,
   closing,
   onEvaluated,
+  examQuestionId,
   hideSubmissionLink = false,
   disableCelebration = false,
   handleRestartTerminal,
@@ -1096,6 +1103,8 @@ function LoadedTestcaseTerminal({
     submissionId: number
     result: LiveVerifyResult
   }) => void | Promise<void>
+  /** Set if the terminal is for a question of a running exam. */
+  examQuestionId?: number
   hideSubmissionLink?: boolean
   disableCelebration?: boolean
   handleRestartTerminal: () => void
@@ -1310,7 +1319,10 @@ function LoadedTestcaseTerminal({
     if (evaluating) return
     setEvaluating(true)
     try {
-      const resp = await evaluateLiveSession({ sessionId: session.id })
+      const resp = await evaluateLiveSession({
+        sessionId: session.id,
+        examQuestionId,
+      })
       if (resp.status === "error") {
         if (resp.type === "rate_limited") {
           toast.error("Slow down", { description: resp.message })
@@ -1319,7 +1331,8 @@ function LoadedTestcaseTerminal({
             description: resp.message,
           })
         } else {
-          toast.error("Evaluation failed", { description: resp.message })
+          const { title, description } = describeLiveCheckError(resp)
+          toast.error(title, { description })
         }
         return
       }
@@ -1368,9 +1381,8 @@ function LoadedTestcaseTerminal({
         void refreshPage()
       }
     } catch {
-      toast.error("Evaluation failed", {
-        description: "Could not reach the verification service.",
-      })
+      const { title, description } = describeLiveCheckError()
+      toast.error(title, { description })
     } finally {
       setEvaluating(false)
     }

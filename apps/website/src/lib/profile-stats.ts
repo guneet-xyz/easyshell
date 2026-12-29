@@ -505,6 +505,8 @@ export interface ExamAttemptSummaryInput {
   totalScore: number
   maxScore: number
   passingScore: number
+  /** The exam is over, but answers are still being graded. */
+  grading?: boolean
   startedAt: Date
 }
 
@@ -516,6 +518,7 @@ export interface ProfileExamAttemptItem {
   maxScore: number
   percentage: number
   passed: boolean
+  grading: boolean
   startedAtIso: string
 }
 
@@ -544,7 +547,9 @@ export function summarizeExamAttempts(
       attempt.maxScore > 0
         ? Math.round((attempt.totalScore / attempt.maxScore) * 100)
         : 0
-    const isFinalized = attempt.status !== "in_progress"
+    const grading = attempt.grading ?? false
+    const isFinalized =
+      attempt.status !== "in_progress" && !grading && attempt.maxScore > 0
     const passed = isFinalized && percentage >= attempt.passingScore
 
     if (isFinalized) {
@@ -563,6 +568,7 @@ export function summarizeExamAttempts(
       maxScore: attempt.maxScore,
       percentage,
       passed,
+      grading,
       startedAtIso: attempt.startedAt.toISOString(),
     }
   })

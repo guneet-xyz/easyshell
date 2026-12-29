@@ -31,6 +31,7 @@ import {
   recordDiagnosticError,
   setDiagnosticContext,
 } from "@/lib/client/diagnostics"
+import { describeLiveCheckError } from "@/lib/client/live-check-error"
 import { notifyProblemStatusChange } from "@/lib/client/problem-status-sync"
 import {
   clampPtyFontSize,
@@ -102,6 +103,7 @@ export function PtyTerminal({
   onSessionReplaced,
   onCapacityReached,
   onEvaluated,
+  examQuestionId,
   hideSubmissionLink = false,
   disableCelebration = false,
   handleCloseTerminal,
@@ -124,6 +126,8 @@ export function PtyTerminal({
     submissionId: number
     result: LiveVerifyResult
   }) => void | Promise<void>
+  /** Set if the terminal is for a question of a running exam. */
+  examQuestionId?: number
   hideSubmissionLink?: boolean
   disableCelebration?: boolean
   handleCloseTerminal: () => void
@@ -548,7 +552,7 @@ export function PtyTerminal({
     if (evaluating) return
     setEvaluating(true)
     try {
-      const resp = await evaluateLiveSession({ sessionId })
+      const resp = await evaluateLiveSession({ sessionId, examQuestionId })
       if (resp.status === "error") {
         recordDiagnosticError(
           "evaluation",
@@ -565,7 +569,8 @@ export function PtyTerminal({
             description: resp.message,
           })
         } else {
-          toast.error("Evaluation failed", { description: resp.message })
+          const { title, description } = describeLiveCheckError(resp)
+          toast.error(title, { description })
         }
         return
       }
@@ -634,15 +639,15 @@ export function PtyTerminal({
         problemSlug,
         properties: { sessionId, ok: false, errorType: "network_error" },
       })
-      toast.error("Evaluation failed", {
-        description: "Could not reach the verification service.",
-      })
+      const { title, description } = describeLiveCheckError()
+      toast.error(title, { description })
     } finally {
       setEvaluating(false)
     }
   }, [
     disableCelebration,
     evaluating,
+    examQuestionId,
     hideSubmissionLink,
     onEvaluated,
     problemSlug,

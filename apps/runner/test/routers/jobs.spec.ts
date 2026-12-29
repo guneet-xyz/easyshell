@@ -52,9 +52,11 @@ const {
       ensureImageAvailable: vi.fn(),
       networkCreateInternal: vi.fn(),
       networkRm: vi.fn(),
+      ping: vi.fn().mockResolvedValue({ ok: true }),
     },
     dbHolder: { db: null as Database.Database | null },
     capacityState: {
+      draining: false,
       submission_used: 0,
       runtimeUsed: {} as Record<string, number>,
       runtimeCaps: {} as Record<string, number>,
@@ -113,6 +115,7 @@ vi.mock("../../src/docker/cli", () => ({
   dockerNetworkCreateInternal: (...args: unknown[]) =>
     dockerState.networkCreateInternal(...args),
   dockerNetworkRm: (...args: unknown[]) => dockerState.networkRm(...args),
+  dockerPing: () => dockerState.ping() as unknown,
   expandImageName: (image: string) => image,
   isSafeContainerName: (name: string) =>
     /^[a-z0-9][a-z0-9_.-]{0,127}$/.test(name),
@@ -155,6 +158,7 @@ vi.mock("../../src/workers/push-retry", () => ({
 }))
 
 vi.mock("../../src/services/capacity", () => ({
+  isDraining: () => capacityState.draining,
   getCapacity: () => ({
     session_used: 0,
     session_max: 64,
@@ -1398,7 +1402,95 @@ describe("routers/jobs", () => {
       await caller.accept(buildInput({ job_id: "j-snap-timeout" }))
       const row2 = await settle("j-snap-timeout")
       expect(row2.status).toBe("failed")
-      expect(row2.error_message).toBe("fs snapshot timed out")
+      expect(row2.error_message).toBe(
+        "after the script started: fs snapshot timed out",
+      )
+    })
+
+    it("says whether a run failed before or after the learner's script started", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      const failAt = (script: string) =>
+        dockerState.exec.mockImplementation(
+          async ({ command }: { command: string[] }) => {
+            if (command.join(" ").includes(script)) throw new Error("gone")
+            return { stdout: "", stderr: "", exitCode: 0, timedOut: false }
+          },
+        )
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+
+      failAt("chown")
+      await caller.accept(buildInput({ job_id: "j-before" }))
+      expect((await settle("j-before")).error_message).toBe("gone")
+
+      failAt("/input.sh")
+      await caller.accept(buildInput({ job_id: "j-after" }))
+      expect((await settle("j-after")).error_message).toBe(
+        "after the script started: gone",
+      )
+    })
+
+    it("never blames the learner's script when the runner or its server stops during the run", async () => {
+      dockerState.run.mockResolvedValue({
+        stdout: "cid",
+        stderr: "",
+        exitCode: 0,
+      })
+      const caller = jobsRouter.createCaller({ actor: "coordinator" })
+      const errorAfter = async (jobId: string, endScript: () => unknown) => {
+        dockerState.exec.mockImplementation(
+          async ({ command }: { command: string[] }) =>
+            command.includes("/input.sh")
+              ? endScript()
+              : { stdout: "", stderr: "", exitCode: 0, timedOut: false },
+        )
+        await caller.accept(buildInput({ job_id: jobId }))
+        const row = await settle(jobId)
+        expect(row.status).toBe("failed")
+        return row.error_message
+      }
+
+      try {
+        // Docker, or the whole server, went away.
+        dockerState.ping.mockResolvedValue({ ok: false, error: "no daemon" })
+        expect(
+          await errorAfter("j-no-docker", () => {
+            throw new Error("gone")
+          }),
+        ).toBe("not the script's fault: gone")
+        snapshotHomeMock.mockResolvedValueOnce({
+          status: "error",
+          message: "no daemon",
+        })
+        expect(
+          await errorAfter("j-no-docker-snapshot", () => ({
+            stdout: "",
+            stderr: "",
+            exitCode: 1,
+            timedOut: false,
+          })),
+        ).toBe("not the script's fault: fs snapshot failed: no daemon")
+
+        // The runner is being stopped, and the script with it.
+        dockerState.ping.mockResolvedValue({ ok: true })
+        for (const exitCode of [1, 137, 143]) {
+          expect(
+            await errorAfter(`j-stopping-${exitCode}`, () => {
+              capacityState.draining = true
+              return { stdout: "", stderr: "", exitCode, timedOut: false }
+            }),
+          ).toBe(
+            "not the script's fault: the runner was stopped during the run",
+          )
+          capacityState.draining = false
+        }
+      } finally {
+        dockerState.ping.mockResolvedValue({ ok: true })
+        capacityState.draining = false
+      }
     })
 
     it("runs sidecar on --internal network, verifies via admin.sock, and removes containers BEFORE network in finally", async () => {

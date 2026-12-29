@@ -1,6 +1,8 @@
 import { createEnv } from "@t3-oss/env-core"
 import { z } from "zod"
 
+import { DEFAULT_MAX_ATTEMPTS } from "@easyshell/db/exam-grading"
+
 const HEX_64_RE = /^[0-9a-fA-F]{64}$/
 
 /** Environment variables for the **coordinator** app (`@easyshell/coordinator`). */
@@ -15,7 +17,11 @@ export const env = createEnv({
       .nonnegative()
       .max(60_000)
       .default(2_000),
-    MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+    MAX_ATTEMPTS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(DEFAULT_MAX_ATTEMPTS),
     MAX_IN_FLIGHT_DISPATCHES: z.coerce.number().int().positive().default(16),
     WATCHDOG_PING_INTERVAL_MS: z.coerce
       .number()

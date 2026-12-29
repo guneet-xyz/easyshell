@@ -12,7 +12,11 @@ import {
   getAllExamTemplates,
   getExamTemplateBySlug,
   getExamTemplatesByTrack,
+  gradeExamAnswer,
   resolveExamTemplateCatalog,
+  scoreExamQuestion,
+  SCRIPT_FAILURE,
+  type ExamAnswerTestcase,
   type ExamProblemCandidate,
   type ExamTemplate,
 } from "@/lib/exams"
@@ -123,7 +127,7 @@ const { ExamTemplateCard } =
 const {
   finishExamAttempt,
   getExamAttempt,
-  recordExamQuestionSubmission,
+  getExamProgress,
   startExamAttempt,
   toggleExamQuestionFlag,
 } = await import("@/lib/server/actions/exams")
@@ -788,6 +792,218 @@ describe("computeQuestionPoints() & computeExamScore()", () => {
 
 // ─── Server Action Ownership & Expiry Guard Tests ────────────────────────────
 
+describe("gradeExamAnswer()", () => {
+  const passed = { status: "finished", passed: true }
+  const wrong = { status: "finished", passed: false }
+  const running = { status: "running", passed: null }
+  const offline = { status: "failed", passed: false }
+  const byScript = { ...offline, scriptFailure: true }
+  const grade = (
+    ...testcases: Array<
+      Pick<ExamAnswerTestcase, "status" | "passed"> &
+        Partial<ExamAnswerTestcase>
+    >
+  ) =>
+    gradeExamAnswer(
+      1,
+      testcases.map((testcase) => ({
+        scriptFailure: false,
+        verificationResult: null,
+        ...testcase,
+      })),
+      10,
+    )
+
+  it("waits for every testcase, but knows an answer is wrong after one", () => {
+    expect(grade()).toMatchObject({ state: "grading", wrong: false })
+    expect(grade(passed, running)).toMatchObject({
+      state: "grading",
+      wrong: false,
+    })
+    expect(grade(wrong, running)).toMatchObject({
+      state: "grading",
+      wrong: true,
+    })
+    expect(grade(passed, passed)).toMatchObject({
+      state: "graded",
+      passed: true,
+      earnedPoints: 10,
+    })
+    expect(grade(passed, wrong, offline)).toMatchObject({
+      state: "graded",
+      passed: false,
+      earnedPoints: 0,
+      passedCount: 1,
+      notGradedCount: 1,
+      totalCount: 3,
+    })
+  })
+
+  it("gives partial credit for a live verification", () => {
+    const verificationResult = {
+      passed: false,
+      score: 3,
+      max_score: 5,
+      checks: [],
+    }
+    expect(grade({ ...wrong, verificationResult })).toMatchObject({
+      state: "graded",
+      passed: false,
+      earnedPoints: 6,
+    })
+  })
+
+  it("remembers that the script may be why a testcase has no result", () => {
+    expect(grade(passed, offline)).toMatchObject({
+      state: "not_graded",
+      scriptFailure: false,
+    })
+    expect(grade(passed, byScript)).toMatchObject({
+      state: "not_graded",
+      scriptFailure: true,
+    })
+    // It is being run again.
+    expect(grade({ ...byScript, status: "pending" })).toMatchObject({
+      state: "grading",
+      scriptFailure: true,
+    })
+    expect(grade({ ...passed, scriptFailure: true })).toMatchObject({
+      state: "graded",
+      passed: true,
+      scriptFailure: false,
+    })
+  })
+
+  it.each([
+    "runner 5f2c is stale",
+    "runner reported unknown",
+    "runner at capacity",
+    "image pull failed: manifest unknown",
+    "docker run failed (exit 125): no space left on device",
+    "failed to prepare /home for unprivileged execution (exit 1): ",
+    "failed to start: after the script started: ",
+    "not the script's fault: fs snapshot failed: no daemon",
+    "Submission 5 not found",
+  ])("doesn't blame the learner for: %s", (error) => {
+    expect(error).not.toMatch(SCRIPT_FAILURE)
+  })
+
+  it.each([
+    "after the script started: fs snapshot timed out",
+    'after the script started: Firecracker microVM "x" not found for snapshot',
+    // From runners that don't say when the run failed.
+    "fs snapshot failed: container is not running",
+    "The result couldn't be delivered. This doesn't mean your answer is wrong.",
+    "The result couldn't be saved. This doesn't mean your answer is wrong.",
+  ])("knows the learner's script may have caused: %s", (error) => {
+    expect(error).toMatch(SCRIPT_FAILURE)
+  })
+})
+
+describe("scoreExamQuestion()", () => {
+  const question = {
+    submissionId: null,
+    earnedPoints: 0,
+    maxPoints: 10,
+    passed: false,
+  }
+  const answer = (
+    submissionId: number,
+    state: "grading" | "graded" | "not_graded",
+    earnedPoints = 0,
+    scriptFailure = false,
+  ) => ({
+    submissionId,
+    state,
+    earnedPoints,
+    passed: earnedPoints === 10,
+    wrong: state === "graded" && earnedPoints < 10,
+    scriptFailure,
+    passedCount: 0,
+    notGradedCount: 0,
+    totalCount: 1,
+  })
+  const running = { ended: false, timeIsUp: false, liveEvaluation: false }
+  const ended = { ...running, ended: true }
+  const timeIsUp = { ...ended, timeIsUp: true }
+
+  it("keeps the best answer, whichever order they are graded in", () => {
+    for (const points of [
+      [0, 6, 4],
+      [6, 4, 0],
+      [4, 0, 6],
+    ]) {
+      const answers = points.map((p, i) => answer(i + 1, "graded", p))
+      expect(scoreExamQuestion(question, answers, timeIsUp)).toEqual({
+        submissionId: points.indexOf(6) + 1,
+        earnedPoints: 6,
+        maxPoints: 10,
+        passed: false,
+        grading: false,
+      })
+    }
+  })
+
+  it("keeps points that were recorded by an older website", () => {
+    const recorded = { ...question, submissionId: 5, earnedPoints: 6 }
+    expect(
+      scoreExamQuestion(recorded, [answer(7, "graded", 4)], timeIsUp),
+    ).toMatchObject({ submissionId: 5, earnedPoints: 6 })
+  })
+
+  it("waits only for answers that can still change the result", () => {
+    const grading = (answers: Array<ReturnType<typeof answer>>, when = ended) =>
+      scoreExamQuestion(question, answers, when).grading
+    expect(grading([])).toBe(false)
+    expect(grading([answer(1, "graded")])).toBe(false)
+    expect(grading([answer(1, "grading")])).toBe(true)
+    expect(grading([answer(1, "grading")], running)).toBe(true)
+    expect(grading([answer(1, "graded", 10), answer(2, "grading")])).toBe(false)
+    // These are graded again automatically. During the exam, the page says so.
+    expect(grading([answer(1, "not_graded")])).toBe(true)
+    expect(grading([answer(1, "not_graded", 0, true)])).toBe(true)
+    expect(grading([answer(1, "not_graded")], running)).toBe(false)
+    expect(grading([], { ...ended, liveEvaluation: true })).toBe(true)
+    expect(grading([answer(1, "grading")], timeIsUp)).toBe(false)
+  })
+
+  it("leaves a question out only if easyshell couldn't grade an answer", () => {
+    const leftOut = { maxPoints: 0, earnedPoints: 0, passed: false }
+    const points = (...answers: Array<ReturnType<typeof answer>>) =>
+      scoreExamQuestion(question, answers, timeIsUp)
+    expect(points(answer(1, "not_graded"))).toMatchObject(leftOut)
+    expect(points(answer(1, "grading"))).toMatchObject(leftOut)
+    expect(points(answer(1, "graded"), answer(2, "not_graded"))).toMatchObject(
+      leftOut,
+    )
+
+    expect(points()).toMatchObject({ maxPoints: 10 })
+    expect(points(answer(1, "graded"))).toMatchObject({ maxPoints: 10 })
+    for (const state of ["not_graded", "grading"] as const) {
+      expect(points(answer(1, state, 0, true))).toMatchObject({
+        maxPoints: 10,
+        earnedPoints: 0,
+      })
+    }
+    expect(
+      points(answer(1, "graded", 10), answer(2, "not_graded")),
+    ).toMatchObject({ maxPoints: 10, earnedPoints: 10 })
+  })
+
+  it("doesn't count a question that was left out for or against the learner", () => {
+    const domain = { domainSlug: "a", domainTitle: "A" }
+    const score = computeExamScore(
+      [
+        { ...domain, earnedPoints: 7, maxPoints: 10, passed: false },
+        { ...domain, earnedPoints: 0, maxPoints: 0, passed: false },
+      ],
+      70,
+    )
+    expect(score).toMatchObject({ percentage: 70, passed: true, maxScore: 10 })
+    expect(score.domainScores[0]).toMatchObject({ questionsTotal: 1 })
+  })
+})
+
 describe("exam server actions: auth, ownership, scoring & expiry guards", () => {
   it("rejects unauthenticated callers on all exam server actions", async () => {
     authMock.mockResolvedValue(null)
@@ -798,13 +1014,10 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
     expect(
       await toggleExamQuestionFlag({ attemptId: 1, questionId: 1 }),
     ).toMatchObject({ status: "error", type: "not_authenticated" })
-    expect(
-      await recordExamQuestionSubmission({
-        attemptId: 1,
-        questionId: 1,
-        submissionId: 1,
-      }),
-    ).toMatchObject({ status: "error", type: "not_authenticated" })
+    expect(await getExamProgress({ attemptId: 1 })).toMatchObject({
+      status: "error",
+      type: "not_authenticated",
+    })
     expect(await finishExamAttempt({ attemptId: 1 })).toMatchObject({
       status: "error",
       type: "not_authenticated",
@@ -815,7 +1028,7 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
     })
   })
 
-  it("blocks another user from viewing, flagging, recording submissions, or finishing someone else's attempt", async () => {
+  it("blocks another user from viewing, flagging, checking, or finishing someone else's attempt", async () => {
     const otherAttempt = {
       id: 10,
       userId: "other-user",
@@ -845,81 +1058,16 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
     ).toMatchObject({ status: "error", type: "forbidden" })
 
     selectQueue.push([otherAttempt])
-    expect(
-      await recordExamQuestionSubmission({
-        attemptId: 10,
-        questionId: 1,
-        submissionId: 50,
-      }),
-    ).toMatchObject({ status: "error", type: "forbidden" })
+    expect(await getExamProgress({ attemptId: 10 })).toMatchObject({
+      status: "error",
+      type: "forbidden",
+    })
 
     selectQueue.push([otherAttempt])
     expect(await finishExamAttempt({ attemptId: 10 })).toMatchObject({
       status: "error",
       type: "forbidden",
     })
-  })
-
-  it("rejects recording a submission belonging to another user or a different problem", async () => {
-    const activeAttempt = {
-      id: 20,
-      userId: "user-1",
-      examSlug: "lfcs-quick-mock",
-      trackSlug: "lfcs",
-      title: "LFCS Quick Practice Exam",
-      durationSeconds: 2700,
-      passingScore: 67,
-      startedAt: new Date(Date.now() - 60_000),
-      expiresAt: new Date(Date.now() + 2640_000),
-      submittedAt: null,
-      status: "in_progress",
-      totalScore: 0,
-      maxScore: 100,
-      domainScores: null,
-    }
-    const question = {
-      id: 201,
-      attemptId: 20,
-      position: 1,
-      problemId: 90,
-      problemSlug: "lfcs-team-shared-directory",
-      domainSlug: "users-and-groups",
-      domainTitle: "Users & Groups",
-      weight: 10,
-      flagged: false,
-      submissionId: null,
-      earnedPoints: 0,
-      maxPoints: 10,
-      passed: false,
-    }
-
-    // Wrong owner on submission
-    selectQueue.push(
-      [activeAttempt],
-      [question],
-      [{ id: 500, userId: "someone-else", problemId: 90 }],
-    )
-    expect(
-      await recordExamQuestionSubmission({
-        attemptId: 20,
-        questionId: 201,
-        submissionId: 500,
-      }),
-    ).toMatchObject({ status: "error", type: "forbidden" })
-
-    // Wrong problemId on submission
-    selectQueue.push(
-      [activeAttempt],
-      [question],
-      [{ id: 501, userId: "user-1", problemId: 999 }],
-    )
-    expect(
-      await recordExamQuestionSubmission({
-        attemptId: 20,
-        questionId: 201,
-        submissionId: 501,
-      }),
-    ).toMatchObject({ status: "error", type: "problem_mismatch" })
   })
 
   it("rejects mutations once an exam attempt is expired", async () => {
@@ -942,321 +1090,7 @@ describe("exam server actions: auth, ownership, scoring & expiry guards", () => 
 
     selectQueue.push([expiredAttempt])
     expect(
-      await recordExamQuestionSubmission({
-        attemptId: 30,
-        questionId: 1,
-        submissionId: 1,
-      }),
-    ).toMatchObject({ status: "error", type: "exam_expired" })
-
-    selectQueue.push([expiredAttempt])
-    expect(
       await toggleExamQuestionFlag({ attemptId: 30, questionId: 1 }),
     ).toMatchObject({ status: "error", type: "not_in_progress" })
-  })
-
-  it("records partial live_verify credit and preserves best score across re-evaluations", async () => {
-    const activeAttempt = {
-      id: 40,
-      userId: "user-1",
-      examSlug: "lfcs-quick-mock",
-      trackSlug: "lfcs",
-      title: "LFCS Quick Practice Exam",
-      durationSeconds: 2700,
-      passingScore: 67,
-      startedAt: new Date(Date.now() - 60_000),
-      expiresAt: new Date(Date.now() + 2640_000),
-      submittedAt: null,
-      status: "in_progress",
-      totalScore: 0,
-      maxScore: 100,
-      domainScores: null,
-    }
-    const question = {
-      id: 401,
-      attemptId: 40,
-      position: 1,
-      problemId: 91,
-      problemSlug: "lfcs-fix-broken-nginx",
-      domainSlug: "operations-and-deployment",
-      domainTitle: "Operations & Deployment",
-      weight: 10,
-      flagged: false,
-      submissionId: null,
-      earnedPoints: 0,
-      maxPoints: 10,
-      passed: false,
-    }
-
-    // 1st attempt: 3 / 5 checks -> 6 / 10 pts
-    selectQueue.push(
-      [activeAttempt],
-      [question],
-      [{ id: 601, userId: "user-1", problemId: 91 }],
-      [
-        {
-          testcaseId: 1,
-          status: "finished",
-          passed: false,
-          verificationResult: {
-            passed: false,
-            score: 3,
-            max_score: 5,
-            checks: [],
-          },
-        },
-      ],
-    )
-
-    const first = await recordExamQuestionSubmission({
-      attemptId: 40,
-      questionId: 401,
-      submissionId: 601,
-    })
-    expect(first).toEqual({
-      status: "success",
-      questionId: 401,
-      submissionId: 601,
-      earnedPoints: 6,
-      maxPoints: 10,
-      passed: false,
-      notGraded: false,
-      latestEarnedPoints: 6,
-      latestPassed: false,
-      latestNotGraded: false,
-    })
-    expect(updateCalls).toHaveLength(1)
-    expect(updateCalls[0]?.setValues).toEqual({
-      submissionId: 601,
-      earnedPoints: 6,
-      passed: false,
-    })
-
-    // 2nd attempt scores lower (2 / 5 -> 4 pts): keeps best recorded score (6 pts)
-    updateCalls.length = 0
-    selectQueue.push(
-      [activeAttempt],
-      [{ ...question, submissionId: 601, earnedPoints: 6 }],
-      [{ id: 602, userId: "user-1", problemId: 91 }],
-      [
-        {
-          testcaseId: 1,
-          status: "finished",
-          passed: false,
-          verificationResult: {
-            passed: false,
-            score: 2,
-            max_score: 5,
-            checks: [],
-          },
-        },
-      ],
-    )
-
-    const second = await recordExamQuestionSubmission({
-      attemptId: 40,
-      questionId: 401,
-      submissionId: 602,
-    })
-    expect(second).toEqual({
-      status: "success",
-      questionId: 401,
-      submissionId: 601,
-      earnedPoints: 6,
-      maxPoints: 10,
-      passed: false,
-      notGraded: false,
-      latestEarnedPoints: 4,
-      latestPassed: false,
-      latestNotGraded: false,
-    })
-    expect(updateCalls).toHaveLength(0)
-  })
-
-  it("tells an answer that couldn't be graded from a wrong one, without changing the score", async () => {
-    const attempt = {
-      id: 60,
-      userId: "user-1",
-      passingScore: 67,
-      expiresAt: new Date(Date.now() + 2640_000),
-      status: "in_progress",
-    }
-    const question = {
-      id: 601,
-      attemptId: 60,
-      position: 1,
-      problemId: 1,
-      problemSlug: "say-hello",
-      domainSlug: "essential-commands",
-      domainTitle: "Essential Commands",
-      weight: 10,
-      submissionId: null,
-      earnedPoints: 0,
-      maxPoints: 10,
-      passed: false,
-    }
-    const passed = { testcaseId: 1, status: "finished", passed: true }
-    const wrong = { testcaseId: 2, status: "finished", passed: false }
-    const notGraded = { testcaseId: 3, status: "failed", passed: false }
-
-    for (const [testcases, expected] of [
-      [[passed, notGraded], true],
-      [[passed, wrong, notGraded], false],
-      [[passed, wrong], false],
-    ] as const) {
-      selectQueue.push(
-        [attempt],
-        [question],
-        [{ id: 801, userId: "user-1", problemId: 1 }],
-        [...testcases],
-      )
-      expect(
-        await recordExamQuestionSubmission({
-          attemptId: 60,
-          questionId: 601,
-          submissionId: 801,
-        }),
-      ).toMatchObject({
-        earnedPoints: 0,
-        passed: false,
-        notGraded: expected,
-        latestNotGraded: expected,
-      })
-
-      selectQueue.push(
-        [attempt],
-        [
-          { ...question, submissionId: 801 },
-          { ...question, id: 602, position: 2 },
-        ],
-        testcases.map((testcase) => ({ submissionId: 801, ...testcase })),
-      )
-      expect(await getExamAttempt({ attemptId: 60 })).toMatchObject({
-        questions: [{ notGraded: expected }, { notGraded: false }],
-      })
-    }
-
-    // Retried after the exam recorded it: still no points, but not wrong.
-    for (const status of ["running", "finished"]) {
-      selectQueue.push(
-        [attempt],
-        [{ ...question, submissionId: 801 }],
-        [{ submissionId: 801, status, passed: status === "finished" }],
-      )
-      expect(await getExamAttempt({ attemptId: 60 })).toMatchObject({
-        questions: [{ notGraded: true, passed: false, earnedPoints: 0 }],
-      })
-    }
-  })
-
-  it("auto-finalizes expired in_progress attempts during getExamAttempt()", async () => {
-    const startedAt = new Date(Date.now() - 3600_000)
-    const expiresAt = new Date(Date.now() - 60_000)
-    const expiredAttempt = {
-      id: 50,
-      userId: "user-1",
-      examSlug: "lfcs-quick-mock",
-      trackSlug: "lfcs",
-      title: "LFCS Quick Practice Exam",
-      durationSeconds: 2700,
-      passingScore: 67,
-      startedAt,
-      expiresAt,
-      submittedAt: null,
-      status: "in_progress",
-      totalScore: 0,
-      maxScore: 100,
-      domainScores: null,
-    }
-    const questions = [
-      {
-        id: 501,
-        attemptId: 50,
-        position: 1,
-        problemId: 1,
-        problemSlug: "say-hello",
-        domainSlug: "essential-commands",
-        domainTitle: "Essential Commands",
-        weight: 70,
-        flagged: false,
-        submissionId: 701,
-        earnedPoints: 70,
-        maxPoints: 70,
-        passed: true,
-      },
-      {
-        id: 502,
-        attemptId: 50,
-        position: 2,
-        problemId: 2,
-        problemSlug: "disk-hog",
-        domainSlug: "storage",
-        domainTitle: "Storage",
-        weight: 30,
-        flagged: true,
-        submissionId: null,
-        earnedPoints: 0,
-        maxPoints: 30,
-        passed: false,
-      },
-    ]
-
-    selectQueue.push([expiredAttempt], questions)
-    updateReturningQueue.push([
-      {
-        ...expiredAttempt,
-        status: "expired",
-        submittedAt: expiresAt,
-        totalScore: 70,
-        maxScore: 100,
-        domainScores: [
-          {
-            domainSlug: "essential-commands",
-            domainTitle: "Essential Commands",
-            earnedPoints: 70,
-            maxPoints: 70,
-            percentage: 100,
-            questionsPassed: 1,
-            questionsTotal: 1,
-          },
-          {
-            domainSlug: "storage",
-            domainTitle: "Storage",
-            earnedPoints: 0,
-            maxPoints: 30,
-            percentage: 0,
-            questionsPassed: 0,
-            questionsTotal: 1,
-          },
-        ],
-      },
-    ])
-
-    getProblemInfoMock.mockImplementation(async (slug: string) => ({
-      id: slug === "say-hello" ? 1 : 2,
-      slug,
-      title: slug,
-      description: "desc",
-      difficulty: "easy",
-      runtime: "alpine-shell",
-      terminal_mode: "pty",
-      grading_mode: "script",
-      testcases: [{ id: 1, public: true }],
-    }))
-
-    const resp = await getExamAttempt({ attemptId: 50 })
-    expect(resp.status).toBe("success")
-    if (resp.status !== "success") return
-
-    expect(resp.attempt.status).toBe("expired")
-    expect(resp.attempt.totalScore).toBe(70)
-    expect(resp.score.passed).toBe(true)
-    expect(resp.score.percentage).toBe(70)
-    expect(updateCalls).toHaveLength(1)
-    expect(updateCalls[0]?.setValues).toMatchObject({
-      status: "expired",
-      totalScore: 70,
-      maxScore: 100,
-    })
   })
 })

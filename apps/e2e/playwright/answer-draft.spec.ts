@@ -178,7 +178,7 @@ test("an exam answer survives a reload until it is graded, and stays with its ex
   await page.goto(exam)
   await submit.click()
   await endSubmission("echo not graded", "failed")
-  await expect(page.getByText("Submit it again.")).toBeInViewport()
+  await expect(page.getByText("or you can submit it again.")).toBeInViewport()
   await expect(examBox).toHaveValue("echo not graded")
   await page.reload()
   await expect(examBox).toHaveValue("echo not graded")

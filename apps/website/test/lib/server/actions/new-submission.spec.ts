@@ -10,6 +10,9 @@ const getProblemInfoMock = vi.fn().mockResolvedValue({
 })
 const countPendingTestcasesMock = vi.fn().mockResolvedValue(0)
 const checkSubmissionRateLimitMock = vi.fn()
+const isAcceptingExamAnswerMock = vi.fn()
+const linkExamAnswerMock = vi.fn()
+const insertSubmissionValuesSpy = vi.fn()
 const insertReturningSpy = vi.fn().mockResolvedValue([{ id: 77 }])
 const insertQueueValuesSpy = vi.fn().mockResolvedValue([])
 
@@ -17,9 +20,10 @@ const mockTx = {
   insert: vi.fn((table: unknown) => {
     if (table === "submissions_table") {
       return {
-        values: vi.fn(() => ({
-          returning: insertReturningSpy,
-        })),
+        values: vi.fn((values: unknown) => {
+          insertSubmissionValuesSpy(values)
+          return { returning: insertReturningSpy }
+        }),
       }
     }
     return {
@@ -35,6 +39,12 @@ vi.mock("@easyshell/db/schema", () => ({
 
 vi.mock("@/lib/server/auth", () => ({
   auth: authMock,
+}))
+
+vi.mock("@/lib/server/exam-attempts", () => ({
+  EXAM_ENDED_MESSAGE: "ended",
+  isAcceptingExamAnswer: isAcceptingExamAnswerMock,
+  linkExamAnswer: linkExamAnswerMock,
 }))
 
 vi.mock("@/lib/server/problems", () => ({
@@ -173,6 +183,40 @@ describe("newSubmission", () => {
     })
     expect(checkSubmissionRateLimitMock).not.toHaveBeenCalled()
     expect(countPendingTestcasesMock).not.toHaveBeenCalled()
+    expect(mockTx.insert).not.toHaveBeenCalled()
+  })
+
+  it("links an exam answer, and stores when it was received", async () => {
+    isAcceptingExamAnswerMock.mockResolvedValueOnce(true)
+    const before = Date.now()
+    expect(
+      await newSubmission({ problemId: 1, input: "ls", examQuestionId: 9 }),
+    ).toEqual({ submissionId: 77 })
+
+    const { receivedAt } = isAcceptingExamAnswerMock.mock.calls[0]![1] as {
+      receivedAt: Date
+    }
+    expect(receivedAt.getTime()).toBeGreaterThanOrEqual(before)
+    expect(isAcceptingExamAnswerMock).toHaveBeenCalledWith(mockTx, {
+      questionId: 9,
+      userId: "u-1",
+      problemId: 1,
+      receivedAt,
+    })
+    expect(insertSubmissionValuesSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ submittedAt: receivedAt }),
+    )
+    expect(linkExamAnswerMock).toHaveBeenCalledWith(mockTx, {
+      submissionId: 77,
+      questionId: 9,
+    })
+  })
+
+  it("refuses an exam answer once the exam has ended", async () => {
+    isAcceptingExamAnswerMock.mockResolvedValueOnce(false)
+    expect(
+      await newSubmission({ problemId: 1, input: "ls", examQuestionId: 9 }),
+    ).toEqual({ error: "exam_ended", message: "ended" })
     expect(mockTx.insert).not.toHaveBeenCalled()
   })
 })

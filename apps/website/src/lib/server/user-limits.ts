@@ -1,5 +1,6 @@
-import { and, count, eq, inArray, sql } from "drizzle-orm"
+import { and, count, eq, lt, lte, or, sql } from "drizzle-orm"
 
+import { DEFAULT_MAX_ATTEMPTS } from "@easyshell/db/exam-grading"
 import { submissions, submissionTestcaseQueue } from "@easyshell/db/schema"
 
 import { db } from "@/db"
@@ -55,6 +56,11 @@ export async function withUserLock<T>(
   })
 }
 
+/**
+ * Leaves out testcases that the coordinator queued again after their last
+ * attempt, as the learner didn't ask for those. A retry by the learner starts at
+ * 0 attempts. An attempt is counted when it starts.
+ */
 export async function countPendingTestcases(
   userId: string,
   tx: Tx | typeof db = db,
@@ -70,7 +76,16 @@ export async function countPendingTestcases(
       .where(
         and(
           eq(submissions.userId, userId),
-          inArray(submissionTestcaseQueue.status, ["pending", "running"]),
+          or(
+            and(
+              eq(submissionTestcaseQueue.status, "pending"),
+              lt(submissionTestcaseQueue.attempts, DEFAULT_MAX_ATTEMPTS),
+            ),
+            and(
+              eq(submissionTestcaseQueue.status, "running"),
+              lte(submissionTestcaseQueue.attempts, DEFAULT_MAX_ATTEMPTS),
+            ),
+          ),
         ),
       )
   )[0]!.pending

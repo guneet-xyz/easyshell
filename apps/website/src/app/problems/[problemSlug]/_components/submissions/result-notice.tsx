@@ -29,7 +29,13 @@ const MESSAGES: Record<ResultProblem, { title: string; description: string }> =
     },
   }
 
-export function ResultNotice({ problem }: { problem: ResultProblem }) {
+export function ResultNotice({
+  problem,
+  inExam = false,
+}: {
+  problem: ResultProblem
+  inExam?: boolean
+}) {
   const pathname = usePathname()
   const { title, description } = MESSAGES[problem]
 
@@ -46,7 +52,11 @@ export function ResultNotice({ problem }: { problem: ResultProblem }) {
       <div className="space-y-2.5">
         <div className="space-y-0.5">
           <p className="font-semibold">{title}</p>
-          <p>{description}</p>
+          <p>
+            {inExam && problem === "signed-out"
+              ? "Sign in with the same account to get back to this exam. A guest's exam can't be recovered after signing out."
+              : description}
+          </p>
         </div>
         {problem === "signed-out" ? (
           <Button

@@ -280,9 +280,9 @@ test("the profile tells an ungraded submission from a failed one", async ({
 async function startExam(submissionId: number | null, finished: boolean) {
   const [attempt] = await sql<Array<{ id: number }>>`
     insert into easyshell_exam_attempt
-      (user_id, exam_slug, track_slug, title, duration_seconds, started_at, expires_at, submitted_at, status)
+      (user_id, exam_slug, track_slug, title, duration_seconds, started_at, expires_at, submitted_at, status, domain_scores)
     values (${userId}, 'lfcs-quick-mock', 'lfcs', 'Exam', 3600, now(), now() + interval '1 hour',
-      ${finished ? sql`now()` : null}, ${finished ? "completed" : "in_progress"})
+      ${finished ? sql`now()` : null}, ${finished ? "completed" : "in_progress"}, ${finished ? sql`'[]'` : null})
     returning id`
   await sql`
     insert into easyshell_exam_attempt_question
@@ -338,7 +338,9 @@ for (const [device, options] of Object.entries({
       await button.click()
       await endNewestSubmission(1)
 
-      const message = page.getByText(`${REASSURANCE} Submit it again.`)
+      const message = page.getByText(
+        `${REASSURANCE} We'll try again automatically, or you can submit it again.`,
+      )
       await expect(message).toBeInViewport({ ratio: 1 })
       await expect(button).toBeEnabled()
       // Long enough for a pop-up to finish sliding in.
@@ -371,7 +373,7 @@ for (const [device, options] of Object.entries({
   })
 }
 
-test("the exam report never calls an answer failed if no testcase was wrong", async ({
+test("the report of an exam from an older website never calls an answer failed if no testcase was wrong", async ({
   page,
 }) => {
   const id = await submit(["passed", "not graded"])

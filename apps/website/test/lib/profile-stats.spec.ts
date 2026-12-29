@@ -296,6 +296,28 @@ describe("summarizeExamAttempts", () => {
     expect(summary.recentAttempts[1]!.passed).toBe(true)
   })
 
+  it("doesn't count an exam that is being graded or couldn't be graded", () => {
+    const exam = {
+      title: "Exam",
+      status: "completed" as const,
+      totalScore: 0,
+      maxScore: 100,
+      passingScore: 67,
+      startedAt: new Date("2026-12-01T10:00:00Z"),
+    }
+    expect(
+      summarizeExamAttempts([
+        { ...exam, id: 1, grading: true },
+        { ...exam, id: 2, maxScore: 0 },
+      ]),
+    ).toMatchObject({
+      totalAttempts: 2,
+      completedAttempts: 0,
+      passedAttempts: 0,
+      bestPercentage: null,
+    })
+  })
+
   it("handles empty attempt lists", () => {
     expect(summarizeExamAttempts([])).toEqual({
       totalAttempts: 0,

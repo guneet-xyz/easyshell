@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowRight,
   BarChart3,
   CheckCircle2,
@@ -274,6 +275,16 @@ export default async function ExamsCatalogPage() {
                               <Clock className="size-3" />
                               In Progress ({formatCountdown(remaining)})
                             </span>
+                          ) : attempt.grading ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-amber-700 dark:text-amber-300">
+                              <Clock className="size-3" />
+                              Being graded
+                            </span>
+                          ) : attempt.maxScore === 0 ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300">
+                              <AlertTriangle className="size-3.5" />
+                              Not graded
+                            </span>
                           ) : attempt.passed ? (
                             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                               <CheckCircle2 className="size-3.5" />
@@ -290,7 +301,9 @@ export default async function ExamsCatalogPage() {
                           )}
                         </td>
                         <td className="px-5 py-4 font-geist-mono font-semibold text-neutral-900 dark:text-neutral-100">
-                          {isInProgress ? (
+                          {isInProgress ||
+                          attempt.grading ||
+                          attempt.maxScore === 0 ? (
                             <span className="text-neutral-400">—</span>
                           ) : (
                             <span>

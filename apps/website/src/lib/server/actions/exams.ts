@@ -1,15 +1,8 @@
 "use server"
 
-import { and, asc, desc, eq, inArray } from "drizzle-orm"
+import { and, desc, eq } from "drizzle-orm"
 
-import {
-  examAttemptQuestions,
-  examAttempts,
-  submissions,
-  submissionTestcaseQueue,
-  submissionTestcases,
-  type ExamDomainScoreRecord,
-} from "@easyshell/db/schema"
+import { examAttemptQuestions, examAttempts } from "@easyshell/db/schema"
 import type {
   GradingMode,
   ProblemRuntime,
@@ -17,17 +10,23 @@ import type {
 } from "@easyshell/problems/schema"
 
 import { db } from "@/db"
-import { getTestcaseOutcome } from "@/lib/client/submission-display"
 import {
   assembleExamQuestions,
   computeExamScore,
-  computeQuestionPoints,
   getExamTemplateBySlug,
   type DomainScoreSummary,
   type ExamProblemCandidate,
   type ExamScoreSummary,
+  type GradedExamAnswer,
 } from "@/lib/exams"
 import { auth } from "@/lib/server/auth"
+import {
+  examGradingEndsAt,
+  isExamScoreFinal,
+  updateEndedExamAttempts,
+  updateExamAttempt,
+  type ScoredExamQuestion,
+} from "@/lib/server/exam-attempts"
 import { getProblemInfo, getProblems } from "@/lib/server/problems"
 import { recordServerTelemetryEvent } from "@/lib/server/telemetry"
 import { getWikiMetadata } from "@/lib/server/wiki"
@@ -77,8 +76,24 @@ export interface EnrichedExamQuestion extends ExamAttemptQuestionRecord {
   gradingMode: GradingMode
   publicTestcaseIds: Array<number>
   hasEditorial: boolean
+  progress: ExamQuestionProgress
+}
+
+/** How far the grading of an exam question is. */
+export interface ExamQuestionProgress {
+  questionId: number
+  submissionId: number | null
+  earnedPoints: number
+  passed: boolean
+  /** An answer is still being graded, so the points can go up. */
+  grading: boolean
   /** The answer earned no points, but no testcase was wrong. */
   notGraded: boolean
+  /** The answer counts as wrong, as its own script may be why it wasn't graded. */
+  scriptFailure: boolean
+  /** The question doesn't count, as easyshell couldn't grade the answer. */
+  leftOut: boolean
+  latestAnswer: GradedExamAnswer | null
 }
 
 export type StartExamAttemptResponse =
@@ -103,32 +118,15 @@ export type ToggleExamQuestionFlagResponse =
       message: string
     }
 
-export type RecordExamQuestionSubmissionResponse =
+export type GetExamProgressResponse =
   | {
       status: "success"
-      questionId: number
-      submissionId: number
-      earnedPoints: number
-      maxPoints: number
-      passed: boolean
-      notGraded: boolean
-      latestEarnedPoints: number
-      latestPassed: boolean
-      latestNotGraded: boolean
-    }
-  | {
-      status: "pending"
-      message: string
+      running: boolean
+      questions: Array<ExamQuestionProgress>
     }
   | {
       status: "error"
-      type:
-        | "not_authenticated"
-        | "invalid_input"
-        | "not_found"
-        | "forbidden"
-        | "exam_expired"
-        | "problem_mismatch"
+      type: "not_authenticated" | "invalid_input" | "not_found" | "forbidden"
       message: string
     }
 
@@ -136,8 +134,8 @@ export type FinishExamAttemptResponse =
   | {
       status: "success"
       attempt: ExamAttemptRecord
-      score: ExamScoreSummary
-      questions: Array<ExamAttemptQuestionRecord>
+      /** Answers are still being graded, so there is no final score yet. */
+      grading: boolean
     }
   | {
       status: "error"
@@ -151,6 +149,8 @@ export type GetExamAttemptResponse =
       attempt: ExamAttemptRecord
       questions: Array<EnrichedExamQuestion>
       score: ExamScoreSummary
+      /** Until when answers can still be graded, or null if the score is final. */
+      gradingEndsAt: Date | null
       serverNowIso: string
     }
   | {
@@ -174,6 +174,8 @@ export interface UserExamAttemptListItem {
   maxScore: number
   percentage: number
   passed: boolean
+  /** The exam is over, but answers are still being graded. */
+  grading: boolean
   remainingSeconds: number
 }
 
@@ -181,78 +183,38 @@ function isPositiveInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0
 }
 
-async function finalizeAttemptInDb(
-  attempt: ExamAttemptRecord,
-  questions: ReadonlyArray<ExamAttemptQuestionRecord>,
-  now: Date,
-): Promise<{ attempt: ExamAttemptRecord; score: ExamScoreSummary }> {
-  const score = computeExamScore(questions, attempt.passingScore)
-  const finalStatus: ExamAttemptStatus =
-    now.getTime() > attempt.expiresAt.getTime() ? "expired" : "completed"
-  const submittedAt =
-    finalStatus === "expired"
-      ? new Date(Math.min(now.getTime(), attempt.expiresAt.getTime()))
-      : now
-
-  const updated = (
-    await db
-      .update(examAttempts)
-      .set({
-        status: finalStatus,
-        submittedAt,
-        totalScore: score.totalScore,
-        maxScore: score.maxScore,
-        domainScores: score.domainScores as Array<ExamDomainScoreRecord>,
-      })
-      .where(
-        and(
-          eq(examAttempts.id, attempt.id),
-          eq(examAttempts.status, "in_progress"),
-        ),
-      )
-      .returning()
-  )[0]
-
-  if (updated) {
-    await recordServerTelemetryEvent({
-      userId: attempt.userId,
-      eventName: "exam.complete",
-      route: `/exams/${attempt.id}`,
-      properties: {
-        examSlug: attempt.examSlug,
-        trackSlug: attempt.trackSlug,
-        status: finalStatus,
-        percentage: score.percentage,
-        passed: score.passed,
-      },
-    })
-    return {
-      attempt: updated as ExamAttemptRecord,
-      score,
-    }
-  }
-
-  // Concurrent finalization already won; re-read canonical persisted row.
-  const latest = (
-    await db
-      .select()
-      .from(examAttempts)
-      .where(eq(examAttempts.id, attempt.id))
-      .limit(1)
-  )[0]
-
-  const finalAttempt = (latest ?? {
-    ...attempt,
-    status: finalStatus,
-    submittedAt,
-    totalScore: score.totalScore,
-    maxScore: score.maxScore,
-    domainScores: score.domainScores,
-  }) as ExamAttemptRecord
-
+function getQuestionProgress(
+  question: ScoredExamQuestion,
+): ExamQuestionProgress {
+  const { answers, grading, passed, earnedPoints, maxPoints } = question
+  const counted = answers.find(
+    (answer) => answer.submissionId === question.submissionId,
+  )
+  const noPoints = !passed && earnedPoints === 0
+  const leftOut = maxPoints === 0
+  const scriptFailure =
+    noPoints &&
+    !grading &&
+    !leftOut &&
+    counted !== undefined &&
+    !counted.wrong &&
+    counted.scriptFailure
   return {
-    attempt: finalAttempt,
-    score: computeExamScore(questions, finalAttempt.passingScore),
+    questionId: question.id,
+    submissionId: question.submissionId,
+    earnedPoints,
+    passed,
+    grading,
+    notGraded:
+      noPoints &&
+      !grading &&
+      counted !== undefined &&
+      counted.totalCount > 0 &&
+      !counted.wrong &&
+      !scriptFailure,
+    scriptFailure,
+    leftOut,
+    latestAnswer: answers.at(-1) ?? null,
   }
 }
 
@@ -478,15 +440,15 @@ export async function toggleExamQuestionFlag({
   }
 }
 
-export async function recordExamQuestionSubmission({
-  attemptId,
-  questionId,
-  submissionId,
-}: {
-  attemptId: number
-  questionId: number
-  submissionId: number
-}): Promise<RecordExamQuestionSubmissionResponse> {
+type OwnAttempt =
+  | { status: "success"; attempt: ExamAttemptRecord }
+  | {
+      status: "error"
+      type: "not_authenticated" | "invalid_input" | "not_found" | "forbidden"
+      message: string
+    }
+
+async function findOwnAttempt(attemptId: number): Promise<OwnAttempt> {
   const user = (await auth())?.user
   if (!user) {
     return {
@@ -496,15 +458,11 @@ export async function recordExamQuestionSubmission({
     }
   }
 
-  if (
-    !isPositiveInt(attemptId) ||
-    !isPositiveInt(questionId) ||
-    !isPositiveInt(submissionId)
-  ) {
+  if (!isPositiveInt(attemptId)) {
     return {
       status: "error",
       type: "invalid_input",
-      message: "Invalid exam submission parameters.",
+      message: "Invalid exam attempt identifier.",
     }
   }
 
@@ -532,210 +490,23 @@ export async function recordExamQuestionSubmission({
     }
   }
 
-  const now = new Date()
-  if (
-    attempt.status !== "in_progress" ||
-    now.getTime() > attempt.expiresAt.getTime()
-  ) {
-    return {
-      status: "error",
-      type: "exam_expired",
-      message: "This exam attempt has ended and cannot accept new submissions.",
-    }
-  }
+  return { status: "success", attempt }
+}
 
-  const question = (
-    await db
-      .select()
-      .from(examAttemptQuestions)
-      .where(
-        and(
-          eq(examAttemptQuestions.id, questionId),
-          eq(examAttemptQuestions.attemptId, attemptId),
-        ),
-      )
-      .limit(1)
-  )[0]
+export async function getExamProgress({
+  attemptId,
+}: {
+  attemptId: number
+}): Promise<GetExamProgressResponse> {
+  const own = await findOwnAttempt(attemptId)
+  if (own.status === "error") return own
 
-  if (!question) {
-    return {
-      status: "error",
-      type: "not_found",
-      message: "Exam question not found.",
-    }
-  }
-
-  const submission = (
-    await db
-      .select()
-      .from(submissions)
-      .where(eq(submissions.id, submissionId))
-      .limit(1)
-  )[0]
-
-  if (!submission) {
-    return {
-      status: "error",
-      type: "not_found",
-      message: "Submission not found.",
-    }
-  }
-
-  if (submission.userId !== user.id) {
-    return {
-      status: "error",
-      type: "forbidden",
-      message: "You do not own this submission.",
-    }
-  }
-
-  if (submission.problemId !== question.problemId) {
-    return {
-      status: "error",
-      type: "problem_mismatch",
-      message: "Submission does not match this exam question.",
-    }
-  }
-
-  const testcaseRows = await db
-    .select({
-      testcaseId: submissionTestcaseQueue.testcaseId,
-      status: submissionTestcaseQueue.status,
-      passed: submissionTestcases.passed,
-      verificationResult: submissionTestcases.verificationResult,
-    })
-    .from(submissionTestcaseQueue)
-    .leftJoin(
-      submissionTestcases,
-      and(
-        eq(
-          submissionTestcaseQueue.submissionId,
-          submissionTestcases.submissionId,
-        ),
-        eq(submissionTestcaseQueue.testcaseId, submissionTestcases.testcaseId),
-      ),
-    )
-    .where(eq(submissionTestcaseQueue.submissionId, submissionId))
-
-  if (testcaseRows.length === 0) {
-    return {
-      status: "pending",
-      message: "Submission results are not ready yet.",
-    }
-  }
-
-  const stillRunning = testcaseRows.some(
-    (row) => row.status === "pending" || row.status === "running",
-  )
-  if (stillRunning) {
-    return {
-      status: "pending",
-      message: "Submission is still being graded.",
-    }
-  }
-
-  const liveVerifyRow = testcaseRows.find(
-    (row) =>
-      row.verificationResult !== null && row.verificationResult !== undefined,
-  )
-
-  const { earnedPoints: latestEarnedPoints, passed: latestPassed } =
-    liveVerifyRow?.verificationResult
-      ? computeQuestionPoints({
-          weight: question.maxPoints,
-          verificationResult: liveVerifyRow.verificationResult,
-        })
-      : computeQuestionPoints({
-          weight: question.maxPoints,
-          allTestcasesPassed: testcaseRows.every(
-            (row) => row.status === "finished" && row.passed === true,
-          ),
-        })
-
-  const latestNotGraded = !latestPassed && hasNoWrongTestcase(testcaseRows)
-
-  // Keep the user's highest recorded score for this exam task while always
-  // linking at least the first submission.
-  const shouldUpdate =
-    question.submissionId === null ||
-    latestEarnedPoints >= question.earnedPoints ||
-    (latestPassed && !question.passed)
-
-  const savedEarnedPoints = shouldUpdate
-    ? Math.max(question.earnedPoints, latestEarnedPoints)
-    : question.earnedPoints
-  const savedPassed = shouldUpdate
-    ? question.passed || latestPassed
-    : question.passed
-  const savedSubmissionId = shouldUpdate
-    ? submissionId
-    : (question.submissionId ?? submissionId)
-
-  if (shouldUpdate) {
-    await db
-      .update(examAttemptQuestions)
-      .set({
-        submissionId: savedSubmissionId,
-        earnedPoints: savedEarnedPoints,
-        passed: savedPassed,
-      })
-      .where(eq(examAttemptQuestions.id, question.id))
-  }
-
+  const { attempt, questions } = await updateExamAttempt(attemptId)
   return {
     status: "success",
-    questionId: question.id,
-    submissionId: savedSubmissionId,
-    earnedPoints: savedEarnedPoints,
-    maxPoints: question.maxPoints,
-    passed: savedPassed,
-    notGraded: savedEarnedPoints === 0 && !savedPassed && latestNotGraded,
-    latestEarnedPoints,
-    latestPassed,
-    latestNotGraded,
+    running: attempt.status === "in_progress",
+    questions: questions.map(getQuestionProgress),
   }
-}
-
-function hasNoWrongTestcase(
-  testcases: Array<{ status: string; passed: boolean | null }>,
-): boolean {
-  return (
-    testcases.length > 0 &&
-    testcases.every((testcase) => getTestcaseOutcome(testcase) !== "wrong")
-  )
-}
-
-/**
- * Of these answers that earned no points, the ones without a wrong testcase.
- * That includes one that was retried after the exam recorded it, and passed.
- */
-async function findNotGraded(
-  submissionIds: Array<number>,
-): Promise<ReadonlySet<number | null>> {
-  if (submissionIds.length === 0) return new Set()
-  const rows = await db
-    .select({
-      submissionId: submissionTestcaseQueue.submissionId,
-      status: submissionTestcaseQueue.status,
-      passed: submissionTestcases.passed,
-    })
-    .from(submissionTestcaseQueue)
-    .leftJoin(
-      submissionTestcases,
-      and(
-        eq(
-          submissionTestcaseQueue.submissionId,
-          submissionTestcases.submissionId,
-        ),
-        eq(submissionTestcaseQueue.testcaseId, submissionTestcases.testcaseId),
-      ),
-    )
-    .where(inArray(submissionTestcaseQueue.submissionId, submissionIds))
-  return new Set(
-    submissionIds.filter((id) =>
-      hasNoWrongTestcase(rows.filter((row) => row.submissionId === id)),
-    ),
-  )
 }
 
 export async function finishExamAttempt({
@@ -743,72 +514,11 @@ export async function finishExamAttempt({
 }: {
   attemptId: number
 }): Promise<FinishExamAttemptResponse> {
-  const user = (await auth())?.user
-  if (!user) {
-    return {
-      status: "error",
-      type: "not_authenticated",
-      message: "Authentication required.",
-    }
-  }
+  const own = await findOwnAttempt(attemptId)
+  if (own.status === "error") return own
 
-  if (!isPositiveInt(attemptId)) {
-    return {
-      status: "error",
-      type: "invalid_input",
-      message: "Invalid exam attempt identifier.",
-    }
-  }
-
-  const attempt = (
-    await db
-      .select()
-      .from(examAttempts)
-      .where(eq(examAttempts.id, attemptId))
-      .limit(1)
-  )[0] as ExamAttemptRecord | undefined
-
-  if (!attempt) {
-    return {
-      status: "error",
-      type: "not_found",
-      message: "Exam attempt not found.",
-    }
-  }
-
-  if (attempt.userId !== user.id) {
-    return {
-      status: "error",
-      type: "forbidden",
-      message: "You do not have access to this exam attempt.",
-    }
-  }
-
-  const questions = (await db
-    .select()
-    .from(examAttemptQuestions)
-    .where(eq(examAttemptQuestions.attemptId, attemptId))
-    .orderBy(
-      asc(examAttemptQuestions.position),
-    )) as Array<ExamAttemptQuestionRecord>
-
-  if (attempt.status !== "in_progress") {
-    const score = computeExamScore(questions, attempt.passingScore)
-    return {
-      status: "success",
-      attempt,
-      score,
-      questions,
-    }
-  }
-
-  const finalized = await finalizeAttemptInDb(attempt, questions, new Date())
-  return {
-    status: "success",
-    attempt: finalized.attempt,
-    score: finalized.score,
-    questions,
-  }
+  const { attempt } = await updateExamAttempt(attemptId, { finish: true })
+  return { status: "success", attempt, grading: !isExamScoreFinal(attempt) }
 }
 
 export async function getExamAttempt({
@@ -816,78 +526,14 @@ export async function getExamAttempt({
 }: {
   attemptId: number
 }): Promise<GetExamAttemptResponse> {
-  const user = (await auth())?.user
-  if (!user) {
-    return {
-      status: "error",
-      type: "not_authenticated",
-      message: "Authentication required.",
-    }
-  }
+  const own = await findOwnAttempt(attemptId)
+  if (own.status === "error") return own
 
-  if (!isPositiveInt(attemptId)) {
-    return {
-      status: "error",
-      type: "invalid_input",
-      message: "Invalid exam attempt identifier.",
-    }
-  }
-
-  const attempt = (
-    await db
-      .select()
-      .from(examAttempts)
-      .where(eq(examAttempts.id, attemptId))
-      .limit(1)
-  )[0] as ExamAttemptRecord | undefined
-
-  if (!attempt) {
-    return {
-      status: "error",
-      type: "not_found",
-      message: "Exam attempt not found.",
-    }
-  }
-
-  if (attempt.userId !== user.id) {
-    return {
-      status: "error",
-      type: "forbidden",
-      message: "You do not have access to this exam attempt.",
-    }
-  }
-
-  const rawQuestions = (await db
-    .select()
-    .from(examAttemptQuestions)
-    .where(eq(examAttemptQuestions.attemptId, attemptId))
-    .orderBy(
-      asc(examAttemptQuestions.position),
-    )) as Array<ExamAttemptQuestionRecord>
-
-  const now = new Date()
-  let resolvedAttempt = attempt
-  let score: ExamScoreSummary
-
-  if (
-    attempt.status === "in_progress" &&
-    now.getTime() > attempt.expiresAt.getTime()
-  ) {
-    const finalized = await finalizeAttemptInDb(attempt, rawQuestions, now)
-    resolvedAttempt = finalized.attempt
-    score = finalized.score
-  } else {
-    score = computeExamScore(rawQuestions, attempt.passingScore)
-  }
-
-  const notGradedSubmissionIds = await findNotGraded(
-    rawQuestions
-      .filter((q) => !q.passed && q.earnedPoints === 0)
-      .flatMap((q) => q.submissionId ?? []),
-  )
+  const { attempt, questions } = await updateExamAttempt(attemptId)
 
   const enrichedQuestions: Array<EnrichedExamQuestion> = await Promise.all(
-    rawQuestions.map(async (q) => {
+    questions.map(async ({ answers, grading, ...q }) => {
+      const progress = getQuestionProgress({ ...q, answers, grading })
       try {
         const [info, wiki] = await Promise.all([
           getProblemInfo(q.problemSlug),
@@ -898,7 +544,7 @@ export async function getExamAttempt({
           .map((tc) => tc.id)
         return {
           ...q,
-          notGraded: notGradedSubmissionIds.has(q.submissionId),
+          progress,
           title: info.title,
           description: info.description,
           difficulty: info.difficulty,
@@ -912,7 +558,7 @@ export async function getExamAttempt({
       } catch {
         return {
           ...q,
-          notGraded: notGradedSubmissionIds.has(q.submissionId),
+          progress,
           title: q.problemSlug,
           description: "",
           difficulty: "medium" as const,
@@ -928,10 +574,13 @@ export async function getExamAttempt({
 
   return {
     status: "success",
-    attempt: resolvedAttempt,
+    attempt,
     questions: enrichedQuestions,
-    score,
-    serverNowIso: now.toISOString(),
+    score: computeExamScore(questions, attempt.passingScore),
+    gradingEndsAt: isExamScoreFinal(attempt)
+      ? null
+      : examGradingEndsAt(attempt),
+    serverNowIso: new Date().toISOString(),
   }
 }
 
@@ -941,33 +590,19 @@ export async function listUserExamAttempts(): Promise<
   const user = (await auth())?.user
   if (!user) return []
 
-  const rows = (await db
-    .select()
-    .from(examAttempts)
-    .where(eq(examAttempts.userId, user.id))
-    .orderBy(desc(examAttempts.startedAt))
-    .limit(20)) as Array<ExamAttemptRecord>
+  const rows = await updateEndedExamAttempts(
+    await db
+      .select()
+      .from(examAttempts)
+      .where(eq(examAttempts.userId, user.id))
+      .orderBy(desc(examAttempts.startedAt))
+      .limit(20),
+  )
 
   const now = new Date()
   const items: Array<UserExamAttemptListItem> = []
 
-  for (const row of rows) {
-    let resolved = row
-    if (
-      row.status === "in_progress" &&
-      now.getTime() > row.expiresAt.getTime()
-    ) {
-      const qs = (await db
-        .select()
-        .from(examAttemptQuestions)
-        .where(eq(examAttemptQuestions.attemptId, row.id))
-        .orderBy(
-          asc(examAttemptQuestions.position),
-        )) as Array<ExamAttemptQuestionRecord>
-      const finalized = await finalizeAttemptInDb(row, qs, now)
-      resolved = finalized.attempt
-    }
-
+  for (const resolved of rows) {
     const percentage =
       resolved.maxScore > 0
         ? Math.round((resolved.totalScore / resolved.maxScore) * 100)
@@ -998,6 +633,7 @@ export async function listUserExamAttempts(): Promise<
       passed:
         resolved.status !== "in_progress" &&
         percentage >= resolved.passingScore,
+      grading: resolved.status !== "in_progress" && !isExamScoreFinal(resolved),
       remainingSeconds,
     })
   }

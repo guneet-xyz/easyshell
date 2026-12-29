@@ -1,29 +1,25 @@
 "use client"
 
-import { AlertTriangle, CheckCircle2, Send, XCircle } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import {
+  AlertTriangle,
+  CheckCircle2,
+  LoaderCircle,
+  Send,
+  XCircle,
+} from "lucide-react"
+import { useEffect, useRef, useState, type Ref } from "react"
 import { ImSpinner3 } from "react-icons/im"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { forgetAnswerDraft, useAnswerDraft } from "@/lib/client/answer-draft"
-import { getTestcaseOutcome } from "@/lib/client/submission-display"
-import { recordExamQuestionSubmission } from "@/lib/server/actions/exams"
-import { getSubmissionInfo } from "@/lib/server/actions/get-submission-info"
+import type { GradedExamAnswer } from "@/lib/exams"
 import { newSubmission } from "@/lib/server/actions/new-submission"
-import { cn, sleep } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 
-export interface RecordedQuestionUpdate {
-  questionId: number
-  submissionId: number
-  earnedPoints: number
-  maxPoints: number
-  passed: boolean
-  notGraded: boolean
-  latestEarnedPoints: number
-  latestPassed: boolean
-}
+/** After this, another answer can be sent while the last one is being graded. */
+const MAX_WAIT_MS = 90_000
 
 export function ExamScriptSubmitBox({
   attemptId,
@@ -32,8 +28,9 @@ export function ExamScriptSubmitBox({
   weight,
   userId,
   isAnonymous,
+  latestAnswer,
   disabled = false,
-  onRecorded,
+  onSubmitted,
 }: {
   attemptId: number
   questionId: number
@@ -41,8 +38,9 @@ export function ExamScriptSubmitBox({
   weight: number
   userId: string
   isAnonymous: boolean
+  latestAnswer: GradedExamAnswer | null
   disabled?: boolean
-  onRecorded: (update: RecordedQuestionUpdate) => void
+  onSubmitted: (questionId: number, submissionId: number) => void
 }) {
   const {
     key: draftKey,
@@ -50,16 +48,17 @@ export function ExamScriptSubmitBox({
     setText: setInput,
     isLocked,
   } = useAnswerDraft(`exam-${attemptId}:${questionId}`, userId, isAnonymous)
-  const [phase, setPhase] = useState<"idle" | "submitting" | "grading">("idle")
-  const [lastOutcome, setLastOutcome] = useState<{
-    passed: boolean
-    notGraded: boolean
-    notGradedCount: number
-    passedCount: number
-    totalCount: number
-    earnedPoints: number
-    maxPoints: number
-  } | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [waitingForId, setWaitingForId] = useState<number | null>(null)
+  const resultArrived =
+    latestAnswer?.submissionId === waitingForId &&
+    latestAnswer?.state !== "grading"
+  const waiting = waitingForId !== null && !resultArrived
+  // Until the page has asked for it, the latest answer is still the last one.
+  const shownAnswer =
+    waitingForId !== null && latestAnswer?.submissionId !== waitingForId
+      ? null
+      : latestAnswer
   const mountedRef = useRef(true)
   const submitRef = useRef<HTMLButtonElement>(null)
   const outcomeRef = useRef<HTMLDivElement>(null)
@@ -71,28 +70,49 @@ export function ExamScriptSubmitBox({
     }
   }, [])
 
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(() => setWaitingForId(null), MAX_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [waiting, waitingForId])
+
   // There is no pop-up for this, as it would cover the submit button. Keep the
   // message in view, unless the learner has scrolled away from the button.
+  const submittedHere = waitingForId !== null && resultArrived
+  const outcome = latestAnswer?.state
   useEffect(() => {
-    if (!lastOutcome?.notGraded || !submitRef.current) return
+    if (!submittedHere) return
+    if (outcome === "graded") {
+      forgetAnswerDraft(draftKey)
+      return
+    }
+    // An answer that couldn't be graded may have to be submitted again.
+    if (!submitRef.current) return
     const { top, bottom } = submitRef.current.getBoundingClientRect()
     if (bottom > 0 && top < window.innerHeight) {
       outcomeRef.current?.scrollIntoView({ block: "nearest" })
     }
-  }, [lastOutcome])
+  }, [draftKey, outcome, submittedHere])
 
   async function handleSubmit() {
-    if (disabled || phase !== "idle") return
+    if (disabled || submitting || waiting) return
     if (input.trim() === "") {
       toast.error("Enter a shell command to submit")
       return
     }
 
-    setPhase("submitting")
-    setLastOutcome(null)
-
+    setSubmitting(true)
     try {
-      const created = await newSubmission({ problemId, input })
+      const created = await newSubmission({
+        problemId,
+        input,
+        examQuestionId: questionId,
+      })
+      if (created && !("error" in created)) {
+        onSubmitted(questionId, created.submissionId)
+        if (mountedRef.current) setWaitingForId(created.submissionId)
+        return
+      }
       if (!mountedRef.current) return
 
       if (!created) {
@@ -100,119 +120,30 @@ export function ExamScriptSubmitBox({
           description:
             "Check your input or wait for pending submissions to finish.",
         })
-        setPhase("idle")
         return
       }
-      if ("error" in created) {
-        toast.error(
-          created.error === "rate_limited"
-            ? "Rate limit reached"
+      toast.error(
+        created.error === "rate_limited"
+          ? "Rate limit reached"
+          : created.error === "exam_ended"
+            ? "Exam has ended"
             : "Submission not supported",
-          {
-            description: created.message,
-          },
-        )
-        setPhase("idle")
-        return
-      }
-
-      const submissionId = created.submissionId
-      setPhase("grading")
-
-      // Poll until all testcases settle (capped at ~90 seconds)
-      let finalInfo: Awaited<ReturnType<typeof getSubmissionInfo>> | null = null
-      for (let i = 0; i < 90; i++) {
-        if (!mountedRef.current) return
-        const info = await getSubmissionInfo({ submissionId })
-        if (!mountedRef.current) return
-        finalInfo = info
-        const stillRunning = info.testcases.some(
-          (tc) => tc.status === "pending" || tc.status === "running",
-        )
-        if (!stillRunning) break
-        await sleep(1000)
-      }
-
-      if (!mountedRef.current) return
-
-      const recorded = await recordExamQuestionSubmission({
-        attemptId,
-        questionId,
-        submissionId,
-      })
-
-      if (!mountedRef.current) return
-
-      if (recorded.status === "error") {
-        toast.error("Could not record exam answer", {
-          description: recorded.message,
-        })
-        setPhase("idle")
-        return
-      }
-
-      if (recorded.status === "pending") {
-        toast.info("Grading still in progress", {
-          description: "Your submission is taking longer than usual.",
-        })
-        setPhase("idle")
-        return
-      }
-
-      // An answer that couldn't be graded has to be submitted again.
-      if (!recorded.latestNotGraded) forgetAnswerDraft(draftKey)
-      const passedCount =
-        finalInfo?.testcases.filter(
-          (tc) => tc.status === "finished" && tc.passed === true,
-        ).length ?? (recorded.latestPassed ? 1 : 0)
-      const totalCount = finalInfo?.testcases.length ?? 1
-      const notGradedCount =
-        finalInfo?.testcases.filter(
-          (tc) => getTestcaseOutcome(tc) === "not_graded",
-        ).length ?? 0
-
-      setLastOutcome({
-        passed: recorded.latestPassed,
-        notGraded: recorded.latestNotGraded,
-        notGradedCount,
-        passedCount,
-        totalCount,
-        earnedPoints: recorded.latestEarnedPoints,
-        maxPoints: recorded.maxPoints,
-      })
-
-      onRecorded({
-        questionId: recorded.questionId,
-        submissionId: recorded.submissionId,
-        earnedPoints: recorded.earnedPoints,
-        maxPoints: recorded.maxPoints,
-        passed: recorded.passed,
-        notGraded: recorded.notGraded,
-        latestEarnedPoints: recorded.latestEarnedPoints,
-        latestPassed: recorded.latestPassed,
-      })
-
-      if (recorded.latestPassed) {
-        toast.success(`Task passed! +${recorded.latestEarnedPoints} pts`)
-      } else if (!recorded.latestNotGraded) {
-        toast.warning(
-          `Passed ${passedCount}/${totalCount} testcases (0 / ${weight} pts)`,
-        )
-      }
+        {
+          description: created.message,
+        },
+      )
     } catch {
       if (mountedRef.current) {
-        toast.error("Failed to grade command", {
+        toast.error("Failed to submit command", {
           description: "Something went wrong. Please try again.",
         })
       }
     } finally {
-      if (mountedRef.current) {
-        setPhase("idle")
-      }
+      if (mountedRef.current) setSubmitting(false)
     }
   }
 
-  const busy = disabled || isLocked || phase !== "idle"
+  const busy = disabled || isLocked || submitting || waiting
 
   return (
     <div className="flex shrink-0 flex-col gap-2 rounded-lg border border-neutral-200 bg-neutral-50/90 p-3 dark:border-neutral-800 dark:bg-neutral-900/80">
@@ -250,12 +181,12 @@ export function ExamScriptSubmitBox({
           onClick={() => void handleSubmit()}
           className="h-auto shrink-0 gap-1.5 bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 sm:self-stretch dark:bg-emerald-500 dark:text-neutral-950 dark:hover:bg-emerald-400"
         >
-          {phase === "submitting" ? (
+          {submitting ? (
             <>
               <ImSpinner3 className="size-3.5 animate-spin" />
               <span>Submitting...</span>
             </>
-          ) : phase === "grading" ? (
+          ) : waiting ? (
             <>
               <ImSpinner3 className="size-3.5 animate-spin" />
               <span>Grading...</span>
@@ -269,43 +200,86 @@ export function ExamScriptSubmitBox({
         </Button>
       </div>
 
-      {lastOutcome ? (
-        <div
+      {shownAnswer && !submitting ? (
+        <AnswerOutcome
           ref={outcomeRef}
-          role={lastOutcome.notGraded ? "alert" : undefined}
+          answer={shownAnswer}
+          maxPoints={weight}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function AnswerOutcome({
+  ref,
+  answer,
+  maxPoints,
+}: {
+  ref: Ref<HTMLDivElement>
+  answer: GradedExamAnswer
+  maxPoints: number
+}) {
+  const { state, passed, passedCount, notGradedCount, totalCount } = answer
+  const notGraded = state === "not_graded"
+  const Icon =
+    state === "grading"
+      ? LoaderCircle
+      : passed
+        ? CheckCircle2
+        : notGraded
+          ? AlertTriangle
+          : XCircle
+
+  return (
+    <div
+      ref={ref}
+      role={notGraded ? "alert" : undefined}
+      data-testid="exam-answer-outcome"
+      className={cn(
+        "flex scroll-mb-4 items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs",
+        state === "grading"
+          ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+          : passed
+            ? "border-emerald-300/80 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/30 dark:text-emerald-300"
+            : notGraded
+              ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
+              : "border-rose-300/80 bg-rose-50/70 text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/30 dark:text-rose-300",
+      )}
+    >
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        <Icon
           className={cn(
-            "flex scroll-mb-4 items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs",
-            lastOutcome.passed
-              ? "border-emerald-300/80 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/30 dark:text-emerald-300"
-              : lastOutcome.notGraded
-                ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
-                : "border-rose-300/80 bg-rose-50/70 text-rose-800 dark:border-rose-900/80 dark:bg-rose-950/30 dark:text-rose-300",
+            "size-3.5 shrink-0",
+            state === "grading" && "animate-spin",
           )}
-        >
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            {lastOutcome.passed ? (
-              <CheckCircle2 className="size-3.5 shrink-0" />
-            ) : lastOutcome.notGraded ? (
-              <AlertTriangle className="size-3.5 shrink-0" />
-            ) : (
-              <XCircle className="size-3.5 shrink-0" />
-            )}
-            <span>
-              {lastOutcome.passed
-                ? `All ${lastOutcome.totalCount} testcases passed`
-                : `${lastOutcome.notGraded ? "Not graded · " : ""}${lastOutcome.passedCount} / ${lastOutcome.totalCount} testcases passed${!lastOutcome.notGraded && lastOutcome.notGradedCount > 0 ? ` · ${lastOutcome.notGradedCount} not graded` : ""}`}
-              {lastOutcome.notGraded ? (
-                <>
-                  <br />
-                  This doesn&apos;t mean your answer is wrong. Submit it again.
-                </>
-              ) : null}
-            </span>
-          </span>
-          <span className="shrink-0 font-geist-mono font-semibold">
-            {lastOutcome.earnedPoints} / {lastOutcome.maxPoints} pts
-          </span>
-        </div>
+        />
+        <span>
+          {state === "grading"
+            ? "Submitted and being graded. It counts even if you move on."
+            : passed
+              ? `All ${totalCount} testcases passed`
+              : `${notGraded ? "Not graded · " : ""}${passedCount} / ${totalCount} testcases passed${!notGraded && notGradedCount > 0 ? ` · ${notGradedCount} not graded` : ""}`}
+          {notGraded && !answer.scriptFailure ? (
+            <>
+              <br />
+              This doesn&apos;t mean your answer is wrong. We&apos;ll try again
+              automatically, or you can submit it again.
+            </>
+          ) : notGraded ? (
+            <>
+              <br />
+              We couldn&apos;t grade it because the run of your script kept
+              failing. We&apos;ll try again automatically, or you can submit it
+              again. It gets no points unless a run works.
+            </>
+          ) : null}
+        </span>
+      </span>
+      {state !== "grading" ? (
+        <span className="shrink-0 font-geist-mono font-semibold">
+          {answer.earnedPoints} / {maxPoints} pts
+        </span>
       ) : null}
     </div>
   )

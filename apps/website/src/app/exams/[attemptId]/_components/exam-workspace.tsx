@@ -8,6 +8,7 @@ import {
   Circle,
   Clock,
   Flag,
+  LoaderCircle,
   Send,
 } from "lucide-react"
 import type { MDXRemoteSerializeResult } from "next-mdx-remote"
@@ -17,6 +18,7 @@ import { toast } from "sonner"
 
 import type { LiveVerifyResult } from "@easyshell/problems/schema"
 
+import { ResultNotice } from "@/app/problems/[problemSlug]/_components/submissions/result-notice"
 import { TestcaseTerminal } from "@/app/problems/[problemSlug]/_components/testcases/terminal"
 import { MarkdownClient } from "@/components/markdown/dynamic"
 import { Button } from "@/components/ui/button"
@@ -28,20 +30,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { loadWithRetry } from "@/lib/client/load-with-retry"
 import { refreshPage } from "@/lib/client/refresh-page"
-import { formatCountdown } from "@/lib/exams"
+import { recoverResult, type ResultProblem } from "@/lib/client/result-problem"
+import { computeQuestionPoints, formatCountdown } from "@/lib/exams"
 import {
   finishExamAttempt,
-  recordExamQuestionSubmission,
+  getExamProgress,
   toggleExamQuestionFlag,
   type EnrichedExamQuestion,
+  type ExamQuestionProgress,
 } from "@/lib/server/actions/exams"
-import { cn } from "@/lib/utils"
+import { cn, sleep } from "@/lib/utils"
 
-import {
-  ExamScriptSubmitBox,
-  type RecordedQuestionUpdate,
-} from "./script-submit-box"
+import { ExamScriptSubmitBox } from "./script-submit-box"
+
+const GRADING_CHECK_MS = 1_000
+/** Finds answers sent just before a reload, and an exam finished in another tab. */
+const IDLE_CHECK_MS = 15_000
 
 export interface ExamWorkspaceQuestion extends EnrichedExamQuestion {
   serializedBody: MDXRemoteSerializeResult
@@ -98,10 +104,11 @@ export function ExamWorkspace({
           return
         }
         setConfirmOpen(false)
-        if (isAutoExpire) {
-          toast.info("Time is up — your exam has been graded.")
+        const done = isAutoExpire ? "Time is up" : "Exam submitted"
+        if (resp.grading) {
+          toast.info(`${done}. Your last answers are still being graded.`)
         } else {
-          toast.success("Exam submitted and graded!")
+          toast.success(`${done} and graded!`)
         }
         if (!(await refreshPage())) window.location.reload()
       } catch {
@@ -136,24 +143,113 @@ export function ExamWorkspace({
   const selectedQuestion = questions[selectedIdx] ?? questions[0]
 
   const answeredCount = questions.filter((q) => q.submissionId !== null).length
+  const gradingCount = questions.filter((q) => q.progress.grading).length
+  const isGrading = gradingCount > 0
   const flaggedCount = questions.filter((q) => q.flagged).length
   const unansweredCount = questions.length - answeredCount
 
-  const applyQuestionUpdate = useCallback((update: RecordedQuestionUpdate) => {
+  const [problem, setProblem] = useState<ResultProblem | null>(null)
+  // Changes with each new answer, so that a check started before it is ignored.
+  const [newestSubmissionId, setNewestSubmissionId] = useState<number>()
+  const unannouncedRef = useRef(new Set<number>())
+
+  const applyProgress = useCallback((progress: ExamQuestionProgress[]) => {
+    const byId = new Map(progress.map((p) => [p.questionId, p]))
     setQuestions((prev) =>
-      prev.map((q) =>
-        q.id === update.questionId
-          ? {
-              ...q,
-              submissionId: update.submissionId,
-              earnedPoints: update.earnedPoints,
-              passed: update.passed,
-              notGraded: update.notGraded,
-            }
-          : q,
-      ),
+      prev.map((q) => {
+        const p = byId.get(q.id)
+        if (!p) return q
+        const { submissionId, earnedPoints, passed } = p
+        return { ...q, submissionId, earnedPoints, passed, progress: p }
+      }),
     )
   }, [])
+
+  const announceResults = useCallback(
+    (progress: ExamQuestionProgress[]) => {
+      for (const { questionId, latestAnswer } of progress) {
+        if (
+          latestAnswer?.state !== "graded" ||
+          !unannouncedRef.current.delete(latestAnswer.submissionId)
+        ) {
+          continue
+        }
+        const { passed, earnedPoints, passedCount, totalCount } = latestAnswer
+        const question = initialQuestions.find((q) => q.id === questionId)
+        if (!question) continue
+        const task = `Task ${question.position}`
+        if (passed) {
+          toast.success(`${task} passed! +${earnedPoints} pts`)
+        } else {
+          toast.warning(
+            `${task}: passed ${passedCount}/${totalCount} testcases (0 / ${question.weight} pts)`,
+          )
+        }
+      }
+    },
+    [initialQuestions],
+  )
+
+  useEffect(() => {
+    if (finishing) return
+    let cancelled = false
+    void (async () => {
+      while (!cancelled) {
+        await sleep(isGrading ? GRADING_CHECK_MS : IDLE_CHECK_MS)
+        if (cancelled) return
+        try {
+          const resp = await loadWithRetry(
+            () => getExamProgress({ attemptId }),
+            () => cancelled,
+          )
+          if (cancelled) return
+          if (resp.status === "error") throw new Error(resp.message)
+          if (!resp.running) {
+            await refreshPage(() => cancelled)
+            continue
+          }
+          applyProgress(resp.questions)
+          announceResults(resp.questions)
+        } catch (error) {
+          if (cancelled) return
+          // Nothing is missing on the page, so don't bother the learner.
+          if (!isGrading) continue
+          const newProblem = await recoverResult(error, `exam-${attemptId}`)
+          if (!cancelled) setProblem(newProblem)
+          return
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [
+    announceResults,
+    applyProgress,
+    attemptId,
+    finishing,
+    isGrading,
+    newestSubmissionId,
+  ])
+
+  const handleSubmitted = useCallback(
+    (questionId: number, submissionId: number) => {
+      unannouncedRef.current.add(submissionId)
+      setNewestSubmissionId(submissionId)
+      setQuestions((prev) =>
+        prev.map((q) =>
+          q.id === questionId
+            ? {
+                ...q,
+                submissionId: q.submissionId ?? submissionId,
+                progress: { ...q.progress, grading: true, notGraded: false },
+              }
+            : q,
+        ),
+      )
+    },
+    [],
+  )
 
   const handleToggleFlag = useCallback(async () => {
     if (!selectedQuestion || togglingFlag || finishing) return
@@ -189,44 +285,27 @@ export function ExamWorkspace({
       result: LiveVerifyResult
     }) => {
       if (!selectedQuestion) return
-      const resp = await recordExamQuestionSubmission({
-        attemptId,
-        questionId: selectedQuestion.id,
-        submissionId,
+      const { position, maxPoints } = selectedQuestion
+      const { earnedPoints } = computeQuestionPoints({
+        weight: maxPoints,
+        verificationResult: result,
       })
-      if (resp.status === "error") {
-        toast.error("Could not save evaluation to exam", {
-          description: resp.message,
-        })
-        return
-      }
-      if (resp.status === "pending") {
-        toast.info(resp.message)
-        return
-      }
-
-      applyQuestionUpdate({
-        questionId: resp.questionId,
-        submissionId: resp.submissionId,
-        earnedPoints: resp.earnedPoints,
-        maxPoints: resp.maxPoints,
-        passed: resp.passed,
-        notGraded: resp.notGraded,
-        latestEarnedPoints: resp.latestEarnedPoints,
-        latestPassed: resp.latestPassed,
-      })
-
       if (result.passed) {
         toast.success(
-          `Task #${selectedQuestion.position} passed! (${resp.earnedPoints}/${resp.maxPoints} pts)`,
+          `Task #${position} passed! (${earnedPoints}/${maxPoints} pts)`,
         )
       } else {
         toast.warning(
-          `Task #${selectedQuestion.position}: ${resp.latestEarnedPoints}/${resp.maxPoints} pts recorded`,
+          `Task #${position}: ${earnedPoints}/${maxPoints} pts recorded`,
         )
       }
+
+      setNewestSubmissionId(submissionId)
+      // The server has recorded it already. If this fails, the next check shows it.
+      const resp = await getExamProgress({ attemptId }).catch(() => null)
+      if (resp?.status === "success") applyProgress(resp.questions)
     },
-    [applyQuestionUpdate, attemptId, selectedQuestion],
+    [applyProgress, attemptId, selectedQuestion],
   )
 
   if (!selectedQuestion) {
@@ -323,6 +402,12 @@ export function ExamWorkspace({
         </div>
       </div>
 
+      {problem ? (
+        <div className="shrink-0 px-3 pt-3">
+          <ResultNotice problem={problem} inExam />
+        </div>
+      ) : null}
+
       {/* Mobile / Tablet Question Switcher Strip */}
       <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-neutral-200 bg-neutral-50/80 px-3 py-2 lg:hidden dark:border-neutral-800 dark:bg-neutral-900/60">
         {questions.map((q, idx) => {
@@ -343,6 +428,11 @@ export function ExamWorkspace({
               <span>{q.position}</span>
               {q.passed ? (
                 <CheckCircle2 className="size-3.5 text-emerald-500" />
+              ) : q.progress.grading ? (
+                <LoaderCircle
+                  aria-label="Being graded"
+                  className="size-3.5 animate-spin text-amber-500"
+                />
               ) : isAttempted ? (
                 <Circle className="size-3 fill-amber-500 text-amber-500" />
               ) : null}
@@ -386,6 +476,11 @@ export function ExamWorkspace({
                     <div className="flex items-center gap-2">
                       {q.passed ? (
                         <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+                      ) : q.progress.grading ? (
+                        <LoaderCircle
+                          aria-hidden="true"
+                          className="size-4 shrink-0 animate-spin text-amber-500"
+                        />
                       ) : isAttempted ? (
                         <Circle className="size-4 shrink-0 fill-amber-500/30 text-amber-500" />
                       ) : (
@@ -420,7 +515,7 @@ export function ExamWorkspace({
                     <span className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
                       {q.domainTitle}
                     </span>
-                    {isAttempted ? (
+                    {isAttempted || q.progress.grading ? (
                       <span
                         className={cn(
                           "shrink-0 font-geist-mono text-[10px] font-semibold",
@@ -431,7 +526,9 @@ export function ExamWorkspace({
                               : "text-neutral-500",
                         )}
                       >
-                        {q.earnedPoints}/{q.maxPoints}
+                        {q.progress.grading && !q.passed
+                          ? "Grading"
+                          : `${q.earnedPoints}/${q.maxPoints}`}
                       </span>
                     ) : null}
                   </div>
@@ -490,36 +587,7 @@ export function ExamWorkspace({
                 {selectedQuestion.title}
               </h1>
 
-              {/* Recorded Score Indicator */}
-              {selectedQuestion.submissionId !== null ? (
-                <div
-                  className={cn(
-                    "mt-2 flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs",
-                    selectedQuestion.passed
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-                      : selectedQuestion.notGraded
-                        ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
-                        : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-                  )}
-                >
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    {selectedQuestion.notGraded ? (
-                      <AlertTriangle className="size-3.5" />
-                    ) : (
-                      <CheckCircle2 className="size-3.5" />
-                    )}
-                    {selectedQuestion.passed
-                      ? "Evaluated & Passed"
-                      : selectedQuestion.notGraded
-                        ? "Not graded. Submit your answer again."
-                        : "Evaluated (Best Recorded Score)"}
-                  </span>
-                  <span className="font-geist-mono font-semibold">
-                    {selectedQuestion.earnedPoints} /{" "}
-                    {selectedQuestion.maxPoints} pts
-                  </span>
-                </div>
-              ) : null}
+              <RecordedScore question={selectedQuestion} />
             </div>
 
             {/* Scrollable Statement Body */}
@@ -573,6 +641,7 @@ export function ExamWorkspace({
                 isAuthenticated={true}
                 isAnonymous={isAnonymous}
                 onEvaluated={handleLiveEvaluated}
+                examQuestionId={selectedQuestion.id}
                 hideSubmissionLink={true}
               />
             </div>
@@ -583,11 +652,12 @@ export function ExamWorkspace({
                 attemptId={attemptId}
                 questionId={selectedQuestion.id}
                 problemId={selectedQuestion.problemId}
+                latestAnswer={selectedQuestion.progress.latestAnswer}
                 weight={selectedQuestion.weight}
                 userId={userId}
                 isAnonymous={isAnonymous}
                 disabled={finishing}
-                onRecorded={applyQuestionUpdate}
+                onSubmitted={handleSubmitted}
               />
             ) : null}
           </div>
@@ -644,6 +714,15 @@ export function ExamWorkspace({
             </p>
           ) : null}
 
+          {isGrading ? (
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+              {gradingCount === 1
+                ? "1 answer is still being graded. It counts"
+                : `${gradingCount} answers are still being graded. They count`}{" "}
+              even if you finish now.
+            </p>
+          ) : null}
+
           <DialogFooter>
             <Button
               type="button"
@@ -672,6 +751,46 @@ export function ExamWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+function RecordedScore({ question }: { question: ExamWorkspaceQuestion }) {
+  const { grading, notGraded, scriptFailure } = question.progress
+  if (question.submissionId === null && !grading) return null
+  const waiting = grading && !question.passed
+  const ungraded = !waiting && (notGraded || scriptFailure)
+
+  return (
+    <div
+      className={cn(
+        "mt-2 flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+        question.passed
+          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+          : ungraded
+            ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
+            : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+      )}
+    >
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        {waiting ? (
+          <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+        ) : ungraded ? (
+          <AlertTriangle className="size-3.5 shrink-0" />
+        ) : (
+          <CheckCircle2 className="size-3.5 shrink-0" />
+        )}
+        {question.passed
+          ? "Evaluated & Passed"
+          : waiting
+            ? "Being graded. It counts even if you move on."
+            : ungraded
+              ? "Not graded yet. We'll try again automatically."
+              : "Evaluated (Best Recorded Score)"}
+      </span>
+      <span className="shrink-0 font-geist-mono font-semibold">
+        {question.earnedPoints} / {question.maxPoints} pts
+      </span>
     </div>
   )
 }

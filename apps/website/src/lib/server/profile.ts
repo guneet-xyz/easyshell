@@ -33,6 +33,10 @@ import {
   parseUtcDayNumber,
   type StreakSummary,
 } from "@/lib/server/daily-challenge"
+import {
+  isExamScoreFinal,
+  updateEndedExamAttempts,
+} from "@/lib/server/exam-attempts"
 import { getProblems, getPublicProblemInfo } from "@/lib/server/problems"
 import { getUserFirstTryProblemIds } from "@/lib/server/queries"
 import { getAllSeries } from "@/lib/server/series"
@@ -404,11 +408,14 @@ export async function getProfileData(
             maxScore: examAttempts.maxScore,
             passingScore: examAttempts.passingScore,
             startedAt: examAttempts.startedAt,
+            expiresAt: examAttempts.expiresAt,
+            domainScores: examAttempts.domainScores,
           })
           .from(examAttempts)
           .where(eq(examAttempts.userId, userId))
           .orderBy(desc(examAttempts.startedAt))
           .limit(20)
+          .then(updateEndedExamAttempts)
       : Promise.resolve([]),
   ])
 
@@ -466,7 +473,13 @@ export async function getProfileData(
   const lfcsTrack = tracks.find((t) => t.slug === "lfcs") ?? null
 
   const examSummary = options.isOwnProfile
-    ? summarizeExamAttempts(examRows)
+    ? summarizeExamAttempts(
+        examRows.map((attempt) => ({
+          ...attempt,
+          grading:
+            attempt.status !== "in_progress" && !isExamScoreFinal(attempt),
+        })),
+      )
     : null
 
   return {

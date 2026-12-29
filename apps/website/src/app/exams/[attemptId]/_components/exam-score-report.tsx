@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Flag,
   Layers,
+  LoaderCircle,
   ShieldAlert,
   ShieldCheck,
   XCircle,
@@ -26,16 +27,20 @@ import { getTrackBySlug } from "@/lib/tracks"
 import { cn } from "@/lib/utils"
 
 import { StartExamButton } from "../../_components/start-exam-button"
+import { RefreshWhileGrading } from "./refresh-while-grading"
 
 export function ExamScoreReport({
   attempt,
   questions,
   score,
+  gradingMinutesLeft,
   isAuthenticated,
 }: {
   attempt: ExamAttemptRecord
   questions: Array<EnrichedExamQuestion>
   score: ExamScoreSummary
+  /** Null once the score is final. */
+  gradingMinutesLeft: number | null
   isAuthenticated: boolean
 }) {
   const endTimeMs = (attempt.submittedAt ?? attempt.expiresAt).getTime()
@@ -48,7 +53,12 @@ export function ExamScoreReport({
   )
 
   const passedTasks = questions.filter((q) => q.passed).length
-  const totalTasks = questions.length
+  const grading = gradingMinutesLeft !== null
+  const gradingTasks = questions.filter((q) => q.progress.grading).length
+  const leftOutTasks = questions.filter((q) => q.progress.leftOut).length
+  const totalTasks = questions.length - leftOutTasks
+  const notScored = !grading && score.maxScore === 0
+  const hasResult = !grading && !notScored
   const track = getTrackBySlug(attempt.trackSlug)
   const trackCode = track?.code ?? attempt.trackSlug.toUpperCase()
   const domainScores =
@@ -62,9 +72,11 @@ export function ExamScoreReport({
       <section
         className={cn(
           "relative overflow-hidden border-b",
-          score.passed
-            ? "border-emerald-500/30 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08]"
-            : "border-rose-500/30 bg-rose-500/[0.06] dark:bg-rose-500/[0.08]",
+          !hasResult
+            ? "border-amber-500/30 bg-amber-500/[0.06] dark:bg-amber-500/[0.08]"
+            : score.passed
+              ? "border-emerald-500/30 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08]"
+              : "border-rose-500/30 bg-rose-500/[0.06] dark:bg-rose-500/[0.08]",
         )}
       >
         <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:py-12">
@@ -84,17 +96,29 @@ export function ExamScoreReport({
                   data-testid="exam-result-badge"
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-geist-mono text-xs font-bold tracking-wider uppercase",
-                    score.passed
-                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                      : "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                    !hasResult
+                      ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      : score.passed
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
                   )}
                 >
-                  {score.passed ? (
+                  {grading ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : notScored ? (
+                    <AlertTriangle className="size-4" />
+                  ) : score.passed ? (
                     <ShieldCheck className="size-4" />
                   ) : (
                     <ShieldAlert className="size-4" />
                   )}
-                  {score.passed ? "PASS" : "FAIL"}
+                  {grading
+                    ? "BEING GRADED"
+                    : notScored
+                      ? "NOT GRADED"
+                      : score.passed
+                        ? "PASS"
+                        : "FAIL"}
                 </span>
 
                 <span className="font-geist-mono text-xs text-neutral-600 dark:text-neutral-400">
@@ -105,7 +129,7 @@ export function ExamScoreReport({
                 {attempt.status === "expired" ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
                     <Clock className="size-3" />
-                    Time Expired · Auto-Graded
+                    Time Expired{grading || notScored ? "" : " · Auto-Graded"}
                   </span>
                 ) : null}
               </div>
@@ -113,11 +137,38 @@ export function ExamScoreReport({
               <h1 className="mt-3 font-clash-display text-3xl font-semibold tracking-tight text-neutral-950 sm:text-4xl dark:text-white">
                 {attempt.title} — Score Report
               </h1>
-              <p className="mt-2 max-w-2xl text-sm text-neutral-600 sm:text-base dark:text-neutral-300">
-                {score.passed
-                  ? `Great work! You scored ${score.percentage}%, clearing the ${attempt.passingScore}% ${trackCode} passing threshold.`
-                  : `You scored ${score.percentage}% (${attempt.passingScore}% required to pass). Review the domain breakdown and missed tasks below to target your study.`}
+              <p
+                role="status"
+                className="mt-2 max-w-2xl text-sm text-neutral-600 sm:text-base dark:text-neutral-300"
+              >
+                {grading
+                  ? `${gradingTasks === 1 ? "1 answer is" : `${gradingTasks} answers are`} still being graded. Your score will appear here within ${gradingMinutesLeft} ${gradingMinutesLeft === 1 ? "minute" : "minutes"}. You can leave this page and come back.`
+                  : notScored
+                    ? "We couldn't grade your answers because of a problem on our side, so this exam has no score. It counts as neither a pass nor a fail. Sorry about that."
+                    : score.passed
+                      ? `Great work! You scored ${score.percentage}%, clearing the ${attempt.passingScore}% ${trackCode} passing threshold.`
+                      : `You scored ${score.percentage}% (${attempt.passingScore}% required to pass). Review the domain breakdown and missed tasks below to target your study.`}
               </p>
+              {hasResult && leftOutTasks > 0 ? (
+                <p
+                  data-testid="exam-left-out-note"
+                  className="mt-2 flex max-w-2xl items-start gap-2 text-sm text-orange-800 dark:text-orange-300"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>
+                    {leftOutTasks === 1
+                      ? "1 task couldn't be graded because of a problem on our side, so it's"
+                      : `${leftOutTasks} tasks couldn't be graded because of a problem on our side, so they're`}{" "}
+                    left out of your score. That neither adds nor costs you
+                    points.
+                  </span>
+                </p>
+              ) : null}
+              {grading ? (
+                <div className="mt-3 max-w-2xl">
+                  <RefreshWhileGrading attemptId={attempt.id} />
+                </div>
+              ) : null}
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-3">
@@ -148,15 +199,21 @@ export function ExamScoreReport({
                   data-testid="exam-total-score"
                   className={cn(
                     "font-clash-display text-3xl font-semibold",
-                    score.passed
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : "text-rose-600 dark:text-rose-400",
+                    !hasResult
+                      ? "text-neutral-400 dark:text-neutral-500"
+                      : score.passed
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400",
                   )}
                 >
-                  {score.totalScore} / {score.maxScore}
+                  {hasResult ? `${score.totalScore} / ${score.maxScore}` : "—"}
                 </span>
                 <span className="font-geist-mono text-sm font-semibold text-neutral-500 dark:text-neutral-400">
-                  ({score.percentage}%)
+                  {hasResult
+                    ? `(${score.percentage}%)`
+                    : grading
+                      ? "being graded"
+                      : "not graded"}
                 </span>
               </div>
             </div>
@@ -170,9 +227,11 @@ export function ExamScoreReport({
                   {attempt.passingScore}%
                 </span>
                 <span className="font-geist-mono text-xs text-neutral-500 dark:text-neutral-400">
-                  {score.percentage >= attempt.passingScore
-                    ? `+${score.percentage - attempt.passingScore}% margin`
-                    : `${attempt.passingScore - score.percentage}% needed`}
+                  {!hasResult
+                    ? "to pass"
+                    : score.percentage >= attempt.passingScore
+                      ? `+${score.percentage - attempt.passingScore}% margin`
+                      : `${attempt.passingScore - score.percentage}% needed`}
                 </span>
               </div>
             </div>
@@ -197,10 +256,14 @@ export function ExamScoreReport({
               </div>
               <div className="mt-1.5 flex items-baseline gap-2">
                 <span className="font-clash-display text-3xl font-semibold text-neutral-950 dark:text-white">
-                  {passedTasks} / {totalTasks}
+                  {notScored ? "—" : `${passedTasks} / ${totalTasks}`}
                 </span>
                 <span className="font-geist-mono text-xs text-neutral-500 dark:text-neutral-400">
-                  fully verified
+                  {grading
+                    ? "so far"
+                    : notScored
+                      ? "none graded"
+                      : "fully verified"}
                 </span>
               </div>
             </div>
@@ -210,81 +273,94 @@ export function ExamScoreReport({
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:py-12">
         {/* 5-Domain Weighted Score Breakdown */}
-        <section aria-labelledby="domain-breakdown-heading">
-          <div className="flex items-center gap-2">
-            <Award className="size-5 text-emerald-500" />
-            <h2
-              id="domain-breakdown-heading"
-              className="font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white"
-            >
-              Weighted Domain Breakdown
-            </h2>
-          </div>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Performance across each official certification domain weighted to
-            100 total points.
-          </p>
+        {hasResult ? (
+          <section
+            aria-labelledby="domain-breakdown-heading"
+            className="mb-12 border-b border-neutral-200/80 pb-10 dark:border-neutral-800/80"
+          >
+            <div className="flex items-center gap-2">
+              <Award className="size-5 text-emerald-500" />
+              <h2
+                id="domain-breakdown-heading"
+                className="font-clash-display text-2xl font-semibold text-neutral-950 dark:text-white"
+              >
+                Weighted Domain Breakdown
+              </h2>
+            </div>
+            <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+              Performance across each official certification domain weighted to{" "}
+              {score.maxScore} total points.
+            </p>
 
-          <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {domainScores.map((domain) => {
-              const barColor =
-                domain.percentage >= attempt.passingScore
-                  ? "*:bg-emerald-500"
-                  : domain.percentage >= 40
-                    ? "*:bg-amber-500"
-                    : "*:bg-rose-500"
+            <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {domainScores.map((domain) => {
+                const barColor =
+                  domain.percentage >= attempt.passingScore
+                    ? "*:bg-emerald-500"
+                    : domain.percentage >= 40
+                      ? "*:bg-amber-500"
+                      : "*:bg-rose-500"
 
-              return (
-                <div
-                  key={domain.domainSlug}
-                  className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-950/70"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
-                      {domain.domainTitle}
-                    </h3>
-                    <span
+                return (
+                  <div
+                    key={domain.domainSlug}
+                    className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-950/70"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-clash-display text-lg font-semibold text-neutral-950 dark:text-white">
+                        {domain.domainTitle}
+                      </h3>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full border px-2 py-0.5 font-geist-mono text-xs font-semibold",
+                          domain.maxPoints === 0
+                            ? "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300"
+                            : domain.percentage >= attempt.passingScore
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              : domain.percentage >= 40
+                                ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+                        )}
+                      >
+                        {domain.maxPoints > 0
+                          ? `${domain.percentage}%`
+                          : "Not graded"}
+                      </span>
+                    </div>
+
+                    <Progress
+                      value={domain.percentage}
                       className={cn(
-                        "shrink-0 rounded-full border px-2 py-0.5 font-geist-mono text-xs font-semibold",
-                        domain.percentage >= attempt.passingScore
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                          : domain.percentage >= 40
-                            ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                            : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+                        "mt-3 h-2.5 bg-neutral-100 dark:bg-neutral-900",
+                        barColor,
                       )}
-                    >
-                      {domain.percentage}%
-                    </span>
-                  </div>
+                    />
 
-                  <Progress
-                    value={domain.percentage}
-                    className={cn(
-                      "mt-3 h-2.5 bg-neutral-100 dark:bg-neutral-900",
-                      barColor,
-                    )}
-                  />
-
-                  <div className="mt-3 flex items-center justify-between font-geist-mono text-xs text-neutral-600 dark:text-neutral-400">
-                    <span>
-                      {domain.earnedPoints} / {domain.maxPoints} pts
-                    </span>
-                    <span>
-                      {domain.questionsPassed} / {domain.questionsTotal}{" "}
-                      {domain.questionsTotal === 1 ? "task" : "tasks"} passed
-                    </span>
+                    <div className="mt-3 flex items-center justify-between font-geist-mono text-xs text-neutral-600 dark:text-neutral-400">
+                      {domain.maxPoints > 0 ? (
+                        <>
+                          <span>
+                            {domain.earnedPoints} / {domain.maxPoints} pts
+                          </span>
+                          <span>
+                            {domain.questionsPassed} / {domain.questionsTotal}{" "}
+                            {domain.questionsTotal === 1 ? "task" : "tasks"}{" "}
+                            passed
+                          </span>
+                        </>
+                      ) : (
+                        <span>No tasks graded</span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
+                )
+              })}
+            </div>
+          </section>
+        ) : null}
 
         {/* Question-by-Question Review */}
-        <section
-          aria-labelledby="question-review-heading"
-          className="mt-12 border-t border-neutral-200/80 pt-10 dark:border-neutral-800/80"
-        >
+        <section aria-labelledby="question-review-heading">
           <div className="flex items-center gap-2">
             <Layers className="size-5 text-emerald-500" />
             <h2
@@ -314,7 +390,9 @@ export function ExamScoreReport({
               <tbody className="divide-y divide-neutral-200/70 dark:divide-neutral-800/80">
                 {questions.map((q) => {
                   const hasPartial = !q.passed && q.earnedPoints > 0
-                  const unanswered = q.submissionId === null
+                  const { grading, leftOut, notGraded, scriptFailure } =
+                    q.progress
+                  const unanswered = q.submissionId === null && !grading
 
                   return (
                     <tr
@@ -356,6 +434,11 @@ export function ExamScoreReport({
                             <CheckCircle2 className="size-3.5" />
                             Passed
                           </span>
+                        ) : grading ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold whitespace-nowrap text-amber-700 dark:text-amber-300">
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                            Being graded
+                          </span>
                         ) : hasPartial ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-geist-mono text-xs font-semibold text-amber-700 dark:text-amber-300">
                             Partial Credit
@@ -364,7 +447,7 @@ export function ExamScoreReport({
                           <span className="inline-flex items-center gap-1 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-0.5 font-geist-mono text-xs font-medium text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
                             Unanswered
                           </span>
-                        ) : q.notGraded ? (
+                        ) : leftOut || notGraded || scriptFailure ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 font-geist-mono text-xs font-semibold whitespace-nowrap text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300">
                             <AlertTriangle className="size-3.5" />
                             Not graded
@@ -375,9 +458,18 @@ export function ExamScoreReport({
                             Failed
                           </span>
                         )}
+                        {leftOut || scriptFailure ? (
+                          <div className="mt-1 max-w-52 text-xs text-neutral-600 dark:text-neutral-400">
+                            {leftOut
+                              ? "A problem on our side. Left out of your score."
+                              : "We couldn't grade it because the run of your script kept failing, so it gets no points."}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3.5 font-geist-mono text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                        {q.earnedPoints} / {q.maxPoints}
+                        {leftOut || (grading && !q.passed)
+                          ? "—"
+                          : `${q.earnedPoints} / ${q.maxPoints}`}
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <div className="inline-flex items-center justify-end gap-2">

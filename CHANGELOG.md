@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.26.2](https://github.com/guneet-xyz/easyshell/compare/v0.26.1...v0.26.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **coordinator:** don't crash when the database connection drops, by updating the `postgres` driver from 3.4.8 to 4.4.0 (the website and migrator use it too) ([42b2cdc](https://github.com/guneet-xyz/easyshell/commit/42b2cdcc1bd6bf5f40219a8c969d6c43b900cd38)), closes [#731](https://github.com/guneet-xyz/easyshell/issues/731)
+* **coordinator:** don't leave submissions on "Running" after a sudden stop ([9ff47ad](https://github.com/guneet-xyz/easyshell/commit/9ff47ad3cb55a7b7e6cd395f7c229158c8f80a17)), closes [#731](https://github.com/guneet-xyz/easyshell/issues/731)
+* **coordinator:** end a testcase whose result can't be stored, and don't let late updates touch newer work ([11a7339](https://github.com/guneet-xyz/easyshell/commit/11a733943e8873b72d6792522ec8998fbfa54771))
+* **coordinator:** take a result that arrives before its runner's accept reply ([c408c5c](https://github.com/guneet-xyz/easyshell/commit/c408c5c9fdd83c406c13056d0d533f6f2de8ca5f))
+* **runner:** give up on results the coordinator keeps refusing, and stop them from blocking others ([1b317b4](https://github.com/guneet-xyz/easyshell/commit/1b317b4f2e7152f6117a04c2ae188ccb3c04c946))
+* **runner:** keep learners' output, files and commands out of the runner's log ([891b4b1](https://github.com/guneet-xyz/easyshell/commit/891b4b18c3d39937bed37b01f40f6357fdb5f6d3)), closes [#733](https://github.com/guneet-xyz/easyshell/issues/733)
+* **website:** don't reload or break a page that is waiting for a result during an update ([1e77186](https://github.com/guneet-xyz/easyshell/commit/1e77186197e70c24e438be534b60cee2b87d19f4))
+* **website:** keep an answer being typed when the page reloads ([a1cc42c](https://github.com/guneet-xyz/easyshell/commit/a1cc42cee192d91939d446e790f8765054e9f96a))
+* **website:** load a page's scripts from the right website during an update ([bb5be04](https://github.com/guneet-xyz/easyshell/commit/bb5be04121ec52d95f343cf733d15b27c4306dd1))
+* **website:** show testcases that couldn't be graded as "Not graded", not as a wrong answer ([2697389](https://github.com/guneet-xyz/easyshell/commit/2697389ac7f8c72af6edd3fe84675d8e1e181fbf)), ([10608a8](https://github.com/guneet-xyz/easyshell/commit/10608a8c5d1efc76458b7e8a03c861d350a57599)), closes [#732](https://github.com/guneet-xyz/easyshell/issues/732)
+
 ## [0.26.1](https://github.com/guneet-xyz/easyshell/compare/v0.26.0...v0.26.1) (2026-12-27)
 
 

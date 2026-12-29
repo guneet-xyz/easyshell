@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.26.3](https://github.com/guneet-xyz/easyshell/compare/v0.26.2...v0.26.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **coordinator:** grade an exam answer again if easyshell couldn't grade it ([1e08da8](https://github.com/guneet-xyz/easyshell/commit/1e08da89789850cca4ef1caf291a17fdc9a145a9))
+* **website:** count an exam answer that was submitted in time, even if it is graded after the page is closed or the exam has ended ([358cc7c](https://github.com/guneet-xyz/easyshell/commit/358cc7c107c79409b085c050d72dc156ee5ceca6)), closes [#741](https://github.com/guneet-xyz/easyshell/issues/741)
+
 ## [0.26.2](https://github.com/guneet-xyz/easyshell/compare/v0.26.1...v0.26.2) (2026-12-28)
 
 
